@@ -159,12 +159,15 @@ export async function stageLatest(): Promise<StageResult> {
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "stage";
 		log(`Staging ${manifest.sha.slice(0, 7)} failed at ${step}: ${(error as Error).message}`);
+		// Network and install blips say nothing about the release: try it again
+		// next time rather than mark it failed for good.
+		const transient = ["clone", "fetch", "install", "download"].includes(step);
 		updateDeployState((s) => ({
 			...s,
 			// A pending release staged earlier was in this directory, which now
 			// holds a half-built tree: it cannot be applied any more.
 			pending: undefined,
-			failed: { sha: manifest.sha, failedAt: new Date().toISOString(), step },
+			...(transient ? {} : { failed: { sha: manifest.sha, failedAt: new Date().toISOString(), step } }),
 		}));
 		return { outcome: "failed" };
 	}
