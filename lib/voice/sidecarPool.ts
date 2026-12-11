@@ -94,7 +94,10 @@ export class SidecarPool extends EventEmitter {
 			// Whoever reports a server ready holds it, even if the routing
 			// table thought otherwise.
 			this.owner.set(payload.guildId, member);
-		} else if (payload.type === "disconnected") {
+		} else if (payload.type === "disconnected" && payload.reason.startsWith("sidecar exited")) {
+			// Only a dead process gives its servers up here. Other disconnects
+			// (a moderator moving the bot) keep their queues in Rust for the
+			// reconnect; a leave the bot asks for is handled in `send`.
 			if (this.owner.get(payload.guildId) === member) this.owner.delete(payload.guildId);
 		}
 		this.emit(payload.type, payload);
