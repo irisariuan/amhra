@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { readDeployState, updateDeployState } from "../../lib/deploy";
 import { applyPending, rollBack } from "./apply";
-import { git, log, sleep } from "./shell";
+import { git, gitOk, log, sleep } from "./shell";
 import { stageLatest } from "./stage";
 
 /**
@@ -101,6 +101,12 @@ async function main() {
 
 	/** The release on probation, and how many times it has fallen over. */
 	let probation: { sha: string; strikes: number } | null = null;
+	// Handed over by the supervisor before this one, which exited after an apply.
+	const handedOver = readDeployState()?.probation;
+	if (handedOver) {
+		probation = { sha: handedOver, strikes: 0 };
+		updateDeployState((s) => ({ ...s, probation: undefined }));
+	}
 	let backoffMs = 5_000;
 
 	while (!stopping) {
@@ -119,6 +125,15 @@ async function main() {
 		if (asked === true) {
 			const sha = await exclusive(() => applyPending(live));
 			if (sha) probation = { sha, strikes: 0 };
+			// This process still runs the old supervisor. When the release
+			// changed it, exit so launchd or systemd starts the new one; the
+			// probation goes with it in the state file.
+			const before = readDeployState()?.previous?.sha;
+			if (sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts"))) {
+				updateDeployState((s) => ({ ...s, probation: sha }));
+				log("The supervisor changed; exiting so the new one starts");
+				process.exit(0);
+			}
 		} else if (asked === false) {
 			log("Restarting in place, as asked");
 			updateDeployState((s) => ({ ...s, applyRequested: undefined }));

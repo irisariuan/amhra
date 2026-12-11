@@ -144,6 +144,14 @@ export function startMaintenance(
 				return;
 			case "begin": {
 				handled.add(step.window.start);
+				// Already offline for it once and started again anyway: the
+				// supervisor running is too old to keep the bot off. Going
+				// down again would only repeat that every sweep.
+				const until = Date.parse(readDeployState()?.maintenanceUntil ?? "");
+				if (until > now) {
+					globalApp.warn("Started again inside a maintenance window; the supervisor needs a restart to keep it");
+					return;
+				}
 				leaving = true;
 				globalApp.important(
 					`Going offline for maintenance until ${new Date(step.window.end).toISOString()}`,
