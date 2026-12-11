@@ -132,6 +132,10 @@ async function main() {
 			if (sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts"))) {
 				updateDeployState((s) => ({ ...s, probation: sha }));
 				log("The supervisor changed; exiting so the new one starts");
+				// Started by hand, nothing would start it again: do it here.
+				if (!process.env.INVOCATION_ID && !process.env.XPC_SERVICE_NAME) {
+					spawn(process.execPath, process.argv.slice(1), { cwd: live, stdio: "inherit", detached: true }).unref();
+				}
 				process.exit(0);
 			}
 		} else if (asked === false) {
