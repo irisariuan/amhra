@@ -111,10 +111,10 @@ export async function resolveDiscordLogin(
 }
 
 export async function unlinkDiscord(accountId: string): Promise<void> {
-	userGuildCache.delete(accountId);
 	await prisma.discordIdentity
 		.delete({ where: { accountId } })
 		.catch(() => {});
+	userGuildCache.delete(accountId);
 }
 
 /**

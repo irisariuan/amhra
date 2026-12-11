@@ -34,12 +34,15 @@ export class Memo<K, V> {
 
 		const loading = load().then(
 			(value) => {
-				this.pending.delete(key);
-				if (!this.skip(value)) this.set(key, value, now);
+				// delete() or clear() ran while loading: the result may be stale
+				if (this.pending.get(key) === loading) {
+					this.pending.delete(key);
+					if (!this.skip(value)) this.set(key, value, now);
+				}
 				return value;
 			},
 			(error) => {
-				this.pending.delete(key);
+				if (this.pending.get(key) === loading) this.pending.delete(key);
 				throw error;
 			},
 		);
@@ -59,10 +62,12 @@ export class Memo<K, V> {
 
 	delete(key: K) {
 		this.entries.delete(key);
+		this.pending.delete(key);
 	}
 
 	clear() {
 		this.entries.clear();
+		this.pending.clear();
 	}
 
 	get size() {
