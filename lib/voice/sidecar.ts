@@ -250,6 +250,11 @@ export class Sidecar extends EventEmitter {
 		// The sidecar also exits when its stdin closes, so this is belt and
 		// braces rather than the only route out.
 		this.child.stdin.end();
+		// A hung process ignores both, so it is killed if still there.
+		const child = this.child;
+		setTimeout(() => {
+			if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+		}, 5_000).unref();
 		this.child = null;
 		this.guilds.clear();
 	}
