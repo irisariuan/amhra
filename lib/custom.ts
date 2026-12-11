@@ -53,6 +53,8 @@ export interface Resource {
 	url: string;
 	startFrom?: number;
 	segments: Segment[] | null;
+	/** The rest of a track a cut-in interrupted: already counted as a listen. */
+	resumed?: boolean;
 	/**
 	 * The cache id, which is what the sidecar plays by.
 	 *
@@ -191,6 +193,8 @@ export interface QueueItem {
 	 * picks up where it was interrupted rather than from the top.
 	 */
 	seek?: number;
+	/** Put back after a cut-in: the rest of a track already started. */
+	resumed?: boolean;
 	/**
 	 * Silence before it in place of the queue's gap: set by where it was put
 	 * on the dashboard's timeline, to line it up with another queue.
@@ -590,6 +594,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 				url: current.url,
 				repeating: false,
 				seek: Math.floor(position / 1000),
+				resumed: true,
 			});
 		}
 		// A cut-in is meant to be heard, and is: both backends end a queue's
@@ -1085,7 +1090,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			skipTo.segment[1],
 		);
 		if (!resource) return { success: false };
-		this.playResource(resource);
+		this.playResource(resource, true);
 		return { success: true, skipped: false, skipTo };
 	}
 

@@ -150,6 +150,7 @@ async function playNext(player: CustomAudioPlayer) {
 			return;
 		}
 		event.emit("songInfo", nextUrl);
+		if (next.resumed) resource.resumed = true;
 		player.playResource(resource);
 		dcb.log(`Playing next music on queue ${player.queueId}`);
 		if (resource.segments && player.customSetting.autoSkipSegment) {
