@@ -106,6 +106,9 @@ export function mayUse(
 	// An administrator has every permission: `has` counts that.
 	if (!permissions.has(PermissionFlagsBits.UseApplicationCommands)) return false;
 	if (required === null || required === undefined) return true;
-	return permissions.has(BigInt(required));
+	const bits = BigInt(required);
+	// Discord reads "0" as admins only; `has(0n)` would let everyone through.
+	if (bits === BigInt(0)) return permissions.has(PermissionFlagsBits.Administrator);
+	return permissions.has(bits);
 }
 
