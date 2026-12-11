@@ -117,6 +117,11 @@ export async function finishRegistration(
 	response: RegistrationResponseJSON,
 	existingAccountId?: string,
 ): Promise<{ accountId: string } | null> {
+	// Check ownership before consuming, so others cannot burn this challenge
+	if (existingAccountId !== undefined) {
+		const row = await prisma.webAuthnChallenge.findUnique({ where: { id: challengeId } });
+		if (!row || row.accountId !== existingAccountId) return null;
+	}
 	const stored = await consumeChallenge(challengeId, "registration");
 	if (!stored || !stored.accountId) return null;
 	// A challenge issued to someone else's account must not add a passkey to it
