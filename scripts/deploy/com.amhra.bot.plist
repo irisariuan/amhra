@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Runs the deploy supervisor, which runs the bot. docs/DEPLOY.md.
+  Replace /Users/YOU/amhra with the live checkout and YOU with your user, then:
+    cp scripts/deploy/com.amhra.bot.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.amhra.bot.plist
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.amhra.bot</string>
+	<key>WorkingDirectory</key>
+	<string>/Users/YOU/amhra</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/YOU/.bun/bin/bun</string>
+		<string>scripts/deploy/run.ts</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<!-- launchd starts with almost no PATH: bun, cargo and git must be on it. -->
+		<key>PATH</key>
+		<string>/Users/YOU/.bun/bin:/Users/YOU/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+		<key>AMHRA_START</key>
+		<string>bun dist/index.js --prod</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/Users/YOU/.amhra/bot.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/YOU/.amhra/bot.log</string>
+</dict>
+</plist>

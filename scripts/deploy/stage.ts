@@ -1,0 +1,175 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { readDeployState, updateDeployState } from "../../lib/deploy";
+import {
+	type GithubRelease,
+	type ReleaseManifest,
+	decideStage,
+	download,
+	latestRelease,
+	nativeAssetName,
+	readManifest,
+} from "./releases";
+import {
+	StepError,
+	git,
+	gitOk,
+	log,
+	repoName,
+	run,
+	stagingDir,
+} from "./shell";
+
+/**
+ * Builds the newest release in a staging clone, beside the live checkout.
+ *
+ * Nothing here touches the running bot. When it finishes, the release is
+ * recorded as pending and the bot decides when to apply it (lib/autoUpgrade.ts).
+ * Run by the supervisor every few minutes, or by hand:
+ *
+ *     bun scripts/deploy/stage.ts
+ *
+ * The Rust binaries come from the release when CI built them for this machine.
+ * Set AMHRA_BUILD_RUST=local to build them here instead, with the cargo features
+ * in AMHRA_CARGO_FEATURES (such as `amhra-sidecar/shared-onnxruntime`).
+ */
+
+const sha256 = (bytes: Uint8Array) =>
+	createHash("sha256").update(bytes).digest("hex");
+
+function verified(manifest: ReleaseManifest, name: string, bytes: Uint8Array) {
+	const expected = manifest.assets[name];
+	if (!expected) throw new StepError("download", `${name} is not in the manifest`);
+	if (sha256(bytes) !== expected) {
+		throw new StepError("download", `${name} does not match its checksum`);
+	}
+	return bytes;
+}
+
+async function checkout(dir: string, manifest: ReleaseManifest, liveSha: string | null) {
+	if (!existsSync(join(dir, ".git"))) {
+		rmSync(dir, { recursive: true, force: true });
+		mkdirSync(dir, { recursive: true });
+		await run("clone", "git", ["clone", "--quiet", `https://github.com/${repoName()}.git`, dir], dir);
+	}
+	await run("fetch", "git", ["fetch", "--quiet", "--tags", "origin", "main"], dir);
+	// The release says it came from main; check that rather than trust it.
+	if (!(await gitOk(dir, "merge-base", "--is-ancestor", manifest.sha, "origin/main"))) {
+		throw new StepError("verify", `${manifest.sha} is not on main`);
+	}
+	// Never go backwards: a release that is not ahead of what runs is ignored.
+	if (liveSha && (await gitOk(dir, "cat-file", "-e", `${liveSha}^{commit}`))) {
+		if (!(await gitOk(dir, "merge-base", "--is-ancestor", liveSha, manifest.sha))) {
+			throw new StepError("verify", `${manifest.sha} is not newer than ${liveSha}`);
+		}
+	}
+	await run("checkout", "git", ["-c", "advice.detachedHead=false", "checkout", "--quiet", "--force", "--detach", manifest.sha], dir);
+	// Keep the caches that make the next build quick; everything else goes.
+	await run("clean", "git", ["clean", "-ffdxq", "-e", "rust/target", "-e", "node_modules"], dir);
+}
+
+async function nativeBinaries(dir: string, release: GithubRelease, manifest: ReleaseManifest) {
+	const name = nativeAssetName();
+	const asset = release.assets.find((a) => a.name === name);
+	if (process.env.AMHRA_BUILD_RUST !== "local" && asset) {
+		const bytes = verified(manifest, name, await download(asset));
+		const out = join(dir, "rust", "target", "release");
+		mkdirSync(out, { recursive: true });
+		const archive = join(dir, "rust", "target", name);
+		writeFileSync(archive, bytes);
+		await run("native", "tar", ["-xzf", archive, "-C", out], dir);
+		rmSync(archive);
+		log(`Using the Rust binaries CI built (${name})`);
+		return;
+	}
+	log(asset ? "Building the Rust binaries here, as asked" : `No ${name} on the release; building the Rust binaries here`);
+	const features = process.env.AMHRA_CARGO_FEATURES;
+	await run("native", "cargo", [
+		"build", "--release", "--locked", "--manifest-path", "rust/Cargo.toml",
+		...(features ? ["--features", features] : []),
+	], dir);
+}
+
+/**
+ * Why this release cannot go live without a person, if it cannot. A changed
+ * schema needs `prisma db push`, which can drop data, so it is left to them.
+ */
+async function manualReason(dir: string, from: string | null, to: string): Promise<string | undefined> {
+	if (!from || !(await gitOk(dir, "cat-file", "-e", `${from}^{commit}`))) return undefined;
+	const same = await gitOk(dir, "diff", "--quiet", from, to, "--", "prisma/schema.prisma");
+	return same ? undefined : "the database schema changed, so run `bunx prisma db push` after it is applied";
+}
+
+export type StageResult =
+	| { outcome: "none" | "running" | "staged" | "failed" }
+	| { outcome: "built"; sha: string };
+
+/** Checks for a new release and builds it. Never throws: failures are recorded. */
+export async function stageLatest(): Promise<StageResult> {
+	let release: GithubRelease | null;
+	let manifest: ReleaseManifest;
+	try {
+		release = await latestRelease(repoName());
+		if (!release) return { outcome: "none" };
+		manifest = await readManifest(release);
+	} catch (error) {
+		// Offline, rate limited, GitHub down: try again next time.
+		log(`Could not read the latest release: ${(error as Error).message}`);
+		return { outcome: "none" };
+	}
+
+	const state = readDeployState();
+	const decision = decideStage(state, manifest);
+	if (!decision.stage) return { outcome: decision.reason };
+
+	const dir = stagingDir();
+	const liveSha = state?.applied?.sha ?? null;
+	log(`Staging ${manifest.tag} (${manifest.sha.slice(0, 7)}: ${manifest.subject})`);
+	try {
+		await checkout(dir, manifest, liveSha);
+		await nativeBinaries(dir, release, manifest);
+		await run("install", "bun", ["install"], dir);
+		// Generating only reads the schema; no database is reached.
+		await run("prisma", "bunx", ["prisma", "generate"], dir);
+		await run("build", "bunx", ["tsc"], dir);
+		// CI ran these on Linux. Running them again here catches what only
+		// breaks on this machine, before the bot is stopped for it.
+		if (process.env.AMHRA_STAGE_TESTS !== "0") {
+			await run("test", "bun", ["test", "test/"], dir);
+		}
+		const head = await git(dir, "rev-parse", "HEAD");
+		if (head !== manifest.sha) throw new StepError("verify", `staging is at ${head}`);
+		const manual = await manualReason(dir, liveSha, manifest.sha);
+		updateDeployState((s) => ({
+			...s,
+			pending: {
+				sha: manifest.sha,
+				subject: manifest.subject,
+				builtAt: new Date().toISOString(),
+				tag: manifest.tag,
+				...(manual ? { manualReason: manual } : {}),
+			},
+		}));
+		log(`Staged ${manifest.sha.slice(0, 7)}${manual ? `; it needs an admin: ${manual}` : ""}`);
+		return { outcome: "built", sha: manifest.sha };
+	} catch (error) {
+		const step = error instanceof StepError ? error.step : "stage";
+		log(`Staging ${manifest.sha.slice(0, 7)} failed at ${step}: ${(error as Error).message}`);
+		updateDeployState((s) => ({
+			...s,
+			// A pending release staged earlier was in this directory, which now
+			// holds a half-built tree: it cannot be applied any more.
+			pending: undefined,
+			failed: { sha: manifest.sha, failedAt: new Date().toISOString(), step },
+		}));
+		return { outcome: "failed" };
+	}
+}
+
+if (require.main === module) {
+	stageLatest().then((result) => {
+		log(`Result: ${JSON.stringify(result)}`);
+		process.exit(result.outcome === "failed" ? 1 : 0);
+	});
+}

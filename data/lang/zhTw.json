@@ -658,5 +658,10 @@
 				"播放列表"
 			]
 		}
-	}
+	},
+	"RESTART_NOT_LINKED": "請先在控制面板連結你的 Discord 帳號。",
+	"RESTART_NOT_ADMIN": "只有這個機器人的管理員才能重新啟動它。",
+	"RESTART_NOTHING_STAGED": "沒有等待中的新版本。如仍要重新啟動，請使用 force。",
+	"RESTART_APPLYING": "正在更新到 {version}（{subject}）並重新啟動。目前播放中的伺服器：{playing}",
+	"RESTART_IN_PLACE": "以相同版本重新啟動。目前播放中的伺服器：{playing}"
 }

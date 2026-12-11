@@ -643,5 +643,10 @@
 				"キュー"
 			]
 		}
-	}
+	},
+	"RESTART_NOT_LINKED": "先にダッシュボードでDiscordアカウントを連携してください。",
+	"RESTART_NOT_ADMIN": "このボットの管理者だけが再起動できます。",
+	"RESTART_NOTHING_STAGED": "待機中の新しいバージョンはありません。それでも再起動するには force を使ってください。",
+	"RESTART_APPLYING": "{version}（{subject}）に更新して再起動します。現在再生中のサーバー: {playing}",
+	"RESTART_IN_PLACE": "同じバージョンのまま再起動します。現在再生中のサーバー: {playing}"
 }

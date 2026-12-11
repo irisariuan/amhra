@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 # A superseded run tells us nothing the newer one won't, and the mini only ever
-# deploys the tip of main.
+# deploys the newest release.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -76,3 +76,93 @@ jobs:
         run: bunx tsc --noEmit
       - name: Test
         run: bun test test/
+
+  # The Rust binaries a host runs, built the way a release ships them: with
+  # voice commands, for the machines the bot is deployed on. Runs on pull
+  # requests too, so a change that breaks the release build is caught before
+  # it reaches main.
+  native:
+    name: Native (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: darwin-arm64
+          - os: ubuntu-latest
+            target: linux-x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: native-${{ matrix.target }}
+      - name: Build
+        run: >-
+          cargo build --manifest-path rust/Cargo.toml --locked --release
+          -p amhra-fetch -p amhra-sidecar --features amhra-sidecar/voice-commands
+      # The name is what scripts/deploy/releases.ts looks for:
+      # amhra-native-<process.platform>-<process.arch>.tar.gz
+      - name: Package
+        run: tar -czf amhra-native-${{ matrix.target }}.tar.gz -C rust/target/release amhra-sidecar amhra-fetch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amhra-native-${{ matrix.target }}
+          path: amhra-native-${{ matrix.target }}.tar.gz
+          retention-days: 7
+
+  # Publishes a release for a commit on main once every job above passed for
+  # it, and never otherwise: that is the whole guarantee the hosts rely on. The
+  # deploy supervisor (scripts/deploy/run.ts) only ever stages the newest
+  # release, so a commit that failed CI has no way onto a running bot.
+  release:
+    name: Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [rust, voice-commands, typescript, native]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: build-${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: amhra-native-*
+          merge-multiple: true
+          path: assets
+      # release.json names the commit and every file's SHA-256; the host checks
+      # both before it uses anything (scripts/deploy/stage.ts).
+      - name: Write the manifest
+        run: |
+          set -euo pipefail
+          subject=$(git log -1 --format=%s "$GITHUB_SHA")
+          assets=$(cd assets && for f in *; do
+            printf '%s\t%s\n' "$f" "$(sha256sum "$f" | cut -d' ' -f1)"
+          done | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add')
+          jq -n \
+            --arg sha "$GITHUB_SHA" \
+            --arg subject "$subject" \
+            --arg tag "$TAG" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson assets "$assets" \
+            '{sha: $sha, subject: $subject, tag: $tag, run: $run, builtAt: $builtAt, assets: $assets}' \
+            > release.json
+          cat release.json
+      - name: Publish
+        run: |
+          set -euo pipefail
+          # A re-run of a run that already published has nothing to add.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already exists"
+            exit 0
+          fi
+          gh release create "$TAG" assets/* release.json \
+            --target "$GITHUB_SHA" \
+            --title "$TAG ($(git rev-parse --short HEAD))" \
+            --notes "$(git log -1 --format=%B "$GITHUB_SHA")" \
+            --latest

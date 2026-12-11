@@ -107,6 +107,12 @@ export interface Setting {
 	 * playing or not. Negative disables it. Defaults to a minute.
 	 */
 	AUTO_LEAVE_ALONE?: number;
+	/**
+	 * Restart into a new release on its own once no server is playing or
+	 * listening (lib/autoUpgrade.ts). Only under the deploy supervisor. On
+	 * unless set to false.
+	 */
+	AUTO_UPGRADE?: boolean;
 	PREFIX: string;
 	USE_COOKIES: boolean;
 	MAX_CACHE_IN_GB: number;

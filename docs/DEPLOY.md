@@ -1,0 +1,137 @@
+# Deploying: CI, releases and self-upgrade
+
+Only a commit on `main` that passed CI ever reaches a running bot, and the bot
+moves to it on its own once no server would notice.
+
+```mermaid
+flowchart LR
+    A[Push to main] --> B{CI passes?}
+    B -- no --> X[No release. Nothing changes]
+    B -- yes --> C[GitHub release build-N<br/>binaries + release.json]
+    C --> D[Supervisor on the host<br/>stages it beside the bot]
+    D --> E{Every server quiet<br/>for a minute?}
+    E -- not yet --> E
+    E -- yes --> F[Bot exits, supervisor<br/>swaps in the new build]
+    F --> G{New version<br/>stays up 2 min?}
+    G -- yes --> H[Done]
+    G -- no, crashed twice --> I[Old version back,<br/>release marked failed]
+```
+
+## 1. CI and releases
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+Rust tests and clippy, the voice-commands build, the TypeScript typecheck and
+tests, and a release build of the Rust binaries for macOS (Apple silicon) and
+Linux (x64).
+
+On a push to `main`, and only when all of those passed, the `release` job
+publishes a GitHub release called `build-<run number>`. It holds:
+
+| File | What it is |
+| --- | --- |
+| `amhra-native-darwin-arm64.tar.gz` | `amhra-sidecar` and `amhra-fetch`, with voice commands |
+| `amhra-native-linux-x64.tar.gz` | the same, for Linux |
+| `release.json` | the commit, its message, and the SHA-256 of each file |
+
+A failing commit gets no release, so the host has no way to pick it up.
+
+## 2. The supervisor on the host
+
+`scripts/deploy/run.ts` is what launchd (or systemd) runs instead of the bot.
+It starts the bot and starts it again whenever it exits. Around that it:
+
+1. **Stages** the newest release every 5 minutes (`stage.ts`): checks it is on
+   `main` and newer than what runs, builds it in `~/.amhra/staging` (Rust
+   binaries from the release, checked against `release.json`; then `bun
+   install`, `prisma generate`, `tsc` and the tests), and records it as pending.
+   The running bot is not touched.
+2. **Applies** it when the bot exits asking for it (`apply.ts`): fast-forwards
+   the live checkout and moves in `dist/`, `node_modules/` and the binaries.
+   `data/`, `.env`, the cache and models stay where they are.
+3. **Rolls back** if the new version exits on its own twice within two minutes
+   of starting: the old commit and build go back, and the release is marked
+   failed so it is not tried again. The next release gets a fresh try.
+
+State lives in `~/.amhra/state.json`; the build that ran before the last
+upgrade is kept in `~/.amhra/previous`.
+
+## 3. When the bot upgrades itself
+
+One bot process serves every server, so an upgrade restarts all of them at
+once. Instead every server gets a veto. A server holds the upgrade while:
+
+- a song is playing there, or the queue is between songs (not paused), or
+- people are in the voice channel with the bot, or
+- a song is scheduled to play there.
+
+Once no server holds it for a full minute, the bot applies the release and
+restarts, which takes a few seconds. A server where the bot sits alone in a
+channel does not hold it; the bot's own auto-leave also frees a server after it
+has been idle for `AUTO_LEAVE`.
+
+Some releases are left for a person: when `prisma/schema.prisma` changed, the
+database needs `bunx prisma db push`, so the bot logs that and waits for an
+admin's `/restart` instead.
+
+| Setting / command | Effect |
+| --- | --- |
+| `AUTO_UPGRADE: false` in `data/setting.json` | never upgrade alone; only `/restart` applies |
+| `/restart` | apply the staged release now, cutting off whoever is listening |
+| `/restart force:true` | restart on the same version |
+
+## Setting it up
+
+On the host, in the live checkout (on `main`, with your `data/` and `.env`):
+
+```sh
+git checkout main && git pull
+bun install && bunx prisma generate && bunx tsc
+cargo build --release --manifest-path rust/Cargo.toml   # first time only
+```
+
+### macOS (launchd)
+
+Edit the paths in `scripts/deploy/com.amhra.bot.plist`, then:
+
+```sh
+mkdir -p ~/.amhra
+cp scripts/deploy/com.amhra.bot.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.amhra.bot.plist
+tail -f ~/.amhra/bot.log
+```
+
+### Linux (systemd)
+
+```ini
+# ~/.config/systemd/user/amhra.service
+[Unit]
+Description=Amhra (deploy supervisor)
+
+[Service]
+WorkingDirectory=%h/amhra
+ExecStart=%h/.bun/bin/bun scripts/deploy/run.ts
+Environment=PATH=%h/.bun/bin:%h/.cargo/bin:/usr/bin:/bin
+Restart=always
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user enable --now amhra
+```
+
+### Options
+
+| Variable | Default | |
+| --- | --- | --- |
+| `AMHRA_START` | `bun dist/index.js --prod` | how the bot is started |
+| `AMHRA_CHECK_MINUTES` | `5` | how often to look for a release |
+| `AMHRA_BUILD_RUST` | prebuilt | `local` builds the binaries on the host |
+| `AMHRA_CARGO_FEATURES` | none | with `local`, e.g. `amhra-sidecar/shared-onnxruntime` |
+| `AMHRA_STAGE_TESTS` | on | `0` skips the tests while staging |
+| `AMHRA_GITHUB_TOKEN` | none | only for a private fork or rate limits |
+| `AMHRA_REPO` | `irisariuan/amhra` | where releases come from |
+| `AMHRA_DEPLOY_HOME` | `~/.amhra` | staging, backup and state |
+
+To stage by hand: `bun scripts/deploy/stage.ts`.

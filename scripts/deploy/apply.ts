@@ -1,0 +1,143 @@
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { readDeployState, updateDeployState } from "../../lib/deploy";
+import {
+	StepError,
+	backupDir,
+	copy,
+	git,
+	gitOk,
+	log,
+	move,
+	run,
+	stagingDir,
+} from "./shell";
+
+/**
+ * Swapping a staged release into the live checkout, and back out again.
+ *
+ * Only the supervisor calls these, and only while the bot is stopped. The live
+ * checkout keeps everything git ignores (data/, .env, cache, models), so only
+ * what a build makes is swapped: the compiled JavaScript, node_modules (with the
+ * generated Prisma client in it) and the Rust binaries. The source moves by a
+ * fast-forward of the branch that is checked out.
+ */
+
+/** Built output, relative to a checkout. */
+const BUILT = ["dist", "node_modules"];
+const NATIVE_DIR = join("rust", "target", "release");
+
+/** The Rust binaries and the shared libraries they may link, in the cargo output. */
+export function nativeFiles(dir: string): string[] {
+	const out = join(dir, NATIVE_DIR);
+	if (!existsSync(out)) return [];
+	return readdirSync(out).filter(
+		(name) =>
+			name === "amhra-sidecar" ||
+			name === "amhra-fetch" ||
+			/\.(dylib|so)(\.|$)/.test(name),
+	);
+}
+
+function swapOut(live: string, backup: string) {
+	rmSync(backup, { recursive: true, force: true });
+	mkdirSync(backup, { recursive: true });
+	for (const name of BUILT) move(join(live, name), join(backup, name));
+	for (const name of nativeFiles(live)) {
+		copy(join(live, NATIVE_DIR, name), join(backup, NATIVE_DIR, name));
+	}
+}
+
+function swapIn(from: string, live: string, keepSource: boolean) {
+	for (const name of BUILT) {
+		if (keepSource) copy(join(from, name), join(live, name));
+		else move(join(from, name), join(live, name));
+	}
+	// Copied rather than moved: in a local Rust build the staging target
+	// directory is a cache, and a missing binary there costs a full relink.
+	for (const name of nativeFiles(from)) {
+		copy(join(from, NATIVE_DIR, name), join(live, NATIVE_DIR, name));
+	}
+}
+
+/**
+ * Applies the pending release to `live`. Returns the commit now checked out,
+ * or null when nothing was applied. Never throws: a failure leaves the old
+ * version in place and is recorded.
+ */
+export async function applyPending(live: string): Promise<string | null> {
+	const state = readDeployState();
+	const pending = state?.pending;
+	if (!pending) {
+		updateDeployState((s) => ({ ...s, applyRequested: undefined }));
+		return null;
+	}
+	const staging = stagingDir();
+	const before = await git(live, "rev-parse", "HEAD");
+	let swapped = false;
+	try {
+		const staged = await git(staging, "rev-parse", "HEAD");
+		if (staged !== pending.sha) {
+			throw new StepError("apply", `staging holds ${staged}, not ${pending.sha}`);
+		}
+		// From the staging clone, which already has the commit: no network.
+		await run("apply", "git", ["fetch", "--quiet", staging, pending.sha], live);
+		if (!(await gitOk(live, "merge-base", "--is-ancestor", "HEAD", pending.sha))) {
+			throw new StepError("apply", "the live checkout has commits the release does not");
+		}
+		swapOut(live, backupDir());
+		swapped = true;
+		swapIn(staging, live, false);
+		await run("apply", "git", ["merge", "--quiet", "--ff-only", pending.sha], live);
+	} catch (error) {
+		const step = error instanceof StepError ? error.step : "apply";
+		log(`Applying ${pending.sha.slice(0, 7)} failed: ${(error as Error).message}`);
+		if (swapped) swapIn(backupDir(), live, true);
+		updateDeployState((s) => ({
+			...s,
+			pending: undefined,
+			applyRequested: undefined,
+			failed: { sha: pending.sha, failedAt: new Date().toISOString(), step },
+		}));
+		return null;
+	}
+	updateDeployState((s) => ({
+		...s,
+		applied: { sha: pending.sha, appliedAt: new Date().toISOString() },
+		previous: { sha: before },
+		pending: undefined,
+		applyRequested: undefined,
+	}));
+	log(`Applied ${pending.sha.slice(0, 7)} (${pending.subject}), was ${before.slice(0, 7)}`);
+	return pending.sha;
+}
+
+/**
+ * Puts back what ran before the last apply, after the new version failed to
+ * stay up, and marks the release failed so it is not staged again.
+ */
+export async function rollBack(live: string): Promise<boolean> {
+	const state = readDeployState();
+	const previous = state?.previous?.sha;
+	const broken = state?.applied?.sha;
+	if (!previous || !broken || !existsSync(backupDir())) {
+		log("Nothing to roll back to");
+		return false;
+	}
+	try {
+		// --keep refuses rather than lose a change someone made by hand.
+		await run("rollback", "git", ["reset", "--quiet", "--keep", previous], live);
+		swapIn(backupDir(), live, true);
+	} catch (error) {
+		log(`Rolling back failed: ${(error as Error).message}`);
+		return false;
+	}
+	updateDeployState((s) => ({
+		...s,
+		applied: { sha: previous, appliedAt: new Date().toISOString() },
+		previous: undefined,
+		failed: { sha: broken, failedAt: new Date().toISOString(), step: "startup" },
+	}));
+	log(`Rolled back from ${broken.slice(0, 7)} to ${previous.slice(0, 7)}`);
+	return true;
+}

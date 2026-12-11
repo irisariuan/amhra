@@ -1,0 +1,133 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { readDeployState, updateDeployState } from "../../lib/deploy";
+import { applyPending, rollBack } from "./apply";
+import { git, log, sleep } from "./shell";
+import { stageLatest } from "./stage";
+
+/**
+ * The supervisor: what launchd (or systemd) runs instead of the bot.
+ *
+ * It starts the bot, starts it again whenever it exits, and between the two
+ * does the deploy work that must not happen while the bot runs:
+ *
+ * - Every AMHRA_CHECK_MINUTES (5 by default) it stages the newest release CI
+ *   published, if this host has not seen it (stage.ts).
+ * - When the bot exits having asked for the staged release, it swaps it in
+ *   (apply.ts) and starts the new version.
+ * - When a new version exits on its own twice within PROBATION_MS of
+ *   starting, it puts the old version back and marks the release failed.
+ *
+ * Run it from the live checkout:
+ *
+ *     bun scripts/deploy/run.ts
+ *
+ * AMHRA_START is the command that starts the bot, `bun dist/index.js --prod`
+ * unless set. docs/DEPLOY.md has the launchd and systemd files.
+ */
+
+const PROBATION_MS = 2 * 60 * 1000;
+const STRIKES = 2;
+const live = process.cwd();
+const startCommand = (process.env.AMHRA_START ?? "bun dist/index.js --prod")
+	.split(" ")
+	.filter(Boolean);
+const checkMs = Number(process.env.AMHRA_CHECK_MINUTES ?? 5) * 60 * 1000;
+
+/**
+ * Staging and applying both work in the staging clone, so one waits for the
+ * other. A chain of promises is all the lock this needs.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+function exclusive<T>(work: () => Promise<T>): Promise<T> {
+	const next = queue.then(work, work);
+	queue = next.catch(() => undefined);
+	return next;
+}
+
+let child: ChildProcess | null = null;
+let stopping = false;
+
+function startBot(): Promise<number | null> {
+	return new Promise((resolve) => {
+		const [command, ...args] = startCommand;
+		child = spawn(command, args, {
+			cwd: live,
+			stdio: "inherit",
+			env: { ...process.env, AMHRA_SUPERVISED: "1" },
+		});
+		child.on("error", (error) => {
+			log(`Could not start the bot: ${error.message}`);
+			child = null;
+			resolve(null);
+		});
+		child.on("exit", (code, signal) => {
+			log(`The bot exited (${signal ?? code})`);
+			child = null;
+			resolve(code);
+		});
+	});
+}
+
+async function main() {
+	// The first run under the supervisor: what is checked out is what runs.
+	if (!readDeployState()?.applied) {
+		const sha = await git(live, "rev-parse", "HEAD");
+		updateDeployState((s) => ({ ...s, applied: { sha, appliedAt: new Date().toISOString() } }));
+	}
+
+	for (const signal of ["SIGTERM", "SIGINT"] as const) {
+		process.on(signal, () => {
+			stopping = true;
+			if (child) child.kill(signal);
+			else process.exit(0);
+		});
+	}
+
+	const check = () => exclusive(stageLatest).catch((e) => log(`Staging threw: ${e}`));
+	void check();
+	setInterval(check, checkMs);
+
+	/** The release on probation, and how many times it has fallen over. */
+	let probation: { sha: string; strikes: number } | null = null;
+	let backoffMs = 5_000;
+
+	while (!stopping) {
+		const asked = readDeployState()?.applyRequested;
+		if (asked === true) {
+			const sha = await exclusive(() => applyPending(live));
+			if (sha) probation = { sha, strikes: 0 };
+		} else if (asked === false) {
+			log("Restarting in place, as asked");
+			updateDeployState((s) => ({ ...s, applyRequested: undefined }));
+		}
+
+		const startedAt = Date.now();
+		await startBot();
+		if (stopping) break;
+		const upFor = Date.now() - startedAt;
+		const requested = readDeployState()?.applyRequested !== undefined;
+
+		if (probation && upFor >= PROBATION_MS) probation = null;
+		if (probation && !requested) {
+			probation.strikes += 1;
+			log(`${probation.sha.slice(0, 7)} fell over ${probation.strikes} time(s) after starting`);
+			if (probation.strikes >= STRIKES) {
+				await exclusive(() => rollBack(live));
+				probation = null;
+			}
+		}
+
+		if (requested) {
+			backoffMs = 5_000;
+			continue;
+		}
+		// A crash: wait a little, and longer each time it keeps crashing.
+		backoffMs = upFor > PROBATION_MS ? 5_000 : Math.min(backoffMs * 2, 60_000);
+		await sleep(backoffMs);
+	}
+	process.exit(0);
+}
+
+if (require.main === module) {
+	void main();
+}

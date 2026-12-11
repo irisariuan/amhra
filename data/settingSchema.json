@@ -112,6 +112,10 @@
    "type": "number",
    "description": "Time in ms before leaving a voice channel nobody else is in (negative disables)"
   },
+  "AUTO_UPGRADE": {
+   "type": "boolean",
+   "description": "Restart into a new release on its own once no server is playing or listening (only when run by the deploy supervisor, on unless false)"
+  },
   "USE_COOKIES": {
    "type": "boolean",
    "description": "Use cookies while fetching data"

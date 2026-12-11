@@ -626,5 +626,10 @@
 				"now playing"
 			]
 		}
-	}
+	},
+	"RESTART_NOT_LINKED": "Link your Discord account from the dashboard first.",
+	"RESTART_NOT_ADMIN": "Only an admin of this bot can restart it.",
+	"RESTART_NOTHING_STAGED": "There is no new version waiting. Use force to restart anyway.",
+	"RESTART_APPLYING": "Updating to {version} ({subject}) and restarting. Servers playing now: {playing}.",
+	"RESTART_IN_PLACE": "Restarting on the same version. Servers playing now: {playing}."
 }
