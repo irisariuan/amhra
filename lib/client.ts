@@ -51,7 +51,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 			globalApp.important(
 				`Command not implemented: ${interaction.commandName}`,
 			);
-			interaction.reply(
+			await interaction.reply(
 				languageText("command_not_implemented", language),
 			);
 			return;
@@ -88,7 +88,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 			globalApp.important(
 				`Command not implemented: ${interaction.commandName}`,
 			);
-			interaction.reply(
+			await interaction.reply(
 				languageText("command_not_implemented", language),
 			);
 			return;

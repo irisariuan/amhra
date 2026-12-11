@@ -7,8 +7,8 @@ export default {
 	data: new SlashCommandBuilder()
 		.setName("superreset")
 		.setDescription("Reset all the players"),
-	execute({ interaction, client, language }) {
+	async execute({ interaction, client, language }) {
 		client.clearPlayers();
-		interaction.reply({ content: languageText("super_reset", language) });
+		await interaction.reply({ content: languageText("super_reset", language) });
 	},
 } as Command<SlashCommandBuilder>;
