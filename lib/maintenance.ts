@@ -5,6 +5,7 @@ import {
 	type OneOffWindow,
 	readDeployState,
 	requestRestart,
+	stagedNative,
 	updateDeployState,
 } from "./deploy";
 import { languageText, parseLocale } from "./language";
@@ -46,7 +47,7 @@ export function currentWindow(now = Date.now()): Window | null {
 /** Whether going offline would put anything new in. */
 export function hasUpdate(): boolean {
 	const state = readDeployState();
-	return Boolean((state?.pending && !state.pending.manualReason) || state?.nativeStaged);
+	return Boolean((state?.pending && !state.pending.manualReason) || stagedNative(state));
 }
 
 export function scheduleMaintenance(window: OneOffWindow) {

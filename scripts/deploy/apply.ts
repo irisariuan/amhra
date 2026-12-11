@@ -107,6 +107,8 @@ export async function applyPending(live: string): Promise<string | null> {
 		previous: { sha: before },
 		pending: undefined,
 		applyRequested: undefined,
+		// The full apply brings its own Rust binaries.
+		nativeStaged: undefined,
 	}));
 	log(`Applied ${pending.sha.slice(0, 7)} (${pending.subject}), was ${before.slice(0, 7)}`);
 	return pending.sha;
