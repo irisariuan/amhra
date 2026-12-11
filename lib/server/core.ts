@@ -41,6 +41,7 @@ import { readSetting, reloadSetting, writeJsonSync } from "../setting";
 import {
 	accountCanAccessGuild,
 	auth,
+	authenticate,
 	basicCheckBuilder,
 	checkGuildMiddleware,
 	getRequestAccount,
@@ -271,9 +272,12 @@ export async function initServer(client: CustomClient) {
 		auth(Permission.User, false),
 		basicCheckBuilder(["challengeId", "response"]),
 		async (req, res) => {
+			const account = getRequestAccount(res);
+			if (!account) return res.sendStatus(401);
 			const result = await finishRegistration(
 				req.body.challengeId,
 				req.body.response,
+				account.id,
 			);
 			return res.sendStatus(result ? 200 : 400);
 		},
@@ -297,11 +301,15 @@ export async function initServer(client: CustomClient) {
 		jsonParser,
 		basicCheckBuilder(["code"]),
 		async (req, res) => {
+			// No auth middleware runs on this route (signing in with Discord
+			// needs none), so the session has to be read here. Reading it from
+			// res.locals, which only that middleware fills, always came back
+			// empty: linking Discord made a second account instead.
 			let linkTo: string | undefined;
 			const parsed = parseAuthScheme(req.headers.authorization);
 			if (parsed?.scheme === "session") {
-				const account = getRequestAccount(res);
-				linkTo = account?.id;
+				const current = await authenticate(req);
+				if (current?.type === "web") linkTo = current.id;
 			}
 			const account = await resolveDiscordLogin(req.body.code, linkTo);
 			if (!account) return res.sendStatus(400);
@@ -735,7 +743,9 @@ export async function initServer(client: CustomClient) {
 				const content = await Promise.all(
 					Array.from(client.player.keys()).map(async (id) => ({
 						id,
-						name: (await client.guilds.fetch(id)).name ?? null,
+						name:
+								(await client.guilds.fetch(id).catch(() => null))?.name ??
+								null,
 					})),
 				);
 				return res.json({ content });
@@ -746,7 +756,9 @@ export async function initServer(client: CustomClient) {
 						.filter((id) => client.player.has(id))
 						.map(async (id) => ({
 							id,
-							name: (await client.guilds.fetch(id)).name ?? null,
+							name:
+								(await client.guilds.fetch(id).catch(() => null))?.name ??
+								null,
 						})),
 				);
 				return res.json({ content });

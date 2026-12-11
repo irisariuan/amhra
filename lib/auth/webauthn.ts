@@ -103,12 +103,26 @@ export async function beginRegistration(displayName?: string) {
 	return { options, challengeId, accountId: account.id };
 }
 
+/**
+ * Finishes a passkey registration ceremony.
+ *
+ * With `existingAccountId`, this is a passkey being added to an account that is
+ * already signed in: the challenge must have been issued to that account, and
+ * a failed ceremony leaves the account alone. Without it, the challenge's
+ * account is the pending one `beginRegistration` made, and is deleted when the
+ * ceremony fails so abandoned sign-ups do not pile up.
+ */
 export async function finishRegistration(
 	challengeId: string,
 	response: RegistrationResponseJSON,
+	existingAccountId?: string,
 ): Promise<{ accountId: string } | null> {
 	const stored = await consumeChallenge(challengeId, "registration");
 	if (!stored || !stored.accountId) return null;
+	// A challenge issued to someone else's account must not add a passkey to it
+	if (existingAccountId !== undefined && stored.accountId !== existingAccountId) {
+		return null;
+	}
 	const { rpID, origin } = rpConfig();
 
 	const verification = await verifyRegistrationResponse({
@@ -121,6 +135,8 @@ export async function finishRegistration(
 
 	if (!verification?.verified || !verification.registrationInfo) {
 		// Abandon the pending account so failed ceremonies do not accumulate.
+		// Never when adding a passkey: that account is a real one, in use.
+		if (existingAccountId !== undefined) return null;
 		await prisma.account
 			.delete({ where: { id: stored.accountId } })
 			.catch(() => {});
