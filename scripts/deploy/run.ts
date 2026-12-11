@@ -79,7 +79,8 @@ async function main() {
 		process.on(signal, () => {
 			stopping = true;
 			if (child) child.kill(signal);
-			else process.exit(0);
+			// Let an apply or rollback in progress finish, so the tree is whole.
+			else void exclusive(async () => process.exit(0));
 		});
 	}
 
