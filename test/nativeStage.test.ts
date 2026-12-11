@@ -46,10 +46,11 @@ describe("a release's Rust binaries fit the running code", () => {
 		const b = commit({ "rust/amhra-voice/src/lib.rs": "2" });
 		expect(await nativeFits(root, a, b)).toBe(true);
 	});
-	test("when TypeScript changed beside Rust, but not the protocol", async () => {
+	test("not when TypeScript changed beside Rust, even with the protocol the same", async () => {
+		// The old code would drive a new amhra-fetch it was not written for.
 		const a = commit({ "rust/amhra-voice/src/lib.rs": "1", "lib/a.ts": "1" });
 		const b = commit({ "rust/amhra-voice/src/lib.rs": "2", "lib/a.ts": "2" });
-		expect(await nativeFits(root, a, b)).toBe(true);
+		expect(await nativeFits(root, a, b)).toBe(false);
 	});
 	test("not when the protocol changed", async () => {
 		const a = commit({ "rust/amhra-sidecar/src/protocol.rs": "1" });
