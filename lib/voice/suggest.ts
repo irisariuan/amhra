@@ -127,10 +127,10 @@ export async function getSuggestions(
 }
 
 /**
- * Guilds the radio is already looking for a song for, and that search. A
+ * Players the radio is already looking for a song for, and that search. A
  * second caller (a skip during the search) waits for it instead of giving up.
  */
-const picking = new Map<string, Promise<string | null>>();
+const picking = new WeakMap<CustomAudioPlayer, Promise<string | null>>();
 
 /**
  * Radio mode: queue one recommended song when the queue has run out, so the
@@ -146,11 +146,11 @@ export async function topUpRadio(
 		player.queue.length > 0
 	)
 		return null;
-	const busy = picking.get(player.guildId);
+	const busy = picking.get(player);
 	if (busy) return busy;
 	const search = pickFor(player);
-	picking.set(player.guildId, search);
-	search.finally(() => picking.delete(player.guildId));
+	picking.set(player, search);
+	search.finally(() => picking.delete(player));
 	return search;
 }
 
