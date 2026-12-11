@@ -104,10 +104,13 @@ process.on("beforeExit", async (code) => {
 	await closeAllStreams();
 	process.exit(64);
 });
-process.on("SIGINT", async () => {
-	await closeAllStreams();
-	process.exit(64);
-});
+// SIGTERM is what launchd and systemd send to stop the bot.
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+	process.on(signal, async () => {
+		await closeAllStreams();
+		process.exit(64);
+	});
+}
 
 /**
  * Return the streams from yt-dlp, pre-streamed to file
