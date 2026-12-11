@@ -190,6 +190,15 @@ export function listenersOf(channel: Channel | null): string[] {
 /** Called as a queue starts a track. Only queue 1 counts: the rest are mixed in. */
 export function noteTrackStart(player: CustomAudioPlayer, resource: Resource) {
 	if (player.queueId !== 1) return;
+	// The same track re-created mid-play (a segment skip, a resume after an
+	// interruption) is not a second listen
+	const playing = current.get(player.guildId);
+	if (
+		playing &&
+		playing.id === getYouTubeVideoId(resource.url) &&
+		Date.now() - playing.at < playing.durationSec * 1000
+	)
+		return;
 	try {
 		recordListen(player.guildId, listenersOf(player.channel), {
 			url: resource.url,
