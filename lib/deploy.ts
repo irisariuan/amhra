@@ -47,6 +47,23 @@ export interface PendingRelease {
 	manualReason?: string;
 }
 
+export interface OneOffWindow {
+	/** ISO time it starts. */
+	start: string;
+	minutes: number;
+	/** Shown in the announcement. */
+	reason?: string;
+}
+
+/** Rust binaries from a release, kept apart from the checkout. */
+export interface NativeBuild {
+	sha: string;
+	/** Holds amhra-sidecar and amhra-fetch. */
+	dir: string;
+	/** The commit running when it was staged; it only fits that one. */
+	basedOn: string;
+}
+
 export interface DeployState {
 	/** The commit currently running, as of the last apply. */
 	applied?: { sha: string; appliedAt: string };
@@ -62,6 +79,23 @@ export interface DeployState {
 	 * True applies `pending`; false asks for a plain restart.
 	 */
 	applyRequested?: boolean;
+	/**
+	 * A release whose Rust binaries can run under the code running now: only
+	 * Rust changed between the two, and not the protocol between them. Staged
+	 * by the supervisor into its own directory; the bot moves servers onto it
+	 * one at a time (lib/nativeUpgrade.ts), without waiting for every server
+	 * to be quiet.
+	 */
+	nativeStaged?: NativeBuild;
+	/**
+	 * Set by the bot as it goes offline for a maintenance window: the
+	 * supervisor updates and keeps it off until then (ISO time).
+	 */
+	maintenanceUntil?: string;
+	/** A one-off maintenance window an admin scheduled with /maintenance. */
+	maintenance?: OneOffWindow;
+	/** The Rust binaries the bot switched to, until the next full apply. */
+	native?: NativeBuild;
 	/** What ran before the last apply, kept until the new one has stayed up. */
 	previous?: { sha: string };
 }
@@ -132,4 +166,22 @@ export function requestApply(): PendingRelease | null {
  */
 export function requestRestart(): void {
 	updateDeployState((state) => ({ ...state, applyRequested: false }));
+}
+
+/**
+ * The Rust binaries switched to without a restart, when they still fit the
+ * code running now. Any full apply moves on from them.
+ */
+export function activeNative(state = readDeployState()): NativeBuild | null {
+	const native = state?.native;
+	if (!native || native.basedOn !== state?.applied?.sha) return null;
+	return native;
+}
+
+/** A staged Rust build that fits the code running now and is not in use yet. */
+export function stagedNative(state = readDeployState()): NativeBuild | null {
+	const staged = state?.nativeStaged;
+	if (!staged || staged.basedOn !== state?.applied?.sha) return null;
+	if (staged.sha === state?.native?.sha) return null;
+	return staged;
 }

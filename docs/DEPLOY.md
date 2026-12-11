@@ -79,6 +79,60 @@ admin's `/restart` instead.
 | `/restart` | apply the staged release now, cutting off whoever is listening |
 | `/restart force:true` | restart on the same version |
 
+There are two ways round waiting for every server: the Rust voice binary
+moves on per server (4), and maintenance windows (5).
+
+## 4. The Rust voice binary, per server
+
+The Rust voice binary (`amhra-sidecar`, and `amhra-fetch` with it) can move to
+a new build without the bot restarting, one server at a time:
+
+```mermaid
+sequenceDiagram
+    participant A as Server A (playing)
+    participant B as Server B (joins later)
+    participant Old as Old voice binary
+    participant New as New voice binary
+    Note over Old: running, holds A
+    Note over New: new build starts beside it
+    B->>New: joins voice: new binary
+    A->>Old: keeps playing, untouched
+    A->>Old: leaves voice
+    Note over Old: holds no server: stopped
+    A->>New: next time it joins: new binary
+```
+
+This only happens when the release fits the code running now: Rust changed,
+and the protocol between the two halves did not
+(`rust/amhra-sidecar/src/protocol.rs` and its `bindings/`). The supervisor
+checks that while staging, and copies those binaries to `~/.amhra/native/<commit>`.
+The bot then starts the new one beside the old within half a minute; if it does
+not start, or speaks another protocol version, it is dropped and the old one
+carries on. The TypeScript side of the same release still waits for every
+server to be quiet, or for a maintenance window.
+
+While servers move over, both binaries run, so with large voice models loaded
+(Whisper, Qwen3, Gemma) memory use is doubled for that time.
+`VOICE_UPGRADE_PER_SERVER: false` turns this off.
+
+## 5. Maintenance windows
+
+A maintenance window is time the bot is off on purpose. Ten minutes before
+(`MAINTENANCE_ANNOUNCE_MINUTES`), every server where the bot is in voice gets a
+message in the channel it was last used from, or in the voice channel's chat.
+At the start it says so again and goes offline. The supervisor puts in the
+newest release, whoever was listening, and starts the bot when the window ends.
+A release that needs `prisma db push` still waits for an admin.
+
+| How | Settings / command |
+| --- | --- |
+| Once | `/maintenance schedule in:<minutes> minutes:<length> reason:<text>`; `/maintenance cancel`; `/maintenance status` (admin only) |
+| Repeating | `MAINTENANCE_TIME` ("04:00"), `MAINTENANCE_TIMEZONE` ("Asia/Hong_Kong"), `MAINTENANCE_DAYS` (["sun"]; every day if empty), `MAINTENANCE_MINUTES` (15), all in the dashboard |
+
+A repeating window is skipped, and not announced, when nothing new is waiting
+(`MAINTENANCE_ONLY_WITH_UPDATE: false` to restart anyway). A one-off window
+always runs. Register the new command once with `bun tools/register.ts`.
+
 ## Setting it up
 
 On the host, in the live checkout (on `main`, with your `data/` and `.env`):

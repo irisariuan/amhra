@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readDeployState, updateDeployState } from "../../lib/deploy";
 import {
@@ -11,11 +11,14 @@ import {
 	nativeAssetName,
 	readManifest,
 } from "./releases";
+import { nativeFiles } from "./apply";
 import {
 	StepError,
+	copy,
 	git,
 	gitOk,
 	log,
+	nativeHome,
 	repoName,
 	run,
 	stagingDir,
@@ -103,6 +106,44 @@ async function manualReason(dir: string, from: string | null, to: string): Promi
 	return same ? undefined : "the database schema changed, so run `bunx prisma db push` after it is applied";
 }
 
+/**
+ * Whether the release's Rust binaries can run under the code running now, so
+ * the bot can move servers onto them one at a time without restarting. Only
+ * when Rust changed, and neither the protocol module nor its generated
+ * bindings did: then the TypeScript side has nothing new to say to it.
+ */
+export async function nativeFits(dir: string, from: string | null, to: string): Promise<boolean> {
+	if (!from || !(await gitOk(dir, "cat-file", "-e", `${from}^{commit}`))) return false;
+	const rustSame = await gitOk(dir, "diff", "--quiet", from, to, "--", "rust/");
+	if (rustSame) return false;
+	return gitOk(
+		dir, "diff", "--quiet", from, to, "--",
+		"rust/amhra-sidecar/bindings", "rust/amhra-sidecar/src/protocol.rs",
+	);
+}
+
+/**
+ * Copies the release's binaries to their own directory and records them, when
+ * they fit (`nativeFits`). Directories nothing points at any more go.
+ */
+async function stageNative(dir: string, liveSha: string | null, sha: string) {
+	const fits = await nativeFits(dir, liveSha, sha);
+	const home = nativeHome();
+	if (fits && liveSha) {
+		const out = join(home, sha);
+		for (const name of nativeFiles(dir)) {
+			copy(join(dir, "rust", "target", "release", name), join(out, name));
+		}
+		updateDeployState((s) => ({ ...s, nativeStaged: { sha, dir: out, basedOn: liveSha } }));
+		log(`Its Rust binaries fit the running code: servers will move to them one at a time`);
+	}
+	const keep = new Set([readDeployState()?.native?.sha, readDeployState()?.nativeStaged?.sha]);
+	if (!existsSync(home)) return;
+	for (const name of readdirSync(home)) {
+		if (!keep.has(name)) rmSync(join(home, name), { recursive: true, force: true });
+	}
+}
+
 export type StageResult =
 	| { outcome: "none" | "running" | "staged" | "failed" }
 	| { outcome: "built"; sha: string };
@@ -157,6 +198,7 @@ export async function stageLatest(): Promise<StageResult> {
 			},
 		}));
 		log(`Staged ${manifest.sha.slice(0, 7)}${manual ? `; it needs an admin: ${manual}` : ""}`);
+		await stageNative(dir, liveSha, manifest.sha);
 		return { outcome: "built", sha: manifest.sha };
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "stage";

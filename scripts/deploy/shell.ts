@@ -34,6 +34,11 @@ export function stagingDir(): string {
 	return process.env.AMHRA_STAGING ?? join(deployHome(), "staging");
 }
 
+/** Rust builds the bot can switch to without a restart, one per commit. */
+export function nativeHome(): string {
+	return join(deployHome(), "native");
+}
+
 export function backupDir(): string {
 	return join(deployHome(), "previous");
 }

@@ -1,6 +1,7 @@
 import type { CustomClient } from "./custom";
 import { readDeployState, requestApply } from "./deploy";
 import { dcb, globalApp } from "./misc";
+import { sweepNativeUpgrade } from "./nativeUpgrade";
 import { readSetting } from "./setting";
 import {
 	type GuildActivity,
@@ -76,6 +77,8 @@ export function startAutoUpgrade(
 
 	const sweep = () => {
 		if (leaving) return;
+		// The Rust binary moves on per server, without waiting for quiet.
+		if (supervised()) void sweepNativeUpgrade();
 		let plan: UpgradePlan;
 		try {
 			plan = planUpgrade({

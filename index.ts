@@ -16,6 +16,7 @@ import { bindAutoJoin } from "./lib/voice/autoJoin";
 import { bindVoiceCommands } from "./lib/voice/voiceCommands";
 import { voiceCommandsAllowed } from "./lib/voice/voiceSetting";
 import { startAutoUpgrade, supervised } from "./lib/autoUpgrade";
+import { startMaintenance } from "./lib/maintenance";
 
 const setting = readSetting();
 
@@ -110,5 +111,6 @@ const setting = readSetting();
 	if (result === "prod" && supervised()) {
 		console.log(chalk.bgBlue.whiteBright("Upgrades itself when every server is quiet"));
 		startAutoUpgrade(client);
+		startMaintenance(client);
 	}
 })();

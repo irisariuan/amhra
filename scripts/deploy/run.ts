@@ -14,6 +14,9 @@ import { stageLatest } from "./stage";
  *   published, if this host has not seen it (stage.ts).
  * - When the bot exits having asked for the staged release, it swaps it in
  *   (apply.ts) and starts the new version.
+ * - When the bot exits for a maintenance window (lib/maintenance.ts), it
+ *   stages and applies the newest release and keeps the bot off until the
+ *   window ends.
  * - When a new version exits on its own twice within PROBATION_MS of
  *   starting, it puts the old version back and marks the release failed.
  *
@@ -68,6 +71,14 @@ function startBot(): Promise<number | null> {
 	});
 }
 
+/** When the maintenance window the bot went offline for ends, if it has not. */
+function maintenanceEnd(): number | null {
+	const until = readDeployState()?.maintenanceUntil;
+	const end = until ? Date.parse(until) : Number.NaN;
+	if (Number.isNaN(end) || end <= Date.now()) return null;
+	return end;
+}
+
 async function main() {
 	// The first run under the supervisor: what is checked out is what runs.
 	if (!readDeployState()?.applied) {
@@ -93,6 +104,17 @@ async function main() {
 	let backoffMs = 5_000;
 
 	while (!stopping) {
+		// A maintenance window: the bot went offline for it on purpose. Get
+		// the newest release in now, while nobody is listening anyway.
+		const offlineUntil = maintenanceEnd();
+		if (offlineUntil) {
+			log(`Maintenance: offline until ${new Date(offlineUntil).toISOString()}`);
+			await check();
+			const staged = readDeployState()?.pending;
+			if (staged && !staged.manualReason) {
+				updateDeployState((s) => ({ ...s, applyRequested: true }));
+			}
+		}
 		const asked = readDeployState()?.applyRequested;
 		if (asked === true) {
 			const sha = await exclusive(() => applyPending(live));
@@ -102,6 +124,14 @@ async function main() {
 			updateDeployState((s) => ({ ...s, applyRequested: undefined }));
 		}
 		if (stopping) break;
+		if (offlineUntil) {
+			while (!stopping && Date.now() < offlineUntil) {
+				await sleep(Math.min(10_000, offlineUntil - Date.now()));
+			}
+			updateDeployState((s) => ({ ...s, maintenanceUntil: undefined }));
+			log("Maintenance over");
+			if (stopping) break;
+		}
 
 		const startedAt = Date.now();
 		await startBot();
