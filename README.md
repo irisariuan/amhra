@@ -103,7 +103,8 @@ can be combined with `--speech` to include the models for spoken answers.
 
 ### Commands by mention
 
-Mention the bot with a request in plain words, or reply to one of its messages:
+Mention the bot with a request in plain words, or reply to one of its messages
+(keep the reply's @ ping on, or the bot cannot read it):
 `@Amhra play some lofi`, `@Amhra skip this and turn it down to 40`,
 `@Amhra what's playing?`. It is read like a voice command: plain phrases at once,
 the rest by the model at `VOICE_INTENT_MODEL_URL` (without one, only a command's
