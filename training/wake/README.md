@@ -7,7 +7,8 @@ beside this checkout (`../amhra-wake`); it finds the harness, the collected
 clips and `models/voice/` here.
 
 An existing workspace moves across with
-`mv training/wake/work ../amhra-wake/work`.
+`mv training/wake/work ../amhra-wake/work`
+(before running anything in amhra-wake; work/ must not exist yet).
 
 `keywords.txt` stays here: the bot starts the sidecar with it
 (`VOICE_WAKE_KEYWORDS`'s default).
