@@ -81,6 +81,8 @@ export async function resolveDiscordLogin(
 
 	// Already linked: refresh stored tokens and log into that account.
 	if (existing) {
+		// Linking must not hand the signed-in user a session for another account.
+		if (linkTo && existing.account.id !== linkTo) return null;
 		await prisma.discordIdentity.update({
 			where: { discordId: discordUser.id },
 			data: identityData,
