@@ -169,6 +169,15 @@ export class SidecarPool extends EventEmitter {
 			for (const member of this.draining) ok = member.process.send(command) && ok;
 			return ok;
 		}
+		if (command.type === "disconnect") {
+			// The server is free from here: a rejoin goes to the newest binary,
+			// and an old process left with nothing stops.
+			const owner = this.owner.get(command.guildId) ?? current;
+			this.owner.delete(command.guildId);
+			const ok = owner.process.send(command);
+			this.retireIdle();
+			return ok;
+		}
 		let member = this.owner.get(command.guildId);
 		if (!member) {
 			member = current;
