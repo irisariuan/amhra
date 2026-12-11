@@ -106,17 +106,18 @@ export async function handleSongInterruption(
 			dcb.log("Added song from dashboard to queue");
 			player.addToQueue(data.detail.url);
 			if (!player.isPlaying) {
-				const nextUrl = player.getNextQueueItem();
-				if (!nextUrl) return 400;
+				const next = player.shiftQueue();
+				if (!next) return 400;
 				const res = await createResource(
-					nextUrl,
-					data.detail.seek,
+					next.url,
+					next.seek ?? data.detail.seek,
 					data.detail.force,
 				);
 				if (!res) {
 					globalApp.err("Failed to create resource");
 					return 500;
 				}
+				if (next.resumed) res.resumed = true;
 
 				player.playResource(res);
 				dcb.log("Started playing song from queue");
@@ -144,17 +145,18 @@ export async function handleSongInterruption(
 				`Added playlist "${playlist.title}" (${playlist.videos.length} songs) from dashboard to queue`,
 			);
 			if (!player.isPlaying) {
-				const nextUrl = player.getNextQueueItem();
-				if (!nextUrl) return 400;
+				const next = player.shiftQueue();
+				if (!next) return 400;
 				const res = await createResource(
-					nextUrl,
-					undefined,
+					next.url,
+					next.seek,
 					data.detail.force,
 				);
 				if (!res) {
 					globalApp.err("Failed to create resource");
 					return 500;
 				}
+				if (next.resumed) res.resumed = true;
 				player.playResource(res);
 				dcb.log("Started playing song from queue");
 			}
