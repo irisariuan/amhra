@@ -26,6 +26,10 @@ export function perServerVoiceUpgrade(): boolean {
 
 let trying = false;
 
+/** Times each staged build has timed out starting. */
+const slowStarts = new Map<string, number>();
+const MAX_SLOW_STARTS = 3;
+
 /** A new build that exits within this long of the switch is backed out. */
 export const NATIVE_PROBATION_MS = 10 * 60_000;
 
@@ -91,6 +95,14 @@ export async function sweepNativeUpgrade(): Promise<void> {
 				nativeStaged: s.nativeStaged?.sha === staged.sha ? undefined : s.nativeStaged,
 			}));
 			dcb.log(`Rust binaries now ${staged.sha.slice(0, 7)} for every server that joins voice from now on`);
+		} else if (outcome === "slow") {
+			// One slow start (models loading on a busy machine) is not enough
+			// to throw the build away: it is tried a few times first.
+			slowStarts.set(staged.sha, (slowStarts.get(staged.sha) ?? 0) + 1);
+			if ((slowStarts.get(staged.sha) ?? 0) >= MAX_SLOW_STARTS) {
+				updateDeployState((s) => (s.nativeStaged?.sha === staged.sha ? { ...s, nativeStaged: undefined } : s));
+				globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} were too slow to start ${MAX_SLOW_STARTS} times; they wait for the full upgrade`);
+			}
 		} else if (outcome === "refused") {
 			updateDeployState((s) => ({ ...s, nativeStaged: undefined }));
 			globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} would not start here; they wait for the full upgrade`);

@@ -47,7 +47,8 @@ interface Member {
 }
 
 /** What `upgradeTo` reports. */
-export type UpgradeOutcome = "upgraded" | "same" | "refused" | "busy";
+/** "slow": it said nothing before the timeout, which may say more about the machine than the build. */
+export type UpgradeOutcome = "upgraded" | "same" | "refused" | "busy" | "slow";
 
 export class SidecarPool extends EventEmitter {
 	private current: Member | null = null;
@@ -231,9 +232,13 @@ export class SidecarPool extends EventEmitter {
 		this.upgrading = true;
 		const candidate = this.join(binary);
 		this.candidate = candidate;
+		let timedOut = false;
 		try {
 			const hello = await new Promise<Extract<SidecarEvent, { type: "hello" }> | null>((resolve) => {
-				const timer = setTimeout(() => done(null), this.options.helloTimeoutMs ?? 120_000);
+				const timer = setTimeout(() => {
+					timedOut = true;
+					done(null);
+				}, this.options.helloTimeoutMs ?? 120_000);
 				const onHello = (payload: Extract<SidecarEvent, { type: "hello" }>) => done(payload);
 				const onExit = () => done(null);
 				function done(value: Extract<SidecarEvent, { type: "hello" }> | null) {
@@ -256,9 +261,11 @@ export class SidecarPool extends EventEmitter {
 				this.log(
 					hello
 						? `New voice sidecar speaks protocol ${hello.version}, not ${this.options.protocolVersion}; keeping the old one`
+						: timedOut
+						? "New voice sidecar did not say hello in time; keeping the old one"
 						: "New voice sidecar did not start; keeping the old one",
 				);
-				return "refused";
+				return timedOut ? "slow" : "refused";
 			}
 			const old = this.current;
 			this.current = candidate;

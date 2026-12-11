@@ -173,9 +173,9 @@ describe("upgrading per server", () => {
 		expect(sentOnHello).toBe(1);
 	});
 
-	test("a binary that never says hello is refused and the old one carries on", async () => {
+	test("a binary that never says hello is reported slow and the old one carries on", async () => {
 		const { p, made } = pool();
-		expect(await p.upgradeTo("new")).toBe("refused");
+		expect(await p.upgradeTo("new")).toBe("slow");
 		expect(made[1].stopped).toBe(true);
 		expect(made[0].stopped).toBe(false);
 		expect(p.currentBinary).toBe("old");
