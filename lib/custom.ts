@@ -41,7 +41,7 @@ import {
 import { dropExtraQueues, extraQueues } from "./voice/queues";
 import { prefetch } from "./voice/stream";
 import { Language } from "./interaction";
-import { isRadioPick, noteTrackStart } from "./voice/listenHistory";
+import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHistory";
 import { topUpRadio } from "./voice/suggest";
 
 const setting = readSetting();
@@ -458,6 +458,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	}
 
 	reset() {
+		if (this.queueId === 1) clearRadioPicks(this.guildId);
 		this.pauseCounter = 0;
 		this.pauseTimestamp = 0;
 

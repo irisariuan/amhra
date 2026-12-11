@@ -93,6 +93,11 @@ export function markRadioPick(guildId: string, url: string) {
 	radioPicks.set(guildId, picks);
 }
 
+/** The queue was cleared: what the radio had queued is gone with it. */
+export function clearRadioPicks(guildId: string) {
+	radioPicks.delete(guildId);
+}
+
 /** Whether a track the radio queued is still waiting in the guild's queue. */
 export function isRadioPick(guildId: string, url: string) {
 	const id = getYouTubeVideoId(url);
