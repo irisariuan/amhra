@@ -223,8 +223,9 @@ export class SidecarPool extends EventEmitter {
 	/**
 	 * Starts `binary` beside the running sidecar and, once it says hello in
 	 * this bot's protocol, sends new sessions to it. Resolves "refused" when it
-	 * exits, times out, or speaks another protocol; the old one carries on
-	 * untouched either way.
+	 * exits or speaks another protocol, "slow" when it times out, and "busy"
+	 * when the pool is stopped meanwhile; the old one carries on untouched
+	 * either way.
 	 */
 	async upgradeTo(binary: string): Promise<UpgradeOutcome> {
 		if (binary === this.binary) return "same";
