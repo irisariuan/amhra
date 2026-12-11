@@ -94,6 +94,11 @@ export interface DeployState {
 	maintenanceUntil?: string;
 	/** A one-off maintenance window an admin scheduled with /maintenance. */
 	maintenance?: OneOffWindow;
+	/**
+	 * A release being built in staging right now (`pending` is cleared while
+	 * it builds). A window starting then still has an update to wait for.
+	 */
+	staging?: { sha: string; startedAt: string };
 	/** The Rust binaries the bot switched to, until the next full apply. */
 	native?: NativeBuild;
 	/** What ran before the last apply, kept until the new one has stayed up. */

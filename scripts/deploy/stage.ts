@@ -175,7 +175,11 @@ export async function stageLatest(): Promise<StageResult> {
 	log(`Staging ${manifest.tag} (${manifest.sha.slice(0, 7)}: ${manifest.subject})`);
 	// The release staged earlier is about to be overwritten in this directory,
 	// so it must not be applied while this one builds.
-	updateDeployState((s) => ({ ...s, pending: undefined }));
+	updateDeployState((s) => ({
+		...s,
+		pending: undefined,
+		staging: { sha: manifest.sha, startedAt: new Date().toISOString() },
+	}));
 	try {
 		await checkout(dir, manifest, liveSha);
 		await nativeBinaries(dir, release, manifest);
@@ -193,6 +197,7 @@ export async function stageLatest(): Promise<StageResult> {
 		const manual = await manualReason(dir, liveSha, manifest.sha);
 		updateDeployState((s) => ({
 			...s,
+			staging: undefined,
 			pending: {
 				sha: manifest.sha,
 				subject: manifest.subject,
@@ -216,6 +221,7 @@ export async function stageLatest(): Promise<StageResult> {
 			// A pending release staged earlier was in this directory, which now
 			// holds a half-built tree: it cannot be applied any more.
 			pending: undefined,
+			staging: undefined,
 			...(transient ? {} : { failed: { sha: manifest.sha, failedAt: new Date().toISOString(), step } }),
 		}));
 		return { outcome: "failed" };

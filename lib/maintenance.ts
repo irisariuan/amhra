@@ -48,10 +48,16 @@ export function currentWindow(
 	return nextWindow(readDeployState()?.maintenance, repeatingWindow(), now, handled, update);
 }
 
+/** A build that has run longer than this is taken to have died with its supervisor. */
+const STAGING_STALE_MS = 60 * 60_000;
+
 /** Whether going offline would put anything new in. */
 export function hasUpdate(): boolean {
 	const state = readDeployState();
-	return Boolean((state?.pending && !state.pending.manualReason) || stagedNative(state));
+	// The supervisor waits for a build under way before applying (run.ts).
+	const started = state?.staging ? Date.parse(state.staging.startedAt) : Number.NaN;
+	const building = Date.now() - started < STAGING_STALE_MS;
+	return Boolean((state?.pending && !state.pending.manualReason) || stagedNative(state) || building);
 }
 
 export function scheduleMaintenance(window: OneOffWindow) {
