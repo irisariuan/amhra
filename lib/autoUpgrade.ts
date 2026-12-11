@@ -64,12 +64,24 @@ function describe(holds: Hold[]): string {
 }
 
 /**
+ * Exits the way SIGINT does: streams, the sidecar and the intent server are
+ * stopped first. `process.exit` alone skips the `beforeExit` hook that would.
+ * Imported late so tests that never exit don't load the voice stack.
+ */
+export function exitCleanly(code: number) {
+	void import("./voice/stream.js")
+		.then(({ closeAllStreams }) => closeAllStreams())
+		.catch(() => {})
+		.finally(() => process.exit(code));
+}
+
+/**
  * Starts the sweep. Returns a function that stops it, for tests. `exit` is
  * there for the same reason.
  */
 export function startAutoUpgrade(
 	client: CustomClient,
-	exit: (code: number) => void = (code) => process.exit(code),
+	exit: (code: number) => void = exitCleanly,
 ): () => void {
 	let quietSince: number | null = null;
 	let lastNote = "";

@@ -75,7 +75,7 @@ function useNativeFetch() {
 	return false;
 }
 
-async function closeAllStreams() {
+export async function closeAllStreams() {
 	globalApp.important("Closing all streams");
 	killNativeFetches();
 	// The sidecar is a child process: without this it survives the bot and

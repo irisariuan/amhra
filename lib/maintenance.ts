@@ -1,5 +1,5 @@
 import { Locale, type SendableChannels } from "discord.js";
-import { supervised } from "./autoUpgrade";
+import { exitCleanly, supervised } from "./autoUpgrade";
 import type { CustomClient } from "./custom";
 import {
 	type OneOffWindow,
@@ -133,7 +133,7 @@ async function tell(client: CustomClient, label: string, window: Window) {
  */
 export function startMaintenance(
 	client: CustomClient,
-	exit: (code: number) => void = (code) => process.exit(code),
+	exit: (code: number) => void = exitCleanly,
 ): () => void {
 	const announced = new Set<number>();
 	const handled = new Set<number>();
