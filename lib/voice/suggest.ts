@@ -126,8 +126,11 @@ export async function getSuggestions(
 	}
 }
 
-/** Guilds the radio is already looking for a song for. */
-const picking = new Set<string>();
+/**
+ * Guilds the radio is already looking for a song for, and that search. A
+ * second caller (a skip during the search) waits for it instead of giving up.
+ */
+const picking = new Map<string, Promise<string | null>>();
 
 /**
  * Radio mode: queue one recommended song when the queue has run out, so the
@@ -140,11 +143,18 @@ export async function topUpRadio(
 	if (
 		player.queueId !== 1 ||
 		!player.customSetting.autoSuggest ||
-		player.queue.length > 0 ||
-		picking.has(player.guildId)
+		player.queue.length > 0
 	)
 		return null;
-	picking.add(player.guildId);
+	const busy = picking.get(player.guildId);
+	if (busy) return busy;
+	const search = pickFor(player);
+	picking.set(player.guildId, search);
+	search.finally(() => picking.delete(player.guildId));
+	return search;
+}
+
+async function pickFor(player: CustomAudioPlayer): Promise<string | null> {
 	try {
 		const ranked = await recommend(player.guildId, listenersOf(player.channel), {
 			current: currentOf(player),
@@ -171,7 +181,5 @@ export async function topUpRadio(
 	} catch (err) {
 		globalApp.warn(`Radio could not pick a song: ${err}`);
 		return null;
-	} finally {
-		picking.delete(player.guildId);
 	}
 }
