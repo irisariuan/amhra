@@ -175,3 +175,8 @@ jobs:
             --title "$TAG ($(git rev-parse --short HEAD))" \
             --notes "$(git log -1 --format=%B "$GITHUB_SHA")" \
             --latest="$latest"
+          # Two main runs can publish at once and both read the same old latest.
+          # Whichever finishes last leaves the newest build as latest.
+          max=$(gh release list --limit 100 --json tagName \
+            -q '[.[].tagName | select(startswith("build-")) | ltrimstr("build-") | tonumber] | max')
+          gh release edit "build-$max" --latest
