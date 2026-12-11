@@ -38,7 +38,12 @@ export async function sweepNativeUpgrade(): Promise<void> {
 		if (outcome === "upgraded" || outcome === "same") {
 			// From here amhra-fetch runs the new build too, and a restart
 			// starts the sidecar on it (voice/nativeBinary.ts).
-			updateDeployState((s) => ({ ...s, native: staged, nativeStaged: undefined }));
+			updateDeployState((s) => ({
+				...s,
+				native: staged,
+				// A newer build may have been staged while this one started.
+				nativeStaged: s.nativeStaged?.sha === staged.sha ? undefined : s.nativeStaged,
+			}));
 			dcb.log(`Rust binaries now ${staged.sha.slice(0, 7)}${pool ? " for every server that joins voice from now on" : ""}`);
 		} else if (outcome === "refused") {
 			updateDeployState((s) => ({ ...s, nativeStaged: undefined }));
