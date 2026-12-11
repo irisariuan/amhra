@@ -212,4 +212,5 @@ export function noteTrackStart(player: CustomAudioPlayer, resource: Resource) {
 }
 
 // A restart should not lose the last few seconds of listens
-process.once("beforeExit", flushHistory);
+// ("exit", not "beforeExit": the bot leaves through process.exit, which skips it)
+process.once("exit", flushHistory);
