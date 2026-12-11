@@ -70,6 +70,21 @@ describe("choosing the next window", () => {
 	test("none configured, none found", () => {
 		expect(nextWindow(undefined, undefined, 0)).toBeNull();
 	});
+	test("a skipped repeating window does not hide a one-off inside it", () => {
+		const daily = { time: "03:00", minutes: 15 };
+		const oneOff = { start: "2026-12-11T03:05:00Z", minutes: 10 };
+		const skipped = new Set([at("2026-12-11T03:00:00Z")]);
+		const w = nextWindow(oneOff, daily, at("2026-12-11T03:01:00Z"), skipped);
+		expect(w?.kind).toBe("once");
+		expect(planMaintenance(w, at("2026-12-11T03:05:00Z"), false, new Set(), skipped)).toEqual({ action: "begin", window: w });
+	});
+	test("a repeating window with nothing to put in does not hide a one-off before it starts", () => {
+		const daily = { time: "03:00", minutes: 15 };
+		const oneOff = { start: "2026-12-11T03:05:00Z", minutes: 10 };
+		const w = nextWindow(oneOff, daily, at("2026-12-11T02:56:00Z"), new Set(), false);
+		expect(w?.kind).toBe("once");
+		expect(planMaintenance(w, at("2026-12-11T02:56:00Z"), false, new Set(), new Set())).toEqual({ action: "announce", window: w });
+	});
 });
 
 describe("what to do as a window comes", () => {

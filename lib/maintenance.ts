@@ -40,8 +40,12 @@ export function repeatingWindow(): RepeatingWindow | undefined {
 	return windowFromSettings(readSetting());
 }
 
-export function currentWindow(now = Date.now()): Window | null {
-	return nextWindow(readDeployState()?.maintenance, repeatingWindow(), now);
+export function currentWindow(
+	now = Date.now(),
+	handled?: ReadonlySet<number>,
+	update?: boolean,
+): Window | null {
+	return nextWindow(readDeployState()?.maintenance, repeatingWindow(), now, handled, update);
 }
 
 /** Whether going offline would put anything new in. */
@@ -117,8 +121,9 @@ export function startMaintenance(
 	const sweep = async () => {
 		if (leaving || !supervised()) return;
 		const now = Date.now();
-		const window = currentWindow(now);
-		const step = planMaintenance(window, now, hasUpdate(), announced, handled);
+		const update = hasUpdate();
+		const window = currentWindow(now, handled, update);
+		const step = planMaintenance(window, now, update, announced, handled);
 		switch (step.action) {
 			case "none":
 				return;

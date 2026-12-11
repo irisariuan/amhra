@@ -121,11 +121,18 @@ export function nextRepeating(config: RepeatingWindow, now: number): number | nu
 	return null;
 }
 
-/** The window that comes next, or the one under way, from either source. */
+/**
+ * The window that comes next, or the one under way, from either source.
+ * Windows in `handled` are passed over, and so is one not yet started that
+ * would be skipped (it waits for an update and `hasUpdate` is false), so a
+ * one-off inside it is still announced and started on time.
+ */
 export function nextWindow(
 	oneOff: OneOffWindow | undefined,
 	repeating: RepeatingWindow | undefined,
 	now: number,
+	handled: ReadonlySet<number> = new Set(),
+	hasUpdate?: boolean,
 ): Window | null {
 	const found: Window[] = [];
 	if (oneOff) {
@@ -154,8 +161,11 @@ export function nextWindow(
 			});
 		}
 	}
-	found.sort((a, b) => a.start - b.start);
-	return found[0] ?? null;
+	const open = found.filter(
+		(w) => !handled.has(w.start) && !(w.onlyWithUpdate && hasUpdate === false && now < w.start),
+	);
+	open.sort((a, b) => a.start - b.start);
+	return open[0] ?? null;
 }
 
 export type MaintenanceStep =
