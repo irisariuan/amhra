@@ -97,8 +97,37 @@ describe("upgrading per server", () => {
 		const [old, next] = made;
 		const heard: string[] = [];
 		p.on("disconnected", (e) => heard.push(e.guildId));
+		p.send({ type: "disconnect", guildId: "busy" } as SidecarCommand);
+		expect(old.stopped).toBe(true);
+		expect(old.sent.at(-1)?.type).toBe("disconnect");
+		// A quick rejoin, before the old one has even answered.
+		p.send(connect("busy"));
+		expect(next.sent.map((c) => c.type)).toEqual(["connect"]);
+		// Its late answer is not passed on, so it can't touch the rejoin.
 		old.say({ type: "disconnected", guildId: "busy", reason: "asked to leave" });
-		expect(heard).toEqual(["busy"]);
+		expect(heard).toEqual([]);
+	});
+
+	test("a server moved by a moderator reconnects on the old binary, which still has its queues", async () => {
+		const { p, made } = pool(sayHello());
+		p.send(connect("busy"));
+		made[0].say({ type: "ready", guildId: "busy", daveVersion: 1 });
+		await p.upgradeTo("new");
+		const [old, next] = made;
+		old.say({ type: "disconnected", guildId: "busy", reason: "Closed" });
+		expect(old.stopped).toBe(false);
+		p.send(connect("busy"));
+		expect(old.sent.map((c) => c.type)).toEqual(["connect", "connect"]);
+		expect(next.sent).toHaveLength(0);
+	});
+
+	test("a server whose old binary died moves to the new one", async () => {
+		const { p, made } = pool(sayHello());
+		p.send(connect("busy"));
+		made[0].say({ type: "ready", guildId: "busy", daveVersion: 1 });
+		await p.upgradeTo("new");
+		const [old, next] = made;
+		old.say({ type: "disconnected", guildId: "busy", reason: "sidecar exited (1)" });
 		expect(old.stopped).toBe(true);
 		p.send(connect("busy"));
 		expect(next.sent.map((c) => c.type)).toEqual(["connect"]);
