@@ -254,7 +254,8 @@ export class SidecarPool extends EventEmitter {
 			if (this.candidate !== candidate) {
 				// The pool was stopped while it started; stop() already let it go.
 				this.log("Voice sidecars stopped during an upgrade; the new one is not used");
-				return "refused";
+				// Nothing wrong with the build: it can be tried again.
+				return "busy";
 			}
 			if (!hello || hello.version !== this.options.protocolVersion) {
 				this.leave(candidate);
