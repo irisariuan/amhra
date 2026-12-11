@@ -40,9 +40,9 @@ const sha256 = (bytes: Uint8Array) =>
 
 function verified(manifest: ReleaseManifest, name: string, bytes: Uint8Array) {
 	const expected = manifest.assets[name];
-	if (!expected) throw new StepError("download", `${name} is not in the manifest`);
+	if (!expected) throw new StepError("verify", `${name} is not in the manifest`);
 	if (sha256(bytes) !== expected) {
-		throw new StepError("download", `${name} does not match its checksum`);
+		throw new StepError("verify", `${name} does not match its checksum`);
 	}
 	return bytes;
 }
@@ -73,7 +73,9 @@ async function nativeBinaries(dir: string, release: GithubRelease, manifest: Rel
 	const name = nativeAssetName();
 	const asset = release.assets.find((a) => a.name === name);
 	if (process.env.AMHRA_BUILD_RUST !== "local" && asset) {
-		const bytes = verified(manifest, name, await download(asset));
+		const bytes = verified(manifest, name, await download(asset).catch((e) => {
+			throw new StepError("download", (e as Error).message);
+		}));
 		const out = join(dir, "rust", "target", "release");
 		mkdirSync(out, { recursive: true });
 		const archive = join(dir, "rust", "target", name);
