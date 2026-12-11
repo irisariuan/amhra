@@ -1,16 +1,14 @@
 import type { GuildMember } from "discord.js";
 import chalk from "chalk";
 import { event } from "./server/event";
-import { appendFile, writeFile } from "node:fs/promises";
+import { appendFile } from "node:fs/promises";
 import removeAnsi from "strip-ansi";
-import { existsSync } from "node:fs";
 import { Language } from "./interaction";
 import { languageText } from "./language";
 
+// appendFile creates a missing file itself, so every line costs one write
+// rather than a blocking existence check first
 export async function addLogLine(data: string, logCategory: string) {
-	if (!existsSync(`${process.cwd()}/data/log/${logCategory}.log`)) {
-		await writeFile(`${process.cwd()}/data/log/${logCategory}.log`, "");
-	}
 	await appendFile(
 		`${process.cwd()}/data/log/${logCategory}.log`,
 		`T${Date.now()}: ${data}\n`,

@@ -192,8 +192,10 @@ export async function initServer(client: CustomClient) {
 
 	event.on("log", (msg, type) => {
 		if (type.startsWith("exp") && !setting.DETAIL_LOGGING) return;
+		// Trimmed to one under the limit, so after the push it holds exactly
+		// QUEUE_SIZE lines rather than creeping one over
 		if (setting.QUEUE_SIZE > 0 && logQueue.length >= setting.QUEUE_SIZE) {
-			logQueue.splice(0, logQueue.length - setting.QUEUE_SIZE);
+			logQueue.splice(0, logQueue.length - setting.QUEUE_SIZE + 1);
 		}
 		logQueue.push({ message: msg, type, time: Date.now() });
 	});

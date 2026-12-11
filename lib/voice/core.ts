@@ -22,7 +22,6 @@ import {
     type VoiceChannel,
 } from "discord.js";
 import "dotenv/config";
-import NodeCache from "node-cache";
 import type { Readable } from "node:stream";
 import {
 	getYouTubeVideoId,
@@ -65,7 +64,6 @@ import {
 import { nativeFetchReady } from "./nativeFetch";
 import { markUsed } from "./cache";
 
-const videoInfoCache = new NodeCache();
 const setting = readSetting();
 
 /**
@@ -359,14 +357,9 @@ export async function getVideoInfo(
 	url: string,
 ): Promise<YouTubeVideoInfo | null> {
 	if (!isVideo(url)) return null;
-	const id = getYouTubeVideoId(url);
-	if (!id) return null;
-	if (videoInfoCache.get(id)) {
-		return videoInfoCache.get(id) as YouTubeVideoInfo;
-	}
-	const videoInfo = await getYouTubeVideoInfo(url);
-	videoInfoCache.set(id, videoInfo);
-	return videoInfo;
+	if (!getYouTubeVideoId(url)) return null;
+	// Cached by ID in getYouTubeVideoInfo, which other callers share
+	return getYouTubeVideoInfo(url);
 }
 
 /**

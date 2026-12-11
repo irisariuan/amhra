@@ -1,6 +1,7 @@
 import { parseVideoId, Ytdl } from "@distube/ytdl-core";
 import fs from "node:fs";
 import ytSearch from "yt-search";
+import { Memo } from "./memo";
 import { globalApp } from "./misc";
 import { readSetting } from "./setting";
 import { getPlaylistId, isPlaylistUrl, readPlaylist } from "./youtubePlaylist";
@@ -120,7 +121,34 @@ export function isYouTubeUrl(url: string): boolean {
 	return isYouTubeVideo(url) || isYouTubePlaylist(url);
 }
 
-export async function searchYouTube(query: string): Promise<YouTubeVideo[]> {
+/**
+ * Recent searches, by query. The dashboard searches as it is typed into and
+ * then often searches the same words again on submit, the radio searches the
+ * same seed every time the suggestions panel refreshes, and each search is a
+ * full YouTube results page. An empty answer is what a failed search returns,
+ * so it is not kept.
+ */
+const searches = new Memo<string, YouTubeVideo[]>(
+	10 * 60 * 1000,
+	500,
+	(videos) => videos.length === 0,
+);
+
+/** Recent video details, by video ID. Titles and lengths do not change. */
+const videoInfos = new Memo<string, YouTubeVideoInfo>(6 * 60 * 60 * 1000, 2000);
+
+/** Forget every cached search and video. For tests and a manual cache clear. */
+export function forgetYouTubeLookups() {
+	searches.clear();
+	videoInfos.clear();
+}
+
+export function searchYouTube(query: string): Promise<YouTubeVideo[]> {
+	const key = query.trim().replace(/\s+/g, " ").toLowerCase();
+	return searches.get(key, () => fetchSearch(query));
+}
+
+async function fetchSearch(query: string): Promise<YouTubeVideo[]> {
 	try {
 		const result = await ytSearch(query);
 		// A malformed entry should cost one row, not the whole search
@@ -145,9 +173,18 @@ export async function getYouTubePlaylist(
 	return await readPlaylist(url);
 }
 
-export async function getYouTubeVideoInfo(
-	url: string,
-): Promise<YouTubeVideoInfo> {
+/**
+ * A video's details. Cached by video ID, so the same video asked for as a
+ * short link and as a watch link is fetched once: each fetch is several
+ * requests to YouTube, and playing, the suggestions panel and the radio all
+ * ask about the track that is on.
+ */
+export function getYouTubeVideoInfo(url: string): Promise<YouTubeVideoInfo> {
+	const id = parseVideoId(url) ?? url;
+	return videoInfos.get(id, () => fetchVideoInfo(url));
+}
+
+async function fetchVideoInfo(url: string): Promise<YouTubeVideoInfo> {
 	const info = await getYtdl().getInfo(url);
 	const details = info.videoDetails;
 	const channelId = details.author.id;
