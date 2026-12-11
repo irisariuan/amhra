@@ -183,6 +183,7 @@ async function fetchLinkedUserGuilds(
 	let token = identity.token;
 	let res = await fetch("https://discord.com/api/users/@me/guilds", {
 		headers: { Authorization: `${identity.tokenType} ${token}` },
+		signal: AbortSignal.timeout(10_000),
 	});
 	if (!res.ok) {
 		const refreshed = await refreshDiscordToken(identity.discordId);
@@ -190,6 +191,7 @@ async function fetchLinkedUserGuilds(
 		token = refreshed;
 		res = await fetch("https://discord.com/api/users/@me/guilds", {
 			headers: { Authorization: `Bearer ${token}` },
+			signal: AbortSignal.timeout(10_000),
 		});
 		if (!res.ok) return null;
 	}
