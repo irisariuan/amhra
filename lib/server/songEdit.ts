@@ -27,6 +27,7 @@ import {
 } from "../voice/mix";
 import { SongEditType } from "./event";
 import { SongEditRequest } from "./schema";
+import { topUpRadio } from "../voice/suggest";
 
 export async function handleSongInterruption(
 	client: CustomClient,
@@ -245,6 +246,7 @@ export async function handleSongInterruption(
 			dcb.log(
 				`${data.detail.autoSuggest ? "Enabled" : "Disabled"} radio mode from dashboard`,
 			);
+			if (data.detail.autoSuggest && player.isPlaying) void topUpRadio(player);
 			break;
 		}
 		case SongEditType.SkipSegment: {

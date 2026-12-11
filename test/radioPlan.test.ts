@@ -1,0 +1,194 @@
+import { describe, expect, test } from "bun:test";
+import {
+	agoToDays,
+	channelAffinity,
+	choose,
+	discoverySeeds,
+	freshness,
+	HALF_LIFE_MS,
+	listenWeight,
+	pickSeeds,
+	rankCandidates,
+	recentlyHeard,
+	scoreTracks,
+	seedQuery,
+	songKey,
+	songTitle,
+	type Candidate,
+	type ListenEvent,
+} from "../lib/voice/radioPlan";
+
+const NOW = 1_800_000_000_000;
+const DAY = 24 * 60 * 60 * 1000;
+
+function listen(id: string, channel: string, daysAgo = 0, extra: Partial<ListenEvent> = {}): ListenEvent {
+	return { id, title: `${id} song`, channel, at: NOW - daysAgo * DAY, ...extra };
+}
+
+function video(id: string, channel: string, extra: Partial<Candidate> = {}): Candidate {
+	return {
+		id,
+		url: `https://www.youtube.com/watch?v=${id}`,
+		title: `${id} title`,
+		channel,
+		durationInSec: 200,
+		...extra,
+	};
+}
+
+const none = { recentIds: new Set<string>(), recentTitles: new Set<string>(), affinity: new Map<string, number>() };
+
+describe("how much a listen counts", () => {
+	test("halves every half-life", () => {
+		expect(listenWeight(listen("a", "x"), NOW)).toBe(1);
+		expect(listenWeight({ ...listen("a", "x"), at: NOW - HALF_LIFE_MS }, NOW)).toBeCloseTo(0.5);
+	});
+
+	test("an early skip counts against", () => {
+		expect(listenWeight(listen("a", "x", 0, { skipped: true }), NOW)).toBeLessThan(0);
+	});
+
+	test("the radio's own picks count less than a person's", () => {
+		expect(listenWeight(listen("a", "x", 0, { radio: true }), NOW)).toBe(0.5);
+	});
+
+	test("played often beats played once", () => {
+		const scores = scoreTracks([listen("a", "x"), listen("b", "y"), listen("b", "y", 1)], NOW);
+		expect(scores[0]?.id).toBe("b");
+	});
+});
+
+describe("seeds", () => {
+	test("the song on now first, then one per artist", () => {
+		const seeds = pickSeeds(
+			[listen("a1", "Band"), listen("a2", "Band"), listen("b", "Singer")],
+			NOW,
+			4,
+			{ id: "now", title: "Now", channel: "Other" },
+		);
+		expect(seeds.map((s) => s.id)).toEqual(["now", "a1", "b"]);
+	});
+
+	test("an artist's VEVO and Topic channels are the same artist", () => {
+		const seeds = pickSeeds([listen("a", "BandVEVO"), listen("b", "Band - Topic")], NOW, 4);
+		expect(seeds).toHaveLength(1);
+	});
+
+	test("skipped songs are never seeds", () => {
+		expect(pickSeeds([listen("a", "x", 0, { skipped: true })], NOW, 4)).toEqual([]);
+	});
+
+	test("liked artists get a search for their new songs", () => {
+		const affinity = channelAffinity([listen("a", "Band"), listen("b", "Band"), listen("c", "Rare", 200)], NOW);
+		const seeds = discoverySeeds(affinity, new Map([["band", "BandVEVO"]]), 2026);
+		expect(seeds.map((s) => s.title)).toEqual(["Band new song 2026"]);
+	});
+});
+
+describe("titles", () => {
+	test("upload noise comes off", () => {
+		expect(songTitle("Artist - Song (Official Music Video) [4K]")).toBe("Artist - Song");
+		expect(songTitle("Song | Official Lyric Video")).toBe("Song");
+	});
+
+	test("the same song uploaded twice has one key", () => {
+		expect(songKey("Song (Official Video)")).toBe(songKey("SONG [Lyrics]"));
+		expect(songKey("Song ft. Someone")).toBe(songKey("Song"));
+	});
+
+	test("the artist is not repeated in a query", () => {
+		expect(seedQuery({ title: "Band - Song (Official Video)", channel: "BandVEVO" })).toBe("Band - Song");
+		expect(seedQuery({ title: "Song", channel: "Band - Topic" })).toBe("Song Band");
+	});
+});
+
+describe("ranking", () => {
+	const seeds = [
+		{ id: "s1", title: "Seed one", channel: "A", score: 2 },
+		{ id: "s2", title: "Seed two", channel: "B", score: 1 },
+	];
+
+	test("found by two seeds beats found by one", () => {
+		const ranked = rankCandidates(seeds, [[video("x", "C"), video("both", "C")], [video("both", "C")]], none);
+		expect(ranked[0]?.id).toBe("both");
+	});
+
+	test("heard lately, too short, too long and compilations are dropped", () => {
+		const ranked = rankCandidates(
+			seeds,
+			[[
+				video("recent", "C"),
+				video("short", "C", { durationInSec: 30 }),
+				video("long", "C", { durationInSec: 3600 }),
+				video("mix", "C", { title: "Best of Band full album" }),
+				video("ok", "C"),
+			]],
+			{ ...none, recentIds: new Set(["recent"]) },
+		);
+		expect(ranked.map((r) => r.id)).toEqual(["ok"]);
+	});
+
+	test("a re-upload of a song heard lately is dropped", () => {
+		const ranked = rankCandidates(seeds, [[video("dup", "C", { title: "Hit (Official Video)" })]], {
+			...none,
+			recentTitles: new Set([songKey("Hit [Lyrics]")]),
+		});
+		expect(ranked).toEqual([]);
+	});
+
+	test("one version of each song, the best ranked", () => {
+		const ranked = rankCandidates(
+			seeds,
+			[[video("v1", "C", { title: "Hit (Audio)" }), video("v2", "C", { title: "Hit (Official Video)" })]],
+			none,
+		);
+		expect(ranked.map((r) => r.id)).toEqual(["v1"]);
+	});
+
+	test("liked artists rise, skipped ones sink", () => {
+		const affinity = channelAffinity([listen("a", "Liked"), listen("b", "Liked"), listen("c", "Skipped", 0, { skipped: true })], NOW);
+		const ranked = rankCandidates(
+			seeds,
+			[[video("skip", "Skipped"), video("plain", "Plain"), video("like", "Liked")]],
+			{ ...none, affinity },
+		);
+		expect(ranked.map((r) => r.id)).toEqual(["like", "plain", "skip"]);
+	});
+
+	test("new songs rise, and songs heard long ago sink", () => {
+		const ranked = rankCandidates(
+			seeds,
+			[[video("old", "C"), video("heard", "C"), video("fresh", "C", { ageDays: 7 })]],
+			{ ...none, heardIds: new Set(["heard"]) },
+		);
+		expect(ranked.map((r) => r.id)).toEqual(["fresh", "old", "heard"]);
+	});
+
+	test("says why", () => {
+		const discovery = [{ id: "new:band", title: "Band new song 2026", channel: "Band", score: 1 }];
+		expect(rankCandidates(seeds, [[video("x", "C")]], none)[0]?.because).toBe("Because you played Seed one");
+		expect(rankCandidates(discovery, [[video("x", "C")]], none)[0]?.because).toBe("New from Band");
+	});
+});
+
+describe("helpers", () => {
+	test("upload ages", () => {
+		expect(agoToDays("3 weeks ago")).toBe(21);
+		expect(agoToDays("1 year ago")).toBe(365);
+		expect(agoToDays("5 hours ago")).toBe(0);
+		expect(agoToDays(undefined)).toBeUndefined();
+		expect(freshness(0)).toBeCloseTo(0.8);
+		expect(freshness(400)).toBe(0);
+	});
+
+	test("picks among the top few", () => {
+		expect(choose(["a", "b", "c", "d"], 0)).toBe("a");
+		expect(choose(["a", "b", "c", "d"], 0.99)).toBe("c");
+		expect(choose([], 0.5)).toBeNull();
+	});
+
+	test("recently heard covers the last few and anything extra", () => {
+		const { recentIds } = recentlyHeard([listen("a", "x")], ["queued"]);
+		expect([...recentIds]).toEqual(["a", "queued"]);
+	});
+});

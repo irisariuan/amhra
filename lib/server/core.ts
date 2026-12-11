@@ -631,11 +631,9 @@ export async function initServer(client: CustomClient) {
 			) {
 				return res.sendStatus(403);
 			}
-			const player = client.player.get(guildId);
-			const seed =
-				player?.nowPlaying?.url ?? player?.history.at(-1) ?? null;
-			if (!seed) return res.json({ content: [] });
-			const content = await getSuggestions(seed, player?.history ?? []);
+			// From what this server and the people listening have played,
+			// not only the song on now, so it works between songs too
+			const content = await getSuggestions(client.player.get(guildId), guildId);
 			return res.json({ content });
 		},
 	);

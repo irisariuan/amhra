@@ -48,6 +48,10 @@
 	"LOOP_ALREADY_FALSE": "循環模式已停用",
 	"SET_LOOP_TRUE": "循環模式現在已啟用",
 	"SET_LOOP_FALSE": "循環模式現在已停用",
+	"RADIO_ON": "電台已開啟：播放清單播完後，會繼續播放根據你和這個伺服器收聽紀錄挑選的歌曲，以及你喜歡的歌手的新歌",
+	"RADIO_OFF": "電台已關閉",
+	"RADIO_NO_HISTORY": "還沒有收聽紀錄。先用 /play 播放幾首歌，再試一次",
+	"RADIO_STARTED": "電台已開啟。正在播放 **[{title}]({url})**",
 	"TOGGLE_AUTO_SKIP_TRUE": "已啟用自動跳過非音樂模式",
 	"TOGGLE_AUTO_SKIP_FALSE": "已停用自動跳過非音樂模式",
 	"AUTO_SKIP_ALREADY_TRUE": "自動跳過非音樂模式已啟用",
@@ -421,6 +425,14 @@
 		},
 		"voicelanguage": {
 			"description": "依序選擇你說的語言,並選擇我回答你時用的語言"
+		},
+		"radio": {
+			"description": "根據你和這個伺服器的收聽紀錄持續播放歌曲",
+			"options": {
+				"enabled": {
+					"description": "開啟或關閉電台；留空則切換"
+				}
+			}
 		}
 	},
 	"SEARCH_PICK": "不是想要的歌嗎？可以從下面選擇其他搜尋結果。",

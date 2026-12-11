@@ -52,7 +52,8 @@ import {
 	streamWindowPackets,
 } from "./opusStream";
 import { WebmOpusDemuxer } from "./webm";
-import { pickRadioTrack } from "./suggest";
+import { topUpRadio } from "./suggest";
+import { recordSkip } from "./listenHistory";
 import { clampGap, gapBefore } from "./queuePlan";
 import { addQueue, allExtraQueues, extraQueues, findQueue, removeQueue } from "./queues";
 import {
@@ -110,22 +111,11 @@ function createAudioPlayer(
 async function advance(player: CustomAudioPlayer) {
 	const after = player.skipping ? "skip" : "song";
 	player.skipping = false;
-	// Radio mode: when the queue empties, auto-append a related track so
-	// playback continues, unless the account disabled it.
-	if (
-		player.queue.length === 0 &&
-		player.customSetting.autoSuggest &&
-		player.nowPlaying
-	) {
-		const next = await pickRadioTrack(
-			player.nowPlaying.url,
-			player.history,
-		).catch(() => null);
-		if (next) {
-			player.addToQueue(next);
-			dcb.log("Radio mode queued a suggested track");
-		}
-	}
+	// An early skip tells the radio this one was not liked
+	if (after === "skip" && player.queueId === 1) recordSkip(player.guildId);
+	// Radio mode: normally a song is queued as the last one starts (below);
+	// this catches the radio being switched on with nothing queued.
+	if (player.queue.length === 0 && player.nowPlaying) await topUpRadio(player);
 	if (player.queue.length === 0) {
 		dcb.log("Finished playing all music");
 		return player.endPlayback();

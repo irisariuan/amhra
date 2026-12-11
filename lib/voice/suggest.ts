@@ -1,49 +1,177 @@
-import { getYouTubeVideoInfo, searchYouTube } from "../youtube";
-import { globalApp } from "../misc";
+import { getYouTubeVideoId, searchYouTube, type YouTubeVideo } from "../youtube";
+import { dcb, globalApp } from "../misc";
+import type { CustomAudioPlayer } from "../custom";
+import { historyFor, listenersOf, markRadioPick } from "./listenHistory";
+import {
+	agoToDays,
+	channelAffinity,
+	channelKey,
+	choose,
+	discoverySeeds,
+	pickSeeds,
+	rankCandidates,
+	recentlyHeard,
+	seedQuery,
+	type Candidate,
+	type RankedCandidate,
+} from "./radioPlan";
 
 export interface Suggestion {
 	url: string;
 	title: string;
 	durationInSec: number;
 	channel?: string;
+	/** Why it is suggested: "Because you played …" or "New from …". */
+	reason?: string;
+}
+
+/** Tracks searched from history, plus the newest songs of liked artists. */
+const HISTORY_SEEDS = 4;
+
+function toCandidate(video: YouTubeVideo): Candidate {
+	return {
+		id: video.id,
+		url: video.url,
+		title: video.title,
+		channel: video.channel.name,
+		durationInSec: video.durationInSec,
+		ageDays: agoToDays(video.ago),
+	};
 }
 
 /**
- * Finds tracks for a seed video using YouTube search, excluding recently played
- * URLs. This is intentionally best-effort because suggestions are optional.
+ * Songs for a guild, from what it and the people listening have played, and
+ * from what its liked artists released lately. Best first.
  */
+export async function recommend(
+	guildId: string,
+	listeners: string[],
+	options: {
+		current?: { url: string; title: string; channel: string };
+		/** Ids or URLs to leave out, such as what is already queued. */
+		exclude?: string[];
+		now?: number;
+	} = {},
+): Promise<RankedCandidate[]> {
+	const now = options.now ?? Date.now();
+	const events = historyFor(guildId, listeners);
+	const currentId = options.current && getYouTubeVideoId(options.current.url);
+	const current =
+		options.current && currentId
+			? { id: currentId, title: options.current.title, channel: options.current.channel }
+			: undefined;
+	const affinity = channelAffinity(events, now);
+	const names = new Map(events.map((e) => [channelKey(e.channel), e.channel]));
+	const seeds = [
+		...pickSeeds(events, now, HISTORY_SEEDS, current),
+		...discoverySeeds(affinity, names, new Date(now).getFullYear()),
+	];
+	if (!seeds.length) return [];
+	const results = await Promise.all(
+		seeds.map((seed) =>
+			searchYouTube(seedQuery(seed))
+				.then((videos) => videos.map(toCandidate))
+				.catch(() => [] as Candidate[]),
+		),
+	);
+	const excludeIds = (options.exclude ?? [])
+		.map((item) => getYouTubeVideoId(item) ?? item)
+		.concat(currentId ? [currentId] : []);
+	return rankCandidates(seeds, results, {
+		...recentlyHeard(events, excludeIds),
+		affinity,
+		heardIds: new Set(events.map((e) => e.id)),
+	});
+}
+
+/** What the player is on now, as the radio wants it. */
+function currentOf(player: CustomAudioPlayer | undefined) {
+	const playing = player?.nowPlaying;
+	if (!playing) return undefined;
+	return {
+		url: playing.url,
+		title: playing.title,
+		channel: playing.channel?.name ?? "",
+	};
+}
+
+/** What the player has queued and played this session, to leave out. */
+function excludeOf(player: CustomAudioPlayer | undefined) {
+	if (!player) return [];
+	return [...player.history, ...player.queue.map((item) => item.url)];
+}
+
+/** Suggestions for the dashboard's panel. Best-effort: empty on any failure. */
 export async function getSuggestions(
-	seedUrl: string,
-	exclude: string[] = [],
+	player: CustomAudioPlayer | undefined,
+	guildId: string,
 	limit = 10,
 ): Promise<Suggestion[]> {
 	try {
-		const info = await getYouTubeVideoInfo(seedUrl);
-		const seed = info.video_details;
-		const excluded = new Set(exclude);
-		const results = await searchYouTube(`${seed.title} ${seed.channel.name}`);
-		return results
-			.filter(video => !excluded.has(video.url) && video.id !== seed.id)
-			.slice(0, limit)
-			.map(video => ({
-				url: video.url,
-				title: video.title,
-				durationInSec: video.durationInSec,
-				channel: video.channel.name || undefined,
-			}));
+		const ranked = await recommend(
+			guildId,
+			player ? listenersOf(player.channel) : [],
+			{ current: currentOf(player), exclude: excludeOf(player) },
+		);
+		return ranked.slice(0, limit).map((track) => ({
+			url: track.url,
+			title: track.title,
+			durationInSec: track.durationInSec,
+			channel: track.channel || undefined,
+			reason: track.because,
+		}));
 	} catch (err) {
 		globalApp.warn(`Failed to fetch suggestions: ${err}`);
 		return [];
 	}
 }
 
+/** Guilds the radio is already looking for a song for. */
+const picking = new Set<string>();
+
 /**
- * Picks a single suggested track to auto-append when the queue empties.
+ * Radio mode: queue one recommended song when the queue has run out, so the
+ * next is already waiting (and fetched) before the current one ends.
+ * Returns the URL queued, or null.
  */
-export async function pickRadioTrack(
-	seedUrl: string,
-	exclude: string[] = [],
+export async function topUpRadio(
+	player: CustomAudioPlayer,
 ): Promise<string | null> {
-	const suggestions = await getSuggestions(seedUrl, exclude, 5);
-	return suggestions[0]?.url ?? null;
+	if (
+		player.queueId !== 1 ||
+		!player.customSetting.autoSuggest ||
+		player.queue.length > 0 ||
+		picking.has(player.guildId)
+	)
+		return null;
+	picking.add(player.guildId);
+	try {
+		const ranked = await recommend(player.guildId, listenersOf(player.channel), {
+			current: currentOf(player),
+			exclude: excludeOf(player),
+		});
+		const pick = choose(ranked, Math.random());
+		// Something may have been queued, or the radio turned off, meanwhile
+		if (
+			!pick ||
+			player.closed ||
+			player.queue.length > 0 ||
+			!player.customSetting.autoSuggest
+		)
+			return null;
+		markRadioPick(player.guildId, pick.url);
+		player.addToQueue(pick.url);
+		const last = player.queue.at(-1);
+		if (last) {
+			last.title = pick.title;
+			last.durationMs = pick.durationInSec * 1000;
+		}
+		dcb.log(`Radio queued ${pick.title} (${pick.because})`);
+		return pick.url;
+	} catch (err) {
+		globalApp.warn(`Radio could not pick a song: ${err}`);
+		return null;
+	} finally {
+		picking.delete(player.guildId);
+	}
 }

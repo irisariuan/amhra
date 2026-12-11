@@ -41,6 +41,8 @@ import {
 import { dropExtraQueues, extraQueues } from "./voice/queues";
 import { prefetch } from "./voice/stream";
 import { Language } from "./interaction";
+import { isRadioPick, noteTrackStart } from "./voice/listenHistory";
+import { topUpRadio } from "./voice/suggest";
 
 const setting = readSetting();
 
@@ -609,7 +611,13 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.pauseCounter = 0;
 		this.startFrom = resource.startFrom ?? 0;
 		this.updateStartTime();
-		if (!replay) this.history.push(resource.url);
+		if (!replay) {
+			this.history.push(resource.url);
+			noteTrackStart(this, resource);
+			// Radio mode: the last song has started, so find the one after it
+			// now, while it plays, rather than in silence once it ends
+			if (!this.queue.length) void topUpRadio(this);
+		}
 
 		if (this.nativePlayback) {
 			this.startNative(this.nativePlayback, resource);
@@ -952,12 +960,26 @@ export class CustomAudioPlayer extends AudioPlayer {
 	signalIdle() {
 		this.emit(AudioPlayerStatus.Idle, this.state, this.state);
 	}
+	/**
+	 * Where a song someone queues goes when no place is asked for: the end,
+	 * or just before the radio's pick if that is waiting last, so a person's
+	 * choice is never held up behind the radio's.
+	 */
+	private appendIndex(insertIndex: number | undefined) {
+		if (insertIndex !== undefined) return insertIndex;
+		const last = this.queue.at(-1);
+		if (last && this.queueId === 1 && isRadioPick(this.guildId, last.url))
+			return this.queue.length - 1;
+		return undefined;
+	}
+
 	bulkAddToQueue(
 		links: string[],
 		repeating = false,
 		insertIndex?: number,
 		maxPrefetch = 5,
 	) {
+		insertIndex = this.appendIndex(insertIndex);
 		if (
 			setting.USE_YOUTUBE_DL &&
 			(this.queue.length > 0 || this.isPlaying)
@@ -989,6 +1011,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		insertIndex?: number,
 		allowPrefetch = true,
 	) {
+		insertIndex = this.appendIndex(insertIndex);
 		if (
 			setting.USE_YOUTUBE_DL &&
 			(this.queue.length > 0 || this.isPlaying) &&
