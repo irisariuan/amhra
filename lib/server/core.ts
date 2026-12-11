@@ -613,6 +613,13 @@ export async function initServer(client: CustomClient) {
 		},
 	);
 
+	// Each guild's last suggestions, and the songs they were made for
+	const SUGGESTION_CACHE_MS = 60_000;
+	const suggestionCache = new Map<
+		string,
+		{ songs: string; at: number; content: Awaited<ReturnType<typeof getSuggestions>> }
+	>();
+
 	// Song suggestions for a guild's current/recent tracks (dashboard panel).
 	app.get(
 		"/api/suggestions/:guildId",
@@ -633,7 +640,23 @@ export async function initServer(client: CustomClient) {
 			}
 			// From what this server and the people listening have played,
 			// not only the song on now, so it works between songs too
-			const content = await getSuggestions(client.player.get(guildId), guildId);
+			// Each look costs several YouTube searches, and the dashboard asks
+			// every 30 s: reuse the last answer until the songs change
+			const player = client.player.get(guildId);
+			const songs = JSON.stringify([
+				player?.nowPlaying?.url ?? null,
+				player?.queue.map((item) => item.url) ?? [],
+			]);
+			const cached = suggestionCache.get(guildId);
+			if (
+				cached &&
+				cached.songs === songs &&
+				Date.now() - cached.at < SUGGESTION_CACHE_MS
+			) {
+				return res.json({ content: cached.content });
+			}
+			const content = await getSuggestions(player, guildId);
+			suggestionCache.set(guildId, { songs, at: Date.now(), content });
 			return res.json({ content });
 		},
 	);
