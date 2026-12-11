@@ -58,8 +58,16 @@ export function voiceInteraction(
 		message,
 		transcript,
 		onFound,
-	}: { message?: Message | null; transcript?: string; onFound?: (found: Found) => void } = {},
+		typed = false,
+	}: {
+		message?: Message | null;
+		transcript?: string;
+		onFound?: (found: Found) => void;
+		/** Asked for in a chat message mentioning the bot, not by voice. */
+		typed?: boolean;
+	} = {},
 ): ChatInputCommandInteraction {
+	const label = typed ? "mention_heard" : "voice_heard";
 	const name = languageCommandName(intent.command, intent.language)?.name ?? intent.command;
 	const given = Object.entries(intent.options ?? {})
 		.filter(([option]) => !(intent.command === "play" && option === "search"))
@@ -71,12 +79,12 @@ export function voiceInteraction(
 			? `/${name} ${intent.query}${given}`
 			: `/${name}${subcommand ? ` ${subcommand}` : ""}${given}`;
 	const heading = transcript
-		? languageText("voice_heard_transcript", intent.language, {
+		? languageText(`${label}_transcript`, intent.language, {
 				user: `<@${member.id}>`,
 				text: escapeMarkdown(transcript),
 				command,
 			})
-		: languageText("voice_heard", intent.language, { user: `<@${member.id}>`, command });
+		: languageText(label, intent.language, { user: `<@${member.id}>`, command });
 	let reply: Message | null = null;
 	/** Posted before the command ran, and not yet used for its answer. */
 	let waiting = message ?? null;

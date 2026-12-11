@@ -15,6 +15,7 @@ import { bindSchedules } from "./lib/voice/schedule";
 import { bindAutoJoin } from "./lib/voice/autoJoin";
 import { bindVoiceCommands } from "./lib/voice/voiceCommands";
 import { voiceCommandsAllowed } from "./lib/voice/voiceSetting";
+import { bindMentionCommands } from "./lib/mention/mentionCommands";
 
 const setting = readSetting();
 
@@ -85,6 +86,8 @@ const setting = readSetting();
 			bindVoiceCommands(client, slashCommand);
 		}
 	}
+	// "@Amhra play some lofi": on unless the owner turned it off.
+	if (setting.MENTION_COMMANDS !== false) bindMentionCommands(client, slashCommand);
 	// Ends the gaps queues leave between songs, on either backend.
 	bindQueueWaits(client);
 	// Watches for players to go idle and for channels to empty out. Started

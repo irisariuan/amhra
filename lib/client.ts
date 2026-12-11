@@ -14,8 +14,9 @@ import { languageText, parseLocale } from "./language";
 
 export const client = new CustomClient({
 	// Every confirmation goes through message components, so no reaction or
-	// message content intent is needed.
-	intents: [GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.Guilds],
+	// message content intent is needed. Guild messages are for the ones that
+	// mention the bot (lib/mention), whose content Discord sends without it.
+	intents: [GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
 });
 
 // import commands

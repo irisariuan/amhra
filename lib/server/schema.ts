@@ -404,6 +404,7 @@ export const GlobalSettingSchema = z
 		AUTO_SCHEDULE_PREMIERES: z.boolean().optional(),
 		LYRICS_DELAY_MS: z.number().int().min(-10_000).max(10_000).optional(),
 		VOICE_COMMANDS: z.boolean().optional(),
+		MENTION_COMMANDS: z.boolean().optional(),
 		VOICE_WAKE_MODEL: z.string().optional(),
 		VOICE_WAKE_KEYWORDS: z.string().optional(),
 		VOICE_WAKE_CLASSIFIER: z.string().optional(),

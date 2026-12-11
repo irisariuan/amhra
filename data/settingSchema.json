@@ -156,6 +156,11 @@
    "type": "boolean",
    "description": "Let servers turn on voice commands (\"Amhra, skip\"). Needs USE_RUST_VOICE, a sidecar built with --features voice-commands and the models from scripts/download-voice-models.sh; loads about 570MB of models. Restart to apply"
   },
+  "MENTION_COMMANDS": {
+   "type": "boolean",
+   "default": true,
+   "description": "Let people ask for music in plain words by mentioning the bot in a chat message (\"@Amhra play some lofi\", \"@Amhra skip this and turn it down\"). Read by the model at VOICE_INTENT_MODEL_URL when set, else only a command's own name is understood (\"@Amhra skip\"). Each request runs as the member's own slash command would, with the same checks; a few per minute per member. Restart to apply"
+  },
   "VOICE_WAKE_MODEL": {
    "type": "string",
    "description": "Directory of the fine-tuned wake model; defaults to models/voice/kws-emhara. Restart to apply"
