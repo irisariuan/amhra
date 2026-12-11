@@ -190,8 +190,23 @@ export function listenersOf(channel: Channel | null): string[] {
 /** Called as a queue starts a track. Only queue 1 counts: the rest are mixed in. */
 export function noteTrackStart(player: CustomAudioPlayer, resource: Resource) {
 	if (player.queueId !== 1) return;
-	// A track picked up again after a cut-in was already counted when it began
-	if (resource.resumed) return;
+	// A track picked up again after a cut-in was already counted when it began,
+	// but a skip from here on is a skip of it, not of the cut-in
+	if (resource.resumed) {
+		const id = getYouTubeVideoId(resource.url);
+		const began = id && guildHistory(player.guildId).findLast((e) => e.id === id);
+		if (!id || !began) {
+			current.delete(player.guildId);
+			return;
+		}
+		current.set(player.guildId, {
+			id,
+			at: began.at,
+			durationSec: resource.details?.durationInSec ?? 0,
+			listeners: listenersOf(player.channel),
+		});
+		return;
+	}
 	try {
 		recordListen(player.guildId, listenersOf(player.channel), {
 			url: resource.url,
