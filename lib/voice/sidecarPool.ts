@@ -134,6 +134,9 @@ export class SidecarPool extends EventEmitter {
 	}
 
 	stop() {
+		// A binary still being tried goes too; upgradeTo sees it gone.
+		if (this.candidate) this.leave(this.candidate);
+		this.candidate = null;
 		for (const member of [this.current, ...this.draining]) {
 			if (member) this.leave(member);
 		}
@@ -235,6 +238,11 @@ export class SidecarPool extends EventEmitter {
 				candidate.process.on("exited", onExit);
 				candidate.process.start();
 			});
+			if (this.candidate !== candidate) {
+				// The pool was stopped while it started; stop() already let it go.
+				this.log("Voice sidecars stopped during an upgrade; the new one is not used");
+				return "refused";
+			}
 			if (!hello || hello.version !== this.options.protocolVersion) {
 				this.leave(candidate);
 				this.log(
