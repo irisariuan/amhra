@@ -116,6 +116,10 @@ export async function nativeFits(dir: string, from: string | null, to: string): 
 	if (!from || !(await gitOk(dir, "cat-file", "-e", `${from}^{commit}`))) return false;
 	const rustSame = await gitOk(dir, "diff", "--quiet", from, to, "--", "rust/");
 	if (rustSame) return false;
+	// Anything outside rust/ changed too: the old code would drive a new
+	// amhra-fetch whose command line or output may have moved on.
+	const restSame = await gitOk(dir, "diff", "--quiet", from, to, "--", ".", ":(exclude)rust/");
+	if (!restSame) return false;
 	return gitOk(
 		dir, "diff", "--quiet", from, to, "--",
 		"rust/amhra-sidecar/bindings", "rust/amhra-sidecar/src/protocol.rs",
