@@ -150,6 +150,7 @@ async function refreshDiscordToken(
 			grant_type: "refresh_token",
 		}).toString(),
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
+		signal: AbortSignal.timeout(10_000),
 	});
 	if (!res.ok) return null;
 	const oauth: DiscordOAuthData = await res.json();
