@@ -137,8 +137,17 @@ export async function finishRegistration(
 		// Abandon the pending account so failed ceremonies do not accumulate.
 		// Never when adding a passkey: that account is a real one, in use.
 		if (existingAccountId !== undefined) return null;
+		// Only a truly pending account: an add-passkey challenge finished on the
+		// sign-up route must not delete the real account it belongs to.
 		await prisma.account
-			.delete({ where: { id: stored.accountId } })
+			.deleteMany({
+				where: {
+					id: stored.accountId,
+					credentials: { none: {} },
+					discord: { is: null },
+					sessions: { none: {} },
+				},
+			})
 			.catch(() => {});
 		return null;
 	}
