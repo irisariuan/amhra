@@ -202,7 +202,8 @@ export async function stageLatest(): Promise<StageResult> {
 			},
 		}));
 		log(`Staged ${manifest.sha.slice(0, 7)}${manual ? `; it needs an admin: ${manual}` : ""}`);
-		await stageNative(dir, liveSha, manifest.sha);
+		// The release itself is fine; only the side copy failed.
+		await stageNative(dir, liveSha, manifest.sha).catch((e) => log(`Rust binaries not staged: ${e}`));
 		return { outcome: "built", sha: manifest.sha };
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "stage";
