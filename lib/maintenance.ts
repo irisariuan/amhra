@@ -5,7 +5,6 @@ import {
 	type OneOffWindow,
 	readDeployState,
 	requestRestart,
-	stagedNative,
 	updateDeployState,
 } from "./deploy";
 import { languageText, parseLocale } from "./language";
@@ -72,7 +71,7 @@ export function hasUpdate(): boolean {
 	// The supervisor waits for a build under way before applying (run.ts).
 	const started = state?.staging ? Date.parse(state.staging.startedAt) : Number.NaN;
 	const building = Date.now() - started < STAGING_STALE_MS;
-	return Boolean((state?.pending && !state.pending.manualReason) || stagedNative(state) || building);
+	return Boolean((state?.pending && !state.pending.manualReason) || building);
 }
 
 export function scheduleMaintenance(window: OneOffWindow) {
