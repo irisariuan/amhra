@@ -88,6 +88,8 @@ export function voiceInteraction(
 	let reply: Message | null = null;
 	/** Posted before the command ran, and not yet used for its answer. */
 	let waiting = message ?? null;
+	/** Set as soon as an answer starts, before the edit or send finishes. */
+	let answered = false;
 
 	const options = (payload: ReplyPayload, withHeading: boolean) => {
 		const { ephemeral: _e, withResponse: _w, flags: _f, ...rest } =
@@ -100,6 +102,7 @@ export function voiceInteraction(
 		} as MessageCreateOptions;
 	};
 	const send = async (payload: ReplyPayload) => {
+		answered = true;
 		if (waiting) {
 			const existing = waiting;
 			waiting = null;
@@ -133,7 +136,8 @@ export function voiceInteraction(
 			getSubcommand: () => subcommand ?? null,
 		},
 		get replied() {
-			return reply !== null;
+			// A command may reply without awaiting it; it has still answered.
+			return answered || reply !== null;
 		},
 		get deferred() {
 			return reply !== null;
