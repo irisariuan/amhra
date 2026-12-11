@@ -12,6 +12,8 @@
 	"DISCONNECTED": "연결이 끊어졌습니다!",
 	"STOP": "음악을 중지했습니다!",
 	"SUPER_RESET": "슈퍼 리셋 완료!",
+	"SUPER_RESET_NOT_LINKED": "먼저 대시보드에서 Discord 계정을 연결한 뒤 다시 시도해 주세요.",
+	"SUPER_RESET_NOT_ADMIN": "이 명령어는 봇 관리자만 사용할 수 있습니다.",
 	"RESUME": "다시 시작합니다!",
 	"FAILED_RESUME": "노래를 다시 시작하지 못했습니다!",
 	"PAUSE": "일시 중지했습니다!",

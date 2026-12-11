@@ -12,6 +12,8 @@
 	"DISCONNECTED": "切断されました！",
 	"STOP": "音楽を停止しました！",
 	"SUPER_RESET": "スーパーリセット完了！",
+	"SUPER_RESET_NOT_LINKED": "先にダッシュボードでDiscordアカウントを連携してから、もう一度お試しください。",
+	"SUPER_RESET_NOT_ADMIN": "このコマンドはボットの管理者だけが使えます。",
 	"RESUME": "再開しました！",
 	"FAILED_RESUME": "曲の再開に失敗しました！",
 	"PAUSE": "一時停止しました！",
