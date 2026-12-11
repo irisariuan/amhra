@@ -39,6 +39,9 @@ describe("what holds an upgrade in one server", () => {
 	test("a song playing", () => {
 		expect(holdFor(guild({ busy: true, listeners: 0 }))).toBe("playing");
 	});
+	test("a song playing where the listeners cannot be read", () => {
+		expect(holdFor(guild({ busy: true, listeners: null }))).toBe("playing");
+	});
 	test("people in the channel with the bot, even with nothing playing", () => {
 		expect(holdFor(guild({ listeners: 2 }))).toBe("listening");
 	});
