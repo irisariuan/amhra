@@ -36,8 +36,23 @@ import { readSetting } from "./setting";
 
 export const MAINTENANCE_SWEEP_MS = 30_000;
 
+let warnedZone: string | undefined;
+
 export function repeatingWindow(): RepeatingWindow | undefined {
-	return windowFromSettings(readSetting());
+	const window = windowFromSettings(readSetting());
+	if (!window?.timezone) return window;
+	try {
+		new Intl.DateTimeFormat("en-US", { timeZone: window.timezone });
+	} catch {
+		// A hand-edited setting the dashboard would have refused. Without
+		// this every sweep would throw, one-off windows included.
+		if (warnedZone !== window.timezone) {
+			globalApp.warn(`MAINTENANCE_TIMEZONE "${window.timezone}" is not a time zone; the repeating window is off`);
+			warnedZone = window.timezone;
+		}
+		return undefined;
+	}
+	return window;
 }
 
 export function currentWindow(
