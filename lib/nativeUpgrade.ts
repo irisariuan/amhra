@@ -106,7 +106,8 @@ export async function sweepNativeUpgrade(): Promise<void> {
 				globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} were too slow to start ${MAX_SLOW_STARTS} times; they wait for the full upgrade`);
 			}
 		} else if (outcome === "refused") {
-			updateDeployState((s) => ({ ...s, nativeStaged: undefined }));
+			// Only this build: a newer one may have been staged meanwhile.
+			updateDeployState((s) => (s.nativeStaged?.sha === staged.sha ? { ...s, nativeStaged: undefined } : s));
 			globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} would not start here; they wait for the full upgrade`);
 		}
 	} catch (error) {
