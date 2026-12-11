@@ -101,6 +101,8 @@ export interface DeployState {
 	staging?: { sha: string; startedAt: string };
 	/** The Rust binaries the bot switched to, until the next full apply. */
 	native?: NativeBuild;
+	/** What `native` was before the last switch: where a crashing build goes back to. */
+	previousNative?: NativeBuild;
 	/**
 	 * A release just applied by a supervisor that then exited to let its
 	 * newer self run; the new one keeps watching it for crashes.

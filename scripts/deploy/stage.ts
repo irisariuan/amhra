@@ -141,7 +141,9 @@ async function stageNative(dir: string, liveSha: string | null, sha: string) {
 		updateDeployState((s) => ({ ...s, nativeStaged: { sha, dir: out, basedOn: liveSha } }));
 		log(`Its Rust binaries fit the running code: servers will move to them one at a time`);
 	}
-	const keep = new Set([readDeployState()?.native?.sha, readDeployState()?.nativeStaged?.sha]);
+	const s = readDeployState();
+	// The previous build too: a new one that crashes goes back to it.
+	const keep = new Set([s?.native?.sha, s?.nativeStaged?.sha, s?.previousNative?.sha]);
 	if (!existsSync(home)) return;
 	for (const name of readdirSync(home)) {
 		if (!keep.has(name)) rmSync(join(home, name), { recursive: true, force: true });

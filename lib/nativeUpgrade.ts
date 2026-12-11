@@ -91,6 +91,8 @@ export async function sweepNativeUpgrade(): Promise<void> {
 			updateDeployState((s) => ({
 				...s,
 				native: staged,
+				// Kept on disk while the new one is on probation (stage.ts).
+				...(outcome === "upgraded" ? { previousNative: s.native } : {}),
 				// A newer build may have been staged while this one started.
 				nativeStaged: s.nativeStaged?.sha === staged.sha ? undefined : s.nativeStaged,
 			}));
