@@ -6,10 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A superseded run tells us nothing the newer one won't, and the mini only ever
-# deploys the newest release.
+# Off main, a superseded run tells us nothing the newer one won't, so it is
+# cancelled. On main every commit gets its own group: GitHub keeps only one
+# pending run per group, so a shared one would drop a middle commit's release.
+# The release step's --latest guard stops an older build from taking "latest".
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
