@@ -10,6 +10,7 @@ export const QueueItemSchema = z.object({
 	url: z.url(),
 	repeating: z.boolean(),
 	seek: z.number().nonnegative().optional(),
+	resumed: z.boolean().optional(),
 });
 
 // Actions without meaningful detail (you pass {}):
