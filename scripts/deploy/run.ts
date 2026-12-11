@@ -112,7 +112,14 @@ async function main() {
 			probation.strikes += 1;
 			log(`${probation.sha.slice(0, 7)} fell over ${probation.strikes} time(s) after starting`);
 			if (probation.strikes >= STRIKES) {
-				await exclusive(() => rollBack(live));
+				const broken = probation.sha;
+				if (!(await exclusive(() => rollBack(live)))) {
+					// Leave a trace: the broken release is still the one running.
+					updateDeployState((s) => ({
+						...s,
+						failed: { sha: broken, failedAt: new Date().toISOString(), step: "rollback" },
+					}));
+				}
 				probation = null;
 			}
 		}
