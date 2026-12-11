@@ -82,13 +82,15 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	if (!mayUse(channel.permissionsFor(member), null)) return;
 	const language = recogniserLanguage(typedLanguage(text)) ?? Language.English;
 
-	if ([...text].length > MAX_REQUEST_CHARS) {
-		await message.reply({ content: languageText("mention_too_long", language), ...QUIET }).catch(() => {});
-		return;
-	}
 	const verdict = limiter.take(message.guildId, member.id);
 	if (verdict !== "ok") {
 		await message.react("⏳").catch(() => {});
+		return;
+	}
+	// After the limiter, so long messages cannot make the bot reply without limit
+	if ([...text].length > MAX_REQUEST_CHARS) {
+		await message.reply({ content: languageText("mention_too_long", language), ...QUIET }).catch(() => {});
+		limiter.done(message.guildId, member.id);
 		return;
 	}
 	try {
