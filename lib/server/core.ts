@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import chalk from "chalk";
 import express, { type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
-import NodeCache from "node-cache";
 import {
 	getYouTubePlaylist,
 	getYouTubeVideoInfo,
@@ -159,7 +158,6 @@ export async function initServer(client: CustomClient) {
 	const jsonParser = bodyParser.json();
 
 	const logQueue = await load(...(setting.PRELOAD ?? []));
-	const videoCache = new NodeCache({ stdTTL: 60 * 60 * 24 * 5 });
 
 	// Periodically prune expired sessions, challenges, and anonymous accounts.
 	setInterval(() => collectGarbage().catch(() => {}), 1000 * 60 * 30);
@@ -576,15 +574,10 @@ export async function initServer(client: CustomClient) {
 				return res.sendStatus(400);
 			}
 			try {
-				if (videoCache.has(req.body.url)) {
-					return res.send(
-						JSON.stringify(videoCache.get(req.body.url)),
-					);
-				}
+				// getYouTubeVideoInfo caches by video ID, with a size cap
 				const video = (await getYouTubeVideoInfo(req.body.url))
 					.video_details;
 				if (!video) return res.sendStatus(404);
-				videoCache.set(req.body.url, video);
 				return res.send(JSON.stringify(video));
 			} catch {
 				res.sendStatus(500);
