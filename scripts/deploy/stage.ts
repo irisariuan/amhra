@@ -126,6 +126,9 @@ export async function stageLatest(): Promise<StageResult> {
 	const dir = stagingDir();
 	const liveSha = state?.applied?.sha ?? null;
 	log(`Staging ${manifest.tag} (${manifest.sha.slice(0, 7)}: ${manifest.subject})`);
+	// The release staged earlier is about to be overwritten in this directory,
+	// so it must not be applied while this one builds.
+	updateDeployState((s) => ({ ...s, pending: undefined }));
 	try {
 		await checkout(dir, manifest, liveSha);
 		await nativeBinaries(dir, release, manifest);
