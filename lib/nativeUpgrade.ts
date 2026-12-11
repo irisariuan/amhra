@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { stagedNative, updateDeployState } from "./deploy";
+import { type NativeBuild, readDeployState, stagedNative, updateDeployState } from "./deploy";
 import { dcb, globalApp } from "./misc";
 import { readSetting } from "./setting";
 import { runningSidecar } from "./voice/sidecar";
@@ -26,6 +26,45 @@ export function perServerVoiceUpgrade(): boolean {
 
 let trying = false;
 
+/** A new build that exits within this long of the switch is backed out. */
+export const NATIVE_PROBATION_MS = 10 * 60_000;
+
+/**
+ * Watches the build just switched to. If it exits during probation, the
+ * servers go back to the build before it, and the deploy state forgets it so
+ * it is not tried again (the full apply still brings its binaries).
+ */
+function watchNewBuild(
+	pool: NonNullable<ReturnType<typeof runningSidecar>>,
+	staged: NativeBuild,
+	newBinary: string,
+	previousBinary: string,
+	previousNative: NativeBuild | undefined,
+) {
+	const onExit = (binary: string) => {
+		if (binary !== newBinary) return;
+		stop();
+		globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} fell over; going back to the ones before`);
+		void pool
+			.upgradeTo(previousBinary)
+			.then((outcome) => {
+				if (outcome !== "upgraded") {
+					globalApp.err(`Could not go back to the old Rust binaries (${outcome})`);
+					return;
+				}
+				updateDeployState((s) => (s.native?.sha === staged.sha ? { ...s, native: previousNative } : s));
+			})
+			.catch((error) => globalApp.err("Going back to the old Rust binaries failed:", error));
+	};
+	const timer = setTimeout(() => stop(), NATIVE_PROBATION_MS);
+	timer.unref?.();
+	function stop() {
+		clearTimeout(timer);
+		pool.off("currentExited", onExit);
+	}
+	pool.on("currentExited", onExit);
+}
+
 /** One step: switch to a staged build if there is one. Safe to call often. */
 export async function sweepNativeUpgrade(): Promise<void> {
 	if (trying || !perServerVoiceUpgrade()) return;
@@ -37,7 +76,11 @@ export async function sweepNativeUpgrade(): Promise<void> {
 	if (!pool) return;
 	trying = true;
 	try {
-		const outcome = await pool.upgradeTo(join(staged.dir, "amhra-sidecar"));
+		const previousBinary = pool.currentBinary;
+		const previousNative = readDeployState()?.native;
+		const newBinary = join(staged.dir, "amhra-sidecar");
+		const outcome = await pool.upgradeTo(newBinary);
+		if (outcome === "upgraded") watchNewBuild(pool, staged, newBinary, previousBinary, previousNative);
 		if (outcome === "upgraded" || outcome === "same") {
 			// From here amhra-fetch runs the new build too, and a restart
 			// starts the sidecar on it (voice/nativeBinary.ts).

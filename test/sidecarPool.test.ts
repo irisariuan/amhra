@@ -133,6 +133,18 @@ describe("upgrading per server", () => {
 		expect(next.sent.map((c) => c.type)).toEqual(["connect"]);
 	});
 
+	test("says when the current binary exits, so a bad build can be backed out", async () => {
+		const { p, made } = pool(sayHello());
+		await p.upgradeTo("new");
+		const heard: string[] = [];
+		p.on("currentExited", (binary: string) => heard.push(binary));
+		made[0].emit("exited", 1);
+		made[1].emit("exited", 1);
+		expect(heard).toEqual(["new"]);
+		expect(await p.upgradeTo("previous")).toBe("upgraded");
+		expect(made[1].stopped).toBe(true);
+	});
+
 	test("with no server in voice the old binary stops at once", async () => {
 		const { p, made } = pool(sayHello());
 		expect(await p.upgradeTo("new")).toBe("upgraded");

@@ -42,6 +42,8 @@ interface Member {
 	binary: string;
 	/** Forwards its events; kept to unhook it when it goes. */
 	forward: (payload: SidecarEvent) => void;
+	/** Reports it exiting while it is the current one. */
+	onExit: (code: number | null) => void;
 }
 
 /** What `upgradeTo` reports. */
@@ -76,13 +78,19 @@ export class SidecarPool extends EventEmitter {
 			process,
 			binary,
 			forward: (payload) => this.onEvent(member, payload),
+			// Lets the upgrade notice a new build falling over (nativeUpgrade.ts).
+			onExit: (code) => {
+				if (member === this.current) this.emit("currentExited", binary, code);
+			},
 		};
 		process.on("event", member.forward);
+		process.on("exited", member.onExit);
 		return member;
 	}
 
 	private leave(member: Member) {
 		member.process.off("event", member.forward);
+		member.process.off("exited", member.onExit);
 		member.process.stop();
 	}
 
