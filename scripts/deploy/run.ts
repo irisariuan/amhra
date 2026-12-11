@@ -101,6 +101,7 @@ async function main() {
 			log("Restarting in place, as asked");
 			updateDeployState((s) => ({ ...s, applyRequested: undefined }));
 		}
+		if (stopping) break;
 
 		const startedAt = Date.now();
 		await startBot();
