@@ -168,7 +168,16 @@ async function handle(
 			return;
 		}
 		// Where the command answers: a reply to their message, for the first.
-		const waiting = first ? await reply(languageText("mention_working", intent.language, { command: name })) : null;
+		// Not QUIET: this message becomes the command's answer, and suppressed
+		// embeds would hide answers such as /nowplaying's.
+		let waiting: Message | null = null;
+		if (first) {
+			first = false;
+			waiting = await message.reply({
+				content: languageText("mention_working", intent.language, { command: name }),
+				allowedMentions: { parse: [], repliedUser: false },
+			});
+		}
 		const interaction = voiceInteraction(member, channel, intent, { message: waiting, typed: true });
 		try {
 			await command.execute({ interaction, client, language: intent.language });
