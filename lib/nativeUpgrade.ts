@@ -31,10 +31,13 @@ export async function sweepNativeUpgrade(): Promise<void> {
 	if (trying || !perServerVoiceUpgrade()) return;
 	const staged = stagedNative();
 	if (!staged) return;
+	// With no sidecar running nothing would test the new build first: it
+	// stays staged until one runs, or the full apply takes it.
+	const pool = runningSidecar();
+	if (!pool) return;
 	trying = true;
 	try {
-		const pool = runningSidecar();
-		const outcome = pool ? await pool.upgradeTo(join(staged.dir, "amhra-sidecar")) : "upgraded";
+		const outcome = await pool.upgradeTo(join(staged.dir, "amhra-sidecar"));
 		if (outcome === "upgraded" || outcome === "same") {
 			// From here amhra-fetch runs the new build too, and a restart
 			// starts the sidecar on it (voice/nativeBinary.ts).
@@ -44,7 +47,7 @@ export async function sweepNativeUpgrade(): Promise<void> {
 				// A newer build may have been staged while this one started.
 				nativeStaged: s.nativeStaged?.sha === staged.sha ? undefined : s.nativeStaged,
 			}));
-			dcb.log(`Rust binaries now ${staged.sha.slice(0, 7)}${pool ? " for every server that joins voice from now on" : ""}`);
+			dcb.log(`Rust binaries now ${staged.sha.slice(0, 7)} for every server that joins voice from now on`);
 		} else if (outcome === "refused") {
 			updateDeployState((s) => ({ ...s, nativeStaged: undefined }));
 			globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} would not start here; they wait for the full upgrade`);
