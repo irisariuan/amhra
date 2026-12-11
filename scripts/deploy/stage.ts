@@ -134,7 +134,7 @@ export async function stageLatest(): Promise<StageResult> {
 	try {
 		await checkout(dir, manifest, liveSha);
 		await nativeBinaries(dir, release, manifest);
-		await run("install", "bun", ["install"], dir);
+		await run("install", "bun", ["install", "--frozen-lockfile"], dir);
 		// Generating only reads the schema; no database is reached.
 		await run("prisma", "bunx", ["prisma", "generate"], dir);
 		await run("build", "bunx", ["tsc"], dir);

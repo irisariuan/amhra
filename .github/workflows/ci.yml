@@ -64,9 +64,9 @@ jobs:
       # missing. Build it, or that whole file silently no-ops in CI.
       - name: Build the sidecar
         run: cargo build --manifest-path rust/Cargo.toml --locked --release -p amhra-sidecar
-      # No bun lockfile is committed (see .gitignore), so this resolves fresh.
+      # bun.lock is committed; CI and the host both install exactly what it pins.
       - name: Install
-        run: bun install
+        run: bun install --frozen-lockfile
       # Nothing connects to a database here; generate only parses the URL.
       - name: Generate the Prisma client
         run: bunx prisma generate
