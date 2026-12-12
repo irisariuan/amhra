@@ -1,5 +1,5 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type DashboardDeployState,
@@ -60,6 +60,11 @@ export function dashboardStagingDir(): string {
 
 export function dashboardBackupDir(): string {
 	return join(deployHome(), "dashboard-previous");
+}
+
+/** The running dashboard's pid (and process group), for killLeftover(). */
+function dashboardPidFile() {
+	return join(deployHome(), "dashboard.pid");
 }
 
 function dashState(): DashboardDeployState {
@@ -299,7 +304,31 @@ export class DashboardRunner {
 	}
 
 	start(): void {
+		this.killLeftover();
 		void this.loop();
+	}
+
+	/**
+	 * Kills a dashboard group left by a supervisor that died without stop()
+	 * (it is detached, so launchd does not). Only if a process in that group
+	 * still looks like ours, so a reused pid is left alone.
+	 */
+	private killLeftover(): void {
+		try {
+			const pid = Number(readFileSync(dashboardPidFile(), "utf8"));
+			// Never our own group (a new supervisor can get the old pid).
+			if (!(pid > 0) || pid === process.pid) return;
+			const ps = spawnSync("ps", ["-A", "-o", "pgid=,args="], { encoding: "utf8" }).stdout ?? "";
+			const ours = ps.split("\n").some((line) => {
+				const [pgid, ...args] = line.trim().split(/\s+/);
+				const cmd = args.join(" ");
+				return Number(pgid) === pid && (cmd.includes(this.command.join(" ")) || cmd.includes("next"));
+			});
+			if (ours) {
+				log(`Dashboard: killing the group ${pid} left from before`);
+				process.kill(-pid, "SIGKILL");
+			}
+		} catch {}
 	}
 
 	private spawnOnce(): Promise<void> {
@@ -313,6 +342,9 @@ export class DashboardRunner {
 				env: { ...process.env, ...scrubbedEnv(), NODE_ENV: "production" },
 			});
 			this.child = child;
+			try {
+				if (child.pid) writeFileSync(dashboardPidFile(), String(child.pid));
+			} catch {}
 			child.on("error", (error) => {
 				log(`Dashboard: could not start: ${error.message}`);
 				this.child = null;
@@ -380,6 +412,7 @@ export class DashboardRunner {
 		this.stopping = true;
 		await this.busy.catch(() => undefined);
 		await this.kill();
+		rmSync(dashboardPidFile(), { force: true });
 	}
 
 	/** Checks for a new dashboard release, builds it and swaps it in. */

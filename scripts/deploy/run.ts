@@ -111,7 +111,7 @@ async function main() {
 		updateDeployState((s) => ({ ...s, applied: { sha, appliedAt: new Date().toISOString() } }));
 	}
 
-	for (const signal of ["SIGTERM", "SIGINT"] as const) {
+	for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
 		process.on(signal, () => {
 			stopping = true;
 			if (child) child.kill(signal);
