@@ -16,10 +16,11 @@ import { checkoutSha } from "./server/status";
  * deploy state and history.
  *
  * GitHub allows 60 anonymous requests an hour per address, and the supervisor
- * on the same host spends some of them. So answers are kept for a while, and
- * asked again with the ETag GitHub gave: a "not modified" answer does not
- * count against the limit. AMHRA_GITHUB_TOKEN, which the supervisor reads
- * too, raises the limit to 5000 an hour.
+ * on the same host spends some of them. So answers, and failures, are kept
+ * for a while, and asked again with the ETag GitHub gave: a "not modified"
+ * answer does not count against the limit, but only for requests with a
+ * token. AMHRA_GITHUB_TOKEN, which the supervisor reads too, raises the limit
+ * to 5000 an hour.
  */
 
 /** The bot's repository; the supervisor reads the same variable (scripts/deploy/shell.ts). */
@@ -40,7 +41,7 @@ function token(): string | undefined {
 
 /** How long an answer is used before GitHub is asked again. */
 function ttlMs(): number {
-	return token() ? 30_000 : 120_000;
+	return token() ? 30_000 : 600_000;
 }
 
 interface Cached {
@@ -49,13 +50,27 @@ interface Cached {
 	at: number;
 }
 const cache = new Map<string, Cached>();
+/** Failed asks, kept until `until` so a failing path is not asked every refresh. */
+const failures = new Map<string, { error: Error; until: number }>();
+/** Asks still waiting on GitHub, shared by callers that want the same path. */
+const pending = new Map<string, Promise<unknown>>();
 
 async function github(path: string, force: boolean): Promise<unknown> {
 	const now = Date.now();
 	const hit = cache.get(path);
 	// A forced read still waits a few seconds between asks, so a button
 	// pressed over and over cannot spend the hourly limit.
-	if (hit && now - hit.at < (force ? 15_000 : ttlMs())) return hit.body;
+	if (hit && now - hit.at < (force ? (token() ? 15_000 : 120_000) : ttlMs())) return hit.body;
+	const failed = failures.get(path);
+	if (failed && now < failed.until) throw failed.error;
+	const inFlight = pending.get(path);
+	if (inFlight) return inFlight;
+	const ask = askGitHub(path, hit, now).finally(() => pending.delete(path));
+	pending.set(path, ask);
+	return ask;
+}
+
+async function askGitHub(path: string, hit: Cached | undefined, now: number): Promise<unknown> {
 	const headers: Record<string, string> = {
 		Accept: "application/vnd.github+json",
 		"User-Agent": "amhra-dashboard",
@@ -76,15 +91,22 @@ async function github(path: string, force: boolean): Promise<unknown> {
 		const limited =
 			(response.status === 403 || response.status === 429) &&
 			response.headers.get("x-ratelimit-remaining") === "0";
-		throw new Error(
+		const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+		const error = new Error(
 			limited
 				? "GitHub's rate limit is used up; set AMHRA_GITHUB_TOKEN to raise it"
 				: response.status === 404
 					? "GitHub cannot find the repository (private? set AMHRA_GITHUB_TOKEN)"
 					: `GitHub answered ${response.status}`,
 		);
+		failures.set(path, {
+			error,
+			until: limited && reset > now ? reset : now + ttlMs(),
+		});
+		throw error;
 	}
 	const body: unknown = await response.json();
+	failures.delete(path);
 	cache.set(path, { etag: response.headers.get("etag"), body, at: now });
 	return body;
 }
