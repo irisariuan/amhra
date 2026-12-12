@@ -202,6 +202,8 @@ async function main() {
 					log("The supervisor changed; exiting so the new one starts");
 					// Started by hand, nothing would start it again: do it here.
 					if (!process.env.INVOCATION_ID && !process.env.XPC_SERVICE_NAME) {
+						// Free the dashboard's port before the new one starts it.
+						await dashboard?.stop().catch(() => undefined);
 						spawn(process.execPath, process.argv.slice(1), { cwd: live, stdio: "inherit", detached: true }).unref();
 					}
 					await exit(0);
