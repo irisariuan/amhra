@@ -194,6 +194,13 @@ To try it in a terminal before handing it to launchd or systemd, run
 `bun run start:supervised` (Ctrl-C stops it and the bot). The bot alone, without
 upgrades, is `bun start`, which is the supervisor's default `AMHRA_START`.
 
+In a terminal the supervisor runs under a small launcher, so every restart
+stays in that terminal: the bot's output keeps coming there and Ctrl-C still
+stops everything. That includes a release that changes the supervisor itself:
+the old one exits with code 75 and the launcher starts the new one in place.
+Under launchd or systemd there is no launcher; they restart it as before.
+`AMHRA_LAUNCHER=0` turns the launcher off.
+
 ### macOS (launchd)
 
 Edit the paths in `scripts/deploy/com.amhra.bot.plist`, then:
