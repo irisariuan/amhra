@@ -34,6 +34,6 @@ export default {
 		const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
 			linkButton,
 		);
-		interaction.reply({ components: [row], ephemeral: true });
+		await interaction.reply({ components: [row], ephemeral: true });
 	},
 } as Command<ContextMenuCommandBuilder>;

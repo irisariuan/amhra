@@ -10,6 +10,13 @@ export const QueueItemSchema = z.object({
 	url: z.url(),
 	repeating: z.boolean(),
 	seek: z.number().nonnegative().optional(),
+	// Kept through a reorder from the dashboard. Zod drops keys a schema does
+	// not name, so without these every reorder wiped the titles and lengths
+	// the timeline draws from, and the lead-ins songs were placed with.
+	gapBeforeMs: z.number().nonnegative().max(MAX_LEAD_IN_MS).optional(),
+	title: z.string().optional(),
+	durationMs: z.number().nonnegative().nullable().optional(),
+	resumed: z.boolean().optional(),
 });
 
 // Actions without meaningful detail (you pass {}):
@@ -349,6 +356,14 @@ export const ScheduleRespondSchema = z.object({
 	action: z.enum(["cancel", "queue"]),
 });
 
+/** A one-off maintenance window from the dashboard, with the bounds /maintenance has. */
+export const MaintenanceScheduleSchema = z.object({
+	/** Minutes from now, up to a week. */
+	inMinutes: z.number().int().min(0).max(60 * 24 * 7),
+	minutes: z.number().int().min(1).max(240).default(15),
+	reason: z.string().trim().max(200).optional(),
+});
+
 export const UserSettingUploadSchema = z.object({
 	loop: z.boolean().optional(),
 	language: z.enum(Language).optional(),
@@ -365,6 +380,15 @@ export const UserSettingUploadSchema = z.object({
  * `lib/secrets.ts`, so the dashboard can neither read them back nor overwrite
  * them with a PATCH.
  */
+function validTimeZone(zone: string): boolean {
+	try {
+		new Intl.DateTimeFormat("en-US", { timeZone: zone });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export const GlobalSettingSchema = z
 	.object({
 		PREFIX: z.string().optional(),
@@ -385,6 +409,21 @@ export const GlobalSettingSchema = z
 		VOLUME_MODIFIER: z.number().optional(),
 		AUTO_LEAVE: z.number().optional(),
 		AUTO_LEAVE_ALONE: z.number().optional(),
+		AUTO_UPGRADE: z.boolean().optional(),
+		VOICE_UPGRADE_PER_SERVER: z.boolean().optional(),
+		// Empty turns the repeating window off; a bad time would never fire.
+		MAINTENANCE_TIME: z
+			.string()
+			.regex(/^(|([01]?\d|2[0-3]):[0-5]\d)$/)
+			.optional(),
+		MAINTENANCE_TIMEZONE: z
+			.string()
+			.refine((zone) => zone === "" || validTimeZone(zone), "unknown time zone")
+			.optional(),
+		MAINTENANCE_DAYS: z.array(z.enum(["sun", "mon", "tue", "wed", "thu", "fri", "sat"])).optional(),
+		MAINTENANCE_MINUTES: z.number().int().min(1).max(240).optional(),
+		MAINTENANCE_ANNOUNCE_MINUTES: z.number().int().min(0).max(1440).optional(),
+		MAINTENANCE_ONLY_WITH_UPDATE: z.boolean().optional(),
 		USE_COOKIES: z.boolean().optional(),
 		BANNED_IDS: z.array(z.string()).optional(),
 		MAX_CACHE_IN_GB: z.number().optional(),
@@ -404,6 +443,7 @@ export const GlobalSettingSchema = z
 		AUTO_SCHEDULE_PREMIERES: z.boolean().optional(),
 		LYRICS_DELAY_MS: z.number().int().min(-10_000).max(10_000).optional(),
 		VOICE_COMMANDS: z.boolean().optional(),
+		MENTION_COMMANDS: z.boolean().optional(),
 		VOICE_WAKE_MODEL: z.string().optional(),
 		VOICE_WAKE_KEYWORDS: z.string().optional(),
 		VOICE_WAKE_CLASSIFIER: z.string().optional(),
@@ -428,6 +468,7 @@ export const GlobalSettingSchema = z
 		VOICE_SPEECH_PROVIDER: z.enum(["cpu", "gpu", "coreml"]).optional(),
 		VOICE_INTENT_PROVIDER: z.enum(["cpu", "gpu", "coreml"]).optional(),
 		VOICE_RECOGNISER_THREADS: z.number().int().min(1).max(32).optional(),
+		VOICE_RECOGNISER_IDLE_MINUTES: z.number().int().min(0).max(1440).optional(),
 		VOICE_LANGUAGE: z.enum(["auto", "en", "zh", "ja", "ko", "yue"]).optional(),
 		VOICE_WAIT_FOR_COMMAND_MS: z.number().int().min(500).max(10000).optional(),
 		VOICE_END_SILENCE_MS: z.number().int().min(200).max(3000).optional(),

@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import chalk from "chalk";
 import express, { type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
-import NodeCache from "node-cache";
 import {
 	getYouTubePlaylist,
 	getYouTubeVideoInfo,
@@ -26,7 +25,12 @@ import {
 	finishAuthentication,
 	finishRegistration,
 } from "../auth/webauthn";
-import { createSession, deleteSession, collectGarbage } from "../db/session";
+import {
+	createSession,
+	deleteSession,
+	collectGarbage,
+	signOutLegacySessions,
+} from "../db/session";
 import { getSuggestions } from "../voice/suggest";
 import {
 	delayLyrics,
@@ -41,6 +45,7 @@ import { readSetting, reloadSetting, writeJsonSync } from "../setting";
 import {
 	accountCanAccessGuild,
 	auth,
+	authenticate,
 	basicCheckBuilder,
 	checkGuildMiddleware,
 	getRequestAccount,
@@ -49,6 +54,7 @@ import {
 import { ActionType, event } from "./event";
 import {
 	GlobalSettingSchema,
+	MaintenanceScheduleSchema,
 	ScheduleAddSchema,
 	ScheduleRespondSchema,
 	SongEditRequestSchema,
@@ -65,6 +71,10 @@ import {
 	respondToSchedule,
 } from "../voice/schedule";
 import { syncVoiceTimings } from "../voice/sidecar";
+import { exitCleanly, supervised } from "../autoUpgrade";
+import { requestApply, requestRestart } from "../deploy";
+import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
+import { collectStatus } from "./status";
 
 const setting = readSetting(`${process.cwd()}/data/setting.json`);
 /**
@@ -159,7 +169,18 @@ export async function initServer(client: CustomClient) {
 	const jsonParser = bodyParser.json();
 
 	const logQueue = await load(...(setting.PRELOAD ?? []));
-	const videoCache = new NodeCache({ stdTTL: 60 * 60 * 24 * 5 });
+
+	// One time only: drop logins whose tokens came from Math.random.
+	try {
+		const cleared = await signOutLegacySessions();
+		if (cleared) {
+			globalApp.important(
+				`Signed everyone out once: cleared ${cleared.sessions} sessions and expired ${cleared.anonymous} anonymous tokens`,
+			);
+		}
+	} catch (e) {
+		globalApp.err("One-time sign-out failed, will retry next boot:", e);
+	}
 
 	// Periodically prune expired sessions, challenges, and anonymous accounts.
 	setInterval(() => collectGarbage().catch(() => {}), 1000 * 60 * 30);
@@ -192,8 +213,10 @@ export async function initServer(client: CustomClient) {
 
 	event.on("log", (msg, type) => {
 		if (type.startsWith("exp") && !setting.DETAIL_LOGGING) return;
+		// Trimmed to one under the limit, so after the push it holds exactly
+		// QUEUE_SIZE lines rather than creeping one over
 		if (setting.QUEUE_SIZE > 0 && logQueue.length >= setting.QUEUE_SIZE) {
-			logQueue.splice(0, logQueue.length - setting.QUEUE_SIZE);
+			logQueue.splice(0, logQueue.length - setting.QUEUE_SIZE + 1);
 		}
 		logQueue.push({ message: msg, type, time: Date.now() });
 	});
@@ -271,9 +294,12 @@ export async function initServer(client: CustomClient) {
 		auth(Permission.User, false),
 		basicCheckBuilder(["challengeId", "response"]),
 		async (req, res) => {
+			const account = getRequestAccount(res);
+			if (!account) return res.sendStatus(401);
 			const result = await finishRegistration(
 				req.body.challengeId,
 				req.body.response,
+				account.id,
 			);
 			return res.sendStatus(result ? 200 : 400);
 		},
@@ -297,11 +323,15 @@ export async function initServer(client: CustomClient) {
 		jsonParser,
 		basicCheckBuilder(["code"]),
 		async (req, res) => {
+			// No auth middleware runs on this route (signing in with Discord
+			// needs none), so the session has to be read here. Reading it from
+			// res.locals, which only that middleware fills, always came back
+			// empty: linking Discord made a second account instead.
 			let linkTo: string | undefined;
 			const parsed = parseAuthScheme(req.headers.authorization);
 			if (parsed?.scheme === "session") {
-				const account = getRequestAccount(res);
-				linkTo = account?.id;
+				const current = await authenticate(req);
+				if (current?.type === "web") linkTo = current.id;
 			}
 			const account = await resolveDiscordLogin(req.body.code, linkTo);
 			if (!account) return res.sendStatus(400);
@@ -427,6 +457,36 @@ export async function initServer(client: CustomClient) {
 		},
 	);
 
+	// ---- Overview for the admin dashboard ----
+
+	app.get("/api/admin/status", auth(Permission.Admin, false), async (_req, res) => {
+		try {
+			return res.json(await collectStatus(client, logQueue));
+		} catch (error) {
+			exp.error(`Failed to collect status: ${error}`);
+			return res.sendStatus(500);
+		}
+	});
+
+	// One-off maintenance windows, as /maintenance schedules them. Only under
+	// the supervisor: nothing else would start the bot again afterwards.
+	app.post("/api/admin/maintenance", jsonParser, auth(Permission.Admin, false), (req, res) => {
+		if (!supervised()) return res.status(409).json({ error: "not-supervised" });
+		const parsed = MaintenanceScheduleSchema.safeParse(req.body);
+		if (!parsed.success) return res.sendStatus(400);
+		const { inMinutes, minutes, reason } = parsed.data;
+		const start = new Date(Date.now() + inMinutes * 60_000).toISOString();
+		scheduleMaintenance({ start, minutes, reason: reason || undefined });
+		const account = getRequestAccount(res);
+		globalApp.important(`Maintenance scheduled from the dashboard by account ${account?.id} at ${start} for ${minutes} min`);
+		return res.json({ start, minutes });
+	});
+
+	app.delete("/api/admin/maintenance", auth(Permission.Admin, false), (_req, res) => {
+		const cancelled = cancelMaintenance();
+		return res.sendStatus(cancelled ? 200 : 404);
+	});
+
 	// ---- Global bot configuration (admin-only) ----
 
 	app.get("/api/admin/settings", auth(Permission.Admin, false), (_req, res) =>
@@ -520,6 +580,25 @@ export async function initServer(client: CustomClient) {
 					reloadSetting();
 					syncVoiceTimings();
 					return res.sendStatus(200);
+				case ActionType.ApplyUpdate:
+				case ActionType.Restart: {
+					// Exiting is how the bot asks the supervisor to swap; with
+					// none, the bot would simply stay down.
+					if (!supervised()) return res.status(409).json({ error: "not-supervised" });
+					const apply = req.body.action === ActionType.ApplyUpdate;
+					const applied = apply ? requestApply() : (requestRestart(), null);
+					if (apply && !applied) return res.status(409).json({ error: "nothing-staged" });
+					globalApp.important(
+						formatter(
+							applied
+								? `Applying ${applied.sha.slice(0, 7)} from the dashboard (${client.player.size} playing)`
+								: `Restarting from the dashboard (${client.player.size} playing)`,
+						),
+					);
+					res.json({ applied: applied?.sha ?? null });
+					setTimeout(() => exitCleanly(0), 1000);
+					return;
+				}
 				default:
 					exp.log(`Action not recognized (${req.body.action})`);
 					return res.sendStatus(400);
@@ -574,15 +653,10 @@ export async function initServer(client: CustomClient) {
 				return res.sendStatus(400);
 			}
 			try {
-				if (videoCache.has(req.body.url)) {
-					return res.send(
-						JSON.stringify(videoCache.get(req.body.url)),
-					);
-				}
+				// getYouTubeVideoInfo caches by video ID, with a size cap
 				const video = (await getYouTubeVideoInfo(req.body.url))
 					.video_details;
 				if (!video) return res.sendStatus(404);
-				videoCache.set(req.body.url, video);
 				return res.send(JSON.stringify(video));
 			} catch {
 				res.sendStatus(500);
@@ -613,6 +687,13 @@ export async function initServer(client: CustomClient) {
 		},
 	);
 
+	// Each guild's last suggestions, and the songs they were made for
+	const SUGGESTION_CACHE_MS = 60_000;
+	const suggestionCache = new Map<
+		string,
+		{ songs: string; at: number; content: Awaited<ReturnType<typeof getSuggestions>> }
+	>();
+
 	// Song suggestions for a guild's current/recent tracks (dashboard panel).
 	app.get(
 		"/api/suggestions/:guildId",
@@ -631,11 +712,25 @@ export async function initServer(client: CustomClient) {
 			) {
 				return res.sendStatus(403);
 			}
+			// From what this server and the people listening have played,
+			// not only the song on now, so it works between songs too
+			// Each look costs several YouTube searches, and the dashboard asks
+			// every 30 s: reuse the last answer until the songs change
 			const player = client.player.get(guildId);
-			const seed =
-				player?.nowPlaying?.url ?? player?.history.at(-1) ?? null;
-			if (!seed) return res.json({ content: [] });
-			const content = await getSuggestions(seed, player?.history ?? []);
+			const songs = JSON.stringify([
+				player?.nowPlaying?.url ?? null,
+				player?.queue.map((item) => item.url) ?? [],
+			]);
+			const cached = suggestionCache.get(guildId);
+			if (
+				cached &&
+				cached.songs === songs &&
+				Date.now() - cached.at < SUGGESTION_CACHE_MS
+			) {
+				return res.json({ content: cached.content });
+			}
+			const content = await getSuggestions(player, guildId);
+			suggestionCache.set(guildId, { songs, at: Date.now(), content });
 			return res.json({ content });
 		},
 	);
@@ -735,7 +830,9 @@ export async function initServer(client: CustomClient) {
 				const content = await Promise.all(
 					Array.from(client.player.keys()).map(async (id) => ({
 						id,
-						name: (await client.guilds.fetch(id)).name ?? null,
+						name:
+								(await client.guilds.fetch(id).catch(() => null))?.name ??
+								null,
 					})),
 				);
 				return res.json({ content });
@@ -746,7 +843,9 @@ export async function initServer(client: CustomClient) {
 						.filter((id) => client.player.has(id))
 						.map(async (id) => ({
 							id,
-							name: (await client.guilds.fetch(id)).name ?? null,
+							name:
+								(await client.guilds.fetch(id).catch(() => null))?.name ??
+								null,
 						})),
 				);
 				return res.json({ content });

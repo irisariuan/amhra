@@ -47,6 +47,10 @@
 	"LOOP_ALREADY_FALSE": "循環模式已停用",
 	"SET_LOOP_TRUE": "循環模式現在已啟用",
 	"SET_LOOP_FALSE": "循環模式現在已停用",
+	"RADIO_ON": "電台已開啟：播放清單播完後，會繼續播放根據你和這個伺服器收聽紀錄挑選的歌曲，以及你喜歡的歌手的新歌",
+	"RADIO_OFF": "電台已關閉",
+	"RADIO_NO_HISTORY": "還沒有收聽紀錄。先用 /play 播放幾首歌，再試一次",
+	"RADIO_STARTED": "電台已開啟。正在播放 **[{title}]({url})**",
 	"TOGGLE_AUTO_SKIP_TRUE": "已啟用自動跳過非音樂模式",
 	"TOGGLE_AUTO_SKIP_FALSE": "已停用自動跳過非音樂模式",
 	"AUTO_SKIP_ALREADY_TRUE": "自動跳過非音樂模式已啟用",
@@ -416,6 +420,14 @@
 		},
 		"voicelanguage": {
 			"description": "依序選擇你說的語言,並選擇我回答你時用的語言"
+		},
+		"radio": {
+			"description": "根據你和這個伺服器的收聽紀錄持續播放歌曲",
+			"options": {
+				"enabled": {
+					"description": "開啟或關閉電台；留空則切換"
+				}
+			}
 		}
 	},
 	"SEARCH_PICK": "不是想要的歌嗎？可以從下面選擇其他搜尋結果。",
@@ -503,6 +515,13 @@
 	"VOICE_TRANSCRIPT_UNMATCHED": "-# 🎙️ {user}:「{text}」· 不是指令",
 	"VOICE_ANSWER": "-# 🎙️ {user}\n🗣️ {answer}",
 	"VOICE_ANSWER_TRANSCRIPT": "-# 🎙️ {user}:「{text}」\n🗣️ {answer}",
+	"MENTION_HEARD": "-# 💬 {user}:{command}",
+	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}:「{text}」→ {command}",
+	"MENTION_WORKING": "-# 💬 {command}…",
+	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_UNMATCHED": "我只負責音樂。試試 {bot} 播放 lofi,或 {bot} 跳過",
+	"MENTION_NOT_ALLOWED": "你不能在這裡使用 {command}",
+	"MENTION_TOO_LONG": "太長了,我讀不了。請用一兩句話",
 	"VOICE_SAY_PLAY": "播放{title}。",
 	"VOICE_SAY_PLAY_NEXT": "下一首播放{title}。",
 	"VOICE_SAY_PLAY_QUEUED": "已把{title}加入播放佇列。",
@@ -653,5 +672,19 @@
 				"播放列表"
 			]
 		}
-	}
+	},
+	"RESTART_NOT_LINKED": "請先在控制面板連結你的 Discord 帳號。",
+	"RESTART_NOT_ADMIN": "只有這個機器人的管理員才能重新啟動它。",
+	"RESTART_NOTHING_STAGED": "沒有等待中的新版本。如仍要重新啟動，請使用 force。",
+	"RESTART_APPLYING": "正在更新到 {version}（{subject}）並重新啟動。目前播放中的伺服器：{playing}",
+	"RESTART_IN_PLACE": "以相同版本重新啟動。目前播放中的伺服器：{playing}",
+	"MAINTENANCE_SOON": "提醒：機器人將於{start}離線約 {minutes} 分鐘進行更新。屆時音樂會停止，{end}前恢復。",
+	"MAINTENANCE_NOW": "現在離線約 {minutes} 分鐘進行更新，{end}前恢復。",
+	"MAINTENANCE_SCHEDULED": "已排定維護於{start}，離線 {minutes} 分鐘。使用中的伺服器會在 10 分鐘前收到通知。",
+	"MAINTENANCE_CANCELLED": "已取消排定的維護。",
+	"MAINTENANCE_NONE": "沒有排定的維護。",
+	"MAINTENANCE_NEXT": "下次維護：{start}，共 {minutes} 分鐘。",
+	"MAINTENANCE_WAITING": "等待套用：{version}（{subject}）",
+	"MAINTENANCE_UP_TO_DATE": "沒有等待中的新版本。",
+	"MAINTENANCE_WILL_SKIP": "沒有新版本時，定期維護會跳過。"
 }

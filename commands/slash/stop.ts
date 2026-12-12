@@ -61,7 +61,7 @@ export default {
 				content: languageText("stop", language),
 			});
 		}
-		interaction.reply({
+		await interaction.reply({
 			content: languageText("not_playing", language),
 		});
 	},

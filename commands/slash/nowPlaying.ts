@@ -35,7 +35,7 @@ export default {
 				content: languageText("not_playing", language),
 			});
 		const currentPos = player.getCurrentSongPosition();
-		interaction.reply({
+		await interaction.reply({
 			embeds: [
 				new EmbedBuilder()
 					.setTitle(languageText("now_playing_label", language))

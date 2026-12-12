@@ -73,3 +73,7 @@ required-features = ["voice-commands"]
 [[example]]
 name = "tts_check"
 required-features = ["voice-commands"]
+
+[[example]]
+name = "recogniser_memory"
+required-features = ["voice-commands"]

@@ -48,6 +48,10 @@ export enum ActionType {
 	Exit = "exit",
 	ReloadCommands = "reload",
 	ReloadSetting = "reloadSetting",
+	/** Put the staged release in now, as /restart does. */
+	ApplyUpdate = "applyUpdate",
+	/** Restart on the same version, as /restart force does. */
+	Restart = "restart",
 }
 
 export class ExpressEvent extends EventEmitter {

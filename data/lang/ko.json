@@ -47,6 +47,10 @@
 	"LOOP_ALREADY_FALSE": "반복 모드가 이미 비활성화되었습니다",
 	"SET_LOOP_TRUE": "반복 모드가 활성화되었습니다",
 	"SET_LOOP_FALSE": "반복 모드가 비활성화되었습니다",
+	"RADIO_ON": "라디오가 켜졌습니다. 대기열이 끝나면 당신과 이 서버의 재생 기록에서 고른 곡과 좋아하는 아티스트의 신곡을 계속 재생합니다",
+	"RADIO_OFF": "라디오가 꺼졌습니다",
+	"RADIO_NO_HISTORY": "아직 재생 기록이 없습니다. /play 로 몇 곡 재생한 뒤 다시 시도해 주세요",
+	"RADIO_STARTED": "라디오가 켜졌습니다. **[{title}]({url})** 재생 중",
 	"TOGGLE_AUTO_SKIP_TRUE": "자동 건너뛰기 (음악 외 모드) 기능이 활성화되었습니다.",
 	"TOGGLE_AUTO_SKIP_FALSE": "자동 건너뛰기 (음악 외 모드) 기능이 비활성화되었습니다.",
 	"AUTO_SKIP_ALREADY_TRUE": "자동 건너뛰기 (음악 외 모드) 기능은 이미 활성화되어 있습니다.",
@@ -390,6 +394,14 @@
 		},
 		"voicelanguage": {
 			"description": "사용하는 언어를 순서대로 고르고 제가 답할 언어를 고릅니다"
+		},
+		"radio": {
+			"description": "당신과 이 서버의 재생 기록에서 고른 곡을 계속 재생합니다",
+			"options": {
+				"enabled": {
+					"description": "라디오 켜기/끄기. 비워 두면 전환"
+				}
+			}
 		}
 	},
 	"SEARCH_PICK": "원하는 곡이 아닌가요? 아래에서 다른 검색 결과를 선택하세요.",
@@ -477,6 +489,13 @@
 	"VOICE_TRANSCRIPT_UNMATCHED": "-# 🎙️ {user}: “{text}” · 명령이 아님",
 	"VOICE_ANSWER": "-# 🎙️ {user}\n🗣️ {answer}",
 	"VOICE_ANSWER_TRANSCRIPT": "-# 🎙️ {user}: “{text}”\n🗣️ {answer}",
+	"MENTION_HEARD": "-# 💬 {user}: {command}",
+	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}: “{text}” → {command}",
+	"MENTION_WORKING": "-# 💬 {command}…",
+	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_UNMATCHED": "음악만 도와드릴 수 있어요. 예: {bot} 로파이 틀어줘, {bot} 스킵",
+	"MENTION_NOT_ALLOWED": "여기서는 {command}을(를) 쓸 수 없어요",
+	"MENTION_TOO_LONG": "너무 길어서 읽을 수 없어요. 한두 문장으로 말해 주세요",
 	"TRANSCRIPT_ON": "이제 제 이름을 부르면 들은 내용을 채널에 올립니다 (음성 명령이 켜진 모든 서버에서). `/transcript enabled:false`로 끌 수 있습니다.",
 	"TRANSCRIPT_OFF": "이제 당신의 말을 올리지 않습니다.",
 	"VOICE_FEEDBACK_ON": "이제 당신의 음성 명령으로 무엇을 하는지 소리로 알려 줍니다 (봇이 말할 수 있는 경우). `/voicefeedback enabled:false`로 끌 수 있습니다.",
@@ -610,5 +629,19 @@
 				"대기열"
 			]
 		}
-	}
+	},
+	"RESTART_NOT_LINKED": "먼저 대시보드에서 Discord 계정을 연결하세요.",
+	"RESTART_NOT_ADMIN": "이 봇의 관리자만 재시작할 수 있습니다.",
+	"RESTART_NOTHING_STAGED": "대기 중인 새 버전이 없습니다. 그래도 재시작하려면 force를 사용하세요.",
+	"RESTART_APPLYING": "{version}({subject})(으)로 업데이트하고 재시작합니다. 지금 재생 중인 서버: {playing}",
+	"RESTART_IN_PLACE": "같은 버전으로 재시작합니다. 지금 재생 중인 서버: {playing}",
+	"MAINTENANCE_SOON": "알림: 봇이 {start} 업데이트를 위해 약 {minutes}분 동안 오프라인이 됩니다. 그동안 음악이 멈추며 {end}까지 돌아옵니다.",
+	"MAINTENANCE_NOW": "업데이트를 위해 약 {minutes}분 동안 오프라인이 됩니다. {end}까지 돌아옵니다.",
+	"MAINTENANCE_SCHEDULED": "{start}에 점검을 예약했습니다({minutes}분 동안 오프라인). 사용 중인 서버에는 10분 전에 알립니다.",
+	"MAINTENANCE_CANCELLED": "예약된 점검을 취소했습니다.",
+	"MAINTENANCE_NONE": "예약된 점검이 없습니다.",
+	"MAINTENANCE_NEXT": "다음 점검: {start}, {minutes}분 동안",
+	"MAINTENANCE_WAITING": "적용 대기 중: {version} ({subject})",
+	"MAINTENANCE_UP_TO_DATE": "대기 중인 새 버전이 없습니다.",
+	"MAINTENANCE_WILL_SKIP": "새로운 것이 없는 동안 정기 점검은 건너뜁니다."
 }

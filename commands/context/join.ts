@@ -71,7 +71,7 @@ export default {
 		if (!player) return;
 		connection.subscribe(player);
 
-		interaction.reply({
+		await interaction.reply({
 			content: languageText("joined_voice", language),
 		});
 	},

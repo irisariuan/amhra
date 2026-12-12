@@ -1,0 +1,106 @@
+import { type Command } from "../../lib/interaction";
+import { SlashCommandBuilder } from "discord.js";
+import {
+	createResource,
+	ensureVoiceConnection,
+	getAudioPlayer,
+	getBotVoiceChannel,
+	getConnection,
+} from "../../lib/voice/core";
+import { languageText } from "../../lib/language";
+import { dcb, misc } from "../../lib/misc";
+import { topUpRadio } from "../../lib/voice/suggest";
+
+/**
+ * Radio mode: keep playing songs picked from what this server and the people
+ * in the voice channel listen to, with new releases from artists they like.
+ * Started with nothing playing, it picks the first song itself.
+ */
+export default {
+	data: new SlashCommandBuilder()
+		.setName("radio")
+		.setDescription(
+			"Keep playing songs picked from what you and this server listen to",
+		)
+		.addBooleanOption((option) =>
+			option
+				.setName("enabled")
+				.setDescription("Turn radio on or off; switches it if left empty")
+				.setRequired(false),
+		),
+	async execute({ interaction, client, language }) {
+		if (!interaction.guild)
+			return await interaction.reply({
+				content: languageText("server_only_command", language),
+			});
+		if (
+			!interaction.member ||
+			!("voice" in interaction.member) ||
+			!interaction.member.voice.channel
+		)
+			return await interaction.reply({
+				content: languageText("user_not_in_voice", language),
+			});
+		const botVoiceChannel = getBotVoiceChannel(interaction.guild, client);
+		if (
+			botVoiceChannel &&
+			getConnection(interaction.guild.id) &&
+			interaction.member.voice.channel.id !== botVoiceChannel.id
+		) {
+			return await interaction.reply({
+				content: languageText("not_same_voice", language),
+			});
+		}
+		const existing = client.player.get(interaction.guild.id);
+		const wanted =
+			interaction.options.getBoolean("enabled") ??
+			!existing?.customSetting.autoSuggest;
+
+		if (!wanted) {
+			if (existing) existing.customSetting.autoSuggest = false;
+			return await interaction.reply({
+				content: languageText("radio_off", language),
+			});
+		}
+
+		await interaction.deferReply();
+		const connection = ensureVoiceConnection(interaction);
+		const player = getAudioPlayer(
+			client,
+			interaction.guild.id,
+			interaction.channel,
+			language,
+			{ createPlayer: true },
+		);
+		if (!player || !connection) {
+			return interaction.editReply(misc.errorMessageObj(language));
+		}
+		connection.subscribe(player);
+		player.customSetting.autoSuggest = true;
+		dcb.log("Enabled radio mode");
+
+		// Something is on: the radio takes over once the queue runs out
+		if (player.isPlaying) {
+			if (!player.queue.length) void topUpRadio(player);
+			return interaction.editReply(languageText("radio_on", language));
+		}
+
+		// Nothing is on: pick the first song from the listening history
+		if (!player.queue.length && !(await topUpRadio(player))) {
+			return interaction.editReply(languageText("radio_no_history", language));
+		}
+		const url = player.getNextQueueItem();
+		const resource = url ? await createResource(url) : null;
+		if (!resource) {
+			return interaction.editReply(misc.errorMessageObj(language));
+		}
+		player.playResource(resource);
+		return interaction.editReply({
+			content: languageText("radio_started", language, {
+				title: resource.title,
+				url: resource.url,
+			}),
+			flags: ["SuppressEmbeds"],
+		});
+	},
+} as Command<SlashCommandBuilder>;

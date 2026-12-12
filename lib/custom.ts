@@ -41,6 +41,8 @@ import {
 import { dropExtraQueues, extraQueues } from "./voice/queues";
 import { prefetch } from "./voice/stream";
 import { Language } from "./interaction";
+import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHistory";
+import { topUpRadio } from "./voice/suggest";
 
 const setting = readSetting();
 
@@ -51,6 +53,8 @@ export interface Resource {
 	url: string;
 	startFrom?: number;
 	segments: Segment[] | null;
+	/** The rest of a track a cut-in interrupted: already counted as a listen. */
+	resumed?: boolean;
 	/**
 	 * The cache id, which is what the sidecar plays by.
 	 *
@@ -183,6 +187,8 @@ export interface QueueItem {
 	 * picks up where it was interrupted rather than from the top.
 	 */
 	seek?: number;
+	/** Put back after a cut-in: the rest of a track already started. */
+	resumed?: boolean;
 	/**
 	 * Silence before it in place of the queue's gap: set by where it was put
 	 * on the dashboard's timeline, to line it up with another queue.
@@ -450,6 +456,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	}
 
 	reset() {
+		if (this.queueId === 1) clearRadioPicks(this.guildId);
 		this.pauseCounter = 0;
 		this.pauseTimestamp = 0;
 
@@ -581,6 +588,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 				url: current.url,
 				repeating: false,
 				seek: Math.floor(position / 1000),
+				resumed: true,
 			});
 		}
 		// A cut-in is meant to be heard, and is: both backends end a queue's
@@ -603,7 +611,13 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.pauseCounter = 0;
 		this.startFrom = resource.startFrom ?? 0;
 		this.updateStartTime();
-		if (!replay) this.history.push(resource.url);
+		if (!replay) {
+			this.history.push(resource.url);
+			noteTrackStart(this, resource);
+			// Radio mode: the last song has started, so find the one after it
+			// now, while it plays, rather than in silence once it ends
+			if (!this.queue.length) void topUpRadio(this);
+		}
 
 		if (this.nativePlayback) {
 			this.startNative(this.nativePlayback, resource);
@@ -749,6 +763,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.startFrom = seconds * 1000;
 		this.pauseCounter = 0;
 		this.updateStartTime();
+		// Seeking while paused: the pause now counts from here. Left at when
+		// the pause began, the clock (here and on the dashboard) read before
+		// the new spot, and the resume added the time before the seek too.
+		if (this.isPaused) this.pauseTimestamp = this.startTime;
 		this.clearSongTimeouts();
 		this.updateSongTimeouts();
 		return true;
@@ -946,12 +964,26 @@ export class CustomAudioPlayer extends AudioPlayer {
 	signalIdle() {
 		this.emit(AudioPlayerStatus.Idle, this.state, this.state);
 	}
+	/**
+	 * Where a song someone queues goes when no place is asked for: the end,
+	 * or just before the radio's pick if that is waiting last, so a person's
+	 * choice is never held up behind the radio's.
+	 */
+	private appendIndex(insertIndex: number | undefined) {
+		if (insertIndex !== undefined) return insertIndex;
+		const last = this.queue.at(-1);
+		if (last && this.queueId === 1 && isRadioPick(this.guildId, last.url))
+			return this.queue.length - 1;
+		return undefined;
+	}
+
 	bulkAddToQueue(
 		links: string[],
 		repeating = false,
 		insertIndex?: number,
 		maxPrefetch = 5,
 	) {
+		insertIndex = this.appendIndex(insertIndex);
 		if (
 			setting.USE_YOUTUBE_DL &&
 			(this.queue.length > 0 || this.isPlaying)
@@ -983,6 +1015,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		insertIndex?: number,
 		allowPrefetch = true,
 	) {
+		insertIndex = this.appendIndex(insertIndex);
 		if (
 			setting.USE_YOUTUBE_DL &&
 			(this.queue.length > 0 || this.isPlaying) &&
@@ -1055,7 +1088,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			skipTo.segment[1],
 		);
 		if (!resource) return { success: false };
-		this.playResource(resource);
+		this.playResource(resource, true);
 		return { success: true, skipped: false, skipTo };
 	}
 

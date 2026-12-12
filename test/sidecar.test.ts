@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PROTOCOL_VERSION, Sidecar, fadeSettings, parseEvent, sidecarBin } from "../lib/voice/sidecar";
+import { SidecarPool } from "../lib/voice/sidecarPool";
 
 /**
  * Tests for the voice sidecar client, run against the real Rust process.
@@ -243,5 +247,49 @@ describeBuilt("Sidecar", () => {
 		});
 		await Bun.sleep(1_200);
 		expect(restarted).toBe(false);
+	});
+});
+
+describeBuilt("SidecarPool on the real binary", () => {
+	let pool: SidecarPool | null = null;
+	let copyDir: string | null = null;
+
+	function make() {
+		pool = new SidecarPool(sidecarBin.path(), {
+			make: (binary) => new Sidecar([], () => binary),
+			protocolVersion: PROTOCOL_VERSION,
+			helloTimeoutMs: 10_000,
+		});
+		pool.start();
+		return pool;
+	}
+
+	afterEach(() => {
+		pool?.stop();
+		pool = null;
+		if (copyDir) rmSync(copyDir, { recursive: true, force: true });
+		copyDir = null;
+	});
+
+	test("moves to another build of the binary that says hello", async () => {
+		const p = make();
+		await p.waitFor("hello", "", 10_000).catch(() => undefined);
+		copyDir = mkdtempSync(join(tmpdir(), "amhra-sidecar-"));
+		const copy = join(copyDir, "amhra-sidecar");
+		copyFileSync(sidecarBin.path(), copy);
+		chmodSync(copy, 0o755);
+		expect(await p.upgradeTo(copy)).toBe("upgraded");
+		expect(p.currentBinary).toBe(copy);
+		p.send({ type: "listSessions" });
+		const sessions = await p.waitFor("sessions", "", 5_000);
+		expect(sessions.guilds).toEqual([]);
+	});
+
+	test("refuses a binary that is not there, and keeps the one it has", async () => {
+		const p = make();
+		expect(await p.upgradeTo("/nonexistent/amhra-sidecar")).toBe("refused");
+		expect(p.currentBinary).toBe(sidecarBin.path());
+		p.send({ type: "listSessions" });
+		expect((await p.waitFor("sessions", "", 5_000)).guilds).toEqual([]);
 	});
 });

@@ -41,6 +41,10 @@
 //!   with `--recogniser-fallback <one of the others>` hearing each command
 //!   first, as a hint to Gemma and for when Gemma has no transcript; sensevoice is a quarter of the size, for small machines;
 //! - `--recogniser-threads <n>`: threads for speech recognition, default 2;
+//! - `--recogniser-idle-minutes <n>`: let the speech recogniser's model go
+//!   after this long with nothing to recognise, default 10; it is loaded
+//!   again when a call starts listening or on the next wake word. 0 loads it
+//!   at startup and keeps it;
 //! - `--recogniser-language <lang>`: auto (the default), en, zh, ja, ko or
 //!   yue, for every guild;
 //! - `--recogniser-provider cpu|gpu|coreml`: where speech recognition runs,
@@ -398,8 +402,13 @@ async fn dispatch(
 				Ok(worker) => worker,
 				Err(error) => {
 					let _ = events.send(Event::Error {
-						guild_id: Some(guild_id),
+						guild_id: Some(guild_id.clone()),
 						message: format!("could not start the audio thread: {error}"),
+					});
+					// Without this the bot thinks it joined and sits silent.
+					let _ = events.send(Event::Disconnected {
+						guild_id,
+						reason: format!("could not start the audio thread: {error}"),
 					});
 					return;
 				}
@@ -1007,15 +1016,20 @@ fn voice_sink(engine: &Engine, events: &Sender<Event>, guild_id: &str) -> VoiceS
 	})
 }
 
-/// Load the models and start the recogniser. Slow — the speech model is up
-/// to a gigabyte — so it happens once, at startup, before any guild
-/// connects.
+/// Load the wake word models and start the recogniser. The speech model is
+/// up to a gigabyte, so it is not loaded here unless
+/// `--recogniser-idle-minutes 0` asks for that: a call that starts listening,
+/// or a wake word after it was let go, loads it,
+/// and it is let go again when unused (see `voice_commands::lazy`).
 #[cfg(feature = "voice-commands")]
 fn start_voice_commands(events: &Sender<Event>, workers: &Workers) -> Option<Arc<Engine>> {
 	use amhra_sidecar::voice_commands::clips::{ClipStore, Outcome};
 	use amhra_sidecar::voice_commands::engine::Notice;
 	use amhra_sidecar::voice_commands::gate::GateConfig;
+	use amhra_sidecar::voice_commands::lazy::LazyTranscriber;
 	use amhra_sidecar::voice_commands::sherpa::{self, SherpaConfig};
+	use amhra_sidecar::voice_commands::Transcriber as _;
+	use std::time::Duration;
 
 	let models = option("--voice-models").unwrap_or_else(|| "models/voice".to_owned());
 	let keywords = option("--wake-keywords").unwrap_or_else(|| "data/wake-keywords.txt".to_owned());
@@ -1067,9 +1081,31 @@ fn start_voice_commands(events: &Sender<Event>, workers: &Workers) -> Option<Arc
 			if let Some(language) = option("--recogniser-language") {
 				config.recogniser_language = language;
 			}
-			sherpa::load(&config).map_err(|error| error.to_string())
+			let name = config.recogniser.name();
+			sherpa::load_lazily(&config).map(|(models, load)| (models, name, load)).map_err(|error| error.to_string())
 		});
-	let (models, recogniser) = match loaded {
+	let recogniser = match loaded {
+		Ok((models, name, load)) => {
+			// The recogniser is the big model: loaded when a call starts listening and
+			// let go after this long unused. 0 loads it now and keeps it.
+			let idle = option("--recogniser-idle-minutes").and_then(|minutes| minutes.parse::<u64>().ok()).unwrap_or(10).min(1440);
+			let mut lazy = LazyTranscriber::new(name, load, (idle > 0).then(|| Duration::from_secs(idle * 60)));
+			if idle == 0 {
+				// As before: a model that will not load turns voice commands off.
+				if let Err(error) = lazy.warm() {
+					let message = format!("voice commands are off: {error}");
+					eprintln!("{message}");
+					let _ = events.send(Event::Error { guild_id: None, message });
+					return None;
+				}
+			} else {
+				eprintln!("voice commands: {name} loads when a call starts listening, and is let go after {idle} min unused");
+			}
+			Ok((models, Box::new(lazy) as Box<dyn amhra_sidecar::voice_commands::Transcriber>))
+		}
+		Err(message) => Err(message),
+	};
+	let (models, recogniser) = match recogniser {
 		Ok(loaded) => loaded,
 		Err(message) => {
 			let message = format!("voice commands are off: {message}");
@@ -1199,8 +1235,8 @@ fn start_voice_commands(events: &Sender<Event>, workers: &Workers) -> Option<Arc
 	match Engine::start(models, recogniser, gate, report) {
 		Ok(engine) => {
 			match &classifier {
-				Some(dir) => eprintln!("voice commands: models loaded in {:?}, the wake classifier from {dir}", started.elapsed()),
-				None => eprintln!("voice commands: models loaded in {:?}", started.elapsed()),
+				Some(dir) => eprintln!("voice commands: wake word models loaded in {:?}, the wake classifier from {dir}", started.elapsed()),
+				None => eprintln!("voice commands: wake word models loaded in {:?}", started.elapsed()),
 			}
 			Some(Arc::new(engine))
 		}

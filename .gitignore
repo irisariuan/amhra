@@ -7,7 +7,6 @@ test/*
 !test/preload.ts
 
 package-lock.json
-bun.lock*
 
 .vscode/*
 
@@ -26,6 +25,7 @@ data/lyricsDelay.json
 data/lyricsDelay.json.tmp
 data/recordings/*
 data/lastUsed.record
+data/sessionReset.done
 
 **/cache/*
 
@@ -52,3 +52,5 @@ rust/recordings/
 
 # Python bytecode
 __pycache__/
+data/listenHistory.json
+data/listenHistory.json.tmp

@@ -1,0 +1,224 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { Channel } from "discord.js";
+import type { CustomAudioPlayer, Resource } from "../custom";
+import { globalApp } from "../misc";
+import { getYouTubeVideoId } from "../youtube";
+import type { ListenEvent } from "./radioPlan";
+
+/**
+ * What each guild, and each member, has listened to: what radio mode learns
+ * from. Kept in a file like the other per-guild choices, so it survives a
+ * restart and needs no database.
+ *
+ * A play is written to the guild's list and to the list of every person in
+ * the voice channel when it started, so a member's taste follows them from
+ * one server to the next.
+ */
+
+/** The most kept per guild or member; the oldest go first. */
+export const MAX_EVENTS = 400;
+const WRITE_DELAY_MS = 5_000;
+
+interface HistoryFile {
+	guilds: Record<string, ListenEvent[]>;
+	users: Record<string, ListenEvent[]>;
+}
+
+let file = `${process.cwd()}/data/listenHistory.json`;
+let data: HistoryFile | null = null;
+let writeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Point the store at another file, for tests. Drops what was loaded. */
+export function useHistoryFile(path: string) {
+	file = path;
+	data = null;
+	if (writeTimer) clearTimeout(writeTimer);
+	writeTimer = null;
+}
+
+function load(): HistoryFile {
+	if (data) return data;
+	try {
+		data = existsSync(file)
+			? (JSON.parse(readFileSync(file, "utf8")) as HistoryFile)
+			: { guilds: {}, users: {} };
+	} catch (error) {
+		globalApp.warn(`Listen history unreadable, starting afresh: ${error}`);
+		data = { guilds: {}, users: {} };
+	}
+	data.guilds ??= {};
+	data.users ??= {};
+	return data;
+}
+
+/** Write now rather than in a few seconds. */
+export function flushHistory() {
+	if (writeTimer) clearTimeout(writeTimer);
+	writeTimer = null;
+	if (!data) return;
+	try {
+		writeFileSync(`${file}.tmp`, JSON.stringify(data));
+		renameSync(`${file}.tmp`, file);
+	} catch (error) {
+		globalApp.warn(`Failed to save listen history: ${error}`);
+	}
+}
+
+function scheduleWrite() {
+	if (writeTimer) return;
+	writeTimer = setTimeout(flushHistory, WRITE_DELAY_MS);
+	writeTimer.unref?.();
+}
+
+function append(list: Record<string, ListenEvent[]>, id: string, event: ListenEvent) {
+	const events = (list[id] ??= []);
+	events.push(event);
+	if (events.length > MAX_EVENTS) events.splice(0, events.length - MAX_EVENTS);
+}
+
+/** What is playing in each guild, to tell a skip from a listen. */
+const current = new Map<
+	string,
+	{ id: string; at: number; durationSec: number; listeners: string[] }
+>();
+/** Tracks each guild's radio queued, by video id, until they start. */
+const radioPicks = new Map<string, Set<string>>();
+
+/** Note that the radio queued this, so its play counts as the radio's. */
+export function markRadioPick(guildId: string, url: string) {
+	const id = getYouTubeVideoId(url);
+	if (!id) return;
+	const picks = radioPicks.get(guildId) ?? new Set<string>();
+	picks.add(id);
+	radioPicks.set(guildId, picks);
+}
+
+/** The queue was cleared: what the radio had queued is gone with it. */
+export function clearRadioPicks(guildId: string) {
+	radioPicks.delete(guildId);
+}
+
+/** Whether a track the radio queued is still waiting in the guild's queue. */
+export function isRadioPick(guildId: string, url: string) {
+	const id = getYouTubeVideoId(url);
+	return !!id && !!radioPicks.get(guildId)?.has(id);
+}
+
+/** A track started: write it to the guild and to everyone listening. */
+export function recordListen(
+	guildId: string,
+	listeners: string[],
+	track: { url: string; title: string; channel: string; durationSec: number },
+	now = Date.now(),
+) {
+	const id = getYouTubeVideoId(track.url);
+	if (!id) return;
+	const picks = radioPicks.get(guildId);
+	const event: ListenEvent = {
+		id,
+		title: track.title,
+		channel: track.channel,
+		at: now,
+	};
+	if (picks?.delete(id)) event.radio = true;
+	const store = load();
+	append(store.guilds, guildId, event);
+	for (const user of listeners) append(store.users, user, { ...event });
+	current.set(guildId, { id, at: now, durationSec: track.durationSec, listeners });
+	scheduleWrite();
+}
+
+/**
+ * The guild's track was skipped. Counted against it only if it was skipped
+ * early: before halfway, or before 30 seconds when its length is unknown.
+ */
+export function recordSkip(guildId: string, now = Date.now()) {
+	const playing = current.get(guildId);
+	if (!playing) return false;
+	current.delete(guildId);
+	const heardSec = (now - playing.at) / 1000;
+	const limit = playing.durationSec > 0 ? playing.durationSec / 2 : 30;
+	if (heardSec >= limit) return false;
+	const store = load();
+	const mark = (events: ListenEvent[] | undefined) => {
+		const event = events?.findLast(
+			(e) => e.id === playing.id && e.at === playing.at,
+		);
+		if (event) event.skipped = true;
+	};
+	mark(store.guilds[guildId]);
+	for (const user of playing.listeners) mark(store.users[user]);
+	scheduleWrite();
+	return true;
+}
+
+/**
+ * The history the radio learns from, oldest first: what the people listening
+ * now have heard anywhere, and what has been played in this guild. A play
+ * found in both counts once.
+ */
+export function historyFor(guildId: string, listeners: string[]): ListenEvent[] {
+	const store = load();
+	const seen = new Set<string>();
+	const merged: ListenEvent[] = [];
+	const add = (events: ListenEvent[] | undefined) => {
+		for (const event of events ?? []) {
+			const key = `${event.id}:${event.at}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			merged.push(event);
+		}
+	};
+	for (const user of listeners) add(store.users[user]);
+	add(store.guilds[guildId]);
+	return merged.sort((a, b) => a.at - b.at);
+}
+
+/** The guild's own history, oldest first. */
+export function guildHistory(guildId: string): ListenEvent[] {
+	return load().guilds[guildId] ?? [];
+}
+
+/** The people, not bots, in the voice channel the bot is in for this guild. */
+export function listenersOf(channel: Channel | null): string[] {
+	if (!channel || !("guild" in channel) || !channel.guild) return [];
+	const voice = channel.guild.members.me?.voice.channel;
+	if (!voice) return [];
+	return [...voice.members.filter((member) => !member.user.bot).keys()];
+}
+
+/** Called as a queue starts a track. Only queue 1 counts: the rest are mixed in. */
+export function noteTrackStart(player: CustomAudioPlayer, resource: Resource) {
+	if (player.queueId !== 1) return;
+	// A track picked up again after a cut-in was already counted when it began,
+	// but a skip from here on is a skip of it, not of the cut-in
+	if (resource.resumed) {
+		const id = getYouTubeVideoId(resource.url);
+		const began = id && guildHistory(player.guildId).findLast((e) => e.id === id);
+		if (!id || !began) {
+			current.delete(player.guildId);
+			return;
+		}
+		current.set(player.guildId, {
+			id,
+			at: began.at,
+			durationSec: resource.details?.durationInSec ?? 0,
+			listeners: listenersOf(player.channel),
+		});
+		return;
+	}
+	try {
+		recordListen(player.guildId, listenersOf(player.channel), {
+			url: resource.url,
+			title: resource.title,
+			channel: resource.channel?.name ?? "",
+			durationSec: resource.details?.durationInSec ?? 0,
+		});
+	} catch (error) {
+		globalApp.warn(`Failed to record a listen: ${error}`);
+	}
+}
+
+// A restart should not lose the last few seconds of listens
+// ("exit", not "beforeExit": the bot leaves through process.exit, which skips it)
+process.once("exit", flushHistory);

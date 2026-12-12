@@ -15,6 +15,9 @@ import { bindSchedules } from "./lib/voice/schedule";
 import { bindAutoJoin } from "./lib/voice/autoJoin";
 import { bindVoiceCommands } from "./lib/voice/voiceCommands";
 import { voiceCommandsAllowed } from "./lib/voice/voiceSetting";
+import { bindMentionCommands } from "./lib/mention/mentionCommands";
+import { startAutoUpgrade, supervised } from "./lib/autoUpgrade";
+import { startMaintenance } from "./lib/maintenance";
 
 const setting = readSetting();
 
@@ -85,6 +88,8 @@ const setting = readSetting();
 			bindVoiceCommands(client, slashCommand);
 		}
 	}
+	// "@Amhra play some lofi": on unless the owner turned it off.
+	if (setting.MENTION_COMMANDS !== false) bindMentionCommands(client, slashCommand);
 	// Ends the gaps queues leave between songs, on either backend.
 	bindQueueWaits(client);
 	// Watches for players to go idle and for channels to empty out. Started
@@ -104,4 +109,11 @@ const setting = readSetting();
 		),
 	);
 	client.login(token);
+	// Under the deploy supervisor, move to each new release CI published once
+	// no server is listening. docs/DEPLOY.md.
+	if (result === "prod" && supervised()) {
+		console.log(chalk.bgBlue.whiteBright("Upgrades itself when every server is quiet"));
+		startAutoUpgrade(client);
+		startMaintenance(client);
+	}
 })();

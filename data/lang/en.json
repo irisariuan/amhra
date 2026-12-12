@@ -47,6 +47,10 @@
 	"LOOP_ALREADY_FALSE": "Loop mode is already disabled",
 	"SET_LOOP_TRUE": "Loop mode is now enabled",
 	"SET_LOOP_FALSE": "Loop mode is now disabled",
+	"RADIO_ON": "Radio is on: when the queue runs out, I'll keep playing songs picked from what you and this server listen to, plus new releases from artists you like",
+	"RADIO_OFF": "Radio is off",
+	"RADIO_NO_HISTORY": "Radio has nothing to go on yet. Play a few songs with /play first, then try again",
+	"RADIO_STARTED": "Radio is on. Playing **[{title}]({url})**",
 	"TOGGLE_AUTO_SKIP_TRUE": "Auto-skip non-music mode is now enabled",
 	"TOGGLE_AUTO_SKIP_FALSE": "Auto-skip non-music mode is now disabled",
 	"AUTO_SKIP_ALREADY_TRUE": "Auto-skip non-music mode is already enabled",
@@ -349,6 +353,14 @@
 		},
 		"voicelanguage": {
 			"description": "Choose the languages you speak, in order, and the one I answer you in"
+		},
+		"radio": {
+			"description": "Keep playing songs picked from what you and this server listen to",
+			"options": {
+				"enabled": {
+					"description": "Turn radio on or off; switches it if left empty"
+				}
+			}
 		}
 	},
 	"SEARCH_PICK": "Not the right song? Pick another result below.",
@@ -436,6 +448,13 @@
 	"VOICE_TRANSCRIPT_UNMATCHED": "-# 🎙️ {user}: “{text}” · not a command",
 	"VOICE_ANSWER": "-# 🎙️ {user}\n🗣️ {answer}",
 	"VOICE_ANSWER_TRANSCRIPT": "-# 🎙️ {user}: “{text}”\n🗣️ {answer}",
+	"MENTION_HEARD": "-# 💬 {user}: {command}",
+	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}: “{text}” → {command}",
+	"MENTION_WORKING": "-# 💬 {command}…",
+	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_UNMATCHED": "I only do music. Try {bot} play some lofi, or {bot} skip",
+	"MENTION_NOT_ALLOWED": "You can't use {command} here",
+	"MENTION_TOO_LONG": "That's too long for me to read. Keep it to a sentence or two",
 	"VOICE_SAY_PLAY": "Playing {title}.",
 	"VOICE_SAY_PLAY_NEXT": "Playing {title} next.",
 	"VOICE_SAY_PLAY_QUEUED": "Added {title} to the queue.",
@@ -622,5 +641,19 @@
 				"now playing"
 			]
 		}
-	}
+	},
+	"RESTART_NOT_LINKED": "Link your Discord account from the dashboard first.",
+	"RESTART_NOT_ADMIN": "Only an admin of this bot can restart it.",
+	"RESTART_NOTHING_STAGED": "There is no new version waiting. Use force to restart anyway.",
+	"RESTART_APPLYING": "Updating to {version} ({subject}) and restarting. Servers playing now: {playing}.",
+	"RESTART_IN_PLACE": "Restarting on the same version. Servers playing now: {playing}.",
+	"MAINTENANCE_SOON": "Heads up: the bot goes offline {start} for about {minutes} minutes to update. Music will stop then and it will be back by {end}.",
+	"MAINTENANCE_NOW": "Going offline now for about {minutes} minutes to update. Back by {end}.",
+	"MAINTENANCE_SCHEDULED": "Maintenance scheduled {start}, offline for {minutes} minutes. Servers in use are told 10 minutes before.",
+	"MAINTENANCE_CANCELLED": "The scheduled maintenance is cancelled.",
+	"MAINTENANCE_NONE": "No maintenance is scheduled.",
+	"MAINTENANCE_NEXT": "Next maintenance: {start}, for {minutes} minutes.",
+	"MAINTENANCE_WAITING": "Waiting to be put in: {version} ({subject}).",
+	"MAINTENANCE_UP_TO_DATE": "Nothing new is waiting.",
+	"MAINTENANCE_WILL_SKIP": "The repeating window is skipped while there is nothing new."
 }
