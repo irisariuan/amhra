@@ -371,8 +371,6 @@ export function fadeSettings() {
 }
 
 let shared: SidecarPool | null = null;
-/** The protocol the running sidecar said hello with; 0 before it does. */
-let helloVersion = 0;
 
 /**
  * The process-wide sidecar, started on first use. With voice commands allowed
@@ -389,9 +387,6 @@ export function sidecar(): SidecarPool {
 			make: (binary) => new Sidecar(() => voiceCommandArgs(), () => binary),
 			protocolVersion: PROTOCOL_VERSION,
 			log: (message) => dcb.log(message),
-		});
-		shared.on("hello", (payload: { version: number }) => {
-			helloVersion = payload.version;
 		});
 		shared.start();
 	}
@@ -421,14 +416,13 @@ export function sendWakeClipUsers(userIds: string[], allExcept: boolean) {
 	if (!shared?.running) return;
 	// A sidecar older than protocol 3 ignores allExcept and would keep the
 	// clips of exactly those named, so it is told to keep nobody's.
-	if (allExcept && helloVersion < 3) shared.send({ type: "setWakeClipUsers", userIds: [], allExcept: false });
+	if (allExcept && shared.oldestProtocol < 3) shared.send({ type: "setWakeClipUsers", userIds: [], allExcept: false });
 	else shared.send({ type: "setWakeClipUsers", userIds, allExcept });
 }
 
 export function stopSidecar() {
 	shared?.stop();
 	shared = null;
-	helloVersion = 0;
 }
 
 /**

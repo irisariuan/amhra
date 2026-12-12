@@ -174,6 +174,18 @@ describe("upgrading per server", () => {
 		expect(sentOnHello).toBe(1);
 	});
 
+	test("the oldest protocol counts an old process still holding a server", async () => {
+		const { p, made } = pool(sayHello());
+		made[0].say({ type: "hello", version: 1, pid: 1 });
+		p.send(connect("busy"));
+		made[0].say({ type: "ready", guildId: "busy", daveVersion: 1 });
+		expect(p.oldestProtocol).toBe(1);
+		await p.upgradeTo("new");
+		expect(p.oldestProtocol).toBe(1);
+		p.send({ type: "disconnect", guildId: "busy" } as SidecarCommand);
+		expect(p.oldestProtocol).toBe(2);
+	});
+
 	test("a binary that never says hello is reported slow and the old one carries on", async () => {
 		const { p, made } = pool();
 		expect(await p.upgradeTo("new")).toBe("slow");
