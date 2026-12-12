@@ -4,15 +4,33 @@
 
 ## Installation and building the project
 ### Bun
-```
+```sh
 bun install
-bunx tsc
+bun run build         # Prisma client + TypeScript into dist/
+bun run build:native  # Rust voice binaries, on the shared ONNX Runtime
 ```
 ### NPM
-```
+```sh
 npm install
-npx tsc
+npx prisma generate && npx tsc
 ```
+
+### Scripts
+
+| Script | What it does |
+| --- | --- |
+| `bun run build` | generates the Prisma client and compiles TypeScript into `dist/` |
+| `bun run build:native` | builds `amhra-sidecar` (with voice commands) and `amhra-fetch` into `rust/target/release/`, linked to sherpa-onnx's shared ONNX Runtime: about 3.4 times as fast at recognising commands on the CPU, and Core ML on macOS. Its `.so`/`.dylib` files land beside the binaries; keep them together. The first run downloads sherpa-onnx (about 10MB) |
+| `bun run build:native:static` | the same with ONNX Runtime linked in statically, one file per binary: what the CI release ships (about 20MB download) |
+| `bun run build:rust` | builds the Rust workspace with default features (no voice commands); quicker |
+| `bun run build:all` | `build` then `build:native` |
+| `bun run typecheck` | checks the TypeScript without writing `dist/`, as CI does |
+| `bun start` | starts the built bot in production mode (`TOKEN`) |
+| `bun run start:dev` | starts the built bot and asks which token to use (`TOKEN` or `TESTING_TOKEN`) |
+| `bun run start:supervised` | starts the deploy supervisor, which runs the bot and keeps it up to date; see [docs/DEPLOY.md](docs/DEPLOY.md) |
+| `bun run test` / `bun run test:all` | TypeScript tests / those plus the Rust tests |
+
+`start` does not build first: run `bun run build` after pulling.
 
 ## Setting Up
 
@@ -161,9 +179,10 @@ that passed CI, see [docs/DEPLOY.md](docs/DEPLOY.md).
 ### Node
 Node 22.22.2 or later in 22, 24.15.0 or later in 24, or 26 and up: what `@distube/ytdl-core` 5 needs. The build is CommonJS and loads it, an ES module, through Node's `require`.
 
-`node dist/main.js`
+`node dist/index.js --prod`
 ### Bun
-`bun dist/main.js`
+`bun start` (the same as `bun dist/index.js --prod`). Leave out `--prod`, or use
+`bun run start:dev`, to be asked whether to run on `TOKEN` or `TESTING_TOKEN`.
 
 ---
 # Enjoy your bot!
