@@ -22,6 +22,12 @@ The old shared admin password is gone — admin is now a per-account flag, grant
   only ever talks to the dashboard origin (the dashboard proxies to the bot).
 - **Anonymous tokens** are likewise stored only as SHA-256 hashes with a hard expiry, and are
   scoped to the guild(s) they were minted for.
+- **Token generation:** session and anonymous tokens come from `lib/token.ts`, which draws
+  every character from `crypto.randomInt` (the OS secure random source), never
+  `Math.random()`. 64 characters for sessions, 48 for dashboard links.
+- **Operator-only Discord commands** (`/restart`, `/superreset`) go through
+  `requireBotAdmin` (`lib/auth/botAdmin.ts`): the caller's Discord account must be linked to an
+  Amhra account with the Admin bit. Discord server roles do not count.
 - Expired sessions, challenges, and anonymous accounts are garbage-collected every 30 minutes.
 
 ## Authorization header schemes (dashboard proxy → bot)

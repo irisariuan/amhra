@@ -3,15 +3,9 @@ import crypto from "node:crypto";
 import { misc } from "../misc";
 import { prisma } from "./core";
 
-export const Permission = {
-	User: 1 << 0,
-	Admin: 1 << 1,
-	HasSettings: 1 << 2,
-} as const;
+import { Permission } from "../permission";
 
-export function hasPermission(account: Account, permission: number): boolean {
-	return (account.permission & permission) === permission;
-}
+export { Permission, hasPermission } from "../permission";
 
 /** Hashes a raw token for storage/lookup. Raw tokens are never persisted. */
 export function hashToken(token: string): string {

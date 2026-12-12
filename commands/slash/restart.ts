@@ -1,8 +1,7 @@
 import type { Command } from "../../lib/interaction";
 
 import { SlashCommandBuilder } from "discord.js";
-import { getAccountByDiscordId } from "../../lib/auth/discord";
-import { Permission, hasPermission } from "../../lib/db/account";
+import { requireBotAdmin } from "../../lib/auth/botAdmin";
 import { pendingRelease, requestApply, requestRestart } from "../../lib/deploy";
 import { languageText } from "../../lib/language";
 import { globalApp } from "../../lib/misc";
@@ -32,21 +31,8 @@ export default {
 				),
 		),
 	async execute({ interaction, client, language }) {
-		const account = await getAccountByDiscordId(interaction.user.id).catch(
-			() => null,
-		);
-		if (!account) {
-			return interaction.reply({
-				content: languageText("restart_not_linked", language),
-				ephemeral: true,
-			});
-		}
-		if (!hasPermission(account, Permission.Admin)) {
-			return interaction.reply({
-				content: languageText("restart_not_admin", language),
-				ephemeral: true,
-			});
-		}
+		const account = await requireBotAdmin(interaction, language);
+		if (!account) return;
 
 		const force = interaction.options.getBoolean("force") ?? false;
 		const pending = pendingRelease();

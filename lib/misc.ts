@@ -6,6 +6,7 @@ import removeAnsi from "strip-ansi";
 import { existsSync } from "node:fs";
 import { Language } from "./interaction";
 import { languageText } from "./language";
+import { generateToken } from "./token";
 
 export async function addLogLine(data: string, logCategory: string) {
 	if (!existsSync(`${process.cwd()}/data/log/${logCategory}.log`)) {
@@ -84,15 +85,8 @@ export const misc = {
 	createFormattedName(member: GuildMember) {
 		return `${member?.nickname ?? member?.user?.displayName} (${member?.user?.tag}, ID: ${member?.user?.id})`;
 	},
-	generateToken(n: number) {
-		const chars =
-			"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-		let token = "";
-		for (let i = 0; i < n; i++) {
-			token += chars[Math.floor(Math.random() * chars.length)];
-		}
-		return token;
-	},
+	/** Secure random token; see lib/token.ts. */
+	generateToken,
 	removeBearer(input: string) {
 		if (input.startsWith("Bearer ")) {
 			return input.slice(7);

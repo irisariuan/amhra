@@ -12,6 +12,8 @@
 	"DISCONNECTED": "已斷線！",
 	"STOP": "已停止音樂！",
 	"SUPER_RESET": "超級重置完成！",
+	"BOT_ADMIN_NOT_LINKED": "只有 Amhra 管理員可以使用此指令。請先在控制台連結你的 Discord 帳號。",
+	"BOT_ADMIN_ONLY": "只有 Amhra 管理員可以使用此指令。",
 	"RESUME": "已恢復！",
 	"FAILED_RESUME": "恢復歌曲失敗！",
 	"PAUSE": "已暫停！",
@@ -272,7 +274,7 @@
 		},
 		"superreset": {
 			"name": "超級重置",
-			"description": "超級重置播放器 (如果發生非常嚴重的錯誤)"
+			"description": "超級重置所有播放器 (僅限管理員，如果發生非常嚴重的錯誤)"
 		},
 		"nowplaying": {
 			"name": "正在播放",

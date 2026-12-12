@@ -12,6 +12,8 @@
 	"DISCONNECTED": "Disconnected!",
 	"STOP": "Stopped the music!",
 	"SUPER_RESET": "Super reset done!",
+	"BOT_ADMIN_NOT_LINKED": "Only Amhra admins can use this command. Link your Discord account from the dashboard first.",
+	"BOT_ADMIN_ONLY": "Only Amhra admins can use this command.",
 	"RESUME": "Resumed!",
 	"FAILED_RESUME": "Fail to resume the song!",
 	"PAUSE": "Paused!",
@@ -234,7 +236,7 @@
 			"description": "Reset the player (if something goes wrong)"
 		},
 		"superreset": {
-			"description": "Super reset the player (if something REALLY goes wrong)"
+			"description": "Super reset every player (admin only, if something REALLY goes wrong)"
 		},
 		"nowplaying": {
 			"description": "Show the currently playing song",

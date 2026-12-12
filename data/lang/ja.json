@@ -12,6 +12,8 @@
 	"DISCONNECTED": "切断されました！",
 	"STOP": "音楽を停止しました！",
 	"SUPER_RESET": "スーパーリセット完了！",
+	"BOT_ADMIN_NOT_LINKED": "このコマンドはAmhraの管理者のみ使用できます。まずダッシュボードからDiscordアカウントを連携してください。",
+	"BOT_ADMIN_ONLY": "このコマンドはAmhraの管理者のみ使用できます。",
 	"RESUME": "再開しました！",
 	"FAILED_RESUME": "曲の再開に失敗しました！",
 	"PAUSE": "一時停止しました！",
@@ -272,7 +274,7 @@
 		},
 		"superreset": {
 			"name": "スーパーリセット",
-			"description": "プレイヤーをスーパーリセットします（本当に問題が発生した場合）"
+			"description": "すべてのプレイヤーをスーパーリセットします（管理者のみ、本当に問題が発生した場合）"
 		},
 		"nowplaying": {
 			"name": "再生中",
