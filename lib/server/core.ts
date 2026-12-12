@@ -26,7 +26,12 @@ import {
 	finishAuthentication,
 	finishRegistration,
 } from "../auth/webauthn";
-import { createSession, deleteSession, collectGarbage } from "../db/session";
+import {
+	createSession,
+	deleteSession,
+	collectGarbage,
+	signOutLegacySessions,
+} from "../db/session";
 import { getSuggestions } from "../voice/suggest";
 import {
 	delayLyrics,
@@ -41,6 +46,7 @@ import { readSetting, reloadSetting, writeJsonSync } from "../setting";
 import {
 	accountCanAccessGuild,
 	auth,
+	authenticate,
 	basicCheckBuilder,
 	checkGuildMiddleware,
 	getRequestAccount,
@@ -161,6 +167,18 @@ export async function initServer(client: CustomClient) {
 	const logQueue = await load(...(setting.PRELOAD ?? []));
 	const videoCache = new NodeCache({ stdTTL: 60 * 60 * 24 * 5 });
 
+	// One time only: drop logins whose tokens came from Math.random.
+	try {
+		const cleared = await signOutLegacySessions();
+		if (cleared) {
+			globalApp.important(
+				`Signed everyone out once: cleared ${cleared.sessions} sessions and expired ${cleared.anonymous} anonymous tokens`,
+			);
+		}
+	} catch (e) {
+		globalApp.err("One-time sign-out failed, will retry next boot:", e);
+	}
+
 	// Periodically prune expired sessions, challenges, and anonymous accounts.
 	setInterval(() => collectGarbage().catch(() => {}), 1000 * 60 * 30);
 
@@ -271,9 +289,12 @@ export async function initServer(client: CustomClient) {
 		auth(Permission.User, false),
 		basicCheckBuilder(["challengeId", "response"]),
 		async (req, res) => {
+			const account = getRequestAccount(res);
+			if (!account) return res.sendStatus(401);
 			const result = await finishRegistration(
 				req.body.challengeId,
 				req.body.response,
+				account.id,
 			);
 			return res.sendStatus(result ? 200 : 400);
 		},
@@ -297,11 +318,15 @@ export async function initServer(client: CustomClient) {
 		jsonParser,
 		basicCheckBuilder(["code"]),
 		async (req, res) => {
+			// No auth middleware runs on this route (signing in with Discord
+			// needs none), so the session has to be read here. Reading it from
+			// res.locals, which only that middleware fills, always came back
+			// empty: linking Discord made a second account instead.
 			let linkTo: string | undefined;
 			const parsed = parseAuthScheme(req.headers.authorization);
 			if (parsed?.scheme === "session") {
-				const account = getRequestAccount(res);
-				linkTo = account?.id;
+				const current = await authenticate(req);
+				if (current?.type === "web") linkTo = current.id;
 			}
 			const account = await resolveDiscordLogin(req.body.code, linkTo);
 			if (!account) return res.sendStatus(400);
@@ -735,7 +760,9 @@ export async function initServer(client: CustomClient) {
 				const content = await Promise.all(
 					Array.from(client.player.keys()).map(async (id) => ({
 						id,
-						name: (await client.guilds.fetch(id)).name ?? null,
+						name:
+								(await client.guilds.fetch(id).catch(() => null))?.name ??
+								null,
 					})),
 				);
 				return res.json({ content });
@@ -746,7 +773,9 @@ export async function initServer(client: CustomClient) {
 						.filter((id) => client.player.has(id))
 						.map(async (id) => ({
 							id,
-							name: (await client.guilds.fetch(id)).name ?? null,
+							name:
+								(await client.guilds.fetch(id).catch(() => null))?.name ??
+								null,
 						})),
 				);
 				return res.json({ content });

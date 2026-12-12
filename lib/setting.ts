@@ -1,5 +1,6 @@
 import { writeFileSync, readFileSync } from "node:fs";
 import { reloadLanguages } from "./language";
+import type { MaintenanceDay } from "./maintenancePlan";
 
 let setting: Setting | null = null;
 
@@ -107,6 +108,34 @@ export interface Setting {
 	 * playing or not. Negative disables it. Defaults to a minute.
 	 */
 	AUTO_LEAVE_ALONE?: number;
+	/**
+	 * Restart into a new release on its own once no server is playing or
+	 * listening (lib/autoUpgrade.ts). Only under the deploy supervisor. On
+	 * unless set to false.
+	 */
+	AUTO_UPGRADE?: boolean;
+	/**
+	 * Move the Rust voice binary to a new build one server at a time, when
+	 * only Rust changed (lib/nativeUpgrade.ts). On unless set to false.
+	 */
+	VOICE_UPGRADE_PER_SERVER?: boolean;
+	/**
+	 * A repeating maintenance window: the bot goes offline at this local time,
+	 * "HH:MM", to put in whatever is staged, after telling servers in use
+	 * (lib/maintenance.ts). Unset for none. One-off windows are scheduled
+	 * with /maintenance.
+	 */
+	MAINTENANCE_TIME?: string;
+	/** IANA time zone of MAINTENANCE_TIME, such as "Asia/Hong_Kong". UTC if unset. */
+	MAINTENANCE_TIMEZONE?: string;
+	/** Days it runs on; every day if unset or empty. */
+	MAINTENANCE_DAYS?: MaintenanceDay[];
+	/** How long the bot stays offline. 15 if unset. */
+	MAINTENANCE_MINUTES?: number;
+	/** How long before it servers are told. 10 if unset. */
+	MAINTENANCE_ANNOUNCE_MINUTES?: number;
+	/** Skip the window when nothing new is staged. On unless false. */
+	MAINTENANCE_ONLY_WITH_UPDATE?: boolean;
 	PREFIX: string;
 	USE_COOKIES: boolean;
 	MAX_CACHE_IN_GB: number;
@@ -148,7 +177,7 @@ export interface Setting {
 	/** Its wake phrases; defaults to training/wake/keywords.txt */
 	VOICE_WAKE_KEYWORDS?: string;
 	/**
-	 * The wake word classifier from training/wake/classifier/export.py, e.g.
+	 * The wake word classifier from amhra-wake's classifier/export.py (https://github.com/irisariuan/amhra-wake), e.g.
 	 * models/voice/wake-classifier, to hear the name with instead of the wake
 	 * model; VOICE_WAKE_MODEL and VOICE_WAKE_KEYWORDS are then unused. Unset
 	 * by default: it is an experiment.

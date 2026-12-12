@@ -1,22 +1,30 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 /**
- * The bot's half of the deploy loop.
+ * The bot's half of the deploy loop. docs/DEPLOY.md has the whole picture.
  *
- * A launchd agent on the host (scripts/deploy/deploy.sh) watches origin/main,
- * waits for CI to go green, builds and tests that commit in a staging clone,
- * and records the result here. Nothing it does touches the running bot: a music
- * bot that restarts itself mid-song is worse than one that is a few commits
- * behind, so applying the update is an explicit admin action.
+ * CI publishes a GitHub release for every commit on main that passed it, and
+ * only those. The supervisor on the host (scripts/deploy/run.ts) checks for a
+ * new release, builds it in a staging clone (scripts/deploy/stage.ts), and
+ * records the result here. Nothing it does touches the running bot: a music bot
+ * that restarts itself mid-song is worse than one that is a few commits behind.
  *
  * Applying is two steps that meet in this file. The bot sets `applyRequested`
- * and exits; scripts/deploy/run.sh — the launchd entry point, which restarts the
- * bot on every exit — sees the flag while the process is down, fast-forwards the
- * checkout, copies the staged build in, and starts the new version. The swap
+ * and exits, either because an admin ran /restart or because lib/autoUpgrade.ts
+ * saw that no server was listening to anything. The supervisor, which restarts
+ * the bot on every exit, sees the flag while the process is down, fast-forwards
+ * the checkout, moves the staged build in, and starts the new version. The swap
  * happens with nothing running, so no module ever loads against a tree that
- * changed underneath it.
+ * changed underneath it. If the new version then fails to stay up, the
+ * supervisor puts the old one back and marks the release as failed.
  *
  * The state file lives outside the repository (see `statePath`) because both
  * halves need it and neither should be dirtying the checkout to get at it.
@@ -29,6 +37,31 @@ export interface PendingRelease {
 	subject: string;
 	/** ISO timestamp of when the staging build finished. */
 	builtAt: string;
+	/** The GitHub release it came from, such as `build-42`. */
+	tag?: string;
+	/**
+	 * Set when the release must not be applied without a person: a changed
+	 * database schema needs `prisma db push`, which nothing here runs. The bot
+	 * leaves such a release for /restart.
+	 */
+	manualReason?: string;
+}
+
+export interface OneOffWindow {
+	/** ISO time it starts. */
+	start: string;
+	minutes: number;
+	/** Shown in the announcement. */
+	reason?: string;
+}
+
+/** Rust binaries from a release, kept apart from the checkout. */
+export interface NativeBuild {
+	sha: string;
+	/** Holds amhra-sidecar and amhra-fetch. */
+	dir: string;
+	/** The commit running when it was staged; it only fits that one. */
+	basedOn: string;
 }
 
 export interface DeployState {
@@ -41,8 +74,42 @@ export interface DeployState {
 	 * commit it already knows is broken, and so the failure is visible.
 	 */
 	failed?: { sha: string; failedAt: string; step: string };
-	/** Set by the bot immediately before exiting, cleared by run.sh. */
+	/**
+	 * Set by the bot immediately before exiting, cleared by the supervisor.
+	 * True applies `pending`; false asks for a plain restart.
+	 */
 	applyRequested?: boolean;
+	/**
+	 * A release whose Rust binaries can run under the code running now: only
+	 * Rust changed between the two, and not the protocol between them. Staged
+	 * by the supervisor into its own directory; the bot moves servers onto it
+	 * one at a time (lib/nativeUpgrade.ts), without waiting for every server
+	 * to be quiet.
+	 */
+	nativeStaged?: NativeBuild;
+	/**
+	 * Set by the bot as it goes offline for a maintenance window: the
+	 * supervisor updates and keeps it off until then (ISO time).
+	 */
+	maintenanceUntil?: string;
+	/** A one-off maintenance window an admin scheduled with /maintenance. */
+	maintenance?: OneOffWindow;
+	/**
+	 * A release being built in staging right now (`pending` is cleared while
+	 * it builds). A window starting then still has an update to wait for.
+	 */
+	staging?: { sha: string; startedAt: string };
+	/** The Rust binaries the bot switched to, until the next full apply. */
+	native?: NativeBuild;
+	/** What `native` was before the last switch: where a crashing build goes back to. */
+	previousNative?: NativeBuild;
+	/**
+	 * A release just applied by a supervisor that then exited to let its
+	 * newer self run; the new one keeps watching it for crashes.
+	 */
+	probation?: string;
+	/** What ran before the last apply, kept until the new one has stayed up. */
+	previous?: { sha: string };
 }
 
 export function statePath(): string {
@@ -65,10 +132,25 @@ export function readDeployState(): DeployState | null {
 	}
 }
 
-function writeDeployState(state: DeployState): void {
+/**
+ * Replaces the state file in one step. The bot and the supervisor both write
+ * it, so a reader must never see half a file.
+ */
+export function writeDeployState(state: DeployState): void {
 	const path = statePath();
 	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, `${JSON.stringify(state, null, 2)}\n`);
+	const tmp = `${path}.${process.pid}.tmp`;
+	writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
+	renameSync(tmp, path);
+}
+
+/** Reads, changes and writes the state with as little time between as can be. */
+export function updateDeployState(
+	change: (state: DeployState) => DeployState,
+): DeployState {
+	const next = change(readDeployState() ?? {});
+	writeDeployState(next);
+	return next;
 }
 
 /** What is waiting to be applied, if anything. */
@@ -82,16 +164,36 @@ export function pendingRelease(): PendingRelease | null {
  * rather than restart into the same commit for no reason.
  */
 export function requestApply(): PendingRelease | null {
-	const state = readDeployState();
-	if (!state?.pending) return null;
-	writeDeployState({ ...state, applyRequested: true });
-	return state.pending;
+	let pending: PendingRelease | null = null;
+	updateDeployState((state) => {
+		pending = state.pending ?? null;
+		return pending ? { ...state, applyRequested: true } : state;
+	});
+	return pending;
 }
 
 /**
  * Flags a plain restart with no version change — for getting out of a wedged
- * state. Recorded the same way so run.sh logs it alongside real applies.
+ * state. Recorded the same way so the supervisor logs it alongside applies.
  */
 export function requestRestart(): void {
-	writeDeployState({ ...(readDeployState() ?? {}), applyRequested: false });
+	updateDeployState((state) => ({ ...state, applyRequested: false }));
+}
+
+/**
+ * The Rust binaries switched to without a restart, when they still fit the
+ * code running now. Any full apply moves on from them.
+ */
+export function activeNative(state = readDeployState()): NativeBuild | null {
+	const native = state?.native;
+	if (!native || native.basedOn !== state?.applied?.sha) return null;
+	return native;
+}
+
+/** A staged Rust build that fits the code running now and is not in use yet. */
+export function stagedNative(state = readDeployState()): NativeBuild | null {
+	const staged = state?.nativeStaged;
+	if (!staged || staged.basedOn !== state?.applied?.sha) return null;
+	if (staged.sha === state?.native?.sha) return null;
+	return staged;
 }

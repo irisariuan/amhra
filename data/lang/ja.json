@@ -12,6 +12,8 @@
 	"DISCONNECTED": "切断されました！",
 	"STOP": "音楽を停止しました！",
 	"SUPER_RESET": "スーパーリセット完了！",
+	"SUPER_RESET_NOT_LINKED": "先にダッシュボードでDiscordアカウントを連携してから、もう一度お試しください。",
+	"SUPER_RESET_NOT_ADMIN": "このコマンドはボットの管理者だけが使えます。",
 	"RESUME": "再開しました！",
 	"FAILED_RESUME": "曲の再開に失敗しました！",
 	"PAUSE": "一時停止しました！",
@@ -650,5 +652,19 @@
 				"キュー"
 			]
 		}
-	}
+	},
+	"RESTART_NOT_LINKED": "先にダッシュボードでDiscordアカウントを連携してください。",
+	"RESTART_NOT_ADMIN": "このボットの管理者だけが再起動できます。",
+	"RESTART_NOTHING_STAGED": "待機中の新しいバージョンはありません。それでも再起動するには force を使ってください。",
+	"RESTART_APPLYING": "{version}（{subject}）に更新して再起動します。現在再生中のサーバー: {playing}",
+	"RESTART_IN_PLACE": "同じバージョンのまま再起動します。現在再生中のサーバー: {playing}",
+	"MAINTENANCE_SOON": "お知らせ：ボットは{start}に約{minutes}分間、更新のためオフラインになります。その間は音楽が止まり、{end}までに戻ります。",
+	"MAINTENANCE_NOW": "更新のため約{minutes}分間オフラインになります。{end}までに戻ります。",
+	"MAINTENANCE_SCHEDULED": "メンテナンスを{start}に予約しました（{minutes}分間オフライン）。使用中のサーバーには10分前に通知します。",
+	"MAINTENANCE_CANCELLED": "予約したメンテナンスを取り消しました。",
+	"MAINTENANCE_NONE": "予約されたメンテナンスはありません。",
+	"MAINTENANCE_NEXT": "次のメンテナンス：{start}（{minutes}分間）",
+	"MAINTENANCE_WAITING": "適用待ち：{version}（{subject}）",
+	"MAINTENANCE_UP_TO_DATE": "待機中の新しいバージョンはありません。",
+	"MAINTENANCE_WILL_SKIP": "新しいものがない間、定期メンテナンスはスキップされます。"
 }

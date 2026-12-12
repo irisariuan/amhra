@@ -133,6 +133,9 @@ Amhra Dashboard has a built-in proxy for the API, please refer to the dashboard 
 If you find any bugs or want to contribute, please open an issue!
 
 ## Start
+To run it on a server that keeps itself up to date with every commit on `main`
+that passed CI, see [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ### Node
 Node 22.22.2 or later in 22, 24.15.0 or later in 24, or 26 and up: what `@distube/ytdl-core` 5 needs. The build is CommonJS and loads it, an ES module, through Node's `require`.
 
