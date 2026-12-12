@@ -247,6 +247,8 @@ export class DashboardRunner {
 	/** Held down for a swap: the loop waits rather than start it again. */
 	private paused = false;
 	private probation: { sha: string; strikes: number } | null = null;
+	/** A swap or rollback in progress, which stop() lets finish so the build is whole. */
+	private busy: Promise<unknown> = Promise.resolve();
 	private readonly command: string[];
 
 	constructor(
@@ -302,7 +304,7 @@ export class DashboardRunner {
 					const broken = this.probation.sha;
 					this.probation = null;
 					log(`Dashboard: ${broken.slice(0, 7)} keeps falling over; rolling back`);
-					if (!(await this.exclusive(() => rollBackDashboard(this.live)))) {
+					if (!(await this.exclusive(() => (this.busy = rollBackDashboard(this.live))))) {
 						updateDash((d) => ({ ...d, failed: { sha: broken, failedAt: new Date().toISOString(), step: "rollback" } }));
 						recordDeployEvent({ part: "dashboard", kind: "rollback-failed", sha: broken, step: "rollback" });
 					}
@@ -326,6 +328,7 @@ export class DashboardRunner {
 	/** Stops the dashboard for good, as the supervisor exits. */
 	async stop(): Promise<void> {
 		this.stopping = true;
+		await this.busy.catch(() => undefined);
 		await this.kill();
 	}
 
@@ -338,16 +341,20 @@ export class DashboardRunner {
 		if (result.outcome === "unreachable") lastCheck.error = result.error.slice(0, 300);
 		updateDash((d) => ({ ...d, lastCheck }));
 		if (result.outcome !== "built" || this.stopping) return;
-		await this.exclusive(async () => {
-			this.paused = true;
-			try {
-				await this.kill();
-				const sha = await applyDashboard(this.live, result);
-				if (sha) this.probation = { sha, strikes: 0 };
-			} finally {
-				this.paused = false;
-			}
-		});
+		await this.exclusive(
+			() =>
+				(this.busy = (async () => {
+					if (this.stopping) return;
+					this.paused = true;
+					try {
+						await this.kill();
+						const sha = await applyDashboard(this.live, result);
+						if (sha) this.probation = { sha, strikes: 0 };
+					} finally {
+						this.paused = false;
+					}
+				})()),
+		);
 	}
 }
 

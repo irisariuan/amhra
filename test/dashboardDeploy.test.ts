@@ -7,6 +7,7 @@ import { readDeployState, writeDeployState } from "../lib/deploy";
 import { readDeployHistory } from "../lib/deployHistory";
 import { dashboardDeploy } from "../lib/pipelineSummary";
 import {
+	DashboardRunner,
 	applyDashboard,
 	dashboardStagingDir,
 	decideDashboard,
@@ -129,5 +130,24 @@ describe("swapping a dashboard build in and out", () => {
 		writeDeployState({ applied: { sha: sha("9"), appliedAt: "" }, dashboard: { applied: { sha: first, appliedAt: "" } } });
 		await applyDashboard(live, { sha: second });
 		expect(readDeployState()?.applied?.sha).toBe(sha("9"));
+	});
+});
+
+describe("stopping the dashboard", () => {
+	test("waits for a swap or rollback in progress", async () => {
+		const runner = new DashboardRunner(root, (work) => work());
+		let finish = () => {};
+		(runner as unknown as { busy: Promise<unknown> }).busy = new Promise<void>((r) => {
+			finish = r;
+		});
+		let stopped = false;
+		const stopping = runner.stop().then(() => {
+			stopped = true;
+		});
+		await new Promise((r) => setTimeout(r, 20));
+		expect(stopped).toBe(false);
+		finish();
+		await stopping;
+		expect(stopped).toBe(true);
 	});
 });
