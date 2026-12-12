@@ -84,12 +84,22 @@ export const misc = {
 	createFormattedName(member: GuildMember) {
 		return `${member?.nickname ?? member?.user?.displayName} (${member?.user?.tag}, ID: ${member?.user?.id})`;
 	},
+	/**
+	 * A random token of n letters and digits, for session and visitor logins.
+	 * Uses the system's secure random source: Math.random is predictable, so
+	 * tokens made with it could be guessed. Bytes of 248 and above are thrown
+	 * away so that every letter is equally likely (248 = 4 x 62).
+	 */
 	generateToken(n: number) {
 		const chars =
 			"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+		const limit = 256 - (256 % chars.length);
 		let token = "";
-		for (let i = 0; i < n; i++) {
-			token += chars[Math.floor(Math.random() * chars.length)];
+		while (token.length < n) {
+			for (const byte of crypto.getRandomValues(new Uint8Array(n))) {
+				if (byte < limit) token += chars[byte % chars.length];
+				if (token.length === n) break;
+			}
 		}
 		return token;
 	},

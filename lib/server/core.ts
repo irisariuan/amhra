@@ -26,7 +26,12 @@ import {
 	finishAuthentication,
 	finishRegistration,
 } from "../auth/webauthn";
-import { createSession, deleteSession, collectGarbage } from "../db/session";
+import {
+	createSession,
+	deleteSession,
+	collectGarbage,
+	signOutLegacySessions,
+} from "../db/session";
 import { getSuggestions } from "../voice/suggest";
 import {
 	delayLyrics,
@@ -160,6 +165,18 @@ export async function initServer(client: CustomClient) {
 
 	const logQueue = await load(...(setting.PRELOAD ?? []));
 	const videoCache = new NodeCache({ stdTTL: 60 * 60 * 24 * 5 });
+
+	// One time only: drop logins whose tokens came from Math.random.
+	try {
+		const cleared = await signOutLegacySessions();
+		if (cleared) {
+			globalApp.important(
+				`Signed everyone out once: cleared ${cleared.sessions} sessions and expired ${cleared.anonymous} anonymous tokens`,
+			);
+		}
+	} catch (e) {
+		globalApp.err("One-time sign-out failed, will retry next boot:", e);
+	}
 
 	// Periodically prune expired sessions, challenges, and anonymous accounts.
 	setInterval(() => collectGarbage().catch(() => {}), 1000 * 60 * 30);

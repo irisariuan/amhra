@@ -26,6 +26,7 @@ data/lyricsDelay.json
 data/lyricsDelay.json.tmp
 data/recordings/*
 data/lastUsed.record
+data/sessionReset.done
 
 **/cache/*
 

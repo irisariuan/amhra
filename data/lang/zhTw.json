@@ -12,6 +12,8 @@
 	"DISCONNECTED": "已斷線！",
 	"STOP": "已停止音樂！",
 	"SUPER_RESET": "超級重置完成！",
+	"SUPER_RESET_NOT_LINKED": "請先在控制面板連結你的 Discord 帳號，然後再試一次。",
+	"SUPER_RESET_NOT_ADMIN": "只有機器人的管理員可以使用這個指令。",
 	"RESUME": "已恢復！",
 	"FAILED_RESUME": "恢復歌曲失敗！",
 	"PAUSE": "已暫停！",
