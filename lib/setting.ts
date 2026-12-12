@@ -39,8 +39,14 @@ export function reloadSetting(
 	const nextSetting = renamed(JSON.parse(readFileSync(file, "utf8")) as Setting);
 	// Modules commonly retain the object returned by readSetting(). Update that
 	// object instead of replacing it so a runtime reload reaches those modules.
-	if (setting) Object.assign(setting, nextSetting);
-	else setting = nextSetting;
+	// Keys gone from the file are deleted too: a setting returned to its
+	// default from the dashboard must stop applying, not linger until restart.
+	if (setting) {
+		for (const key of Object.keys(setting)) {
+			if (!(key in nextSetting)) delete (setting as unknown as Record<string, unknown>)[key];
+		}
+		Object.assign(setting, nextSetting);
+	} else setting = nextSetting;
 	if (reloadLanguage) reloadLanguages();
 	return setting;
 }

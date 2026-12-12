@@ -58,6 +58,8 @@ Admin-only (`Session`, admin bit): `/api/log`, `/api/action`, `/api/admin/settin
 
 `/api/admin/settings` exposes and updates the non-secret global `data/setting.json` configuration. Bot, OAuth, and API tokens remain server-only and are preserved when other settings are updated.
 
+A key missing from `setting.json` means the setting is unset and uses its default, which `/api/admin/settings/schema` gives as `default` where one is known. POST merges the keys it is sent; to return a setting to its default, list it in `$unset` (`{ "$unset": ["AUTO_LEAVE"] }`). Required keys cannot be unset.
+
 Guild access is enforced by `accountCanAccessGuild`: admins → any guild; anonymous → their
 scope; Discord-linked web accounts → guilds they are a member of.
 
