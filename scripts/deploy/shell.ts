@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import {
 	cpSync,
 	existsSync,
@@ -47,6 +47,19 @@ export function repoName(): string {
 	return process.env.AMHRA_REPO ?? "irisariuan/amhra";
 }
 
+/** The `run` children still going, so an exiting supervisor can end them. */
+const running = new Set<ChildProcess>();
+
+/**
+ * Ends every `run` child still going (an install or a build). Call it right
+ * before process.exit: a supervisor that exits otherwise leaves them behind,
+ * and the next one then builds in the same folder while they still write it.
+ */
+export function killRunning(): void {
+	for (const child of running) child.kill("SIGTERM");
+	running.clear();
+}
+
 /**
  * Runs a command to the end. Output goes to the supervisor's own, which is the
  * log launchd keeps. Throws a StepError unless it exits 0.
@@ -64,10 +77,13 @@ export function run(
 			env: { ...process.env, ...env },
 			stdio: ["ignore", "inherit", "inherit"],
 		});
-		child.on("error", (error) =>
-			reject(new StepError(step, `${command} could not start: ${error.message}`)),
-		);
+		running.add(child);
+		child.on("error", (error) => {
+			running.delete(child);
+			reject(new StepError(step, `${command} could not start: ${error.message}`));
+		});
 		child.on("exit", (code, signal) => {
+			running.delete(child);
 			if (code === 0) resolve();
 			else
 				reject(
