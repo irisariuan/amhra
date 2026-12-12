@@ -195,7 +195,8 @@ async function main() {
 			const sha = await exclusive(() => applyPending(live));
 			if (sha) probation = { sha, strikes: 0 };
 			// This process still runs the old supervisor. When the release
-			// changed it, exit so launchd or systemd starts the new one; the
+			// changed it, exit so the new one starts: launchd or systemd starts
+			// it, or in a terminal the launcher does (launch() below). The
 			// probation goes with it in the state file.
 			const before = readDeployState()?.previous?.sha;
 			const changed = sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts", "lib/deployHistory.ts"));
@@ -204,12 +205,12 @@ async function main() {
 				await exclusive(async () => {
 					updateDeployState((s) => ({ ...s, probation: sha }));
 					log("The supervisor changed; exiting so the new one starts");
-					// Started by hand, nothing would start it again: do it here.
-					if (!process.env.INVOCATION_ID && !process.env.XPC_SERVICE_NAME) {
-						// Free the dashboard's port before the new one starts it.
+					if (process.env[LAUNCHER_ENV] === "1") {
+						// Started from a terminal: the launcher above us starts the
+						// new one in this same terminal. Free the dashboard's port first.
 						await dashInFlight?.catch(() => undefined);
 						await dashboard?.stop().catch(() => undefined);
-						spawn(process.execPath, process.argv.slice(1), { cwd: live, stdio: "inherit", detached: true }).unref();
+						await exit(RESTART_CODE);
 					}
 					await exit(0);
 				});
@@ -264,6 +265,84 @@ async function main() {
 	await exit(0);
 }
 
+/**
+ * Set on the supervisor the launcher starts, so it knows to exit with
+ * RESTART_CODE (and not start a launcher of its own).
+ */
+const LAUNCHER_ENV = "AMHRA_LAUNCHER";
+/** "Start me again": the supervisor's exit code when a release changed it. */
+const RESTART_CODE = 75;
+
+/** Run by systemd (INVOCATION_ID) or by launchd as the amhra job. */
+function underServiceManager(env: NodeJS.ProcessEnv): boolean {
+	if (env.INVOCATION_ID) return true;
+	// macOS terminals set XPC_SERVICE_NAME too ("0", or "application.…" for
+	// Terminal and iTerm), so only a job label counts as launchd.
+	const xpc = env.XPC_SERVICE_NAME;
+	return Boolean(xpc && xpc !== "0" && !xpc.startsWith("application."));
+}
+
+/**
+ * Whether this process should be the launcher. In a terminal (or anywhere no
+ * service manager would start the supervisor again) it is, so a supervisor
+ * that exits to upgrade itself comes back in the same terminal, with the same
+ * output and the same Ctrl-C, instead of detaching into the background.
+ * AMHRA_LAUNCHER=0 turns it off.
+ */
+export function shouldLaunch(env = process.env, terminal = Boolean(process.stdin.isTTY || process.stdout.isTTY)): boolean {
+	if (env[LAUNCHER_ENV] !== undefined) return false;
+	return terminal || !underServiceManager(env);
+}
+
+/**
+ * The launcher: a small loop that runs the supervisor as its child, in this
+ * process group and on this terminal, and runs it again when it exits with
+ * RESTART_CODE. Each run reads run.ts from disk afresh, so it is always the
+ * newest supervisor; only this loop stays as it was when the terminal
+ * started it.
+ *
+ *   terminal ── launcher ── supervisor ── bot
+ *                    └── (supervisor exits 75) ── new supervisor ── bot
+ */
+async function launch(): Promise<never> {
+	let stopping = false;
+	let current: ChildProcess | null = null;
+	for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+		process.on(signal, () => {
+			stopping = true;
+			// Ctrl-C already reached the supervisor (same process group); a
+			// `kill` or a closed terminal only reaches us, so pass it on.
+			current?.kill(signal);
+		});
+	}
+	while (true) {
+		const code = await new Promise<number | null>((resolve) => {
+			const child = spawn(process.execPath, process.argv.slice(1), {
+				cwd: live,
+				stdio: "inherit",
+				env: { ...process.env, [LAUNCHER_ENV]: "1" },
+			});
+			current = child;
+			child.on("error", (error) => {
+				log(`Could not start the supervisor: ${error.message}`);
+				resolve(1);
+			});
+			child.on("exit", (code, signal) => {
+				if (code !== RESTART_CODE) log(`The supervisor exited (${signal ?? code})`);
+				resolve(code);
+			});
+		});
+		current = null;
+		if (stopping || code !== RESTART_CODE) {
+			// Not started again after a crash, as before the launcher: a bot
+			// the dead supervisor left running would get a twin.
+			process.exit(code ?? 1);
+		}
+		log("Starting the new supervisor in this terminal");
+	}
+}
+
 if (require.main === module) {
-	void main();
+	if (shouldLaunch()) void launch();
+	else void main();
 }
