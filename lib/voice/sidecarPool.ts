@@ -168,6 +168,13 @@ export class SidecarPool extends EventEmitter {
 		return this.draining.reduce((n, m) => n + this.holds(m), 0);
 	}
 
+	/** Servers whose session is on an older binary, still to move over. */
+	guildsOnOldBuild(): Set<string> {
+		const old = new Set<string>();
+		for (const [guildId, member] of this.owner) if (member !== this.current) old.add(guildId);
+		return old;
+	}
+
 	/** Servers with a voice session, on any process. */
 	get guilds(): Set<string> {
 		return new Set(this.owner.keys());

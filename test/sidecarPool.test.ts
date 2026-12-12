@@ -86,6 +86,7 @@ describe("upgrading per server", () => {
 		expect(old.sent.map((c) => c.type)).toEqual(["connect", "play"]);
 		expect(next.sent.map((c) => c.type)).toEqual(["connect"]);
 		expect(p.drainingServers).toBe(1);
+		expect([...p.guildsOnOldBuild()]).toEqual(["busy"]);
 		expect(old.stopped).toBe(false);
 	});
 

@@ -49,6 +49,7 @@ import {
 import { ActionType, event } from "./event";
 import {
 	GlobalSettingSchema,
+	MaintenanceScheduleSchema,
 	ScheduleAddSchema,
 	ScheduleRespondSchema,
 	SongEditRequestSchema,
@@ -65,6 +66,10 @@ import {
 	respondToSchedule,
 } from "../voice/schedule";
 import { syncVoiceTimings } from "../voice/sidecar";
+import { exitCleanly, supervised } from "../autoUpgrade";
+import { requestApply, requestRestart } from "../deploy";
+import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
+import { collectStatus } from "./status";
 
 const setting = readSetting(`${process.cwd()}/data/setting.json`);
 /**
@@ -427,6 +432,36 @@ export async function initServer(client: CustomClient) {
 		},
 	);
 
+	// ---- Overview for the admin dashboard ----
+
+	app.get("/api/admin/status", auth(Permission.Admin, false), async (_req, res) => {
+		try {
+			return res.json(await collectStatus(client, logQueue));
+		} catch (error) {
+			exp.error(`Failed to collect status: ${error}`);
+			return res.sendStatus(500);
+		}
+	});
+
+	// One-off maintenance windows, as /maintenance schedules them. Only under
+	// the supervisor: nothing else would start the bot again afterwards.
+	app.post("/api/admin/maintenance", jsonParser, auth(Permission.Admin, false), (req, res) => {
+		if (!supervised()) return res.status(409).json({ error: "not-supervised" });
+		const parsed = MaintenanceScheduleSchema.safeParse(req.body);
+		if (!parsed.success) return res.sendStatus(400);
+		const { inMinutes, minutes, reason } = parsed.data;
+		const start = new Date(Date.now() + inMinutes * 60_000).toISOString();
+		scheduleMaintenance({ start, minutes, reason: reason || undefined });
+		const account = getRequestAccount(res);
+		globalApp.important(`Maintenance scheduled from the dashboard by account ${account?.id} at ${start} for ${minutes} min`);
+		return res.json({ start, minutes });
+	});
+
+	app.delete("/api/admin/maintenance", auth(Permission.Admin, false), (_req, res) => {
+		const cancelled = cancelMaintenance();
+		return res.sendStatus(cancelled ? 200 : 404);
+	});
+
 	// ---- Global bot configuration (admin-only) ----
 
 	app.get("/api/admin/settings", auth(Permission.Admin, false), (_req, res) =>
@@ -520,6 +555,25 @@ export async function initServer(client: CustomClient) {
 					reloadSetting();
 					syncVoiceTimings();
 					return res.sendStatus(200);
+				case ActionType.ApplyUpdate:
+				case ActionType.Restart: {
+					// Exiting is how the bot asks the supervisor to swap; with
+					// none, the bot would simply stay down.
+					if (!supervised()) return res.status(409).json({ error: "not-supervised" });
+					const apply = req.body.action === ActionType.ApplyUpdate;
+					const applied = apply ? requestApply() : (requestRestart(), null);
+					if (apply && !applied) return res.status(409).json({ error: "nothing-staged" });
+					globalApp.important(
+						formatter(
+							applied
+								? `Applying ${applied.sha.slice(0, 7)} from the dashboard (${client.player.size} playing)`
+								: `Restarting from the dashboard (${client.player.size} playing)`,
+						),
+					);
+					res.json({ applied: applied?.sha ?? null });
+					setTimeout(() => exitCleanly(0), 1000);
+					return;
+				}
 				default:
 					exp.log(`Action not recognized (${req.body.action})`);
 					return res.sendStatus(400);
