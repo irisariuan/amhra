@@ -409,13 +409,14 @@ pub fn load(config: &SherpaConfig) -> Result<(Arc<SherpaModels>, Box<dyn Transcr
 pub fn load_lazily(config: &SherpaConfig) -> Result<(Arc<SherpaModels>, LoadTranscriber), ModelError> {
 	let paths = ModelPaths::of(config);
 	paths.check(config.classifier.is_none(), config.recogniser)?;
+	check_language(config.recogniser.name(), &config.recogniser_language)?;
 	if config.recogniser.is_gemma() {
-		gemma_server(config)?;
+		let (url, model) = gemma_server(config)?;
+		// Cheap: it makes no client and asks nothing of the server yet.
+		GemmaRecogniser::new(url, model, &config.recogniser_language)?;
 		if let Some(second) = config.recogniser_fallback.filter(|second| !second.is_gemma()) {
 			paths.check(false, second)?;
 		}
-	} else {
-		check_language(config.recogniser.name(), &config.recogniser_language)?;
 	}
 	let models = SherpaModels::load(&paths, config)?;
 	let config = config.clone();
