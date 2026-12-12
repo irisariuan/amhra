@@ -1,13 +1,14 @@
 import { getYouTubeVideoId, searchYouTube, type YouTubeVideo } from "../youtube";
 import { dcb, globalApp } from "../misc";
 import type { CustomAudioPlayer } from "../custom";
-import { historyFor, listenersOf, markRadioPick } from "./listenHistory";
+import { guildHistory, historyFor, listenersOf, markRadioPick } from "./listenHistory";
 import {
 	agoToDays,
 	channelAffinity,
 	channelKey,
 	choose,
 	discoverySeeds,
+	localReason,
 	pickSeeds,
 	rankCandidates,
 	recentlyHeard,
@@ -21,7 +22,10 @@ export interface Suggestion {
 	title: string;
 	durationInSec: number;
 	channel?: string;
-	/** Why it is suggested: "Because you played …" or "New from …". */
+	/**
+	 * Why it is suggested: "Because you played …" or "New from …", naming only
+	 * songs and artists played in this server; otherwise "Based on your listening".
+	 */
 	reason?: string;
 }
 
@@ -108,17 +112,31 @@ export async function getSuggestions(
 	limit = 10,
 ): Promise<Suggestion[]> {
 	try {
+		const current = currentOf(player);
 		const ranked = await recommend(
 			guildId,
 			player ? listenersOf(player.channel) : [],
-			{ current: currentOf(player), exclude: excludeOf(player) },
+			{ current, exclude: excludeOf(player) },
 		);
+		// What this guild has played, so a reason never names another server's song
+		const played = guildHistory(guildId);
+		const currentId = current && getYouTubeVideoId(current.url);
+		const local = {
+			ids: new Set(
+				played.map((e) => e.id).concat(currentId ? [currentId] : []),
+			),
+			channels: new Set(
+				played
+					.map((e) => channelKey(e.channel))
+					.concat(current?.channel ? [channelKey(current.channel)] : []),
+			),
+		};
 		return ranked.slice(0, limit).map((track) => ({
 			url: track.url,
 			title: track.title,
 			durationInSec: track.durationInSec,
 			channel: track.channel || undefined,
-			reason: track.because,
+			reason: localReason(track, local),
 		}));
 	} catch (err) {
 		globalApp.warn(`Failed to fetch suggestions: ${err}`);
