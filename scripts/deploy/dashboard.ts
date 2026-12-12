@@ -171,7 +171,8 @@ export async function stageDashboard(live: string): Promise<DashboardStageResult
 		const message = String((error as Error)?.message ?? error);
 		log(`Dashboard: staging ${manifest.sha.slice(0, 7)} failed at ${step}: ${message}`);
 		const before = dashState().attempts;
-		const tries = (before?.sha === manifest.sha ? before.n : 0) + 1;
+		const counted = step === "install" || step === "build";
+		const tries = (before?.sha === manifest.sha ? before.n : 0) + (counted ? 1 : 0);
 		const transient = !stageFailedForGood(step, tries);
 		updateDash((d) => ({
 			...d,
