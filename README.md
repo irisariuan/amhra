@@ -139,8 +139,8 @@ choices, and `/privacy export` sends a JSON file of everything kept.
 
 Someone whose voice clips are deleted is written to
 `data/recordings/wake-clips/forgotten.txt` with the time, so amhra-wake's ingest deletes
-the copies it already took. Every clip is deleted after `VOICE_WAKE_CLIP_DAYS`: ingest
-the ones you want first.
+the copies it already took. Clips are deleted after `VOICE_WAKE_CLIP_DAYS` (90 unless set;
+0 keeps them): ingest the ones you want first.
 
 ### Commands by mention
 
