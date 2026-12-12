@@ -22,6 +22,15 @@ export function settingStore<T extends object>(defaultFile: string) {
 	}
 
 	return {
+		/** Read and write another file from now on, for tests. */
+		use(file: string) {
+			defaultFile = file;
+			loaded = null;
+		},
+		/** Every id that has chosen something, with what it chose. */
+		all(file = defaultFile): Record<string, Partial<T>> {
+			return { ...entries(file) };
+		},
 		get(id: string, file = defaultFile): Partial<T> {
 			return entries(file)[id] ?? {};
 		},

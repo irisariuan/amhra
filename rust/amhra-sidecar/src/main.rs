@@ -620,6 +620,11 @@ async fn dispatch(
 				engine.set_language(user_id, language);
 			}
 		}
+		Command::SetWakeClipUsers { user_ids } => {
+			let users: Vec<u64> = user_ids.iter().filter_map(|id| id.parse().ok()).collect();
+			eprintln!("voice commands: {} member(s) agreed to have their wake clips kept", users.len());
+			amhra_sidecar::voice_commands::clips::set_consented(users);
+		}
 		Command::StreamTranscript { guild_id, user_id } => {
 			if let (Some(engine), Ok(user_id)) = (voice, user_id.parse()) {
 				engine.stream_transcript(&guild_id, user_id);

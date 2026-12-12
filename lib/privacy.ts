@@ -1,0 +1,132 @@
+import { privacyChoices } from "./privacyChoices";
+import {
+	PRIVACY_OPTIONS,
+	type PrivacyChoices,
+	type PrivacyOption,
+	resolveChoices,
+	topCommands,
+	turnedOff,
+} from "./privacyPlan";
+import { dcb, globalApp } from "./misc";
+import { forgetUsage, pruneUsage, usageOf } from "./usageHistory";
+import { setUserSetting, userSetting } from "./userSetting";
+import { forgetListens, listensOf } from "./voice/listenHistory";
+import { forgetVoiceMemory } from "./voice/voiceCommands";
+import { clipKeepDays, clipsOf, forgetClips, sweepClips, syncClipConsent } from "./voice/wakeClips";
+import { collectsWakeClips } from "./voice/voiceSetting";
+import { readSetting } from "./setting";
+
+/**
+ * What each person lets the bot keep about them, and the means to see it,
+ * take it away and delete it: what `/privacy` and the dashboard's Privacy tab
+ * call. The choices and their defaults are in lib/privacyPlan.ts.
+ */
+
+/** What can be forgotten at once: one kind of data, or all of it. */
+export type ForgetTarget = "listenHistory" | "usageHistory" | "wakeClips" | "all";
+export const FORGET_TARGETS: ForgetTarget[] = ["listenHistory", "usageHistory", "wakeClips", "all"];
+
+/** How much of each kind was deleted. */
+export interface Forgotten {
+	listens: number;
+	uses: number;
+	clips: number;
+}
+
+/** Delete what was kept about them. Their choices stay as they are. */
+export function forget(userId: string, what: ForgetTarget): Forgotten {
+	const all = what === "all";
+	return {
+		listens: all || what === "listenHistory" ? forgetListens(userId) : 0,
+		uses: all || what === "usageHistory" ? forgetUsage(userId) : 0,
+		clips: all || what === "wakeClips" ? forgetClips(userId) : 0,
+	};
+}
+
+/**
+ * Change their choices. Turning something off also deletes what it kept, so
+ * off always means nothing is kept. Returns the choices now, and what was
+ * deleted.
+ */
+export function setPrivacy(userId: string, change: Partial<PrivacyChoices>) {
+	const before = privacyChoices(userId);
+	const clean: Partial<PrivacyChoices> = {};
+	for (const option of PRIVACY_OPTIONS) {
+		if (typeof change[option] === "boolean") clean[option] = change[option];
+	}
+	setUserSetting(userId, { privacy: { ...userSetting(userId).privacy, ...clean } });
+	// Stop the sidecar saving before deleting, so no clip lands between.
+	if ("wakeClips" in clean && clean.wakeClips !== before.wakeClips) syncClipConsent();
+	const deleted: Forgotten = { listens: 0, uses: 0, clips: 0 };
+	for (const option of turnedOff(clean)) {
+		if (option === "listenHistory") deleted.listens = forgetListens(userId);
+		if (option === "usageHistory") deleted.uses = forgetUsage(userId);
+		if (option === "wakeClips") deleted.clips = forgetClips(userId);
+		if (option === "voiceMemory") forgetVoiceMemory(userId);
+	}
+	return { choices: privacyChoices(userId), deleted };
+}
+
+/**
+ * Their choices and how much is kept of each kind, for `/privacy show` and
+ * the dashboard.
+ */
+export function privacyReport(userId: string) {
+	const setting = readSetting();
+	const uses = usageOf(userId);
+	return {
+		choices: privacyChoices(userId),
+		/** Whether the owner allows each at all; off means the choice does nothing. */
+		available: {
+			listenHistory: true,
+			usageHistory: true,
+			wakeClips: collectsWakeClips(setting),
+			transcriptLogs: setting.VOICE_LOG_TRANSCRIPTS === true,
+			voiceMemory: true,
+		} satisfies Record<PrivacyOption, boolean>,
+		stored: {
+			listens: listensOf(userId).length,
+			uses: uses.length,
+			clips: clipsOf(userId),
+		},
+		topCommands: topCommands(uses),
+		clipKeepDays: clipKeepDays(setting),
+	};
+}
+
+/** Everything kept about them, as one object, for `/privacy export`. */
+export function exportUserData(userId: string, now = Date.now()) {
+	const setting = userSetting(userId);
+	return {
+		userId,
+		exportedAt: new Date(now).toISOString(),
+		choices: resolveChoices(setting.privacy),
+		settings: { ...setting, privacy: undefined },
+		listenHistory: listensOf(userId),
+		usageHistory: usageOf(userId, now),
+		wakeClips: clipsOf(userId),
+	};
+}
+
+const SWEEP_EVERY_MS = 6 * 60 * 60 * 1000;
+let sweeping: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * Delete what is past its keep, now and every six hours: wake clips after
+ * `VOICE_WAKE_CLIP_DAYS` (90 unless set), command use after 90 days.
+ */
+export function startPrivacySweeps() {
+	if (sweeping) return;
+	const sweep = () => {
+		try {
+			const deleted = sweepClips();
+			if (deleted) dcb.log(`Deleted ${deleted} wake clip(s) past their keep or no longer agreed to`);
+			pruneUsage();
+		} catch (error) {
+			globalApp.warn(`Privacy sweep failed: ${error}`);
+		}
+	};
+	sweep();
+	sweeping = setInterval(sweep, SWEEP_EVERY_MS);
+	sweeping.unref?.();
+}

@@ -58,6 +58,11 @@ export class VoiceMemory {
 		this.exchanges.delete(key);
 	}
 
+	/** Forget every key this matches. */
+	forgetWhere(match: (key: string) => boolean) {
+		for (const key of [...this.exchanges.keys()]) if (match(key)) this.exchanges.delete(key);
+	}
+
 	/** The exchanges still remembered, dropping the rest. */
 	private current(key: string, now: number) {
 		const forMs = typeof this.forMs === "function" ? this.forMs() : this.forMs;

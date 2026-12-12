@@ -14,6 +14,7 @@ import { bindQueueWaits } from "./lib/voice/core";
 import { bindSchedules } from "./lib/voice/schedule";
 import { bindAutoJoin } from "./lib/voice/autoJoin";
 import { bindVoiceCommands } from "./lib/voice/voiceCommands";
+import { startPrivacySweeps } from "./lib/privacy";
 import { voiceCommandsAllowed } from "./lib/voice/voiceSetting";
 import { bindMentionCommands } from "./lib/mention/mentionCommands";
 import { startAutoUpgrade, supervised } from "./lib/autoUpgrade";
@@ -101,6 +102,8 @@ const setting = readSetting();
 	bindSchedules(client);
 	// Likewise: a member joining voice can be the first event after login.
 	bindAutoJoin(client);
+	// Wake clips and command use past their keep are deleted, voice or not.
+	startPrivacySweeps();
 	const app = await initServer(client);
 	app.listen(setting.PORT, () =>
 		exp.log(

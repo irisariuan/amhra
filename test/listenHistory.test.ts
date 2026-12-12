@@ -4,19 +4,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	flushHistory,
+	forgetListens,
 	guildHistory,
 	historyFor,
 	isRadioPick,
+	listensOf,
 	markRadioPick,
 	MAX_EVENTS,
 	recordListen,
 	recordSkip,
 	useHistoryFile,
 } from "../lib/voice/listenHistory";
+import { setUserSetting, useUserSettingFile } from "../lib/userSetting";
 
 const dir = mkdtempSync(join(tmpdir(), "listen-"));
 const file = join(dir, "history.json");
 useHistoryFile(file);
+// u1 and u2 turned listen history on; everyone else never chose.
+useUserSettingFile(join(dir, "users.json"));
+setUserSetting("u1", { privacy: { listenHistory: true } });
+setUserSetting("u2", { privacy: { listenHistory: true } });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const url = (id: string) => `https://www.youtube.com/watch?v=${id}`;
@@ -63,5 +70,20 @@ describe("listen history", () => {
 		expect(JSON.parse(readFileSync(file, "utf8")).guilds.g1).toHaveLength(3);
 		useHistoryFile(file);
 		expect(guildHistory("g1")).toHaveLength(3);
+	});
+	test("nobody's plays are kept under their name unless they turned it on", () => {
+		recordListen("g5", ["u1", "u9"], track("fffffffffff"), 2_000);
+		expect(listensOf("u9")).toEqual([]);
+		expect(listensOf("u1").map((e) => e.id)).toContain("fffffffffff");
+		// The server's own list names nobody, and keeps it either way.
+		expect(guildHistory("g5")).toHaveLength(1);
+	});
+
+	test("forgetting someone deletes their list and leaves the servers'", () => {
+		recordListen("g6", ["u2"], track("ggggggggggg"), 3_000);
+		expect(forgetListens("u2")).toBeGreaterThan(0);
+		expect(listensOf("u2")).toEqual([]);
+		expect(historyFor("g7", ["u2"])).toEqual([]);
+		expect(guildHistory("g6")).toHaveLength(1);
 	});
 });

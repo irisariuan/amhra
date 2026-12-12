@@ -13,6 +13,7 @@ import {
 } from "../youtube";
 import type { CustomClient } from "../custom";
 import {
+	getLinkedDiscordId,
 	getPlayingGuildsForAccount,
 	resolveDiscordLogin,
 	unlinkDiscord,
@@ -32,6 +33,7 @@ import {
 	signOutLegacySessions,
 } from "../db/session";
 import { getSuggestions } from "../voice/suggest";
+import { exportUserData, forget, privacyReport, setPrivacy } from "../privacy";
 import {
 	delayLyrics,
 	lyricsDelayMs,
@@ -54,6 +56,8 @@ import {
 import { ActionType, event } from "./event";
 import {
 	GlobalSettingSchema,
+	PrivacyForgetSchema,
+	PrivacyUploadSchema,
 	MaintenanceScheduleSchema,
 	ScheduleAddSchema,
 	ScheduleRespondSchema,
@@ -890,6 +894,68 @@ export async function initServer(client: CustomClient) {
 					data ? { ...data, schedules: publicSchedules(guildId) } : null,
 				),
 			);
+		},
+	);
+
+	// ---- Privacy: what the bot keeps about the linked Discord user ----
+	// Keyed by Discord user, as the bot keeps it, so it needs a linked account.
+
+	const privacyUser = async (res: Response) => {
+		const account = getRequestAccount(res);
+		if (!account) {
+			res.sendStatus(401);
+			return null;
+		}
+		const discordId = await getLinkedDiscordId(account.id);
+		if (!discordId) {
+			res.status(409).json({ error: "discord-not-linked" });
+			return null;
+		}
+		return discordId;
+	};
+
+	app.get("/api/privacy", auth(Permission.User, false), async (_req, res) => {
+		const userId = await privacyUser(res);
+		if (!userId) return;
+		res.json(privacyReport(userId));
+	});
+
+	app.post(
+		"/api/privacy",
+		jsonParser,
+		auth(Permission.User, false),
+		async (req, res) => {
+			const parsed = PrivacyUploadSchema.safeParse(req.body);
+			if (!parsed.success) return res.sendStatus(400);
+			const userId = await privacyUser(res);
+			if (!userId) return;
+			const { deleted } = setPrivacy(userId, parsed.data);
+			res.json({ ...privacyReport(userId), deleted });
+		},
+	);
+
+	app.post(
+		"/api/privacy/forget",
+		jsonParser,
+		auth(Permission.User, false),
+		async (req, res) => {
+			const parsed = PrivacyForgetSchema.safeParse(req.body);
+			if (!parsed.success) return res.sendStatus(400);
+			const userId = await privacyUser(res);
+			if (!userId) return;
+			const deleted = forget(userId, parsed.data.what);
+			res.json({ ...privacyReport(userId), deleted });
+		},
+	);
+
+	app.get(
+		"/api/privacy/export",
+		auth(Permission.User, false),
+		async (_req, res) => {
+			const userId = await privacyUser(res);
+			if (!userId) return;
+			res.setHeader("Content-Disposition", `attachment; filename="amhra-data-${userId}.json"`);
+			res.json(exportUserData(userId));
 		},
 	);
 

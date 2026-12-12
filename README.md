@@ -101,6 +101,28 @@ can be combined with `--speech` to include the models for spoken answers.
 4. **`/transcript`** also shows the words as they are said, re-recognised about once
    a second, only for members who turned it on and only when the recogniser is idle.
 
+### Privacy: what is kept about each person
+Each person chooses for themselves with **`/privacy`** (or the dashboard's Privacy tab,
+once their Discord account is linked). Anything that follows a person around or keeps
+their voice is off until they turn it on.
+
+| Choice | Default | What it keeps | Kept for |
+| --- | --- | --- | --- |
+| Listen history | off | Songs played while they are in the channel, under their name, so radio mode knows their taste in every server | the latest 400 |
+| Usage history | off | Which commands they used, when and where (never what they typed or said), shown back as their stats | 90 days |
+| Voice clips | off | The second or so of audio when they say the bot's name, for retraining the wake model | `VOICE_WAKE_CLIP_DAYS`, 90 |
+| Voice transcripts in the log | off | Their words after the name, in the log, only while the owner has `VOICE_LOG_TRANSCRIPTS` on | as the log |
+| Voice follow-ups | on | Their voice requests from the last minute, in memory only | 1 minute |
+
+Each server's own play history, which names nobody, is always kept for radio mode.
+Turning a choice off deletes what it kept. `/privacy forget` deletes data and keeps the
+choices, and `/privacy export` sends a JSON file of everything kept.
+
+Someone whose voice clips are deleted is written to
+`data/recordings/wake-clips/forgotten.txt` with the time, so amhra-wake's ingest deletes
+the copies it already took. Clips saved before this choice existed, from people who never
+chose, are left to age out after `VOICE_WAKE_CLIP_DAYS`: ingest the ones you want first.
+
 ### Commands by mention
 
 Mention the bot with a request in plain words, or reply to one of its messages

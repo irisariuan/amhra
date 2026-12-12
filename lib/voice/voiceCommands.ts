@@ -11,7 +11,9 @@ import type { CustomClient } from "../custom";
 import { type Command, Language } from "../interaction";
 import { languageText, languageVariants, parseLocale } from "../language";
 import { dcb, globalApp } from "../misc";
+import { allows } from "../privacyChoices";
 import { readSetting } from "../setting";
+import { recordUsage } from "../usageHistory";
 import { userSetting } from "../userSetting";
 import { announcement, foundAnnouncement, prepared, spokenReply } from "./announce";
 import { type Heard, isSpoken, quickIntent, readIntent, REQUEST_INPUT, type SpokenReply } from "./intentModel";
@@ -22,6 +24,7 @@ import { type TranscriptStage, TranscriptStatus } from "./transcriptStatus";
 import { describePlayback, playbackState } from "./voiceContext";
 import { voiceInteraction } from "./voiceInteraction";
 import { REMEMBER_FOR_MS, VoiceMemory } from "./voiceMemory";
+import { syncClipConsent } from "./wakeClips";
 import {
 	collectsWakeClips,
 	guildListens,
@@ -111,6 +114,10 @@ export function bindVoiceCommands(client: CustomClient, lookup: Lookup) {
 	};
 	bus.on("hello", prepare);
 	if (bus.running) prepare();
+
+	// Whose wake clips to keep: a new sidecar keeps nobody's until told.
+	bus.on("hello", syncClipConsent);
+	if (bus.running) syncClipConsent();
 
 	client.on("voiceStateUpdate", (before, after) => newcomer(before, after));
 }
@@ -238,6 +245,11 @@ function takeListening(guildId: string, userId: string) {
 /** What each member said to the bot lately, and its answers. */
 const memory = new VoiceMemory(() => readSetting().VOICE_MEMORY_MS ?? REMEMBER_FOR_MS);
 
+/** Forget what they said lately, in every guild: they turned voice follow-ups off. */
+export function forgetVoiceMemory(userId: string) {
+	memory.forgetWhere((key) => key.endsWith(`:${userId}`));
+}
+
 /** Stop the waiting sound for them: the bot has done what it will. */
 function settle(guildId: string, userId: string) {
 	sidecar().send({ type: "settle", guildId, userId });
@@ -307,7 +319,7 @@ async function handleUtterance(
 			const context = describePlayback(await playbackState(client, guildId));
 			read = await readIntent(text, lang, lookup, readSetting(), {
 				context,
-				history: memory.recall(key),
+				history: allows(userId, "voiceMemory") ? memory.recall(key) : [],
 				answerIn,
 				speaks: voiceLanguages,
 				retranscribe: recogniserTakesLanguage()
@@ -345,10 +357,14 @@ async function handleUtterance(
 	sidecar().send({ type: "understood", guildId, userId, command: intents.length > 0 });
 	const waiting = await takeListening(guildId, userId);
 	// Not the fallback's: it has no answer to carry on from.
-	if (by !== "fallback") memory.remember(key, [{ role: "user", content: firstText }, ...(turns ?? [])]);
+	// And only for someone who lets it remember them.
+	if (by !== "fallback" && allows(userId, "voiceMemory")) {
+		memory.remember(key, [{ role: "user", content: firstText }, ...(turns ?? [])]);
+	}
 	// What was said stays out of the log, as it does in the sidecar's, unless
-	// the owner is tuning the matching and asked for it.
-	const heard = readSetting().VOICE_LOG_TRANSCRIPTS
+	// the owner is tuning the matching and asked for it, and the speaker
+	// allowed it.
+	const heard = readSetting().VOICE_LOG_TRANSCRIPTS && allows(userId, "transcriptLogs")
 		? `: [${lang ?? "?"}] ${JSON.stringify(text)} (read by the ${by})`
 		: "";
 	const channel = replyChannel(client, guild, member);
@@ -372,6 +388,7 @@ async function handleUtterance(
 	dcb.log(
 		`(Guild ID: ${guildId}) ${member.user.tag} said voice command ${intents.map((intent) => intent.command).join(", ")}${heard}`,
 	);
+	for (const intent of intents) recordUsage(userId, { kind: "voice", name: intent.command, guildId });
 	const speaks = speaksAnswers() && userSetting(userId).spokenAnswers !== false;
 	let answered = false;
 	const say = (phrase: { text: string; language: string | null }) => {

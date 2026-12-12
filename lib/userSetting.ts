@@ -1,4 +1,5 @@
 import { settingStore } from "./settingStore";
+import type { PrivacyChoices } from "./privacyPlan";
 import type { VoiceLanguage } from "./voice/voiceSetting";
 
 /** What each user has chosen for themselves, in every guild. */
@@ -25,9 +26,17 @@ export interface UserSetting {
 	 * one heard. Mandarin and Cantonese are separate: each has its own voice.
 	 */
 	voiceOutputLanguage?: VoiceLanguage;
+	/**
+	 * What this user lets the bot keep about them, from `/privacy` or the
+	 * dashboard. Unset choices take the defaults in lib/privacyPlan.ts.
+	 */
+	privacy?: Partial<PrivacyChoices>;
 }
 
 const store = settingStore<UserSetting>(`${process.cwd()}/data/userSetting.json`);
 
 export const userSetting = store.get;
 export const setUserSetting = store.set;
+export const allUserSettings = store.all;
+/** Point the store at another file, for tests. */
+export const useUserSettingFile = store.use;

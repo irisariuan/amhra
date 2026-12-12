@@ -118,6 +118,15 @@ export async function resolveDiscordLogin(
 	return prisma.account.findUnique({ where: { id: accountId } });
 }
 
+/** The Discord user id linked to this account, or null if none is. */
+export async function getLinkedDiscordId(accountId: string): Promise<string | null> {
+	const identity = await prisma.discordIdentity.findUnique({
+		where: { accountId },
+		select: { discordId: true },
+	});
+	return identity?.discordId ?? null;
+}
+
 export async function unlinkDiscord(accountId: string): Promise<void> {
 	await prisma.discordIdentity
 		.delete({ where: { accountId } })
