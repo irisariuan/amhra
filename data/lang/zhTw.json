@@ -11,7 +11,6 @@
 	"JOINED_VOICE": "已加入語音頻道",
 	"DISCONNECTED": "已斷線！",
 	"STOP": "已停止音樂！",
-	"SUPER_RESET": "超級重置完成！",
 	"RESUME": "已恢復！",
 	"FAILED_RESUME": "恢復歌曲失敗！",
 	"PAUSE": "已暫停！",
@@ -269,10 +268,6 @@
 		"forcereset": {
 			"name": "強制重置",
 			"description": "重置播放器 (如果發生錯誤)"
-		},
-		"superreset": {
-			"name": "超級重置",
-			"description": "超級重置播放器 (如果發生非常嚴重的錯誤)"
 		},
 		"nowplaying": {
 			"name": "正在播放",

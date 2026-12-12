@@ -173,12 +173,6 @@ export class CustomClient extends Client {
 		this.player = new Map();
 		this.cache = new SearchCache();
 	}
-	clearPlayers() {
-		for (const player of this.player.values()) {
-			player.cleanStop();
-		}
-		this.player.clear();
-	}
 }
 
 export interface QueueItem {
