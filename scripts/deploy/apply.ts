@@ -106,7 +106,7 @@ export async function applyPending(live: string): Promise<string | null> {
 			tag: pending.tag,
 			subject: pending.subject,
 			step,
-			detail: (error as Error).message.slice(0, 300),
+			detail: String((error as Error)?.message ?? error).slice(0, 300),
 		});
 		return null;
 	}

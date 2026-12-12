@@ -235,7 +235,7 @@ export async function stageLatest(): Promise<StageResult> {
 				tag: manifest.tag,
 				subject: manifest.subject,
 				step,
-				detail: (error as Error).message.slice(0, 300),
+				detail: String((error as Error)?.message ?? error).slice(0, 300),
 			});
 		}
 		updateDeployState((s) => ({
