@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Channel } from "discord.js";
 import type { CustomAudioPlayer, Resource } from "../custom";
 import { globalApp } from "../misc";
+import { allows } from "../privacyChoices";
 import { getYouTubeVideoId } from "../youtube";
 import type { ListenEvent } from "./radioPlan";
 
@@ -10,9 +11,10 @@ import type { ListenEvent } from "./radioPlan";
  * from. Kept in a file like the other per-guild choices, so it survives a
  * restart and needs no database.
  *
- * A play is written to the guild's list and to the list of every person in
- * the voice channel when it started, so a member's taste follows them from
- * one server to the next.
+ * A play is written to the guild's list, which names nobody. It is also
+ * written to the list of each person in the voice channel who turned on
+ * listen history with `/privacy`, so their taste follows them from one server
+ * to the next. Nobody else's plays are kept under their name.
  */
 
 /** The most kept per guild or member; the oldest go first. */
@@ -104,7 +106,7 @@ export function isRadioPick(guildId: string, url: string) {
 	return !!id && !!radioPicks.get(guildId)?.has(id);
 }
 
-/** A track started: write it to the guild and to everyone listening. */
+/** A track started: write it to the guild, and to each listener who allows it. */
 export function recordListen(
 	guildId: string,
 	listeners: string[],
@@ -113,6 +115,7 @@ export function recordListen(
 ) {
 	const id = getYouTubeVideoId(track.url);
 	if (!id) return;
+	listeners = listeners.filter((user) => allows(user, "listenHistory"));
 	const picks = radioPicks.get(guildId);
 	const event: ListenEvent = {
 		id,
@@ -169,9 +172,32 @@ export function historyFor(guildId: string, listeners: string[]): ListenEvent[] 
 			merged.push(event);
 		}
 	};
-	for (const user of listeners) add(store.users[user]);
+	for (const user of listeners) {
+		if (allows(user, "listenHistory")) add(store.users[user]);
+	}
 	add(store.guilds[guildId]);
 	return merged.sort((a, b) => a.at - b.at);
+}
+
+/** What is kept under this person's name, oldest first. */
+export function listensOf(userId: string): ListenEvent[] {
+	return load().users[userId] ?? [];
+}
+
+/**
+ * Delete everything kept under this person's name. The servers' own lists,
+ * which name nobody, are left. Returns how many plays were deleted.
+ */
+export function forgetListens(userId: string) {
+	const store = load();
+	const count = store.users[userId]?.length ?? 0;
+	if (!(userId in store.users)) return 0;
+	delete store.users[userId];
+	for (const playing of current.values()) {
+		playing.listeners = playing.listeners.filter((user) => user !== userId);
+	}
+	flushHistory();
+	return count;
 }
 
 /** The guild's own history, oldest first. */
@@ -203,7 +229,7 @@ export function noteTrackStart(player: CustomAudioPlayer, resource: Resource) {
 			id,
 			at: began.at,
 			durationSec: resource.details?.durationInSec ?? 0,
-			listeners: listenersOf(player.channel),
+			listeners: listenersOf(player.channel).filter((user) => allows(user, "listenHistory")),
 		});
 		return;
 	}

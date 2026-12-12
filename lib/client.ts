@@ -11,6 +11,7 @@ import { CustomClient } from "./custom";
 import { event } from "./server/event";
 import { dcb, globalApp, misc } from "./misc";
 import { languageText, parseLocale } from "./language";
+import { recordUsage } from "./usageHistory";
 
 export const client = new CustomClient({
 	// Every confirmation goes through message components, so no reaction or
@@ -59,6 +60,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
 			dcb.log(
 				`${misc.createFormattedName((interaction.targetMember || interaction.targetUser || interaction.member) as GuildMember)} called context command ${chalk.bgGray.whiteBright(interaction.commandName)}`,
 			);
+			recordUsage(interaction.user.id, {
+				kind: "context",
+				name: interaction.commandName,
+				guildId: interaction.guildId ?? undefined,
+			});
 			await command.execute({
 				interaction,
 				client,
@@ -96,6 +102,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
 			dcb.log(
 				`${misc.createFormattedName(interaction.member as GuildMember)} called command ${chalk.bgGray.whiteBright(interaction.commandName)}`,
 			);
+			recordUsage(interaction.user.id, {
+				kind: "slash",
+				name: interaction.commandName,
+				guildId: interaction.guildId ?? undefined,
+			});
 			await command.execute({
 				interaction,
 				client,

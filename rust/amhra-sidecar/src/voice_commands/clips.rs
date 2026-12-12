@@ -24,15 +24,34 @@
 //!   model misses, which saving only its wakes can never collect. Only the
 //!   classifier scores what it does not wake on, so only it has near misses.
 //!
-//! Only guilds that turned voice commands on are heard at all, and the bot
-//! tells their members this is being kept.
+//! Only guilds that turned voice commands on are heard at all, and only the
+//! members who said yes to it with `/privacy` have their clips kept: the bot
+//! names them with `SetWakeClipUsers`, and until it does, nobody's are.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, RwLock};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use super::SAMPLE_RATE;
+
+/// The members who agreed to have their wake clips kept. Empty until the bot
+/// says otherwise, so a sidecar that never hears from it keeps nothing.
+static CONSENTED: LazyLock<RwLock<HashSet<u64>>> = LazyLock::new(|| RwLock::new(HashSet::new()));
+
+/// Keep the clips of these members, and only these, from now on. Replaces
+/// whoever was named before.
+pub fn set_consented(users: impl IntoIterator<Item = u64>) {
+	if let Ok(mut consented) = CONSENTED.write() {
+		*consented = users.into_iter().collect();
+	}
+}
+
+/// Whether this member agreed to have their wake clips kept.
+pub fn consented(user_id: u64) -> bool {
+	CONSENTED.read().is_ok_and(|consented| consented.contains(&user_id))
+}
 
 /// What every clip is labelled until someone listens to it.
 pub const LABEL: &str = "EMHARA";
@@ -84,8 +103,9 @@ impl ClipStore {
 		Ok(Self { dir, max, saved, pending: HashMap::new() })
 	}
 
-	/// Save one clip, unless the store is full. `at_ms` keeps the names apart
-	/// and in order; it is the wall-clock time of the wake.
+	/// Save one clip, unless the store is full or the speaker did not agree
+	/// to it. `at_ms` keeps the names apart and in order; it is the wall-clock
+	/// time of the wake.
 	pub fn save(
 		&mut self,
 		guild_id: &str,
@@ -93,7 +113,7 @@ impl ClipStore {
 		samples: &[f32],
 		at_ms: u128,
 	) -> std::io::Result<Option<PathBuf>> {
-		if self.saved >= self.max {
+		if self.saved >= self.max || !consented(user_id) {
 			return Ok(None);
 		}
 		let name = format!("{guild_id}-{user_id}-{at_ms}.wav");
@@ -117,7 +137,7 @@ impl ClipStore {
 		before_ms: u32,
 	) -> std::io::Result<Option<PathBuf>> {
 		let Some(wake) = self.pending.get(&(guild_id.to_owned(), user_id)) else { return Ok(None) };
-		if self.saved >= self.max {
+		if self.saved >= self.max || !consented(user_id) {
 			return Ok(None);
 		}
 		let name = format!("{}-near.wav", wake.trim_end_matches(".wav"));
@@ -171,7 +191,15 @@ pub fn write_wav(out: &mut impl Write, samples: &[f32]) -> std::io::Result<()> {
 mod tests {
 	use super::*;
 
+	/// Everyone the tests save clips for has agreed. The set is shared by
+	/// every test, so each adds to it rather than replacing it.
+	fn agree() {
+		let mut consented = CONSENTED.write().unwrap();
+		consented.extend([1, 7, 42]);
+	}
+
 	fn scratch(name: &str) -> PathBuf {
+		agree();
 		let dir = std::env::temp_dir().join(format!("amhra-clips-{name}-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
 		dir
@@ -229,6 +257,17 @@ mod tests {
 		assert_eq!(list, "1-42-100-near.wav\t1-42-100.wav\t0.400\t2000\n");
 		// The wake's outcome is still to come.
 		assert!(store.outcome("1", 42, Outcome::Command).unwrap().is_some());
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[test]
+	fn nothing_is_kept_for_someone_who_did_not_agree() {
+		let dir = scratch("consent");
+		let mut store = ClipStore::open(dir.clone(), 10).unwrap();
+		// 99 is never named as agreeing.
+		assert!(store.save("1", 99, &[0.0; 10], 1).unwrap().is_none());
+		assert!(!dir.join("clips.tsv").exists());
+		assert!(store.outcome("1", 99, Outcome::Command).unwrap().is_none());
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 

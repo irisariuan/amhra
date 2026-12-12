@@ -149,13 +149,17 @@ export interface Setting {
 	 */
 	VOICE_WAKE_CLASSIFIER?: string;
 	/**
-	 * Keep the audio around each wake, from guilds with voice commands on, for
-	 * retraining the wake model. On unless set to false; members are told.
+	 * Allow keeping the audio around each wake, for retraining the wake model.
+	 * Only the members who turn on wake clips with `/privacy` have theirs
+	 * kept. On unless set to false.
 	 */
 	VOICE_COLLECT_WAKE_CLIPS?: boolean;
+	/** Days to keep wake clips, 0 for always. Defaults to 90. */
+	VOICE_WAKE_CLIP_DAYS?: number;
 	/**
 	 * Log what was heard after the name, for tuning the command matching. Off
-	 * unless set: it writes what people said into the bot's log.
+	 * unless set: it writes what people said into the bot's log, and then only
+	 * for members who allowed it with `/privacy`.
 	 */
 	VOICE_LOG_TRANSCRIPTS?: boolean;
 	/**

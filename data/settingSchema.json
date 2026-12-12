@@ -171,11 +171,17 @@
   "VOICE_COLLECT_WAKE_CLIPS": {
    "type": "boolean",
    "default": true,
-   "description": "Save the second or so of audio each time the bot hears its name, in servers with voice commands on, to data/recordings/wake-clips for retraining the wake model. Members are told when it is on. Default on. Restart to apply"
+   "description": "Allow saving the second or so of audio each time the bot hears its name, to data/recordings/wake-clips for retraining the wake model. Only members who turn on wake clips with /privacy have theirs saved. Default on. Restart to apply"
+  },
+  "VOICE_WAKE_CLIP_DAYS": {
+   "type": "integer",
+   "minimum": 0,
+   "default": 90,
+   "description": "Days to keep wake clips before they are deleted. 0 keeps them always. Default 90"
   },
   "VOICE_LOG_TRANSCRIPTS": {
    "type": "boolean",
-   "description": "Log what was heard after the bot's name, for tuning the command matching. Off by default: it writes what people said into the log"
+   "description": "Log what was heard after the bot's name, for tuning the command matching, for members who allowed it with /privacy. Off by default: it writes what people said into the log"
   },
   "VOICE_SPEECH": {
    "type": "boolean",

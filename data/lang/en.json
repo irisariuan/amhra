@@ -339,6 +339,9 @@
 				}
 			}
 		},
+		"privacy": {
+			"description": "See and choose what I keep about you, delete it or download it"
+		},
 		"transcript": {
 			"description": "Show what I hear after you say my name, every time",
 			"options": {
@@ -434,7 +437,7 @@
 	"AUTO_JOIN_ALREADY_OFF": "Auto-join is already off.",
 	"VOICE_COMMANDS_UNAVAILABLE": "Voice commands are not available on this bot. Its owner has to turn on VOICE_COMMANDS and the Rust voice sidecar.",
 	"VOICE_LISTENING_NOTICE": "🎙️ **I'm listening for my name in this channel.** Say \"Amhra\" (em-ha-ra) and then a command: \"Amhra, pause\", \"Amhra, skip this song\", \"Amhra, play Bohemian Rhapsody\". Only what you say right after my name is turned into text, and that text is only used to run the command. Anyone who turns on `/transcript` also has what they said shown in the chat. Anyone with Manage Server can turn this off with `/voicecommands`.",
-	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **I'm listening for my name in this channel.** Say \"Amhra\" (em-ha-ra) and then a command: \"Amhra, pause\", \"Amhra, skip this song\", \"Amhra, play Bohemian Rhapsody\". Only what you say right after my name is turned into text, and that text is only used to run the command. To help me hear my name better, the second or so of audio in which I hear it is saved. Anyone who turns on `/transcript` also has what they said shown in the chat. Anyone with Manage Server can turn this off with `/voicecommands`.",
+	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **I'm listening for my name in this channel.** Say \"Amhra\" (em-ha-ra) and then a command: \"Amhra, pause\", \"Amhra, skip this song\", \"Amhra, play Bohemian Rhapsody\". Only what you say right after my name is turned into text, and that text is only used to run the command. If you'd like to help me hear my name better, turn on voice clips with `/privacy`: the second or so of audio in which I hear it is then saved. Anyone who turns on `/transcript` also has what they said shown in the chat. Anyone with Manage Server can turn this off with `/voicecommands`.",
 	"VOICE_LISTENING_NEWCOMER": "🎙️ Heads up, {users}: voice commands are on here, so I listen for my name, \"Amhra\". See `/voicecommands`.",
 	"VOICE_HEARD": "-# 🎙️ {user}: {command}",
 	"VOICE_HEARD_TRANSCRIPT": "-# 🎙️ {user}: “{text}” → {command}",
@@ -485,6 +488,29 @@
 	"VOICE_SAY_MIX_LIST": "Here's the mix.",
 	"TRANSCRIPT_ON": "From now on, when you say my name, I'll post what I heard in the channel, in every server with voice commands on. Turn it off with `/transcript enabled:false`.",
 	"TRANSCRIPT_OFF": "I'll stop posting what I hear from you.",
+	"PRIVACY_EXPORT": "📦 Here is everything I keep about you.",
+	"PRIVACY_FORGOT": "🗑️ Deleted {listens} songs, {uses} command uses and {clips} voice clips. Your choices are unchanged.",
+	"PRIVACY_SET_OFF_DELETED": "⬜ **{option}** is off, and the {count} items it kept are deleted.",
+	"PRIVACY_SET_OFF": "⬜ **{option}** is off.",
+	"PRIVACY_SET_ON": "✅ **{option}** is on. Turn it off any time with `/privacy set`.",
+	"PRIVACY_FOOTER": "Change with `/privacy set`, delete with `/privacy forget`, download with `/privacy export`. Turning something off also deletes what it kept.",
+	"PRIVACY_TOP_COMMANDS": "Your most used: {list}",
+	"PRIVACY_UNAVAILABLE": "(not used on this bot)",
+	"PRIVACY_STORED_CLIPS_ALWAYS": "{count} clips kept",
+	"PRIVACY_STORED_CLIPS": "{count} clips kept, each deleted after {days} days",
+	"PRIVACY_STORED_USES": "{count} uses kept",
+	"PRIVACY_STORED_LISTENS": "{count} songs kept",
+	"PRIVACY_DESC_VOICEMEMORY": "What you asked by voice in the last minute, so \"a bit louder\" follows \"volume 40\". In memory only, never saved.",
+	"PRIVACY_DESC_TRANSCRIPTLOGS": "Your words after my name may be written to the bot's log, when the owner is tuning voice commands.",
+	"PRIVACY_DESC_WAKECLIPS": "The second or so of audio when you say my name, kept to train me to hear it better.",
+	"PRIVACY_DESC_USAGEHISTORY": "Which commands you used, when and where, shown back to you as your stats. Never what you typed or said. Kept 90 days.",
+	"PRIVACY_DESC_LISTENHISTORY": "Songs played while you're in the voice channel, kept under your name so radio mode knows your taste in every server. Off: radio only learns from each server's own history.",
+	"PRIVACY_OPTION_VOICEMEMORY": "Voice follow-ups",
+	"PRIVACY_OPTION_TRANSCRIPTLOGS": "Voice transcripts in the log",
+	"PRIVACY_OPTION_WAKECLIPS": "Voice clips",
+	"PRIVACY_OPTION_USAGEHISTORY": "Usage history",
+	"PRIVACY_OPTION_LISTENHISTORY": "Listen history",
+	"PRIVACY_TITLE": "🔒 **What I keep about you**",
 	"VOICE_FEEDBACK_ON": "I'll say aloud what I do for your voice commands, where the bot speaks. Turn it off with `/voicefeedback enabled:false`.",
 	"VOICE_FEEDBACK_OFF": "I'll stop saying aloud what I do for your voice commands. The chat still shows it.",
 	"QUEUE_CHOICE_PLAYING": "Queue {queue}: {title}, {queued} up next",

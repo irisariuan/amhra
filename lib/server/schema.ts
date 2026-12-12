@@ -409,6 +409,7 @@ export const GlobalSettingSchema = z
 		VOICE_WAKE_KEYWORDS: z.string().optional(),
 		VOICE_WAKE_CLASSIFIER: z.string().optional(),
 		VOICE_COLLECT_WAKE_CLIPS: z.boolean().optional(),
+		VOICE_WAKE_CLIP_DAYS: z.number().int().min(0).optional(),
 		VOICE_LOG_TRANSCRIPTS: z.boolean().optional(),
 		VOICE_SPEECH: z.boolean().optional(),
 		VOICE_SPEECH_THREADS: z.number().int().min(1).max(32).optional(),
@@ -441,3 +442,19 @@ export const GlobalSettingSchema = z
 		VOICE_INTENT_TIMEOUT_MS: z.number().int().min(1000).max(120000).optional(),
 	})
 	.passthrough();
+/** A change to someone's privacy choices from the dashboard. */
+export const PrivacyUploadSchema = z
+	.object({
+		listenHistory: z.boolean(),
+		usageHistory: z.boolean(),
+		wakeClips: z.boolean(),
+		transcriptLogs: z.boolean(),
+		voiceMemory: z.boolean(),
+	})
+	.partial()
+	.strict();
+
+/** What to delete from the dashboard. */
+export const PrivacyForgetSchema = z.object({
+	what: z.enum(["listenHistory", "usageHistory", "wakeClips", "all"]),
+});

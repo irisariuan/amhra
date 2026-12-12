@@ -200,6 +200,12 @@ pub enum Command {
 		#[serde(default)]
 		language: Option<String>,
 	},
+	/// Keep the wake clips of these members, and nobody else's, from now on:
+	/// the ones who said yes with `/privacy`. Replaces the list before. Sent
+	/// on `Hello` and whenever someone changes their mind; until then none are
+	/// kept.
+	#[serde(rename_all = "camelCase")]
+	SetWakeClipUsers { user_ids: Vec<String> },
 	/// Report what this member says as they say it, with `Partial` events, until
 	/// their command ends. Sent after their `Woke`; only for someone who asked
 	/// to see their words.
@@ -381,7 +387,7 @@ impl Command {
 			| Self::Understood { guild_id, .. }
 			| Self::StreamTranscript { guild_id, .. }
 			| Self::Retranscribe { guild_id, .. } => Some(guild_id),
-			Self::SetTimings { .. } | Self::SetMemberLanguage { .. } | Self::PrepareSpeech { .. } | Self::ListSessions | Self::Shutdown => None,
+			Self::SetTimings { .. } | Self::SetMemberLanguage { .. } | Self::SetWakeClipUsers { .. } | Self::PrepareSpeech { .. } | Self::ListSessions | Self::Shutdown => None,
 		}
 	}
 }
