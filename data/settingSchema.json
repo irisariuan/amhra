@@ -17,6 +17,7 @@
   },
   "PRELOAD": {
    "type": "array",
+   "default": [],
    "items": {
     "type": "string",
     "enum": [
@@ -32,14 +33,17 @@
   },
   "RATE_LIMIT": {
    "type": "integer",
+   "default": 0,
    "description": "The rate limit"
   },
   "DETAIL_LOGGING": {
    "type": "boolean",
+   "default": false,
    "description": "Enable detailed logging"
   },
   "QUEUE_SIZE": {
    "type": "integer",
+   "default": 0,
    "description": "The maximum log size sent to client, <=0 means no limit"
   },
   "TEST_CLIENT_ID": {
@@ -58,14 +62,17 @@
   },
   "HTTPS": {
    "type": "boolean",
+   "default": false,
    "description": "Using HTTPS"
   },
   "USE_YOUTUBE_DL": {
    "type": "boolean",
+   "default": false,
    "description": "Use yt-dlp instead of the Node.js audio stream"
   },
   "USE_NATIVE_FETCH": {
    "type": "boolean",
+   "default": false,
    "description": "Download through the Rust fetcher (amhra-fetch) instead of yt-dlp"
   },
   "NATIVE_FETCH_BIN": {
@@ -74,10 +81,12 @@
   },
   "USE_RUST_VOICE": {
    "type": "boolean",
+   "default": false,
    "description": "Play through the Rust voice sidecar instead of @discordjs/voice"
   },
   "NATIVE_NO_CACHE": {
    "type": "boolean",
+   "default": false,
    "description": "With USE_RUST_VOICE, stream tracks straight into voice without writing them to the cache; each track is held in memory only while it plays"
   },
   "NATIVE_VOICE_BIN": {
@@ -86,12 +95,14 @@
   },
   "CROSSFADE_IN_MS": {
    "type": "integer",
+   "default": 0,
    "minimum": 0,
    "maximum": 15000,
    "description": "Overlap between one track and the next in milliseconds; 0 is a hard cut (Rust voice path only)"
   },
   "SKIP_FADE_IN_MS": {
    "type": "integer",
+   "default": 40,
    "minimum": 0,
    "maximum": 5000,
    "description": "Overlap when a listener skips, in milliseconds; kept short so a skip feels immediate"
@@ -102,18 +113,22 @@
   },
   "VOLUME_MODIFIER": {
    "type": "number",
+   "default": 1,
    "description": "The volume modifier"
   },
   "AUTO_LEAVE": {
    "type": "number",
+   "default": 900000,
    "description": "Time in ms an idle bot waits before leaving a channel with no users left in it (bots excluded)"
   },
   "AUTO_LEAVE_ALONE": {
    "type": "number",
+   "default": 60000,
    "description": "Time in ms before leaving a voice channel nobody else is in (negative disables)"
   },
   "VOICE_UPGRADE_PER_SERVER": {
    "type": "boolean",
+   "default": true,
    "description": "Move the Rust voice binary to a new build one server at a time, as each leaves voice (only under the deploy supervisor, on unless false)"
   },
   "MAINTENANCE_TIME": {
@@ -131,26 +146,31 @@
   },
   "MAINTENANCE_MINUTES": {
    "type": "integer",
+   "default": 15,
    "minimum": 1,
    "maximum": 240,
    "description": "How long the bot stays offline in a maintenance window (15 if unset)"
   },
   "MAINTENANCE_ANNOUNCE_MINUTES": {
    "type": "integer",
+   "default": 10,
    "minimum": 0,
    "maximum": 1440,
    "description": "How many minutes before a maintenance window servers in use are told (10 if unset)"
   },
   "MAINTENANCE_ONLY_WITH_UPDATE": {
    "type": "boolean",
+   "default": true,
    "description": "Skip the repeating maintenance window when nothing new is waiting (on unless false)"
   },
   "AUTO_UPGRADE": {
    "type": "boolean",
+   "default": true,
    "description": "Restart into a new release on its own once no server is playing or listening (only when run by the deploy supervisor, on unless false)"
   },
   "USE_COOKIES": {
    "type": "boolean",
+   "default": false,
    "description": "Use cookies while fetching data"
   },
   "BANNED_IDS": {
@@ -181,16 +201,19 @@
   },
   "AUTO_SCHEDULE_PREMIERES": {
    "type": "boolean",
+   "default": true,
    "description": "Schedule an upcoming premiere to cut in when it starts instead of refusing it when played (default true)"
   },
   "LYRICS_DELAY_MS": {
    "type": "integer",
+   "default": 0,
    "minimum": -10000,
    "maximum": 10000,
    "description": "Shift synced lyrics by this many milliseconds; positive shows each line later, negative sooner. The default for songs without their own delay, which is set per song from /lyrics or the dashboard (default 0)"
   },
   "VOICE_COMMANDS": {
    "type": "boolean",
+   "default": false,
    "description": "Let servers turn on voice commands (\"Amhra, skip\"). Needs USE_RUST_VOICE, a sidecar built with --features voice-commands and the models from scripts/download-voice-models.sh; loads about 570MB of models. Restart to apply"
   },
   "MENTION_COMMANDS": {
@@ -200,10 +223,12 @@
   },
   "VOICE_WAKE_MODEL": {
    "type": "string",
+   "default": "models/voice/kws-emhara",
    "description": "Directory of the fine-tuned wake model; defaults to models/voice/kws-emhara. Restart to apply"
   },
   "VOICE_WAKE_KEYWORDS": {
    "type": "string",
+   "default": "training/wake/keywords.txt",
    "description": "Wake phrases for that model; defaults to training/wake/keywords.txt. Restart to apply"
   },
   "VOICE_WAKE_CLASSIFIER": {
@@ -223,6 +248,7 @@
   },
   "VOICE_LOG_TRANSCRIPTS": {
    "type": "boolean",
+   "default": false,
    "description": "Log what was heard after the bot's name, for tuning the command matching, for members who allowed it with /privacy. Off by default: it writes what people said into the log"
   },
   "VOICE_SPEECH": {

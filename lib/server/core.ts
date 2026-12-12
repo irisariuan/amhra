@@ -44,6 +44,7 @@ import {
 import { load } from "../log/load";
 import { exp, globalApp, misc } from "../misc";
 import { readSetting, reloadSetting, writeJsonSync } from "../setting";
+import { applySettingPatch, unsetKeysFrom } from "../settingPatch";
 import {
 	accountCanAccessGuild,
 	auth,
@@ -514,25 +515,27 @@ export async function initServer(client: CustomClient) {
 				req.body,
 			);
 			if (!patchResult.success) return res.sendStatus(400);
+			const unset = unsetKeysFrom(req.body);
+			if (unset === null) return res.sendStatus(400);
 
 			// Only accept fields described by settingSchema.json. The current
-			// configuration is preserved so undocumented legacy values survive edits.
-			const patch = Object.fromEntries(
-				Object.keys(GlobalSettingSchema.shape)
-					.filter(
-						(key) =>
-							key in patchResult.data &&
-							!privateGlobalSettingKeys.has(key),
-					)
-					.map((key) => [
-						key,
-						patchResult.data[key as keyof typeof patchResult.data],
-					]),
+			// configuration is preserved so undocumented legacy values survive
+			// edits. Keys in $unset go back to their defaults.
+			const patched = applySettingPatch(
+				readSetting() as unknown as Record<string, unknown>,
+				// Only keys the request named: partial() fills in nothing
+				Object.fromEntries(
+					Object.entries(patchResult.data).filter(([key]) => key in req.body),
+				),
+				unset,
+				{
+					writable: new Set(Object.keys(GlobalSettingSchema.shape)),
+					privateKeys: privateGlobalSettingKeys,
+					required: new Set(publicSettingSchema().required ?? []),
+				},
 			);
-			const nextResult = GlobalSettingSchema.safeParse({
-				...readSetting(),
-				...patch,
-			});
+			if ("error" in patched) return res.status(400).json({ error: patched.error });
+			const nextResult = GlobalSettingSchema.safeParse(patched.next);
 			if (!nextResult.success) return res.sendStatus(400);
 
 			try {
