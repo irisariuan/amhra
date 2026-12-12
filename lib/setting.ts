@@ -263,6 +263,13 @@ export interface Setting {
 	/** Threads for speech recognition. Defaults to 2. */
 	VOICE_RECOGNISER_THREADS?: number;
 	/**
+	 * Minutes the speech recogniser's model (about 1GB for Qwen3-ASR) stays
+	 * in memory with nothing to recognise. It loads on the first wake word,
+	 * while the command is still being said. 0 loads it at startup and keeps
+	 * it. Defaults to 10.
+	 */
+	VOICE_RECOGNISER_IDLE_MINUTES?: number;
+	/**
 	 * The language speech recognition listens for, in every server. "auto"
 	 * (the default) guesses per command and takes short ones for the wrong
 	 * language now and then; pinned, the others are not understood.

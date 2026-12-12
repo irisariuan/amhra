@@ -456,6 +456,19 @@ describe("sidecar flags", () => {
 		).not.toContain("--recogniser-threads");
 	});
 
+	test("how long the recogniser stays loaded unused", () => {
+		const allowed = { ...base, VOICE_COMMANDS: true };
+		const args = (minutes: number | undefined) =>
+			voiceCommandArgs({ ...allowed, VOICE_RECOGNISER_IDLE_MINUTES: minutes }).join(" ");
+		expect(args(30)).toContain("--recogniser-idle-minutes 30");
+		// 0 keeps it loaded from startup, so it is passed on too.
+		expect(args(0)).toContain("--recogniser-idle-minutes 0");
+		// Unset or nonsense, the sidecar's default of 10 stands.
+		expect(args(undefined)).not.toContain("--recogniser-idle-minutes");
+		expect(args(-1)).not.toContain("--recogniser-idle-minutes");
+		expect(args(2.5)).not.toContain("--recogniser-idle-minutes");
+	});
+
 	test("how long a command may take", () => {
 		const allowed = { ...base, VOICE_COMMANDS: true };
 		const args = voiceCommandArgs({
