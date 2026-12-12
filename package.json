@@ -33,7 +33,8 @@
   "scripts": {
     "build": "prisma generate && tsc",
     "build:rust": "cargo build --release --manifest-path rust/Cargo.toml",
-    "build:native": "cargo build --release --locked --manifest-path rust/Cargo.toml -p amhra-fetch -p amhra-sidecar --features amhra-sidecar/voice-commands",
+    "build:native": "cargo build --release --locked --manifest-path rust/Cargo.toml -p amhra-fetch -p amhra-sidecar --features amhra-sidecar/shared-onnxruntime",
+    "build:native:static": "cargo build --release --locked --manifest-path rust/Cargo.toml -p amhra-fetch -p amhra-sidecar --features amhra-sidecar/voice-commands",
     "build:all": "bun run build && bun run build:native",
     "typecheck": "prisma generate && tsc --noEmit",
     "start": "bun dist/index.js --prod",

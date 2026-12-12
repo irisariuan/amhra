@@ -7,7 +7,7 @@
 ```sh
 bun install
 bun run build         # Prisma client + TypeScript into dist/
-bun run build:native  # Rust voice binaries, the same build CI releases
+bun run build:native  # Rust voice binaries, on the shared ONNX Runtime
 ```
 ### NPM
 ```sh
@@ -20,7 +20,8 @@ npx prisma generate && npx tsc
 | Script | What it does |
 | --- | --- |
 | `bun run build` | generates the Prisma client and compiles TypeScript into `dist/` |
-| `bun run build:native` | builds `amhra-sidecar` (with voice commands) and `amhra-fetch` into `rust/target/release/`, as the CI release does. The first run downloads sherpa-onnx (about 20MB) |
+| `bun run build:native` | builds `amhra-sidecar` (with voice commands) and `amhra-fetch` into `rust/target/release/`, linked to sherpa-onnx's shared ONNX Runtime: about 3.4 times as fast at recognising commands on the CPU, and Core ML on macOS. Its `.so`/`.dylib` files land beside the binaries; keep them together. The first run downloads sherpa-onnx (about 10MB) |
+| `bun run build:native:static` | the same with ONNX Runtime linked in statically, one file per binary: what the CI release ships (about 20MB download) |
 | `bun run build:rust` | builds the Rust workspace with default features (no voice commands); quicker |
 | `bun run build:all` | `build` then `build:native` |
 | `bun run typecheck` | checks the TypeScript without writing `dist/`, as CI does |

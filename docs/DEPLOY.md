@@ -143,6 +143,12 @@ bun install && bun run build   # prisma generate + tsc
 bun run build:native           # first time only; later releases bring their own binaries
 ```
 
+`build:native` links the shared ONNX Runtime, but the binaries in a release
+are the static build. To keep the shared one on every upgrade, have the
+supervisor build Rust on the host: `AMHRA_BUILD_RUST=local` and
+`AMHRA_CARGO_FEATURES=amhra-sidecar/shared-onnxruntime` (see Options). The
+supervisor already carries the `.so`/`.dylib` files along with the binaries.
+
 To try it in a terminal before handing it to launchd or systemd, run
 `bun run start:supervised` (Ctrl-C stops it and the bot). The bot alone, without
 upgrades, is `bun start`, which is the supervisor's default `AMHRA_START`.
