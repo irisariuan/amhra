@@ -1083,7 +1083,7 @@ fn start_voice_commands(events: &Sender<Event>, workers: &Workers) -> Option<Arc
 		Ok((models, name, load)) => {
 			// The recogniser is the big model: loaded when a call starts listening and
 			// let go after this long unused. 0 loads it now and keeps it.
-			let idle = option("--recogniser-idle-minutes").and_then(|minutes| minutes.parse::<u64>().ok()).unwrap_or(10);
+			let idle = option("--recogniser-idle-minutes").and_then(|minutes| minutes.parse::<u64>().ok()).unwrap_or(10).min(1440);
 			let mut lazy = LazyTranscriber::new(name, load, (idle > 0).then(|| Duration::from_secs(idle * 60)));
 			if idle == 0 {
 				// As before: a model that will not load turns voice commands off.
