@@ -131,7 +131,7 @@ async function main() {
 	// One check at a time: asks while one is queued or running join it.
 	let inFlight: Promise<void> | null = null;
 	let dashInFlight: Promise<void> | null = null;
-	const check = () =>
+	const checkBot = () =>
 		(inFlight ??= exclusive(stageLatest)
 			.then((result) => {
 				// Kept for the dashboard, so "is it checking at all?" has an answer.
@@ -143,7 +143,9 @@ async function main() {
 			.catch((e) => log(`Staging threw: ${e}`))
 			.finally(() => {
 				inFlight = null;
-			}))
+			}));
+	const check = () =>
+		checkBot()
 			// The dashboard after the bot, in its own queue and with its own
 			// in-flight check, so an ask while the dashboard builds still checks the bot.
 			.then(() =>
@@ -180,7 +182,9 @@ async function main() {
 		const offlineUntil = maintenanceEnd();
 		if (offlineUntil) {
 			log(`Maintenance: offline until ${new Date(offlineUntil).toISOString()}`);
-			await check();
+			// Only the bot's stage is waited for; the dashboard's build runs after it.
+			void check();
+			await checkBot();
 			const staged = readDeployState()?.pending;
 			if (staged && !staged.manualReason) {
 				updateDeployState((s) => ({ ...s, applyRequested: true }));
