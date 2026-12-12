@@ -93,11 +93,19 @@ function headers(): Record<string, string> {
 	return h;
 }
 
+/**
+ * How long one GitHub call may take, body included. Without a limit a hung
+ * connection blocks the supervisor's queue (and with it applies and rollbacks)
+ * for good. A timeout throws, so the check fails and the next one tries again.
+ */
+export const API_TIMEOUT_MS = 30_000;
+export const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+
 /** The newest release, or null when the repository has none yet. */
 export async function latestRelease(repo: string): Promise<GithubRelease | null> {
 	const response = await fetch(
 		`https://api.github.com/repos/${repo}/releases/latest`,
-		{ headers: headers() },
+		{ headers: headers(), signal: AbortSignal.timeout(API_TIMEOUT_MS) },
 	);
 	if (response.status === 404) return null;
 	if (!response.ok) {
@@ -110,6 +118,7 @@ export async function download(asset: GithubAsset): Promise<Uint8Array> {
 	const response = await fetch(asset.browser_download_url, {
 		headers: { ...headers(), Accept: "application/octet-stream" },
 		redirect: "follow",
+		signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
 	});
 	if (!response.ok) {
 		throw new Error(`Downloading ${asset.name} failed: ${response.status}`);
