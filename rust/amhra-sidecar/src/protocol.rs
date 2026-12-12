@@ -365,7 +365,7 @@ fn first_queue() -> String {
 }
 
 /// Bumped when a change would break an older bot talking to a newer sidecar.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 impl Command {
 	/// The guild a command applies to, when it applies to one.
