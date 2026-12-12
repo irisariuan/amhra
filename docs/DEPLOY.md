@@ -139,9 +139,13 @@ On the host, in the live checkout (on `main`, with your `data/` and `.env`):
 
 ```sh
 git checkout main && git pull
-bun install && bunx prisma generate && bunx tsc
-cargo build --release --manifest-path rust/Cargo.toml   # first time only
+bun install && bun run build   # prisma generate + tsc
+bun run build:native           # first time only; later releases bring their own binaries
 ```
+
+To try it in a terminal before handing it to launchd or systemd, run
+`bun run start:supervised` (Ctrl-C stops it and the bot). The bot alone, without
+upgrades, is `bun start`, which is the supervisor's default `AMHRA_START`.
 
 ### macOS (launchd)
 
