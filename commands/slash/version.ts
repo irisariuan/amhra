@@ -9,7 +9,7 @@ export default {
 		.setName("version")
 		.setDescription("Show the current version of the bot"),
 	async execute({ interaction, language }) {
-		interaction.reply(
+		await interaction.reply(
 			languageText("current_version", language, {
 				version: `R${await calculateHash("dist/**/*.*")}C${await calculateHash()}`,
 			}),

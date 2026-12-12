@@ -12,19 +12,19 @@ export default {
 	data: new SlashCommandBuilder()
 		.setName("disconnect")
 		.setDescription("Disconnect the bot"),
-	execute({ interaction, client, language }) {
+	async execute({ interaction, client, language }) {
 		const connection = getConnection(interaction.guildId);
 		if (connection) {
 			disconnectConnection(connection);
 			dcb.log("Disconnected");
-			interaction.reply({
+			await interaction.reply({
 				content: languageText("disconnected", language),
 			});
 			if (!interaction.guildId) return;
 			//also destroy the audio player if there is one
 			destroyAudioPlayer(client, interaction.guildId);
 		} else {
-			interaction.reply({
+			await interaction.reply({
 				content: languageText("not_connected", language),
 			});
 		}

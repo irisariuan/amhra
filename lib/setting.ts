@@ -166,6 +166,12 @@ export interface Setting {
 	 * starts.
 	 */
 	VOICE_COMMANDS?: boolean;
+	/**
+	 * Read messages that mention the bot as commands in plain words ("@Amhra
+	 * play some lofi"), with the model at VOICE_INTENT_MODEL_URL when it is
+	 * set. On unless set to false. Read at start.
+	 */
+	MENTION_COMMANDS?: boolean;
 	/** The fine-tuned wake model; defaults to models/voice/kws-emhara */
 	VOICE_WAKE_MODEL?: string;
 	/** Its wake phrases; defaults to training/wake/keywords.txt */

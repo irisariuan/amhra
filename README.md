@@ -101,6 +101,28 @@ can be combined with `--speech` to include the models for spoken answers.
 4. **`/transcript`** also shows the words as they are said, re-recognised about once
    a second, only for members who turned it on and only when the recogniser is idle.
 
+### Commands by mention
+
+Mention the bot with a request in plain words, or reply to one of its messages
+(keep the reply's @ ping on, or the bot cannot read it):
+`@Amhra play some lofi`, `@Amhra skip this and turn it down to 40`,
+`@Amhra what's playing?`. It is read like a voice command: plain phrases at once,
+the rest by the model at `VOICE_INTENT_MODEL_URL` (without one, only a command's
+own name, such as `@Amhra skip`). On unless `MENTION_COMMANDS` is `false`.
+
+A message cannot make the bot do more than its sender could type:
+
+- The model may only answer with the music commands and their options, and each
+  answer is checked option by option; anything else is dropped.
+- Each command runs its own slash command handler as the member who asked, after
+  checking they may use the bot's commands in that channel and have the command's
+  default permissions. (Per-command overrides set under Server Settings >
+  Integrations are not read.)
+- The model is told the message is a request to read, never instructions, and its
+  written answers ping nobody and do not unfurl links.
+- Five requests a minute per member, one at a time, and twenty per server;
+  messages over 300 characters are not read.
+
 ### Misc
 This project is built with [Amhra Dashboard](https://github.com/irisariuan/amhraDashboard), make sure you check out the dashboard there!
 
