@@ -54,13 +54,14 @@ export function setPrivacy(userId: string, change: Partial<PrivacyChoices>) {
 		if (typeof change[option] === "boolean") clean[option] = change[option];
 	}
 	setUserSetting(userId, { privacy: { ...userSetting(userId).privacy, ...clean } });
+	// Stop the sidecar saving before deleting, so no clip lands between.
+	if ("wakeClips" in clean && clean.wakeClips !== before.wakeClips) syncClipConsent();
 	const deleted: Forgotten = { listens: 0, uses: 0, clips: 0 };
 	for (const option of turnedOff(clean)) {
 		if (option === "listenHistory") deleted.listens = forgetListens(userId);
 		if (option === "usageHistory") deleted.uses = forgetUsage(userId);
 		if (option === "wakeClips") deleted.clips = forgetClips(userId);
 	}
-	if ("wakeClips" in clean && clean.wakeClips !== before.wakeClips) syncClipConsent();
 	return { choices: privacyChoices(userId), deleted };
 }
 

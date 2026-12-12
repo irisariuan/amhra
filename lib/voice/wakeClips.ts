@@ -23,6 +23,8 @@ import { WAKE_CLIPS_DIR } from "./voiceSetting";
 const NOTES = ["clips.tsv", "outcomes.tsv", "near-misses.tsv"];
 /** The list amhra-wake reads: `<user id>\t<ms>` a line. */
 export const FORGOTTEN_FILE = "forgotten.txt";
+/** Added to the forgotten time, to cover clips the sidecar saves before it hears. */
+const FORGET_MARGIN_MS = 5000;
 
 let dir = join(process.cwd(), WAKE_CLIPS_DIR);
 
@@ -63,7 +65,7 @@ export function forgetClips(userId: string, now = Date.now()) {
 	const dropped = new Set(clipNames().filter((name) => clipOwner(name)?.userId === userId));
 	const count = remove(dropped);
 	try {
-		if (existsSync(dir)) appendFileSync(join(dir, FORGOTTEN_FILE), `${userId}\t${now}\n`);
+		if (existsSync(dir)) appendFileSync(join(dir, FORGOTTEN_FILE), `${userId}\t${now + FORGET_MARGIN_MS}\n`);
 	} catch (error) {
 		globalApp.warn(`Could not note ${userId} as forgotten for the wake clips: ${error}`);
 	}
