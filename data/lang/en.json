@@ -12,6 +12,8 @@
 	"DISCONNECTED": "Disconnected!",
 	"STOP": "Stopped the music!",
 	"SUPER_RESET": "Super reset done!",
+	"SUPER_RESET_NOT_LINKED": "Link your Discord account on the dashboard first, then try again.",
+	"SUPER_RESET_NOT_ADMIN": "Only the bot's admins can use this command.",
 	"RESUME": "Resumed!",
 	"FAILED_RESUME": "Fail to resume the song!",
 	"PAUSE": "Paused!",
@@ -638,5 +640,19 @@
 				"now playing"
 			]
 		}
-	}
+	},
+	"RESTART_NOT_LINKED": "Link your Discord account from the dashboard first.",
+	"RESTART_NOT_ADMIN": "Only an admin of this bot can restart it.",
+	"RESTART_NOTHING_STAGED": "There is no new version waiting. Use force to restart anyway.",
+	"RESTART_APPLYING": "Updating to {version} ({subject}) and restarting. Servers playing now: {playing}.",
+	"RESTART_IN_PLACE": "Restarting on the same version. Servers playing now: {playing}.",
+	"MAINTENANCE_SOON": "Heads up: the bot goes offline {start} for about {minutes} minutes to update. Music will stop then and it will be back by {end}.",
+	"MAINTENANCE_NOW": "Going offline now for about {minutes} minutes to update. Back by {end}.",
+	"MAINTENANCE_SCHEDULED": "Maintenance scheduled {start}, offline for {minutes} minutes. Servers in use are told 10 minutes before.",
+	"MAINTENANCE_CANCELLED": "The scheduled maintenance is cancelled.",
+	"MAINTENANCE_NONE": "No maintenance is scheduled.",
+	"MAINTENANCE_NEXT": "Next maintenance: {start}, for {minutes} minutes.",
+	"MAINTENANCE_WAITING": "Waiting to be put in: {version} ({subject}).",
+	"MAINTENANCE_UP_TO_DATE": "Nothing new is waiting.",
+	"MAINTENANCE_WILL_SKIP": "The repeating window is skipped while there is nothing new."
 }

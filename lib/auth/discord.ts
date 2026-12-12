@@ -81,6 +81,8 @@ export async function resolveDiscordLogin(
 
 	// Already linked: refresh stored tokens and log into that account.
 	if (existing) {
+		// Linking must not hand the signed-in user a session for another account.
+		if (linkTo && existing.account.id !== linkTo) return null;
 		await prisma.discordIdentity.update({
 			where: { discordId: discordUser.id },
 			data: identityData,
@@ -89,9 +91,15 @@ export async function resolveDiscordLogin(
 	}
 
 	const accountId = linkTo ?? (await createWebAccount(discordUser.username)).id;
-	await prisma.discordIdentity.create({
-		data: { discordId: discordUser.id, accountId, ...identityData },
-	});
+	// An account holds one Discord identity. Linking a different Discord user
+	// to an account that already has one replaces it, rather than failing on
+	// the unique account id.
+	await prisma.$transaction([
+		prisma.discordIdentity.deleteMany({ where: { accountId } }),
+		prisma.discordIdentity.create({
+			data: { discordId: discordUser.id, accountId, ...identityData },
+		}),
+	]);
 	return prisma.account.findUnique({ where: { id: accountId } });
 }
 
@@ -189,7 +197,9 @@ export async function getAllPlayingGuilds() {
 	return Promise.all(
 		Array.from(client.player.keys()).map(async v => ({
 			id: v,
-			name: (await client.guilds.fetch(v)).name ?? null,
+			// A guild the bot was removed from while its player was still
+			// around would otherwise throw, and fail the whole list
+			name: (await client.guilds.fetch(v).catch(() => null))?.name ?? null,
 		})),
 	);
 }
