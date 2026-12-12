@@ -110,6 +110,47 @@ export interface DeployState {
 	probation?: string;
 	/** What ran before the last apply, kept until the new one has stayed up. */
 	previous?: { sha: string };
+	/**
+	 * Set by the bot when an admin asks for a release check from the
+	 * dashboard (ISO time). The supervisor clears it and checks at once
+	 * instead of waiting for its next round.
+	 */
+	checkRequested?: string;
+	/** When the supervisor last asked GitHub for a release, and what came of it. */
+	lastCheck?: LastCheck;
+	/**
+	 * The dashboard, when the supervisor runs it too (AMHRA_DASHBOARD_DIR;
+	 * scripts/deploy/dashboard.ts). Absent when it does not.
+	 */
+	dashboard?: DashboardDeployState;
+}
+
+/** The dashboard's deploy: simpler than the bot's, as nothing waits for quiet. */
+export interface DashboardDeployState {
+	/** The commit the dashboard runs. */
+	applied?: { sha: string; appliedAt: string };
+	/** What ran before the last apply; its build is kept to roll back to. */
+	previous?: { sha: string };
+	/** A release that failed to build here, or kept crashing once applied. */
+	failed?: { sha: string; failedAt: string; step: string };
+	/** A release being built right now. */
+	staging?: { sha: string; startedAt: string };
+	/** Failed builds of a release so far, so a passing outage is tried again. */
+	attempts?: { sha: string; n: number };
+	lastCheck?: LastCheck;
+}
+
+export interface LastCheck {
+	/** ISO time it finished. */
+	at: string;
+	/**
+	 * none: no release yet; running: the newest is what runs; staged: it is
+	 * already waiting; failed: it failed here before; built: it was just
+	 * staged; unreachable: GitHub could not be read.
+	 */
+	outcome: "none" | "running" | "staged" | "failed" | "built" | "unreachable";
+	sha?: string;
+	error?: string;
 }
 
 export function statePath(): string {
@@ -178,6 +219,14 @@ export function requestApply(): PendingRelease | null {
  */
 export function requestRestart(): void {
 	updateDeployState((state) => ({ ...state, applyRequested: false }));
+}
+
+/**
+ * Asks the supervisor to look for a new release now. Only staging follows,
+ * which never touches the running bot, so this is safe at any time.
+ */
+export function requestCheck(): void {
+	updateDeployState((state) => ({ ...state, checkRequested: new Date().toISOString() }));
 }
 
 /**

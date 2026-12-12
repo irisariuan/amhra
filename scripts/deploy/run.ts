@@ -1,8 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { readDeployState, updateDeployState } from "../../lib/deploy";
+import { type LastCheck, readDeployState, updateDeployState } from "../../lib/deploy";
+import { recordDeployEvent } from "../../lib/deployHistory";
 import { applyPending, rollBack } from "./apply";
 import { git, gitOk, log, sleep } from "./shell";
 import { stageLatest } from "./stage";
+import { DashboardRunner, dashboardDir, recordDashboardCheckout } from "./dashboard";
 
 /**
  * The supervisor: what launchd (or systemd) runs instead of the bot.
@@ -11,7 +13,8 @@ import { stageLatest } from "./stage";
  * does the deploy work that must not happen while the bot runs:
  *
  * - Every AMHRA_CHECK_MINUTES (5 by default) it stages the newest release CI
- *   published, if this host has not seen it (stage.ts).
+ *   published, if this host has not seen it (stage.ts). An admin can ask for
+ *   a check sooner from the dashboard (`checkRequested` in the state file).
  * - When the bot exits having asked for the staged release, it swaps it in
  *   (apply.ts) and starts the new version.
  * - When the bot exits for a maintenance window (lib/maintenance.ts), it
@@ -19,6 +22,8 @@ import { stageLatest } from "./stage";
  *   window ends.
  * - When a new version exits on its own twice within PROBATION_MS of
  *   starting, it puts the old version back and marks the release failed.
+ * - With AMHRA_DASHBOARD_DIR set, it runs the dashboard too and keeps it on
+ *   the dashboard's newest release (dashboard.ts).
  *
  * Run it from the live checkout:
  *
@@ -35,6 +40,8 @@ const startCommand = (process.env.AMHRA_START ?? "bun dist/index.js --prod")
 	.split(" ")
 	.filter(Boolean);
 const checkMs = Number(process.env.AMHRA_CHECK_MINUTES ?? 5) * 60 * 1000;
+/** How often the state file is read for a check the dashboard asked for. */
+const CHECK_REQUEST_POLL_MS = 5_000;
 
 /**
  * Staging and applying both work in the staging clone, so one waits for the
@@ -47,8 +54,26 @@ function exclusive<T>(work: () => Promise<T>): Promise<T> {
 	return next;
 }
 
+/**
+ * The dashboard's own queue: it shares no files with the bot's staging clone
+ * or live tree, so its build never holds up the bot's apply or rollback.
+ */
+let dashQueue: Promise<unknown> = Promise.resolve();
+function dashExclusive<T>(work: () => Promise<T>): Promise<T> {
+	const next = dashQueue.then(work, work);
+	dashQueue = next.catch(() => undefined);
+	return next;
+}
+
 let child: ChildProcess | null = null;
 let stopping = false;
+let dashboard: DashboardRunner | null = null;
+
+/** Exits, taking the dashboard down first so its port is free for the next supervisor. */
+async function exit(code: number): Promise<never> {
+	await dashboard?.stop().catch(() => undefined);
+	process.exit(code);
+}
 
 function startBot(): Promise<number | null> {
 	return new Promise((resolve) => {
@@ -86,18 +111,60 @@ async function main() {
 		updateDeployState((s) => ({ ...s, applied: { sha, appliedAt: new Date().toISOString() } }));
 	}
 
-	for (const signal of ["SIGTERM", "SIGINT"] as const) {
+	for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
 		process.on(signal, () => {
 			stopping = true;
 			if (child) child.kill(signal);
 			// Let an apply or rollback in progress finish, so the tree is whole.
-			else void exclusive(async () => process.exit(0));
+			else void exclusive(async () => exit(0));
 		});
 	}
 
-	const check = () => exclusive(stageLatest).catch((e) => log(`Staging threw: ${e}`));
+	const dashboardLive = dashboardDir();
+	if (dashboardLive) {
+		await recordDashboardCheckout(dashboardLive);
+		dashboard = new DashboardRunner(dashboardLive, dashExclusive);
+		dashboard.start();
+		log(`Running the dashboard in ${dashboardLive}`);
+	}
+
+	// One check at a time: asks while one is queued or running join it.
+	let inFlight: Promise<void> | null = null;
+	let dashInFlight: Promise<void> | null = null;
+	const checkBot = () =>
+		(inFlight ??= exclusive(stageLatest)
+			.then((result) => {
+				// Kept for the dashboard, so "is it checking at all?" has an answer.
+				const lastCheck: LastCheck = { at: new Date().toISOString(), outcome: result.outcome };
+				if ("sha" in result && result.sha) lastCheck.sha = result.sha;
+				if (result.outcome === "unreachable") lastCheck.error = result.error.slice(0, 300);
+				updateDeployState((s) => ({ ...s, lastCheck }));
+			})
+			.catch((e) => log(`Staging threw: ${e}`))
+			.finally(() => {
+				inFlight = null;
+			}));
+	const check = () =>
+		checkBot()
+			// The dashboard after the bot, in its own queue and with its own
+			// in-flight check, so an ask while the dashboard builds still checks the bot.
+			.then(() =>
+				(dashInFlight ??= (dashboard?.update() ?? Promise.resolve())
+					.catch((e) => log(`Dashboard update threw: ${e}`))
+					.finally(() => {
+						dashInFlight = null;
+					})),
+			);
 	void check();
 	setInterval(check, checkMs);
+	// A check asked for from the dashboard. Cleared before it runs, so a
+	// second ask while this one builds joins it, not a loop.
+	setInterval(() => {
+		if (!readDeployState()?.checkRequested) return;
+		updateDeployState((s) => ({ ...s, checkRequested: undefined }));
+		log("Checking for a release now, as asked from the dashboard");
+		void check();
+	}, CHECK_REQUEST_POLL_MS);
 
 	/** The release on probation, and how many times it has fallen over. */
 	let probation: { sha: string; strikes: number } | null = null;
@@ -115,7 +182,9 @@ async function main() {
 		const offlineUntil = maintenanceEnd();
 		if (offlineUntil) {
 			log(`Maintenance: offline until ${new Date(offlineUntil).toISOString()}`);
-			await check();
+			// Only the bot's stage is waited for; the dashboard's build runs after it.
+			void check();
+			await checkBot();
 			const staged = readDeployState()?.pending;
 			if (staged && !staged.manualReason) {
 				updateDeployState((s) => ({ ...s, applyRequested: true }));
@@ -129,18 +198,26 @@ async function main() {
 			// changed it, exit so launchd or systemd starts the new one; the
 			// probation goes with it in the state file.
 			const before = readDeployState()?.previous?.sha;
-			if (sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts"))) {
-				updateDeployState((s) => ({ ...s, probation: sha }));
-				log("The supervisor changed; exiting so the new one starts");
-				// Started by hand, nothing would start it again: do it here.
-				if (!process.env.INVOCATION_ID && !process.env.XPC_SERVICE_NAME) {
-					spawn(process.execPath, process.argv.slice(1), { cwd: live, stdio: "inherit", detached: true }).unref();
-				}
-				process.exit(0);
+			const changed = sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts", "lib/deployHistory.ts"));
+			// In the queue, so no check starts staging between here and the exit.
+			if (changed) {
+				await exclusive(async () => {
+					updateDeployState((s) => ({ ...s, probation: sha }));
+					log("The supervisor changed; exiting so the new one starts");
+					// Started by hand, nothing would start it again: do it here.
+					if (!process.env.INVOCATION_ID && !process.env.XPC_SERVICE_NAME) {
+						// Free the dashboard's port before the new one starts it.
+						await dashInFlight?.catch(() => undefined);
+						await dashboard?.stop().catch(() => undefined);
+						spawn(process.execPath, process.argv.slice(1), { cwd: live, stdio: "inherit", detached: true }).unref();
+					}
+					await exit(0);
+				});
 			}
 		} else if (asked === false) {
 			log("Restarting in place, as asked");
 			updateDeployState((s) => ({ ...s, applyRequested: undefined }));
+			recordDeployEvent({ kind: "restarted", sha: readDeployState()?.applied?.sha });
 		}
 		if (stopping) break;
 		if (offlineUntil) {
@@ -170,6 +247,7 @@ async function main() {
 						...s,
 						failed: { sha: broken, failedAt: new Date().toISOString(), step: "rollback" },
 					}));
+					recordDeployEvent({ kind: "rollback-failed", sha: broken, step: "rollback" });
 				}
 				probation = null;
 			}
@@ -183,7 +261,7 @@ async function main() {
 		backoffMs = upFor > PROBATION_MS ? 5_000 : Math.min(backoffMs * 2, 60_000);
 		await sleep(backoffMs);
 	}
-	process.exit(0);
+	await exit(0);
 }
 
 if (require.main === module) {

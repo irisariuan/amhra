@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { type NativeBuild, readDeployState, stagedNative, updateDeployState } from "./deploy";
+import { recordDeployEvent } from "./deployHistory";
 import { dcb, globalApp } from "./misc";
 import { readSetting } from "./setting";
 import { runningSidecar } from "./voice/sidecar";
@@ -57,6 +58,7 @@ function watchNewBuild(
 					return;
 				}
 				updateDeployState((s) => (s.native?.sha === staged.sha ? { ...s, native: previousNative } : s));
+				recordDeployEvent({ kind: "native-reverted", sha: previousNative?.sha, from: staged.sha });
 			})
 			.catch((error) => globalApp.err("Going back to the old Rust binaries failed:", error));
 	};
@@ -97,6 +99,9 @@ export async function sweepNativeUpgrade(): Promise<void> {
 				nativeStaged: s.nativeStaged?.sha === staged.sha ? undefined : s.nativeStaged,
 			}));
 			dcb.log(`Rust binaries now ${staged.sha.slice(0, 7)} for every server that joins voice from now on`);
+			if (outcome === "upgraded") {
+				recordDeployEvent({ kind: "native-switched", sha: staged.sha, from: previousNative?.sha ?? staged.basedOn });
+			}
 		} else if (outcome === "slow") {
 			// One slow start (models loading on a busy machine) is not enough
 			// to throw the build away: it is tried a few times first.
@@ -104,11 +109,13 @@ export async function sweepNativeUpgrade(): Promise<void> {
 			if ((slowStarts.get(staged.sha) ?? 0) >= MAX_SLOW_STARTS) {
 				updateDeployState((s) => (s.nativeStaged?.sha === staged.sha ? { ...s, nativeStaged: undefined } : s));
 				globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} were too slow to start ${MAX_SLOW_STARTS} times; they wait for the full upgrade`);
+				recordDeployEvent({ kind: "native-refused", sha: staged.sha, detail: "too slow to start" });
 			}
 		} else if (outcome === "refused") {
 			// Only this build: a newer one may have been staged meanwhile.
 			updateDeployState((s) => (s.nativeStaged?.sha === staged.sha ? { ...s, nativeStaged: undefined } : s));
 			globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} would not start here; they wait for the full upgrade`);
+			recordDeployEvent({ kind: "native-refused", sha: staged.sha, detail: "would not start" });
 		}
 	} catch (error) {
 		globalApp.err("Switching the Rust binaries failed:", error);

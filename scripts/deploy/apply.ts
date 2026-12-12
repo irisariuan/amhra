@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readDeployState, updateDeployState } from "../../lib/deploy";
+import { recordDeployEvent } from "../../lib/deployHistory";
 import {
 	StepError,
 	backupDir,
@@ -99,6 +100,14 @@ export async function applyPending(live: string): Promise<string | null> {
 			applyRequested: undefined,
 			failed: { sha: pending.sha, failedAt: new Date().toISOString(), step },
 		}));
+		recordDeployEvent({
+			kind: "apply-failed",
+			sha: pending.sha,
+			tag: pending.tag,
+			subject: pending.subject,
+			step,
+			detail: String((error as Error)?.message ?? error).slice(0, 300),
+		});
 		return null;
 	}
 	updateDeployState((s) => ({
@@ -111,6 +120,13 @@ export async function applyPending(live: string): Promise<string | null> {
 		nativeStaged: undefined,
 	}));
 	log(`Applied ${pending.sha.slice(0, 7)} (${pending.subject}), was ${before.slice(0, 7)}`);
+	recordDeployEvent({
+		kind: "applied",
+		sha: pending.sha,
+		from: before,
+		tag: pending.tag,
+		subject: pending.subject,
+	});
 	return pending.sha;
 }
 
@@ -141,5 +157,6 @@ export async function rollBack(live: string): Promise<boolean> {
 		failed: { sha: broken, failedAt: new Date().toISOString(), step: "startup" },
 	}));
 	log(`Rolled back from ${broken.slice(0, 7)} to ${previous.slice(0, 7)}`);
+	recordDeployEvent({ kind: "rolled-back", sha: previous, from: broken });
 	return true;
 }

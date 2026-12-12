@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { checkoutSha } from "../checkoutSha";
 import { autoUpgradeEnabled, guildActivity, supervised } from "../autoUpgrade";
 import type { CustomClient } from "../custom";
 import { readDeployState } from "../deploy";
@@ -22,23 +22,6 @@ import { runningSidecar } from "../voice/sidecar";
  */
 
 const startedAt = Date.now();
-
-let gitSha: string | null | undefined;
-/** The checkout's commit, for a bot not run under the supervisor. Read once. */
-function checkoutSha(): string | null {
-	if (gitSha !== undefined) return gitSha;
-	try {
-		gitSha = execFileSync("git", ["rev-parse", "HEAD"], {
-			cwd: process.cwd(),
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-			timeout: 2000,
-		}).trim();
-	} catch {
-		gitSha = null;
-	}
-	return gitSha;
-}
 
 /** Reads what each server the bot is in is doing. */
 export function serverStatuses(client: CustomClient): ServerStatus[] {

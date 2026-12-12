@@ -18,6 +18,7 @@ import {
 	requestRestart,
 	writeDeployState,
 } from "../lib/deploy";
+import { readDeployHistory } from "../lib/deployHistory";
 import { applyPending, nativeFiles, rollBack } from "../scripts/deploy/apply";
 import {
 	type ReleaseManifest,
@@ -196,6 +197,7 @@ describe("swapping a release in and out", () => {
 		});
 		expect(readDeployState()?.pending).toBeUndefined();
 		expect(readDeployState()?.applyRequested).toBeUndefined();
+		expect(readDeployHistory()[0]).toMatchObject({ kind: "applied", sha: second, from: first });
 	});
 
 	test("rolls back to exactly what ran before, and remembers the failure", async () => {
@@ -211,6 +213,7 @@ describe("swapping a release in and out", () => {
 			failed: { sha: second, step: "startup" },
 		});
 		expect(decideStage(readDeployState(), manifest({ sha: second }))).toEqual({ stage: false, reason: "failed" });
+		expect(readDeployHistory().map((e) => e.kind)).toEqual(["rolled-back", "applied"]);
 	});
 
 	test("refuses a staging clone that holds some other commit, touching nothing", async () => {
@@ -219,6 +222,7 @@ describe("swapping a release in and out", () => {
 		expect(git(live, "rev-parse", "HEAD")).toBe(first);
 		expect(read(join(live, "dist/index.js"))).toBe("old");
 		expect(readDeployState()).toMatchObject({ failed: { sha: second, step: "apply" } });
+		expect(readDeployHistory()[0]).toMatchObject({ kind: "apply-failed", sha: second, step: "apply" });
 	});
 
 	test("refuses to move a live checkout that has commits of its own", async () => {

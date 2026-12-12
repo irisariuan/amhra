@@ -24,11 +24,20 @@
 		<string>/Users/YOU/.bun/bin:/Users/YOU/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
 		<key>AMHRA_START</key>
 		<string>bun dist/index.js --prod</string>
+		<!-- Uncomment to have the supervisor run and update the dashboard too
+		     (docs/DEPLOY.md, section 7). Stop whatever runs it now first. -->
+		<!--
+		<key>AMHRA_DASHBOARD_DIR</key>
+		<string>/Users/YOU/amhraDashboard</string>
+		-->
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
 	<true/>
+	<!-- Time to let the bot and the dashboard stop before launchd kills it (default 20 s). -->
+	<key>ExitTimeOut</key>
+	<integer>60</integer>
 	<key>StandardOutPath</key>
 	<string>/Users/YOU/.amhra/bot.log</string>
 	<key>StandardErrorPath</key>
