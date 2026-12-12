@@ -90,6 +90,11 @@ export async function collectStatus(client: CustomClient, recentLogs: readonly L
 	const deploy = readDeployState();
 	const servers = serverStatuses(client);
 	const update = hasUpdate();
+	let window = currentWindow(now, undefined, update);
+	// The sweep skips a repeating window with nothing to put in once it starts.
+	if (window && window.onlyWithUpdate && !update && window.start <= now) {
+		window = currentWindow(now, new Set([window.start]), update);
+	}
 	const summary = summariseStatus({
 		now,
 		servers,
@@ -97,7 +102,7 @@ export async function collectStatus(client: CustomClient, recentLogs: readonly L
 		supervised: supervised(),
 		autoUpgrade: autoUpgradeEnabled(),
 		hasUpdate: update,
-		nextWindow: currentWindow(now, undefined, update),
+		nextWindow: window,
 		repeating: repeatingWindow(),
 		recentLogs,
 	});

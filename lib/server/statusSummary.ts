@@ -92,6 +92,8 @@ export function summariseStatus(input: StatusInput) {
 						reason: window.reason ?? null,
 						/** A repeating window with nothing to put in is skipped. */
 						willSkip: window.onlyWithUpdate && !input.hasUpdate,
+						/** The window has begun; the bot goes offline within the next sweep. */
+						underway: window.start <= input.now,
 					}
 				: null,
 			repeating: input.repeating ?? null,
