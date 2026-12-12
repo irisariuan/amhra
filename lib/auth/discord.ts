@@ -1,4 +1,4 @@
-import NodeCache from "node-cache";
+import { Memo } from "../memo";
 import { prisma } from "../db/core";
 import { createWebAccount } from "../db/account";
 import { requireSecret } from "../secrets";
@@ -6,7 +6,19 @@ import { readSetting } from "../setting";
 import type { Account } from "@prisma/client";
 
 const setting = readSetting();
-const userGuildCache = new NodeCache({ stdTTL: 60 * 3 });
+/**
+ * Each linked account's Discord servers, for three minutes.
+ *
+ * Every dashboard poll checks this (every two seconds per open tab), so it is
+ * keyed by account: a hit then needs neither the database nor Discord. Tabs
+ * that ask at the same moment share one request, which matters because Discord
+ * rate-limits this endpoint hard. A failed read is not kept.
+ */
+const userGuildCache = new Memo<string, Guild[] | null>(
+	1000 * 60 * 3,
+	1000,
+	(guilds) => guilds === null,
+);
 
 export interface Guild {
 	id: string;
@@ -87,6 +99,8 @@ export async function resolveDiscordLogin(
 			where: { discordId: discordUser.id },
 			data: identityData,
 		});
+		// Logging in again is how someone shows they joined a new server
+		userGuildCache.delete(existing.account.id);
 		return existing.account;
 	}
 
@@ -100,6 +114,7 @@ export async function resolveDiscordLogin(
 			data: { discordId: discordUser.id, accountId, ...identityData },
 		}),
 	]);
+	userGuildCache.delete(accountId);
 	return prisma.account.findUnique({ where: { id: accountId } });
 }
 
@@ -107,6 +122,7 @@ export async function unlinkDiscord(accountId: string): Promise<void> {
 	await prisma.discordIdentity
 		.delete({ where: { accountId } })
 		.catch(() => {});
+	userGuildCache.delete(accountId);
 }
 
 /**
@@ -142,6 +158,7 @@ async function refreshDiscordToken(
 			grant_type: "refresh_token",
 		}).toString(),
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
+		signal: AbortSignal.timeout(10_000),
 	});
 	if (!res.ok) return null;
 	const oauth: DiscordOAuthData = await res.json();
@@ -158,7 +175,13 @@ async function refreshDiscordToken(
 }
 
 /** The Discord guilds the linked user belongs to (cached briefly). */
-export async function getLinkedUserGuilds(
+export function getLinkedUserGuilds(
+	accountId: string,
+): Promise<Guild[] | null> {
+	return userGuildCache.get(accountId, () => fetchLinkedUserGuilds(accountId));
+}
+
+async function fetchLinkedUserGuilds(
 	accountId: string,
 ): Promise<Guild[] | null> {
 	const identity = await prisma.discordIdentity.findUnique({
@@ -166,12 +189,10 @@ export async function getLinkedUserGuilds(
 	});
 	if (!identity) return null;
 
-	const cached = userGuildCache.get<Guild[]>(identity.discordId);
-	if (cached) return cached;
-
 	let token = identity.token;
 	let res = await fetch("https://discord.com/api/users/@me/guilds", {
 		headers: { Authorization: `${identity.tokenType} ${token}` },
+		signal: AbortSignal.timeout(10_000),
 	});
 	if (!res.ok) {
 		const refreshed = await refreshDiscordToken(identity.discordId);
@@ -179,12 +200,11 @@ export async function getLinkedUserGuilds(
 		token = refreshed;
 		res = await fetch("https://discord.com/api/users/@me/guilds", {
 			headers: { Authorization: `Bearer ${token}` },
+			signal: AbortSignal.timeout(10_000),
 		});
 		if (!res.ok) return null;
 	}
-	const guilds: Guild[] = (await res.json()) ?? [];
-	userGuildCache.set(identity.discordId, guilds);
-	return guilds;
+	return ((await res.json()) as Guild[] | null) ?? [];
 }
 
 export async function getAllPlayingGuilds() {
