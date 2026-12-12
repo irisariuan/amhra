@@ -140,7 +140,7 @@ struct Queue {
 	/// The language each member chose to be heard in.
 	languages: Arc<Mutex<HashMap<u64, String>>>,
 	/// Whether the recogniser's model is loaded, as the recogniser thread
-	/// last saw it, so a wake asks for it only when it is not.
+	/// last saw it, so joining a call asks for it only when it is not.
 	ready: Arc<AtomicBool>,
 	/// Whether a warm-up is queued or running, so only one waits at a time.
 	warming: Arc<AtomicBool>,
@@ -408,9 +408,9 @@ fn handle(
 	match event {
 		GateEvent::Woke { keyword } => {
 			// Loading takes about as long as saying a command, so it starts
-			// now. If the queue is full, the command loads it instead.
-			if !queue.ready.load(Ordering::Relaxed)
-				&& !queue.warming.swap(true, Ordering::Relaxed)
+			// now. If the queue is full, the command loads it instead. A model
+			// already loaded is kept from being let go before the command.
+			if !queue.warming.swap(true, Ordering::Relaxed)
 				&& queue.offer(Work::Warm).is_err()
 			{
 				queue.warming.store(false, Ordering::Relaxed);
