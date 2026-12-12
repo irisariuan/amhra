@@ -55,7 +55,7 @@ export function setPrivacy(userId: string, change: Partial<PrivacyChoices>) {
 	}
 	setUserSetting(userId, { privacy: { ...userSetting(userId).privacy, ...clean } });
 	const deleted: Forgotten = { listens: 0, uses: 0, clips: 0 };
-	for (const option of turnedOff(before, clean)) {
+	for (const option of turnedOff(clean)) {
 		if (option === "listenHistory") deleted.listens = forgetListens(userId);
 		if (option === "usageHistory") deleted.uses = forgetUsage(userId);
 		if (option === "wakeClips") deleted.clips = forgetClips(userId);

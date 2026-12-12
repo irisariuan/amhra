@@ -76,14 +76,12 @@ export function resolveChoices(saved: Partial<PrivacyChoices> | undefined): Priv
 	return choices;
 }
 
-/** The choices this change turns off that delete what they kept. */
-export function turnedOff(
-	before: PrivacyChoices,
-	change: Partial<PrivacyChoices>,
-): PrivacyOption[] {
-	return PRIVACY_OPTIONS.filter(
-		(option) => change[option] === false && before[option] && FORGOTTEN_WHEN_OFF[option],
-	);
+/**
+ * The choices this change turns off that delete what they kept, even if they
+ * were already off: clips from before anyone chose are kept until then.
+ */
+export function turnedOff(change: Partial<PrivacyChoices>): PrivacyOption[] {
+	return PRIVACY_OPTIONS.filter((option) => change[option] === false && FORGOTTEN_WHEN_OFF[option]);
 }
 
 export function isPrivacyOption(value: unknown): value is PrivacyOption {

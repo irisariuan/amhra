@@ -46,12 +46,12 @@ describe("privacy choices", () => {
 		expect(resolveChoices(saved)).toEqual({ ...PRIVACY_DEFAULTS, wakeClips: true });
 	});
 
-	test("only turning a kept thing off deletes it", () => {
-		const before = { ...PRIVACY_DEFAULTS, listenHistory: true, transcriptLogs: true };
-		expect(turnedOff(before, { listenHistory: false, transcriptLogs: false, wakeClips: false })).toEqual([
+	test("turning a kept thing off deletes it, even if it was already off", () => {
+		expect(turnedOff({ listenHistory: false, transcriptLogs: false, wakeClips: false })).toEqual([
 			"listenHistory",
+			"wakeClips",
 		]);
-		expect(turnedOff(before, { listenHistory: true })).toEqual([]);
+		expect(turnedOff({ listenHistory: true })).toEqual([]);
 	});
 });
 
