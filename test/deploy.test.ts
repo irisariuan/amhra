@@ -113,11 +113,30 @@ describe("the state file", () => {
 		const lock = join(root, "home", "state.json.lock");
 		mkdirSync(join(root, "home"), { recursive: true });
 		writeFileSync(lock, "");
-		const old = new Date(Date.now() - 60_000);
+		const old = new Date(Date.now() - 120_000);
 		utimesSync(lock, old, old);
 		updateDeployState((s) => ({ ...s, checkRequested: "y" }));
 		expect(readDeployState()?.checkRequested).toBe("y");
 	});
+
+	test("a lock whose owner died is taken over at once", () => {
+		const dead = spawnSync("true").pid;
+		mkdirSync(join(root, "home"), { recursive: true });
+		writeFileSync(join(root, "home", "state.json.lock"), `${dead}:x`);
+		const started = Date.now();
+		updateDeployState((s) => ({ ...s, checkRequested: "z" }));
+		expect(Date.now() - started).toBeLessThan(1_000);
+		expect(readDeployState()?.checkRequested).toBe("z");
+		expect(existsSync(join(root, "home", "state.json.lock"))).toBe(false);
+	});
+
+	test("a lock held by a live process is waited for, then given up on", () => {
+		mkdirSync(join(root, "home"), { recursive: true });
+		writeFileSync(join(root, "home", "state.json.lock"), `${process.pid}:other`);
+		expect(() => updateDeployState((s) => s)).toThrow("stayed locked");
+		// Someone else's lock is never removed.
+		expect(readFileSync(join(root, "home", "state.json.lock"), "utf8")).toBe(`${process.pid}:other`);
+	}, 10_000);
 
 	test("two processes updating at once lose neither change", () => {
 		// Each child adds 50 entries one update at a time; with no lock some

@@ -1,6 +1,7 @@
 import {
 	closeSync,
 	existsSync,
+	linkSync,
 	mkdirSync,
 	openSync,
 	readFileSync,
@@ -8,6 +9,7 @@ import {
 	statSync,
 	unlinkSync,
 	writeFileSync,
+	writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -189,13 +191,75 @@ export function writeDeployState(state: DeployState): void {
 	renameSync(tmp, path);
 }
 
-/** A lock older than this is left over from a process that died holding it. */
-const STALE_LOCK_MS = 10_000;
-/** How long to wait for the lock before giving up with an error. */
+/**
+ * A lock whose holder is alive is waited for; one whose holder is dead is
+ * taken over at once. This is only a backstop for a pid the OS has given to
+ * some other process since, so it is far longer than any real hold (a few ms).
+ */
+const ABANDONED_LOCK_MS = 60_000;
+/** How long to wait for a live holder before giving up with an error. */
 const LOCK_WAIT_MS = 5_000;
 
 function sleepSync(ms: number): void {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function processAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		// EPERM: it exists but belongs to someone else.
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+function readLock(path: string): string | null {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Whether the lock holding `token` was left by a process that is gone. An
+ * empty token is a holder between creating the file and writing its pid.
+ * The age check uses the distance either way, so a clock that moved back
+ * cannot keep an abandoned lock alive.
+ */
+function abandoned(path: string, token: string): boolean {
+	const pid = Number(token.split(":")[0]);
+	if (token && Number.isInteger(pid) && pid > 0 && !processAlive(pid)) return true;
+	try {
+		return Math.abs(Date.now() - statSync(path).mtimeMs) > ABANDONED_LOCK_MS;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Takes an abandoned lock out of the way. It is renamed first, which only one
+ * process can do; if what was renamed is not the lock that was judged
+ * abandoned (another process took over and locked in between), it is put
+ * back with link, which fails rather than replace a lock someone holds now.
+ */
+function clearAbandoned(path: string, token: string): void {
+	const aside = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+	try {
+		renameSync(path, aside);
+	} catch {
+		return; // Someone else moved it first.
+	}
+	try {
+		if (readLock(aside) !== token) linkSync(aside, path);
+	} catch {
+		// A new lock is already in place: leave it.
+	} finally {
+		try {
+			unlinkSync(aside);
+		} catch {}
+	}
 }
 
 /**
@@ -203,40 +267,47 @@ function sleepSync(ms: number): void {
  * separate processes that both read, change and write the state, so without
  * this one side's change (an applyRequested, a checkRequested) can be lost.
  * Synchronous on purpose: callers expect updateDeployState to return the state.
+ * The lock file holds its owner's pid, so a crashed owner's lock is taken
+ * over at once and an owner only ever removes its own lock.
  */
 function withStateLock<T>(work: () => T): T {
 	const path = `${statePath()}.lock`;
 	mkdirSync(dirname(path), { recursive: true });
+	const mine = `${process.pid}:${Math.random().toString(36).slice(2)}`;
 	const deadline = Date.now() + LOCK_WAIT_MS;
-	let fd: number | null = null;
-	while (fd === null) {
+	for (;;) {
+		let fd: number;
 		try {
 			fd = openSync(path, "wx");
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-			try {
-				if (Date.now() - statSync(path).mtimeMs > STALE_LOCK_MS) {
-					unlinkSync(path);
-					continue;
-				}
-			} catch {
-				// Released between the open and the stat: try again at once.
+			const token = readLock(path);
+			if (token === null) continue; // Released just now: try again.
+			if (abandoned(path, token)) {
+				clearAbandoned(path, token);
 				continue;
 			}
 			if (Date.now() > deadline) {
 				throw new Error(`The deploy state stayed locked for ${LOCK_WAIT_MS} ms (${path})`);
 			}
 			sleepSync(10);
+			continue;
 		}
+		try {
+			writeSync(fd, mine);
+		} finally {
+			closeSync(fd);
+		}
+		break;
 	}
 	try {
 		return work();
 	} finally {
-		closeSync(fd);
-		try {
-			unlinkSync(path);
-		} catch {
-			// Removed as stale by another process: nothing left to release.
+		// Only our own: if it was taken over, the file is someone else's now.
+		if (readLock(path) === mine) {
+			try {
+				unlinkSync(path);
+			} catch {}
 		}
 	}
 }
