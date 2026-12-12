@@ -476,6 +476,7 @@
 	"VOICE_LISTENING_NOTICE": "🎙️ **이 채널에서 제 이름을 듣고 있습니다.** \"엠하라\"라고 부른 뒤 명령을 말하세요 (예: \"엠하라, 일시정지\", \"엠하라, 다음 곡\"). 이름 바로 뒤에 한 말만 글자로 바뀌고, 그 글은 명령을 실행하는 데만 쓰입니다. `/transcript`를 켠 사람은 한 말도 채팅에 표시됩니다. 서버 관리 권한이 있는 사람은 `/voicecommands`로 끌 수 있습니다.",
 	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **이 채널에서 제 이름을 듣고 있습니다.** \"엠하라\"라고 부른 뒤 명령을 말하세요 (예: \"엠하라, 일시정지\", \"엠하라, 다음 곡\"). 이름 바로 뒤에 한 말만 글자로 바뀌고, 그 글은 명령을 실행하는 데만 쓰입니다. 이름을 더 잘 알아듣도록, 이름이 들린 1초 남짓한 소리를 저장합니다. `/privacy`에서 본인 것을 끌 수 있습니다. `/transcript`를 켠 사람은 한 말도 채팅에 표시됩니다. 서버 관리 권한이 있는 사람은 `/voicecommands`로 끌 수 있습니다.",
 	"VOICE_LISTENING_NEWCOMER": "🎙️ {users}님, 여기서는 음성 명령이 켜져 있어서 제 이름 \"엠하라\"를 듣고 있습니다. `/voicecommands`를 참고하세요.",
+	"VOICE_LISTENING_NEWCOMER_CLIPS": "🎙️ {users}님, 여기서는 음성 명령이 켜져 있어서 제 이름 \"엠하라\"를 듣고 있습니다. 이름을 더 잘 알아듣도록, 이름이 들린 1초 남짓한 소리를 저장합니다. `/privacy`에서 본인 것을 끌 수 있습니다. `/voicecommands`를 참고하세요.",
 	"VOICE_HEARD": "-# 🎙️ {user}: {command}",
 	"VOICE_HEARD_TRANSCRIPT": "-# 🎙️ {user}: “{text}” → {command}",
 	"VOICE_TRANSCRIPT_LISTENING_1": "-# 🎙️ {user}: 듣는 중…",

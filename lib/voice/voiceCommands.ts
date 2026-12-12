@@ -568,9 +568,14 @@ function newcomer(before: VoiceState, after: VoiceState) {
 		toldNewcomers.set(guildId, Date.now());
 		channel
 			.send({
-				content: languageText("voice_listening_newcomer", guildLanguage(after.guild), {
-					users: [...members].map((id) => `<@${id}>`).join(", "),
-				}),
+				content: languageText(
+					// Say clips are kept, as the first notice does: newcomers never saw it.
+					collectsWakeClips() ? "voice_listening_newcomer_clips" : "voice_listening_newcomer",
+					guildLanguage(after.guild),
+					{
+						users: [...members].map((id) => `<@${id}>`).join(", "),
+					},
+				),
 				allowedMentions: { parse: [] },
 			})
 			.catch(() => {});
