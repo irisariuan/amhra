@@ -322,8 +322,13 @@ function withStateLock<T>(work: () => T): T {
 			if (token === mine) {
 				try {
 					unlinkSync(path);
-				} catch {}
-				break;
+					break;
+				} catch {
+					// Moved aside by a takeover between the read and the
+					// unlink: it may be put back, so look again.
+					if (tries < 3) sleepSync(5);
+					continue;
+				}
 			}
 			if (token !== null) break;
 			if (tries < 3) sleepSync(5);
