@@ -130,6 +130,18 @@ describe("the state file", () => {
 		expect(existsSync(join(root, "home", "state.json.lock"))).toBe(false);
 	});
 
+	test("an empty lock that is not brand new is taken over", () => {
+		const lock = join(root, "home", "state.json.lock");
+		mkdirSync(join(root, "home"), { recursive: true });
+		writeFileSync(lock, "");
+		const old = new Date(Date.now() - 5_000);
+		utimesSync(lock, old, old);
+		const started = Date.now();
+		updateDeployState((s) => ({ ...s, checkRequested: "e" }));
+		expect(Date.now() - started).toBeLessThan(1_000);
+		expect(readDeployState()?.checkRequested).toBe("e");
+	});
+
 	test("a lock held by a live process is waited for, then given up on", () => {
 		mkdirSync(join(root, "home"), { recursive: true });
 		writeFileSync(join(root, "home", "state.json.lock"), `${process.pid}:other`);

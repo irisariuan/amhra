@@ -197,6 +197,8 @@ export function writeDeployState(state: DeployState): void {
  * some other process since, so it is far longer than any real hold (a few ms).
  */
 const ABANDONED_LOCK_MS = 60_000;
+/** An empty lock (pid not yet written) older than this was abandoned. */
+const EMPTY_LOCK_MS = 1_000;
 /** How long to wait for a live holder before giving up with an error. */
 const LOCK_WAIT_MS = 5_000;
 
@@ -232,7 +234,10 @@ function abandoned(path: string, token: string): boolean {
 	const pid = Number(token.split(":")[0]);
 	if (token && Number.isInteger(pid) && pid > 0 && !processAlive(pid)) return true;
 	try {
-		return Math.abs(Date.now() - statSync(path).mtimeMs) > ABANDONED_LOCK_MS;
+		// The pid is written right after the file is made, so an empty lock
+		// that is not brand new was left by an owner that died in between.
+		const limit = token ? ABANDONED_LOCK_MS : EMPTY_LOCK_MS;
+		return Math.abs(Date.now() - statSync(path).mtimeMs) > limit;
 	} catch {
 		return false;
 	}
@@ -295,19 +300,33 @@ function withStateLock<T>(work: () => T): T {
 		}
 		try {
 			writeSync(fd, mine);
-		} finally {
+		} catch (error) {
+			// An empty lock would hold everyone off: take it back out.
 			closeSync(fd);
+			try {
+				unlinkSync(path);
+			} catch {}
+			throw error;
 		}
+		closeSync(fd);
 		break;
 	}
 	try {
 		return work();
 	} finally {
 		// Only our own: if it was taken over, the file is someone else's now.
-		if (readLock(path) === mine) {
-			try {
-				unlinkSync(path);
-			} catch {}
+		// A missing file may be a takeover that is about to put ours back
+		// (clearAbandoned's link), so look again a few times before leaving.
+		for (let tries = 0; tries < 4; tries++) {
+			const token = readLock(path);
+			if (token === mine) {
+				try {
+					unlinkSync(path);
+				} catch {}
+				break;
+			}
+			if (token !== null) break;
+			if (tries < 3) sleepSync(5);
 		}
 	}
 }
