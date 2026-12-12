@@ -99,8 +99,10 @@ async function main() {
 		});
 	}
 
+	// One check at a time: asks while one is queued or running join it.
+	let inFlight: Promise<void> | null = null;
 	const check = () =>
-		exclusive(stageLatest)
+		(inFlight ??= exclusive(stageLatest)
 			.then((result) => {
 				// Kept for the dashboard, so "is it checking at all?" has an answer.
 				const lastCheck: LastCheck = { at: new Date().toISOString(), outcome: result.outcome };
@@ -108,11 +110,14 @@ async function main() {
 				if (result.outcome === "unreachable") lastCheck.error = result.error.slice(0, 300);
 				updateDeployState((s) => ({ ...s, lastCheck }));
 			})
-			.catch((e) => log(`Staging threw: ${e}`));
+			.catch((e) => log(`Staging threw: ${e}`))
+			.finally(() => {
+				inFlight = null;
+			}));
 	void check();
 	setInterval(check, checkMs);
 	// A check asked for from the dashboard. Cleared before it runs, so a
-	// second ask while this one builds starts one more check, not a loop.
+	// second ask while this one builds joins it, not a loop.
 	setInterval(() => {
 		if (!readDeployState()?.checkRequested) return;
 		updateDeployState((s) => ({ ...s, checkRequested: undefined }));
