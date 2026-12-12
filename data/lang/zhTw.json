@@ -12,6 +12,8 @@
 	"DISCONNECTED": "已斷線！",
 	"STOP": "已停止音樂！",
 	"SUPER_RESET": "超級重置完成！",
+	"SUPER_RESET_NOT_LINKED": "請先在控制面板連結你的 Discord 帳號，然後再試一次。",
+	"SUPER_RESET_NOT_ADMIN": "只有機器人的管理員可以使用這個指令。",
 	"RESUME": "已恢復！",
 	"FAILED_RESUME": "恢復歌曲失敗！",
 	"PAUSE": "已暫停！",
@@ -658,5 +660,19 @@
 				"播放列表"
 			]
 		}
-	}
+	},
+	"RESTART_NOT_LINKED": "請先在控制面板連結你的 Discord 帳號。",
+	"RESTART_NOT_ADMIN": "只有這個機器人的管理員才能重新啟動它。",
+	"RESTART_NOTHING_STAGED": "沒有等待中的新版本。如仍要重新啟動，請使用 force。",
+	"RESTART_APPLYING": "正在更新到 {version}（{subject}）並重新啟動。目前播放中的伺服器：{playing}",
+	"RESTART_IN_PLACE": "以相同版本重新啟動。目前播放中的伺服器：{playing}",
+	"MAINTENANCE_SOON": "提醒：機器人將於{start}離線約 {minutes} 分鐘進行更新。屆時音樂會停止，{end}前恢復。",
+	"MAINTENANCE_NOW": "現在離線約 {minutes} 分鐘進行更新，{end}前恢復。",
+	"MAINTENANCE_SCHEDULED": "已排定維護於{start}，離線 {minutes} 分鐘。使用中的伺服器會在 10 分鐘前收到通知。",
+	"MAINTENANCE_CANCELLED": "已取消排定的維護。",
+	"MAINTENANCE_NONE": "沒有排定的維護。",
+	"MAINTENANCE_NEXT": "下次維護：{start}，共 {minutes} 分鐘。",
+	"MAINTENANCE_WAITING": "等待套用：{version}（{subject}）",
+	"MAINTENANCE_UP_TO_DATE": "沒有等待中的新版本。",
+	"MAINTENANCE_WILL_SKIP": "沒有新版本時，定期維護會跳過。"
 }

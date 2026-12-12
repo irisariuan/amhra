@@ -1,10 +1,13 @@
 import type { Account, Session } from "@prisma/client";
+import { existsSync, writeFileSync } from "node:fs";
 import { misc } from "../misc";
 import { hashToken } from "./account";
 import { prisma } from "./core";
 
 export const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const SLIDING_REFRESH_MS = 1000 * 60 * 60 * 24; // extend at most once/day
+/** Well past a registration challenge's five minutes. */
+const PENDING_ACCOUNT_TTL_MS = 1000 * 60 * 60;
 
 /**
  * Issues a new session for an account and returns the raw session token. The
@@ -72,4 +75,36 @@ export async function collectGarbage(): Promise<void> {
 	await prisma.account.deleteMany({
 		where: { type: "anonymous", expiresAt: { lt: now } },
 	});
+	// Sign-ups that never finished. Starting a passkey registration makes an
+	// account up front; a ceremony that is cancelled in the browser never
+	// reaches the finish step that would delete it, so they were kept forever.
+	// One with no passkey, no Discord and no session cannot be signed in to.
+	await prisma.account.deleteMany({
+		where: {
+			type: "web",
+			createdAt: { lt: new Date(now.getTime() - PENDING_ACCOUNT_TTL_MS) },
+			credentials: { none: {} },
+			discord: { is: null },
+			sessions: { none: {} },
+		},
+	});
+}
+
+/**
+ * Signs everyone out once: sessions and anonymous tokens made before secure
+ * tokens shipped were built with Math.random. Runs only while the marker file
+ * is missing; on a DB error it throws before writing the marker, so the next
+ * boot tries again. Returns null if it already ran.
+ */
+export async function signOutLegacySessions(
+	marker = `${process.cwd()}/data/sessionReset.done`,
+): Promise<{ sessions: number; anonymous: number } | null> {
+	if (existsSync(marker)) return null;
+	const sessions = await prisma.session.deleteMany({});
+	const anonymous = await prisma.account.updateMany({
+		where: { type: "anonymous", tokenHash: { not: null } },
+		data: { expiresAt: new Date() },
+	});
+	writeFileSync(marker, new Date().toISOString());
+	return { sessions: sessions.count, anonymous: anonymous.count };
 }

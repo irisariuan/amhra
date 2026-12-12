@@ -398,8 +398,13 @@ async fn dispatch(
 				Ok(worker) => worker,
 				Err(error) => {
 					let _ = events.send(Event::Error {
-						guild_id: Some(guild_id),
+						guild_id: Some(guild_id.clone()),
 						message: format!("could not start the audio thread: {error}"),
+					});
+					// Without this the bot thinks it joined and sits silent.
+					let _ = events.send(Event::Disconnected {
+						guild_id,
+						reason: format!("could not start the audio thread: {error}"),
 					});
 					return;
 				}

@@ -10,6 +10,12 @@ export const QueueItemSchema = z.object({
 	url: z.url(),
 	repeating: z.boolean(),
 	seek: z.number().nonnegative().optional(),
+	// Kept through a reorder from the dashboard. Zod drops keys a schema does
+	// not name, so without these every reorder wiped the titles and lengths
+	// the timeline draws from, and the lead-ins songs were placed with.
+	gapBeforeMs: z.number().nonnegative().max(MAX_LEAD_IN_MS).optional(),
+	title: z.string().optional(),
+	durationMs: z.number().nonnegative().nullable().optional(),
 });
 
 // Actions without meaningful detail (you pass {}):
@@ -365,6 +371,15 @@ export const UserSettingUploadSchema = z.object({
  * `lib/secrets.ts`, so the dashboard can neither read them back nor overwrite
  * them with a PATCH.
  */
+function validTimeZone(zone: string): boolean {
+	try {
+		new Intl.DateTimeFormat("en-US", { timeZone: zone });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export const GlobalSettingSchema = z
 	.object({
 		PREFIX: z.string().optional(),
@@ -385,6 +400,21 @@ export const GlobalSettingSchema = z
 		VOLUME_MODIFIER: z.number().optional(),
 		AUTO_LEAVE: z.number().optional(),
 		AUTO_LEAVE_ALONE: z.number().optional(),
+		AUTO_UPGRADE: z.boolean().optional(),
+		VOICE_UPGRADE_PER_SERVER: z.boolean().optional(),
+		// Empty turns the repeating window off; a bad time would never fire.
+		MAINTENANCE_TIME: z
+			.string()
+			.regex(/^(|([01]?\d|2[0-3]):[0-5]\d)$/)
+			.optional(),
+		MAINTENANCE_TIMEZONE: z
+			.string()
+			.refine((zone) => zone === "" || validTimeZone(zone), "unknown time zone")
+			.optional(),
+		MAINTENANCE_DAYS: z.array(z.enum(["sun", "mon", "tue", "wed", "thu", "fri", "sat"])).optional(),
+		MAINTENANCE_MINUTES: z.number().int().min(1).max(240).optional(),
+		MAINTENANCE_ANNOUNCE_MINUTES: z.number().int().min(0).max(1440).optional(),
+		MAINTENANCE_ONLY_WITH_UPDATE: z.boolean().optional(),
 		USE_COOKIES: z.boolean().optional(),
 		BANNED_IDS: z.array(z.string()).optional(),
 		MAX_CACHE_IN_GB: z.number().optional(),
