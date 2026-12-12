@@ -142,6 +142,8 @@ struct Queue {
 	/// Whether the recogniser's model is loaded, as the recogniser thread
 	/// last saw it, so a wake asks for it only when it is not.
 	ready: Arc<AtomicBool>,
+	/// Whether a warm-up is queued or running, so only one waits at a time.
+	warming: Arc<AtomicBool>,
 }
 
 impl Queue {
@@ -197,13 +199,20 @@ impl Engine {
 	) -> std::io::Result<Self> {
 		let (work, inbox) = std::sync::mpsc::sync_channel(JOB_QUEUE);
 		let ready = Arc::new(AtomicBool::new(transcriber.is_loaded()));
-		let queue = Queue { work, unfinished: Arc::default(), languages: Arc::default(), ready: Arc::clone(&ready) };
+		let warming = Arc::new(AtomicBool::new(false));
+		let queue = Queue {
+			work,
+			unfinished: Arc::default(),
+			languages: Arc::default(),
+			ready: Arc::clone(&ready),
+			warming: Arc::clone(&warming),
+		};
 		let thread_report = Arc::clone(&report);
 		let unfinished = Arc::clone(&queue.unfinished);
 		std::thread::Builder::new()
 			.name("recogniser".to_owned())
 			.stack_size(STACK_SIZE)
-			.spawn(move || recognise(inbox, transcriber, thread_report, unfinished, ready))?;
+			.spawn(move || recognise(inbox, transcriber, thread_report, unfinished, ready, warming))?;
 		Ok(Self { models, config: Mutex::new(config), queue, report, controls: Mutex::default() })
 	}
 
@@ -229,8 +238,11 @@ impl Engine {
 		}
 		// Someone in a call with the bot may speak to it at any moment, and
 		// loading takes longer than saying a command, so it starts now.
-		if !self.queue.ready.load(Ordering::Relaxed) {
-			let _ = self.queue.offer(Work::Warm);
+		if !self.queue.ready.load(Ordering::Relaxed)
+			&& !self.queue.warming.swap(true, Ordering::Relaxed)
+			&& self.queue.offer(Work::Warm).is_err()
+		{
+			self.queue.warming.store(false, Ordering::Relaxed);
 		}
 
 		Ok(Box::new(move |heard| {
@@ -397,8 +409,11 @@ fn handle(
 		GateEvent::Woke { keyword } => {
 			// Loading takes about as long as saying a command, so it starts
 			// now. If the queue is full, the command loads it instead.
-			if !queue.ready.load(Ordering::Relaxed) {
-				let _ = queue.offer(Work::Warm);
+			if !queue.ready.load(Ordering::Relaxed)
+				&& !queue.warming.swap(true, Ordering::Relaxed)
+				&& queue.offer(Work::Warm).is_err()
+			{
+				queue.warming.store(false, Ordering::Relaxed);
 			}
 			report(Notice::Woke { guild_id, user_id, keyword })
 		}
@@ -438,6 +453,7 @@ fn recognise(
 	report: Report,
 	unfinished: Arc<AtomicUsize>,
 	ready: Arc<AtomicBool>,
+	warming: Arc<AtomicBool>,
 ) {
 	// The last command of each member, to hear again if the bot asks.
 	let mut kept: HashMap<(String, u64), (Vec<f32>, Instant)> = HashMap::new();
@@ -490,6 +506,7 @@ fn recognise(
 			// guild when its command meets the same error.
 			Some(Work::Warm) => {
 				let _ = transcriber.warm();
+				warming.store(false, Ordering::Relaxed);
 			}
 			None => {}
 		}
