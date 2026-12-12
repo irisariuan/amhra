@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readDeployState, updateDeployState } from "../../lib/deploy";
+import { recordDeployEvent } from "../../lib/deployHistory";
 import {
 	type GithubRelease,
 	type ReleaseManifest,
@@ -151,8 +152,9 @@ async function stageNative(dir: string, liveSha: string | null, sha: string) {
 }
 
 export type StageResult =
-	| { outcome: "none" | "running" | "staged" | "failed" }
-	| { outcome: "built"; sha: string };
+	| { outcome: "none" | "running" | "staged" | "failed"; sha?: string }
+	| { outcome: "built"; sha: string }
+	| { outcome: "unreachable"; error: string };
 
 /** Checks for a new release and builds it. Never throws: failures are recorded. */
 export async function stageLatest(): Promise<StageResult> {
@@ -165,12 +167,12 @@ export async function stageLatest(): Promise<StageResult> {
 	} catch (error) {
 		// Offline, rate limited, GitHub down: try again next time.
 		log(`Could not read the latest release: ${(error as Error).message}`);
-		return { outcome: "none" };
+		return { outcome: "unreachable", error: (error as Error).message };
 	}
 
 	const state = readDeployState();
 	const decision = decideStage(state, manifest);
-	if (!decision.stage) return { outcome: decision.reason };
+	if (!decision.stage) return { outcome: decision.reason, sha: manifest.sha };
 
 	const dir = stagingDir();
 	const liveSha = state?.applied?.sha ?? null;
@@ -209,6 +211,13 @@ export async function stageLatest(): Promise<StageResult> {
 			},
 		}));
 		log(`Staged ${manifest.sha.slice(0, 7)}${manual ? `; it needs an admin: ${manual}` : ""}`);
+		recordDeployEvent({
+			kind: "staged",
+			sha: manifest.sha,
+			tag: manifest.tag,
+			subject: manifest.subject,
+			...(manual ? { detail: manual } : {}),
+		});
 		// The release itself is fine; only the side copy failed.
 		await stageNative(dir, liveSha, manifest.sha).catch((e) => log(`Rust binaries not staged: ${e}`));
 		return { outcome: "built", sha: manifest.sha };
@@ -218,6 +227,17 @@ export async function stageLatest(): Promise<StageResult> {
 		// Network and install blips say nothing about the release: try it again
 		// next time rather than mark it failed for good.
 		const transient = ["clone", "fetch", "install", "download"].includes(step);
+		// A blip is retried next round; only a real failure goes in the history.
+		if (!transient) {
+			recordDeployEvent({
+				kind: "stage-failed",
+				sha: manifest.sha,
+				tag: manifest.tag,
+				subject: manifest.subject,
+				step,
+				detail: (error as Error).message.slice(0, 300),
+			});
+		}
 		updateDeployState((s) => ({
 			...s,
 			// A pending release staged earlier was in this directory, which now
@@ -226,7 +246,7 @@ export async function stageLatest(): Promise<StageResult> {
 			staging: undefined,
 			...(transient ? {} : { failed: { sha: manifest.sha, failedAt: new Date().toISOString(), step } }),
 		}));
-		return { outcome: "failed" };
+		return { outcome: "failed", sha: manifest.sha };
 	}
 }
 

@@ -79,6 +79,7 @@ import { exitCleanly, supervised } from "../autoUpgrade";
 import { requestApply, requestRestart } from "../deploy";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
+import { registerPipelineRoutes } from "./pipelineRoutes";
 
 const setting = readSetting(`${process.cwd()}/data/setting.json`);
 /**
@@ -471,6 +472,8 @@ export async function initServer(client: CustomClient) {
 			return res.sendStatus(500);
 		}
 	});
+
+	registerPipelineRoutes(app);
 
 	// One-off maintenance windows, as /maintenance schedules them. Only under
 	// the supervisor: nothing else would start the bot again afterwards.

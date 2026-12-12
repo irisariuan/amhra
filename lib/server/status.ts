@@ -25,7 +25,7 @@ const startedAt = Date.now();
 
 let gitSha: string | null | undefined;
 /** The checkout's commit, for a bot not run under the supervisor. Read once. */
-function checkoutSha(): string | null {
+export function checkoutSha(): string | null {
 	if (gitSha !== undefined) return gitSha;
 	try {
 		gitSha = execFileSync("git", ["rev-parse", "HEAD"], {

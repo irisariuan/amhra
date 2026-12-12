@@ -110,6 +110,27 @@ export interface DeployState {
 	probation?: string;
 	/** What ran before the last apply, kept until the new one has stayed up. */
 	previous?: { sha: string };
+	/**
+	 * Set by the bot when an admin asks for a release check from the
+	 * dashboard (ISO time). The supervisor clears it and checks at once
+	 * instead of waiting for its next round.
+	 */
+	checkRequested?: string;
+	/** When the supervisor last asked GitHub for a release, and what came of it. */
+	lastCheck?: LastCheck;
+}
+
+export interface LastCheck {
+	/** ISO time it finished. */
+	at: string;
+	/**
+	 * none: no release yet; running: the newest is what runs; staged: it is
+	 * already waiting; failed: it failed here before; built: it was just
+	 * staged; unreachable: GitHub could not be read.
+	 */
+	outcome: "none" | "running" | "staged" | "failed" | "built" | "unreachable";
+	sha?: string;
+	error?: string;
 }
 
 export function statePath(): string {
@@ -178,6 +199,14 @@ export function requestApply(): PendingRelease | null {
  */
 export function requestRestart(): void {
 	updateDeployState((state) => ({ ...state, applyRequested: false }));
+}
+
+/**
+ * Asks the supervisor to look for a new release now. Only staging follows,
+ * which never touches the running bot, so this is safe at any time.
+ */
+export function requestCheck(): void {
+	updateDeployState((state) => ({ ...state, checkRequested: new Date().toISOString() }));
 }
 
 /**

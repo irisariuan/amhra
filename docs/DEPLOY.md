@@ -133,6 +133,28 @@ A repeating window is skipped, and not announced, when nothing new is waiting
 (`MAINTENANCE_ONLY_WITH_UPDATE: false` to restart anyway). A one-off window
 always runs. Register the new command once with `bun tools/register.ts`.
 
+## 6. In the dashboard
+
+The admin dashboard's CI/CD tab reads `GET /api/admin/pipeline`:
+
+- the last 10 CI runs and releases of this repository and the dashboard's
+  (`AMHRA_DASHBOARD_REPO`), read from GitHub by the bot and kept for 2 minutes
+  (30 seconds with `AMHRA_GITHUB_TOKEN`, which also lifts the 60-an-hour
+  anonymous limit the supervisor shares);
+- the commit running here, how many builds behind the newest it is, and what
+  is staged, staging or failed;
+- the deploy history: `history.jsonl` beside the state file, one line per
+  staged, failed, applied, rolled-back or restarted release and per Rust-only
+  switch. It keeps the newest 200 or so.
+
+"Check now" (`POST /api/admin/pipeline/check`) sets `checkRequested` in the
+state file; the supervisor looks at it every 5 seconds and checks for a
+release at once. It only stages, which never touches the running bot.
+Applying stays with the Update card on the Overview and /restart.
+
+The dashboard itself is not deployed by the supervisor: its CI publishes
+`build-N` releases, but nothing on the host takes them yet.
+
 ## Setting it up
 
 On the host, in the live checkout (on `main`, with your `data/` and `.env`):
@@ -196,6 +218,7 @@ systemctl --user enable --now amhra
 | `AMHRA_STAGE_TESTS` | on | `0` skips the tests while staging |
 | `AMHRA_GITHUB_TOKEN` | none | only for a private fork or rate limits |
 | `AMHRA_REPO` | `irisariuan/amhra` | where releases come from |
+| `AMHRA_DASHBOARD_REPO` | `irisariuan/amhraDashboard` | whose CI the dashboard's CI/CD tab shows |
 | `AMHRA_DEPLOY_HOME` | `~/.amhra` | staging, backup and state |
 
 To stage by hand: `bun scripts/deploy/stage.ts`.

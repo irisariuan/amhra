@@ -1,0 +1,38 @@
+import type { Express } from "express";
+import { supervised } from "../autoUpgrade";
+import { requestCheck } from "../deploy";
+import { exp, globalApp } from "../misc";
+import { collectPipeline } from "../pipeline";
+import { Permission } from "../db/account";
+import { auth, getRequestAccount } from "./auth";
+
+/**
+ * The dashboard's CI/CD page (docs/DEPLOY.md, "In the dashboard"). Admins
+ * only: it names commits, and the check button reaches the supervisor.
+ */
+export function registerPipelineRoutes(app: Express) {
+	app.get("/api/admin/pipeline", auth(Permission.Admin, false), async (_req, res) => {
+		try {
+			return res.json(await collectPipeline());
+		} catch (error) {
+			exp.error(`Failed to collect the pipeline: ${error}`);
+			return res.sendStatus(500);
+		}
+	});
+
+	// Asks the supervisor to look for a new release now, and reads GitHub
+	// again. Staging never touches the running bot, so this is always safe;
+	// applying stays with the Update card and /restart.
+	app.post("/api/admin/pipeline/check", auth(Permission.Admin, false), async (_req, res) => {
+		if (!supervised()) return res.status(409).json({ error: "not-supervised" });
+		requestCheck();
+		const account = getRequestAccount(res);
+		globalApp.important(`Release check asked for from the dashboard by account ${account?.id}`);
+		try {
+			return res.json(await collectPipeline(true));
+		} catch (error) {
+			exp.error(`Failed to collect the pipeline: ${error}`);
+			return res.sendStatus(500);
+		}
+	});
+}

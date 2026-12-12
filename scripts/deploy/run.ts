@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { readDeployState, updateDeployState } from "../../lib/deploy";
+import { type LastCheck, readDeployState, updateDeployState } from "../../lib/deploy";
+import { recordDeployEvent } from "../../lib/deployHistory";
 import { applyPending, rollBack } from "./apply";
 import { git, gitOk, log, sleep } from "./shell";
 import { stageLatest } from "./stage";
@@ -11,7 +12,8 @@ import { stageLatest } from "./stage";
  * does the deploy work that must not happen while the bot runs:
  *
  * - Every AMHRA_CHECK_MINUTES (5 by default) it stages the newest release CI
- *   published, if this host has not seen it (stage.ts).
+ *   published, if this host has not seen it (stage.ts). An admin can ask for
+ *   a check sooner from the dashboard (`checkRequested` in the state file).
  * - When the bot exits having asked for the staged release, it swaps it in
  *   (apply.ts) and starts the new version.
  * - When the bot exits for a maintenance window (lib/maintenance.ts), it
@@ -35,6 +37,8 @@ const startCommand = (process.env.AMHRA_START ?? "bun dist/index.js --prod")
 	.split(" ")
 	.filter(Boolean);
 const checkMs = Number(process.env.AMHRA_CHECK_MINUTES ?? 5) * 60 * 1000;
+/** How often the state file is read for a check the dashboard asked for. */
+const CHECK_REQUEST_POLL_MS = 5_000;
 
 /**
  * Staging and applying both work in the staging clone, so one waits for the
@@ -95,9 +99,26 @@ async function main() {
 		});
 	}
 
-	const check = () => exclusive(stageLatest).catch((e) => log(`Staging threw: ${e}`));
+	const check = () =>
+		exclusive(stageLatest)
+			.then((result) => {
+				// Kept for the dashboard, so "is it checking at all?" has an answer.
+				const lastCheck: LastCheck = { at: new Date().toISOString(), outcome: result.outcome };
+				if ("sha" in result && result.sha) lastCheck.sha = result.sha;
+				if (result.outcome === "unreachable") lastCheck.error = result.error.slice(0, 300);
+				updateDeployState((s) => ({ ...s, lastCheck }));
+			})
+			.catch((e) => log(`Staging threw: ${e}`));
 	void check();
 	setInterval(check, checkMs);
+	// A check asked for from the dashboard. Cleared before it runs, so a
+	// second ask while this one builds starts one more check, not a loop.
+	setInterval(() => {
+		if (!readDeployState()?.checkRequested) return;
+		updateDeployState((s) => ({ ...s, checkRequested: undefined }));
+		log("Checking for a release now, as asked from the dashboard");
+		void check();
+	}, CHECK_REQUEST_POLL_MS);
 
 	/** The release on probation, and how many times it has fallen over. */
 	let probation: { sha: string; strikes: number } | null = null;
@@ -141,6 +162,7 @@ async function main() {
 		} else if (asked === false) {
 			log("Restarting in place, as asked");
 			updateDeployState((s) => ({ ...s, applyRequested: undefined }));
+			recordDeployEvent({ kind: "restarted", sha: readDeployState()?.applied?.sha });
 		}
 		if (stopping) break;
 		if (offlineUntil) {
@@ -170,6 +192,7 @@ async function main() {
 						...s,
 						failed: { sha: broken, failedAt: new Date().toISOString(), step: "rollback" },
 					}));
+					recordDeployEvent({ kind: "rollback-failed", sha: broken, step: "rollback" });
 				}
 				probation = null;
 			}
