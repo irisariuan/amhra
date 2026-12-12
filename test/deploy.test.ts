@@ -6,6 +6,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +17,7 @@ import {
 	readDeployState,
 	requestApply,
 	requestRestart,
+	updateDeployState,
 	writeDeployState,
 } from "../lib/deploy";
 import { readDeployHistory } from "../lib/deployHistory";
@@ -23,7 +25,9 @@ import { applyPending, nativeFiles, rollBack } from "../scripts/deploy/apply";
 import {
 	type ReleaseManifest,
 	decideStage,
+	download,
 	isManifest,
+	latestRelease,
 	nativeAssetName,
 } from "../scripts/deploy/releases";
 
@@ -88,6 +92,99 @@ describe("the state file", () => {
 		writeDeployState({});
 		const dir = join(root, "home");
 		expect(spawnSync("ls", [dir]).stdout.toString().trim()).toBe("state.json");
+	});
+
+	test("an update takes the lock and gives it back", () => {
+		updateDeployState((s) => ({ ...s, checkRequested: "x" }));
+		expect(existsSync(join(root, "home", "state.json.lock"))).toBe(false);
+		expect(readDeployState()?.checkRequested).toBe("x");
+	});
+
+	test("an update gives the lock back even when the change throws", () => {
+		expect(() =>
+			updateDeployState(() => {
+				throw new Error("boom");
+			}),
+		).toThrow("boom");
+		expect(existsSync(join(root, "home", "state.json.lock"))).toBe(false);
+	});
+
+	test("a lock left by a dead process is taken over", () => {
+		const lock = join(root, "home", "state.json.lock");
+		mkdirSync(join(root, "home"), { recursive: true });
+		writeFileSync(lock, "");
+		const old = new Date(Date.now() - 120_000);
+		utimesSync(lock, old, old);
+		updateDeployState((s) => ({ ...s, checkRequested: "y" }));
+		expect(readDeployState()?.checkRequested).toBe("y");
+	});
+
+	test("a lock whose owner died is taken over at once", () => {
+		const dead = spawnSync("true").pid;
+		mkdirSync(join(root, "home"), { recursive: true });
+		writeFileSync(join(root, "home", "state.json.lock"), `${dead}:x`);
+		const started = Date.now();
+		updateDeployState((s) => ({ ...s, checkRequested: "z" }));
+		expect(Date.now() - started).toBeLessThan(1_000);
+		expect(readDeployState()?.checkRequested).toBe("z");
+		expect(existsSync(join(root, "home", "state.json.lock"))).toBe(false);
+	});
+
+	test("an empty lock that is not brand new is taken over", () => {
+		const lock = join(root, "home", "state.json.lock");
+		mkdirSync(join(root, "home"), { recursive: true });
+		writeFileSync(lock, "");
+		const old = new Date(Date.now() - 5_000);
+		utimesSync(lock, old, old);
+		const started = Date.now();
+		updateDeployState((s) => ({ ...s, checkRequested: "e" }));
+		expect(Date.now() - started).toBeLessThan(1_000);
+		expect(readDeployState()?.checkRequested).toBe("e");
+	});
+
+	test("a lock held by a live process is waited for, then given up on", () => {
+		mkdirSync(join(root, "home"), { recursive: true });
+		writeFileSync(join(root, "home", "state.json.lock"), `${process.pid}:other`);
+		expect(() => updateDeployState((s) => s)).toThrow("stayed locked");
+		// Someone else's lock is never removed.
+		expect(readFileSync(join(root, "home", "state.json.lock"), "utf8")).toBe(`${process.pid}:other`);
+	}, 10_000);
+
+	test("two processes updating at once lose neither change", () => {
+		// Each child adds 50 entries one update at a time; with no lock some
+		// read-modify-writes overlap and entries go missing.
+		const script = `
+			const { updateDeployState } = await import(${JSON.stringify(join(import.meta.dir, "../lib/deploy.ts"))});
+			for (let i = 0; i < 50; i++) {
+				updateDeployState((s) => ({ ...s, failed: { sha: String(Number(s.failed?.sha ?? 0) + 1), failedAt: "", step: "" } }));
+			}`;
+		const env = { ...process.env };
+		const children = [0, 1].map(() =>
+			Bun.spawn(["bun", "-e", script], { env, stdout: "inherit", stderr: "inherit" }),
+		);
+		return Promise.all(children.map((c) => c.exited)).then((codes) => {
+			expect(codes).toEqual([0, 0]);
+			expect(readDeployState()?.failed?.sha).toBe("100");
+		});
+	});
+});
+
+describe("GitHub calls", () => {
+	test("give up on a hung connection instead of waiting for ever", async () => {
+		const real = globalThis.fetch;
+		const signals: (AbortSignal | null | undefined)[] = [];
+		globalThis.fetch = ((_url: unknown, init?: RequestInit) => {
+			signals.push(init?.signal);
+			return new Promise(() => {});
+		}) as typeof fetch;
+		try {
+			void latestRelease("a/b");
+			void download({ name: "x", browser_download_url: "https://example.com/x" } as never);
+			expect(signals).toHaveLength(2);
+			for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal);
+		} finally {
+			globalThis.fetch = real;
+		}
 	});
 });
 

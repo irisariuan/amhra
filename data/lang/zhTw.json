@@ -502,6 +502,7 @@
 	"VOICE_LISTENING_NOTICE": "🎙️ **我正在這個頻道聆聽我的名字。** 先說「Amhra」(em-ha-ra)再說指令,例如「Amhra,暫停」、「Amhra,跳過這首歌」、「Amhra,播放晴天」。只有緊接在名字後面說的話會被轉成文字,而且只用來執行指令。開啟 `/transcript` 的人,說的話也會顯示在聊天中。有「管理伺服器」權限的人可以用 `/voicecommands` 關閉。",
 	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **我正在這個頻道聆聽我的名字。** 先說「Amhra」(em-ha-ra)再說指令,例如「Amhra,暫停」、「Amhra,跳過這首歌」、「Amhra,播放晴天」。只有緊接在名字後面說的話會被轉成文字,而且只用來執行指令。為了更聽得懂我的名字,聽到名字的那一秒多的聲音會被保存。可用 `/privacy` 為自己關閉。開啟 `/transcript` 的人,說的話也會顯示在聊天中。有「管理伺服器」權限的人可以用 `/voicecommands` 關閉。",
 	"VOICE_LISTENING_NEWCOMER": "🎙️ {users} 請注意:這裡開啟了語音指令,我會聆聽我的名字「Amhra」。詳見 `/voicecommands`。",
+	"VOICE_LISTENING_NEWCOMER_CLIPS": "🎙️ {users} 請注意:這裡開啟了語音指令,我會聆聽我的名字「Amhra」。為了更聽得懂我的名字,聽到名字的那一秒多的聲音會被保存。可用 `/privacy` 為自己關閉。詳見 `/voicecommands`。",
 	"VOICE_HEARD": "-# 🎙️ {user}:{command}",
 	"VOICE_HEARD_TRANSCRIPT": "-# 🎙️ {user}:「{text}」→ {command}",
 	"VOICE_TRANSCRIPT_LISTENING_1": "-# 🎙️ {user}:聆聽中…",

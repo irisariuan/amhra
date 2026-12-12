@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { type LastCheck, readDeployState, updateDeployState } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
 import { applyPending, rollBack } from "./apply";
-import { git, gitOk, log, sleep } from "./shell";
+import { git, gitOk, killRunning, log, sleep } from "./shell";
 import { stageLatest } from "./stage";
 import { DashboardRunner, dashboardDir, recordDashboardCheckout } from "./dashboard";
 
@@ -69,9 +69,14 @@ let child: ChildProcess | null = null;
 let stopping = false;
 let dashboard: DashboardRunner | null = null;
 
-/** Exits, taking the dashboard down first so its port is free for the next supervisor. */
+/**
+ * Exits, taking the dashboard down first so its port is free for the next
+ * supervisor. A dashboard install or build still going is ended last, with no
+ * await before the exit, so its failure is never recorded against the release.
+ */
 async function exit(code: number): Promise<never> {
 	await dashboard?.stop().catch(() => undefined);
+	killRunning();
 	process.exit(code);
 }
 
