@@ -142,6 +142,10 @@ export function voiceCommandArgs(setting: Setting = readSetting()): string[] {
 	if (threads !== undefined && Number.isInteger(threads) && threads >= 1) {
 		args.push("--recogniser-threads", String(threads));
 	}
+	const idle = setting.VOICE_RECOGNISER_IDLE_MINUTES;
+	if (idle !== undefined && Number.isInteger(idle) && idle >= 0) {
+		args.push("--recogniser-idle-minutes", String(idle));
+	}
 	if (speaksAnswers(setting)) {
 		args.push("--speech");
 		const threads = setting.VOICE_SPEECH_THREADS;

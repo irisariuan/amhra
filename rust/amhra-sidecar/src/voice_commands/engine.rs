@@ -22,9 +22,14 @@
 //! it heard again in another language: the recogniser's guess is the likeliest
 //! thing to be wrong in a short command, and hearing it again takes no second
 //! model in memory.
+//!
+//! The recogniser's model need not be loaded (see [`super::lazy`]). It is
+//! asked for when a guild starts listening, and again on a wake word if it
+//! has been let go since, so it loads while the person is still saying their
+//! command; the recogniser lets it go once it has gone unused long enough.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -123,6 +128,8 @@ enum Work {
 	Partial { guild_id: String, user_id: u64, samples: Vec<f32>, language: Option<String> },
 	Again { guild_id: String, user_id: u64, language: Option<String> },
 	Forget { guild_id: String, user_id: u64 },
+	/// Someone said the wake word: have the model ready for their command.
+	Warm,
 }
 
 /// The way to the recogniser thread, counting what it has yet to finish.
@@ -132,6 +139,9 @@ struct Queue {
 	unfinished: Arc<AtomicUsize>,
 	/// The language each member chose to be heard in.
 	languages: Arc<Mutex<HashMap<u64, String>>>,
+	/// Whether the recogniser's model is loaded, as the recogniser thread
+	/// last saw it, so a wake asks for it only when it is not.
+	ready: Arc<AtomicBool>,
 }
 
 impl Queue {
@@ -186,13 +196,14 @@ impl Engine {
 		report: Report,
 	) -> std::io::Result<Self> {
 		let (work, inbox) = std::sync::mpsc::sync_channel(JOB_QUEUE);
-		let queue = Queue { work, unfinished: Arc::default(), languages: Arc::default() };
+		let ready = Arc::new(AtomicBool::new(transcriber.is_loaded()));
+		let queue = Queue { work, unfinished: Arc::default(), languages: Arc::default(), ready: Arc::clone(&ready) };
 		let thread_report = Arc::clone(&report);
 		let unfinished = Arc::clone(&queue.unfinished);
 		std::thread::Builder::new()
 			.name("recogniser".to_owned())
 			.stack_size(STACK_SIZE)
-			.spawn(move || recognise(inbox, transcriber, thread_report, unfinished))?;
+			.spawn(move || recognise(inbox, transcriber, thread_report, unfinished, ready))?;
 		Ok(Self { models, config: Mutex::new(config), queue, report, controls: Mutex::default() })
 	}
 
@@ -215,6 +226,11 @@ impl Engine {
 			.spawn(move || gate.run(inbox, controls))?;
 		if let Ok(mut map) = self.controls.lock() {
 			map.insert(guild_id.to_owned(), control);
+		}
+		// Someone in a call with the bot may speak to it at any moment, and
+		// loading takes longer than saying a command, so it starts now.
+		if !self.queue.ready.load(Ordering::Relaxed) {
+			let _ = self.queue.offer(Work::Warm);
 		}
 
 		Ok(Box::new(move |heard| {
@@ -378,7 +394,14 @@ fn handle(
 ) {
 	let guild_id = guild_id.to_owned();
 	match event {
-		GateEvent::Woke { keyword } => report(Notice::Woke { guild_id, user_id, keyword }),
+		GateEvent::Woke { keyword } => {
+			// Loading takes about as long as saying a command, so it starts
+			// now. If the queue is full, the command loads it instead.
+			if !queue.ready.load(Ordering::Relaxed) {
+				let _ = queue.offer(Work::Warm);
+			}
+			report(Notice::Woke { guild_id, user_id, keyword })
+		}
 		GateEvent::TimedOut { keyword } => report(Notice::TimedOut { guild_id, user_id, keyword }),
 		GateEvent::Name { keyword, samples } => {
 			report(Notice::Name { guild_id, user_id, keyword, samples })
@@ -409,16 +432,26 @@ fn handle(
 	}
 }
 
-fn recognise(inbox: Receiver<Work>, mut transcriber: Box<dyn Transcriber>, report: Report, unfinished: Arc<AtomicUsize>) {
+fn recognise(
+	inbox: Receiver<Work>,
+	mut transcriber: Box<dyn Transcriber>,
+	report: Report,
+	unfinished: Arc<AtomicUsize>,
+	ready: Arc<AtomicBool>,
+) {
 	// The last command of each member, to hear again if the bot asks.
 	let mut kept: HashMap<(String, u64), (Vec<f32>, Instant)> = HashMap::new();
+	// When the model may next be let go, while it is held.
+	let mut unload_at: Option<Instant> = None;
 	loop {
-		let work = match inbox.recv_timeout(KEEP_WINDOW) {
+		let wait = unload_at.map_or(KEEP_WINDOW, |at| at.saturating_duration_since(Instant::now()).min(KEEP_WINDOW));
+		let work = match inbox.recv_timeout(wait) {
 			Ok(work) => Some(work),
 			Err(RecvTimeoutError::Timeout) => None,
 			Err(RecvTimeoutError::Disconnected) => return,
 		};
 		kept.retain(|_, (_, at)| at.elapsed() < KEEP_WINDOW);
+		let had_work = work.is_some();
 		match work {
 			Some(Work::Command(job)) => {
 				if let Some(window) = recognise_command(job, transcriber.as_mut(), &report) {
@@ -453,9 +486,18 @@ fn recognise(inbox: Receiver<Work>, mut transcriber: Box<dyn Transcriber>, repor
 			Some(Work::Forget { guild_id, user_id }) => {
 				kept.remove(&(guild_id, user_id));
 			}
-			None => continue,
+			// A model that will not load is logged here, and reported to the
+			// guild when its command meets the same error.
+			Some(Work::Warm) => {
+				let _ = transcriber.warm();
+			}
+			None => {}
 		}
-		unfinished.fetch_sub(1, Ordering::Relaxed);
+		if had_work {
+			unfinished.fetch_sub(1, Ordering::Relaxed);
+		}
+		unload_at = transcriber.unload_idle(Instant::now());
+		ready.store(transcriber.is_loaded(), Ordering::Relaxed);
 	}
 }
 
@@ -588,6 +630,66 @@ mod tests {
 		// Half a second of silence had to pass before the command was over.
 		assert!(latency_ms >= 450, "{latency_ms}");
 		assert!(matches!(notices.lock().unwrap()[0], Notice::Woke { .. }));
+	}
+
+	#[test]
+	fn the_recogniser_loads_on_joining_and_again_on_the_wake_word() {
+		use super::super::lazy::LazyTranscriber;
+		use std::sync::atomic::AtomicU32;
+
+		let notices = Arc::new(Mutex::new(Vec::new()));
+		let sink_notices = Arc::clone(&notices);
+		let count = Arc::new(AtomicU32::default());
+		let load_count = Arc::clone(&count);
+		// How many loads there had been when each command was captured.
+		let at_capture = Arc::new(Mutex::new(Vec::new()));
+		let (capture_count, captures) = (Arc::clone(&count), Arc::clone(&at_capture));
+		// Longer than from the wake word to the end of the command.
+		let idle = Duration::from_millis(1500);
+		let lazy = LazyTranscriber::new(
+			"fake",
+			Box::new(move || {
+				load_count.fetch_add(1, Ordering::Relaxed);
+				Ok(Box::new(FakeTranscriber) as Box<dyn Transcriber>)
+			}),
+			Some(idle),
+		);
+		let engine = Engine::start(
+			Arc::new(FakeModels),
+			Box::new(lazy),
+			GateConfig::default(),
+			Arc::new(move |notice| {
+				if matches!(notice, Notice::Captured { .. }) {
+					captures.lock().unwrap().push(capture_count.load(Ordering::Relaxed));
+				}
+				sink_notices.lock().unwrap().push(notice);
+			}),
+		)
+		.unwrap();
+		let ready = |want: bool| {
+			let deadline = Instant::now() + Duration::from_secs(5);
+			while engine.queue.ready.load(Ordering::Relaxed) != want {
+				assert!(Instant::now() < deadline, "never {}", if want { "loaded" } else { "let go" });
+				std::thread::sleep(Duration::from_millis(10));
+			}
+		};
+		// Nothing loaded until a guild listens.
+		std::thread::sleep(Duration::from_millis(50));
+		assert_eq!(count.load(Ordering::Relaxed), 0);
+		let mut sink = engine.listen("7").unwrap();
+		ready(true);
+		assert_eq!(count.load(Ordering::Relaxed), 1);
+
+		// Let go once idle, and loaded again by the wake word, while the
+		// command is still being said: before it was captured.
+		ready(false);
+		sink(voice(42, &keyword_frame()));
+		for _ in 0..10 {
+			sink(voice(42, &[LOUD; FRAME_SAMPLES]));
+		}
+		wait_for(&notices, |notice| matches!(notice, Notice::Utterance { .. }));
+		assert_eq!(*at_capture.lock().unwrap(), [2]);
+		assert_eq!(count.load(Ordering::Relaxed), 2);
 	}
 
 	fn wait_for(notices: &Mutex<Vec<Notice>>, found: impl Fn(&Notice) -> bool) {

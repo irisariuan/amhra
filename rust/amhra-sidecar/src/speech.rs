@@ -247,6 +247,7 @@ fn run(inbox: &Receiver<Request>, models: Vec<Model>, store: Option<PathBuf>, de
 						eprintln!("speech: letting {} go", slot.model.name);
 						slot.loaded = None;
 					}
+					crate::voice_commands::lazy::give_back_memory();
 				}
 				Err(RecvTimeoutError::Disconnected) => return,
 			}
