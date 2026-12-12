@@ -318,11 +318,14 @@ export class DashboardRunner {
 			const pid = Number(readFileSync(dashboardPidFile(), "utf8"));
 			// Never our own group (a new supervisor can get the old pid).
 			if (!(pid > 0) || pid === process.pid) return;
-			const ps = spawnSync("ps", ["-A", "-o", "pgid=,args="], { encoding: "utf8" }).stdout ?? "";
-			const ours = ps.split("\n").some((line) => {
-				const [pgid, ...args] = line.trim().split(/\s+/);
+			const rows = (spawnSync("ps", ["-A", "-o", "pid=,pgid=,args="], { encoding: "utf8" }).stdout ?? "")
+				.split("\n")
+				.map((line) => line.trim().split(/\s+/));
+			const ownPgid = Number(rows.find(([p]) => Number(p) === process.pid)?.[1]);
+			if (pid === ownPgid) return;
+			const ours = rows.some(([, pgid, ...args]) => {
 				const cmd = args.join(" ");
-				return Number(pgid) === pid && (cmd.includes(this.command.join(" ")) || cmd.includes("next"));
+				return Number(pgid) === pid && (cmd === this.command.join(" ") || /(^|\/)next(-server)?(\s|$)/.test(cmd));
 			});
 			if (ours) {
 				log(`Dashboard: killing the group ${pid} left from before`);
