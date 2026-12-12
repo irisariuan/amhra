@@ -11,9 +11,6 @@
 	"JOINED_VOICE": "Joined voice channel",
 	"DISCONNECTED": "Disconnected!",
 	"STOP": "Stopped the music!",
-	"SUPER_RESET": "Super reset done!",
-	"SUPER_RESET_NOT_LINKED": "Link your Discord account on the dashboard first, then try again.",
-	"SUPER_RESET_NOT_ADMIN": "Only the bot's admins can use this command.",
 	"RESUME": "Resumed!",
 	"FAILED_RESUME": "Fail to resume the song!",
 	"PAUSE": "Paused!",
@@ -238,9 +235,6 @@
 		},
 		"forcereset": {
 			"description": "Reset the player (if something goes wrong)"
-		},
-		"superreset": {
-			"description": "Super reset the player (if something REALLY goes wrong)"
 		},
 		"nowplaying": {
 			"description": "Show the currently playing song",
