@@ -13,6 +13,7 @@ import {
 	decideDashboard,
 	rollBackDashboard,
 	scrubbedEnv,
+	stageFailedForGood,
 } from "../scripts/deploy/dashboard";
 import type { ReleaseManifest } from "../scripts/deploy/releases";
 
@@ -171,5 +172,15 @@ describe("the dashboard's environment", () => {
 		}
 		expect("PORT" in env).toBe(false);
 		expect("NOT_THIS" in env).toBe(false);
+	});
+});
+
+describe("a dashboard build that fails", () => {
+	test("is tried again after a network blip, up to three times for install and build", () => {
+		expect(stageFailedForGood("fetch", 10)).toBe(false);
+		expect(stageFailedForGood("build", 1)).toBe(false);
+		expect(stageFailedForGood("install", 2)).toBe(false);
+		expect(stageFailedForGood("build", 3)).toBe(true);
+		expect(stageFailedForGood("verify", 1)).toBe(true);
 	});
 });

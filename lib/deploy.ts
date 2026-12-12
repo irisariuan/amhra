@@ -135,6 +135,8 @@ export interface DashboardDeployState {
 	failed?: { sha: string; failedAt: string; step: string };
 	/** A release being built right now. */
 	staging?: { sha: string; startedAt: string };
+	/** Failed builds of a release so far, so a passing outage is tried again. */
+	attempts?: { sha: string; n: number };
 	lastCheck?: LastCheck;
 }
 

@@ -27,7 +27,8 @@ import { StepError, copy, deployHome, git, gitOk, log, move, run, sleep } from "
  *   unless set) in that directory, and started again whenever it exits.
  * - Every check (and "Check now"), the newest release is built in a staging
  *   clone, with the live checkout's .env files copied in. A build that fails
- *   is recorded and not tried again.
+ *   three times (or once, for a reason other than install or build) is
+ *   recorded and not tried again.
  * - A built release goes in at once: nobody is "listening" to a dashboard,
  *   and the swap takes it offline for a few seconds. The dashboard is
  *   stopped, its build output (.next, node_modules) is swapped for the new
@@ -40,6 +41,8 @@ import { StepError, copy, deployHome, git, gitOk, log, move, run, sleep } from "
 
 const PROBATION_MS = 2 * 60 * 1000;
 const STRIKES = 2;
+/** Tries at installing and building a release before it is marked failed. */
+const STAGE_TRIES = 3;
 /** Build output, relative to the checkout. */
 const BUILT = [".next", "node_modules"];
 
@@ -99,6 +102,13 @@ export function scrubbedEnv(botDir = process.cwd()): NodeJS.ProcessEnv {
 	return Object.fromEntries([...names].map((name) => [name, undefined]));
 }
 
+/** Whether a staging failure marks the release failed for good. */
+export function stageFailedForGood(step: string, tries: number): boolean {
+	if (step === "clone" || step === "fetch") return false;
+	if (step === "install" || step === "build") return tries >= STAGE_TRIES;
+	return true;
+}
+
 /** The live checkout's .env files, which the build needs and git ignores. */
 function copyEnvFiles(live: string, staging: string) {
 	for (const name of readdirSync(live)) {
@@ -153,17 +163,20 @@ export async function stageDashboard(live: string): Promise<DashboardStageResult
 			NEXT_TELEMETRY_DISABLED: "1",
 			AMHRA_BUILD_SHA: manifest.sha,
 		});
-		updateDash((d) => ({ ...d, staging: undefined }));
+		updateDash((d) => ({ ...d, staging: undefined, attempts: undefined }));
 		recordDeployEvent({ part: "dashboard", kind: "staged", sha: manifest.sha, tag: manifest.tag, subject: manifest.subject });
 		return { outcome: "built", sha: manifest.sha, subject: manifest.subject, tag: manifest.tag };
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "stage";
 		const message = String((error as Error)?.message ?? error);
 		log(`Dashboard: staging ${manifest.sha.slice(0, 7)} failed at ${step}: ${message}`);
-		const transient = ["clone", "fetch", "install"].includes(step);
+		const before = dashState().attempts;
+		const tries = (before?.sha === manifest.sha ? before.n : 0) + 1;
+		const transient = !stageFailedForGood(step, tries);
 		updateDash((d) => ({
 			...d,
 			staging: undefined,
+			attempts: { sha: manifest.sha, n: tries },
 			...(transient ? {} : { failed: { sha: manifest.sha, failedAt: new Date().toISOString(), step } }),
 		}));
 		if (!transient) {
