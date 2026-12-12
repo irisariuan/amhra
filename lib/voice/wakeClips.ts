@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { globalApp } from "../misc";
 import { everyoneAllowing } from "../privacyChoices";
@@ -52,7 +52,11 @@ function remove(dropped: Set<string>) {
 		if (!existsSync(path)) continue;
 		const lines = readFileSync(path, "utf8").split("\n");
 		const kept = keptNotes(lines, dropped);
-		writeFileSync(path, kept.length ? `${kept.join("\n")}\n` : "");
+		// The sidecar appends at any time: rewrite only when a line goes, and
+		// swap the file in whole so an append never lands inside the rewrite.
+		if (kept.length === lines.filter((line) => line.trim()).length) continue;
+		writeFileSync(`${path}.tmp`, kept.length ? `${kept.join("\n")}\n` : "");
+		renameSync(`${path}.tmp`, path);
 	}
 	return dropped.size;
 }
