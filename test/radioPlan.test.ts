@@ -7,6 +7,8 @@ import {
 	freshness,
 	HALF_LIFE_MS,
 	listenWeight,
+	localReason,
+	PRIVATE_REASON,
 	pickSeeds,
 	rankCandidates,
 	recentlyHeard,
@@ -190,5 +192,39 @@ describe("helpers", () => {
 	test("recently heard covers the last few and anything extra", () => {
 		const { recentIds } = recentlyHeard([listen("a", "x")], ["queued"]);
 		expect([...recentIds]).toEqual(["a", "queued"]);
+	});
+});
+
+describe("reasons in a server", () => {
+	const none = { recentIds: new Set<string>(), recentTitles: new Set<string>(), affinity: new Map<string, number>() };
+	const video = (id: string, channel: string): Candidate => ({
+		id,
+		url: `https://youtu.be/${id}`,
+		title: `Song ${id}`,
+		channel,
+		durationInSec: 200,
+	});
+	const ranked = rankCandidates(
+		[
+			{ id: "here", title: "Local Hit", channel: "Local Band", score: 2 },
+			{ id: "away", title: "Secret Hit", channel: "Secret Band", score: 1 },
+			{ id: "new:localband", title: "Local Band new song 2026", channel: "Local Band", score: 1 },
+			{ id: "new:secretband", title: "Secret Band new song 2026", channel: "Secret Band", score: 1 },
+		],
+		[[video("a", "X")], [video("b", "X")], [video("c", "X")], [video("d", "X")]],
+		none,
+	);
+	const local = { ids: new Set(["here"]), channels: new Set(["localband"]) };
+	const reason = (id: string) => localReason(ranked.find((r) => r.id === id)!, local);
+
+	test("a seed played in this server keeps its title", () => {
+		expect(reason("a")).toBe("Because you played Local Hit");
+		expect(reason("c")).toBe("New from Local Band");
+	});
+
+	test("a seed from another server gives the general reason", () => {
+		expect(reason("b")).toBe(PRIVATE_REASON);
+		expect(reason("d")).toBe(PRIVATE_REASON);
+		expect(PRIVATE_REASON).toBe("Based on your listening");
 	});
 });

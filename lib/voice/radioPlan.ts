@@ -55,6 +55,28 @@ export interface RankedCandidate extends Candidate {
 	score: number;
 	/** Why, in words: "Because you played …" or "New from …". */
 	because: string;
+	/** The seed the reason names: its video id ("new:…" for a new-release search) and channel. */
+	seedId: string;
+	seedChannel: string;
+}
+
+/** Said instead of a reason that would name a song or artist from another server. */
+export const PRIVATE_REASON = "Based on your listening";
+
+/**
+ * The reason to show in a guild. A seed can come from a listener's plays in
+ * another server, so a reason only names its song or artist when this guild
+ * played it too (or it is playing now); otherwise it says PRIVATE_REASON.
+ * `ids` are video ids and `channels` are channelKey()s known in this guild.
+ */
+export function localReason(
+	track: Pick<RankedCandidate, "because" | "seedId" | "seedChannel">,
+	local: { ids: Set<string>; channels: Set<string> },
+): string {
+	const known = track.seedId.startsWith("new:")
+		? local.channels.has(channelKey(track.seedChannel))
+		: local.ids.has(track.seedId);
+	return known ? track.because : PRIVATE_REASON;
 }
 
 /** A listen this old counts half as much as one today. */
@@ -198,6 +220,8 @@ export function rankCandidates(
 				because: seed.id.startsWith("new:")
 					? `New from ${seed.channel}`
 					: `Because you played ${songTitle(seed.title)}`,
+				seedId: seed.id,
+				seedChannel: seed.channel,
 			});
 		});
 	});
