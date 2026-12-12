@@ -114,11 +114,14 @@ export async function latestRelease(repo: string): Promise<GithubRelease | null>
 	return (await response.json()) as GithubRelease;
 }
 
-export async function download(asset: GithubAsset): Promise<Uint8Array> {
+export async function download(
+	asset: GithubAsset,
+	timeoutMs = DOWNLOAD_TIMEOUT_MS,
+): Promise<Uint8Array> {
 	const response = await fetch(asset.browser_download_url, {
 		headers: { ...headers(), Accept: "application/octet-stream" },
 		redirect: "follow",
-		signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+		signal: AbortSignal.timeout(timeoutMs),
 	});
 	if (!response.ok) {
 		throw new Error(`Downloading ${asset.name} failed: ${response.status}`);
@@ -131,7 +134,10 @@ export async function readManifest(
 ): Promise<ReleaseManifest> {
 	const asset = release.assets.find((a) => a.name === MANIFEST_NAME);
 	if (!asset) throw new Error(`${release.tag_name} has no ${MANIFEST_NAME}`);
-	const parsed: unknown = JSON.parse(new TextDecoder().decode(await download(asset)));
+	const parsed: unknown = JSON.parse(
+		// A few hundred bytes: held to the API limit, not the archive one.
+		new TextDecoder().decode(await download(asset, API_TIMEOUT_MS)),
+	);
 	if (!isManifest(parsed)) {
 		throw new Error(`${release.tag_name}'s ${MANIFEST_NAME} is not one CI wrote`);
 	}
