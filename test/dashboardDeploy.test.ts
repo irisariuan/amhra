@@ -113,11 +113,19 @@ describe("swapping a dashboard build in and out", () => {
 
 	test("rolls back to the build kept from before", async () => {
 		await applyDashboard(live, { sha: second });
-		expect(await rollBackDashboard(live)).toBe(true);
+		expect(await rollBackDashboard(live, second)).toBe(true);
 		expect(git(live, "rev-parse", "HEAD")).toBe(first);
 		expect(read(join(live, ".next/BUILD_ID"))).toBe("old");
 		expect(readDeployState()?.dashboard).toMatchObject({ applied: { sha: first }, failed: { sha: second, step: "startup" } });
 		expect(readDeployHistory()[0]).toMatchObject({ part: "dashboard", kind: "rolled-back" });
+	});
+
+	test("does not roll back a newer release that replaced the broken one", async () => {
+		await applyDashboard(live, { sha: second });
+		expect(await rollBackDashboard(live, first)).toBe(true);
+		expect(git(live, "rev-parse", "HEAD")).toBe(second);
+		expect(read(join(live, ".next/BUILD_ID"))).toBe("new");
+		expect(readDeployState()?.dashboard?.failed).toBeUndefined();
 	});
 
 	test("refuses a staging clone holding another commit, touching nothing", async () => {

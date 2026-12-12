@@ -231,12 +231,15 @@ export async function applyDashboard(
 	return release.sha;
 }
 
-/** Puts back the dashboard that ran before the last apply. Never throws. */
-export async function rollBackDashboard(live: string): Promise<boolean> {
+/**
+ * Puts back the dashboard that ran before the last apply, if `broken` is still
+ * the one applied (a newer apply may have replaced it). Never throws.
+ */
+export async function rollBackDashboard(live: string, broken: string): Promise<boolean> {
 	const d = dashState();
 	const previous = d.previous?.sha;
-	const broken = d.applied?.sha;
-	if (!previous || !broken || !existsSync(dashboardBackupDir())) {
+	if (d.applied?.sha !== broken) return true;
+	if (!previous || !existsSync(dashboardBackupDir())) {
 		log("Dashboard: nothing to roll back to");
 		return false;
 	}
@@ -329,7 +332,7 @@ export class DashboardRunner {
 					const broken = this.probation.sha;
 					this.probation = null;
 					log(`Dashboard: ${broken.slice(0, 7)} keeps falling over; rolling back`);
-					if (!(await this.exclusive(() => (this.busy = rollBackDashboard(this.live))))) {
+					if (!(await this.exclusive(() => (this.busy = rollBackDashboard(this.live, broken))))) {
 						updateDash((d) => ({ ...d, failed: { sha: broken, failedAt: new Date().toISOString(), step: "rollback" } }));
 						recordDeployEvent({ part: "dashboard", kind: "rollback-failed", sha: broken, step: "rollback" });
 					}
