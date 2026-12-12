@@ -158,6 +158,9 @@ The supervisor can run the dashboard too and keep it on its newest release.
 Set `AMHRA_DASHBOARD_DIR` to the dashboard's live checkout (with its `.env`)
 and stop whatever started the dashboard before; the supervisor now starts it
 with `AMHRA_DASHBOARD_START` (`bun run start`) and starts it again if it exits.
+Set `AMHRA_GITHUB_TOKEN` too: each check then asks GitHub about two
+repositories, and with the CI/CD page and "Check now" that can pass the
+60-an-hour anonymous limit, after which the bot's own checks fail.
 
 On every check, after the bot's, it builds the dashboard's newest `build-N`
 release in `~/.amhra/dashboard-staging`, with the live `.env` files copied in.
