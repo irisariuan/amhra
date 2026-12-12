@@ -268,6 +268,8 @@ export class DashboardRunner {
 			const child = spawn(command, args, {
 				cwd: this.live,
 				stdio: "inherit",
+				// Its own process group, so kill() reaches `next start` under `bun run`.
+				detached: true,
 				env: { ...process.env, NODE_ENV: "production" },
 			});
 			this.child = child;
@@ -319,8 +321,16 @@ export class DashboardRunner {
 	private async kill(): Promise<void> {
 		const exited = this.exited;
 		if (!this.child || !exited) return;
-		this.child.kill("SIGTERM");
-		const timer = setTimeout(() => this.child?.kill("SIGKILL"), 10_000);
+		const child = this.child;
+		const group = (signal: NodeJS.Signals) => {
+			try {
+				if (child.pid) process.kill(-child.pid, signal);
+			} catch {
+				child.kill(signal);
+			}
+		};
+		group("SIGTERM");
+		const timer = setTimeout(() => group("SIGKILL"), 10_000);
 		await exited;
 		clearTimeout(timer);
 	}
