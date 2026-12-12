@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type DashboardDeployState,
@@ -77,6 +77,28 @@ export function decideDashboard(
 	return { stage: true };
 }
 
+const BOT_SECRETS = ["TOKEN", "TESTING_TOKEN", "OAUTH_TOKEN", "DATABASE_URL", "AMHRA_GITHUB_TOKEN"];
+/** What the dashboard needs even if the bot's .env sets it. */
+const DASHBOARD_KEEPS = new Set(["PATH", "HOME", "NODE_ENV", "PORT"]);
+
+/**
+ * The bot's secrets, and every other name its .env files set (Bun loads them
+ * into the supervisor), unset: spread over process.env for the dashboard's
+ * build and server. Spawn drops names whose value is undefined.
+ */
+export function scrubbedEnv(botDir = process.cwd()): NodeJS.ProcessEnv {
+	const names = new Set(BOT_SECRETS);
+	for (const file of readdirSync(botDir)) {
+		if (!/^\.env(\..+)?$/.test(file)) continue;
+		for (const line of readFileSync(join(botDir, file), "utf8").split("\n")) {
+			const name = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1];
+			if (name) names.add(name);
+		}
+	}
+	for (const name of DASHBOARD_KEEPS) names.delete(name);
+	return Object.fromEntries([...names].map((name) => [name, undefined]));
+}
+
 /** The live checkout's .env files, which the build needs and git ignores. */
 function copyEnvFiles(live: string, staging: string) {
 	for (const name of readdirSync(live)) {
@@ -110,9 +132,9 @@ export async function stageDashboard(live: string): Promise<DashboardStageResult
 		if (!existsSync(join(dir, ".git"))) {
 			rmSync(dir, { recursive: true, force: true });
 			mkdirSync(dir, { recursive: true });
-			await run("clone", "git", ["clone", "--quiet", `https://github.com/${dashboardRepoName()}.git`, dir], dir);
+			await run("clone", "git", ["clone", "--quiet", `https://github.com/${dashboardRepoName()}.git`, dir], dir, scrubbedEnv());
 		}
-		await run("fetch", "git", ["fetch", "--quiet", "origin", "main"], dir);
+		await run("fetch", "git", ["fetch", "--quiet", "origin", "main"], dir, scrubbedEnv());
 		if (!(await gitOk(dir, "merge-base", "--is-ancestor", manifest.sha, "origin/main"))) {
 			throw new StepError("verify", `${manifest.sha} is not on main`);
 		}
@@ -125,8 +147,9 @@ export async function stageDashboard(live: string): Promise<DashboardStageResult
 		await run("checkout", "git", ["-c", "advice.detachedHead=false", "checkout", "--quiet", "--force", "--detach", manifest.sha], dir);
 		await run("clean", "git", ["clean", "-ffdxq", "-e", "node_modules", "-e", ".next/cache"], dir);
 		copyEnvFiles(live, dir);
-		await run("install", "bun", ["install", "--frozen-lockfile"], dir);
+		await run("install", "bun", ["install", "--frozen-lockfile"], dir, scrubbedEnv());
 		await run("build", "bun", ["run", "build"], dir, {
+			...scrubbedEnv(),
 			NEXT_TELEMETRY_DISABLED: "1",
 			AMHRA_BUILD_SHA: manifest.sha,
 		});
@@ -270,7 +293,7 @@ export class DashboardRunner {
 				stdio: "inherit",
 				// Its own process group, so kill() reaches `next start` under `bun run`.
 				detached: true,
-				env: { ...process.env, NODE_ENV: "production" },
+				env: { ...process.env, ...scrubbedEnv(), NODE_ENV: "production" },
 			});
 			this.child = child;
 			child.on("error", (error) => {

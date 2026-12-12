@@ -12,6 +12,7 @@ import {
 	dashboardStagingDir,
 	decideDashboard,
 	rollBackDashboard,
+	scrubbedEnv,
 } from "../scripts/deploy/dashboard";
 import type { ReleaseManifest } from "../scripts/deploy/releases";
 
@@ -149,5 +150,18 @@ describe("stopping the dashboard", () => {
 		finish();
 		await stopping;
 		expect(stopped).toBe(true);
+	});
+});
+
+describe("the dashboard's environment", () => {
+	test("leaves out the bot's secrets and whatever its .env sets, keeping PORT", () => {
+		writeFileSync(join(root, ".env"), "PORT=4000\nexport BOT_ONLY=1\n# NOT_THIS=1\n");
+		const env = scrubbedEnv(root);
+		for (const name of ["TOKEN", "OAUTH_TOKEN", "DATABASE_URL", "AMHRA_GITHUB_TOKEN", "BOT_ONLY"]) {
+			expect(name in env).toBe(true);
+			expect(env[name]).toBeUndefined();
+		}
+		expect("PORT" in env).toBe(false);
+		expect("NOT_THIS" in env).toBe(false);
 	});
 });
