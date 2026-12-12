@@ -10,14 +10,16 @@ import { globalApp } from "../../lib/misc";
 /**
  * Applies a staged release, or restarts in place.
  *
- * The deploy agent stages commits but never restarts the bot on its own, so
- * this is how a new version actually goes live. It is gated on the caller's
+ * The bot applies a staged release on its own once no server is listening
+ * (lib/autoUpgrade.ts). This is for not waiting: it applies now, cutting off
+ * whoever is listening, and it is the only way a release that needs a person
+ * (a database schema change) goes live. It is gated on the caller's
  * *account* being an admin, not on Discord server permissions: a guild owner is
  * not an operator of this bot, and the permission bit only exists on accounts.
  * That means the caller has to have linked Discord from the dashboard first.
  *
- * The process exits rather than reloading anything. scripts/deploy/run.sh — the
- * launchd entry point — does the swap while nothing is running and starts the
+ * The process exits rather than reloading anything. scripts/deploy/run.ts — the
+ * supervisor the host runs the bot under — does the swap while nothing is running and starts the
  * new version.
  */
 export default {

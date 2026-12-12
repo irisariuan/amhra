@@ -1,0 +1,230 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	type DeployState,
+	pendingRelease,
+	readDeployState,
+	requestApply,
+	requestRestart,
+	writeDeployState,
+} from "../lib/deploy";
+import { applyPending, nativeFiles, rollBack } from "../scripts/deploy/apply";
+import {
+	type ReleaseManifest,
+	decideStage,
+	isManifest,
+	nativeAssetName,
+} from "../scripts/deploy/releases";
+
+/**
+ * The deploy loop's moving parts: the state file the bot and the supervisor
+ * share, which releases get staged, and the swap into the live checkout and
+ * back out of it, on real git repositories in a temporary directory.
+ */
+
+let root: string;
+const saved = { ...process.env };
+
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "amhra-deploy-"));
+	process.env.AMHRA_DEPLOY_STATE = join(root, "home", "state.json");
+	process.env.AMHRA_DEPLOY_HOME = join(root, "home");
+	process.env.AMHRA_STAGING = join(root, "staging");
+});
+
+afterEach(() => {
+	rmSync(root, { recursive: true, force: true });
+	process.env = { ...saved };
+});
+
+const sha = (c: string) => c.repeat(40);
+
+function manifest(over: Partial<ReleaseManifest> = {}): ReleaseManifest {
+	return {
+		sha: sha("b"),
+		subject: "Fix the thing",
+		tag: "build-2",
+		run: "https://github.com/irisariuan/amhra/actions/runs/1",
+		builtAt: "2026-12-11T00:00:00.000Z",
+		assets: { [nativeAssetName("darwin", "arm64")]: "0".repeat(64) },
+		...over,
+	};
+}
+
+describe("the state file", () => {
+	test("is absent on a checkout the supervisor never ran", () => {
+		expect(readDeployState()).toBeNull();
+		expect(pendingRelease()).toBeNull();
+		expect(requestApply()).toBeNull();
+	});
+
+	test("asking to apply flags the pending release and keeps the rest", () => {
+		const state: DeployState = {
+			applied: { sha: sha("a"), appliedAt: "x" },
+			pending: { sha: sha("b"), subject: "s", builtAt: "y" },
+		};
+		writeDeployState(state);
+		expect(requestApply()?.sha).toBe(sha("b"));
+		expect(readDeployState()).toEqual({ ...state, applyRequested: true });
+	});
+
+	test("a plain restart is told apart from an apply", () => {
+		requestRestart();
+		expect(readDeployState()).toEqual({ applyRequested: false });
+	});
+
+	test("leaves no temporary file behind", () => {
+		writeDeployState({});
+		const dir = join(root, "home");
+		expect(spawnSync("ls", [dir]).stdout.toString().trim()).toBe("state.json");
+	});
+});
+
+describe("which release to stage", () => {
+	test("a new one", () => {
+		expect(decideStage({ applied: { sha: sha("a"), appliedAt: "" } }, manifest())).toEqual({ stage: true });
+		expect(decideStage(null, manifest())).toEqual({ stage: true });
+	});
+	test("not the one running", () => {
+		expect(decideStage({ applied: { sha: sha("b"), appliedAt: "" } }, manifest())).toEqual({ stage: false, reason: "running" });
+	});
+	test("not one already staged", () => {
+		expect(decideStage({ pending: { sha: sha("b"), subject: "", builtAt: "" } }, manifest())).toEqual({ stage: false, reason: "staged" });
+	});
+	test("not one that already failed here", () => {
+		expect(decideStage({ failed: { sha: sha("b"), failedAt: "", step: "test" } }, manifest())).toEqual({ stage: false, reason: "failed" });
+	});
+});
+
+describe("a release manifest", () => {
+	test("is accepted as CI writes it", () => {
+		expect(isManifest(manifest())).toBe(true);
+	});
+	test("is refused with a short commit or a bad checksum", () => {
+		expect(isManifest(manifest({ sha: "abc" }))).toBe(false);
+		expect(isManifest(manifest({ assets: { x: "nope" } }))).toBe(false);
+		expect(isManifest(null)).toBe(false);
+	});
+	test("names the binaries for a platform the way CI uploads them", () => {
+		expect(nativeAssetName("darwin", "arm64")).toBe("amhra-native-darwin-arm64.tar.gz");
+		expect(nativeAssetName("linux", "x64")).toBe("amhra-native-linux-x64.tar.gz");
+	});
+});
+
+describe("swapping a release in and out", () => {
+	const env = {
+		...process.env,
+		GIT_AUTHOR_NAME: "t",
+		GIT_AUTHOR_EMAIL: "t@t",
+		GIT_COMMITTER_NAME: "t",
+		GIT_COMMITTER_EMAIL: "t@t",
+	};
+	function git(cwd: string, ...args: string[]): string {
+		const out = spawnSync("git", args, { cwd, env });
+		if (out.status !== 0) throw new Error(`git ${args.join(" ")}: ${out.stderr}`);
+		return out.stdout.toString().trim();
+	}
+	function commit(cwd: string, file: string, text: string): string {
+		writeFileSync(join(cwd, file), text);
+		git(cwd, "add", file);
+		git(cwd, "commit", "-q", "-m", text);
+		return git(cwd, "rev-parse", "HEAD");
+	}
+	function built(dir: string, label: string) {
+		for (const d of ["dist", "node_modules", "rust/target/release"]) {
+			mkdirSync(join(dir, d), { recursive: true });
+		}
+		writeFileSync(join(dir, "dist", "index.js"), label);
+		writeFileSync(join(dir, "node_modules", "mod.js"), label);
+		writeFileSync(join(dir, "rust/target/release/amhra-sidecar"), label);
+		writeFileSync(join(dir, "rust/target/release/amhra-sidecar.d"), label);
+	}
+	const read = (path: string) => readFileSync(path, "utf8");
+
+	let origin: string;
+	let live: string;
+	let staging: string;
+	let first: string;
+	let second: string;
+
+	beforeEach(() => {
+		origin = join(root, "origin");
+		live = join(root, "live");
+		staging = join(root, "staging");
+		mkdirSync(origin);
+		git(origin, "init", "-q", "-b", "main");
+		writeFileSync(join(origin, ".gitignore"), "dist\nnode_modules\nrust/target\n");
+		git(origin, "add", ".gitignore");
+		first = commit(origin, "code.ts", "one");
+		git(root, "clone", "-q", origin, live);
+		built(live, "old");
+		second = commit(origin, "code.ts", "two");
+		git(root, "clone", "-q", origin, staging);
+		git(staging, "checkout", "-q", "--detach", second);
+		built(staging, "new");
+		writeDeployState({
+			applied: { sha: first, appliedAt: "" },
+			pending: { sha: second, subject: "two", builtAt: "" },
+			applyRequested: true,
+		});
+	});
+
+	test("finds only the binaries, not cargo's other output", () => {
+		expect(nativeFiles(staging)).toEqual(["amhra-sidecar"]);
+	});
+
+	test("applies: source, build output and binaries all move to the release", async () => {
+		expect(await applyPending(live)).toBe(second);
+		expect(git(live, "rev-parse", "HEAD")).toBe(second);
+		expect(read(join(live, "code.ts"))).toBe("two");
+		expect(read(join(live, "dist/index.js"))).toBe("new");
+		expect(read(join(live, "node_modules/mod.js"))).toBe("new");
+		expect(read(join(live, "rust/target/release/amhra-sidecar"))).toBe("new");
+		expect(readDeployState()).toMatchObject({
+			applied: { sha: second },
+			previous: { sha: first },
+		});
+		expect(readDeployState()?.pending).toBeUndefined();
+		expect(readDeployState()?.applyRequested).toBeUndefined();
+	});
+
+	test("rolls back to exactly what ran before, and remembers the failure", async () => {
+		await applyPending(live);
+		expect(await rollBack(live)).toBe(true);
+		expect(git(live, "rev-parse", "HEAD")).toBe(first);
+		expect(read(join(live, "code.ts"))).toBe("one");
+		expect(read(join(live, "dist/index.js"))).toBe("old");
+		expect(read(join(live, "node_modules/mod.js"))).toBe("old");
+		expect(read(join(live, "rust/target/release/amhra-sidecar"))).toBe("old");
+		expect(readDeployState()).toMatchObject({
+			applied: { sha: first },
+			failed: { sha: second, step: "startup" },
+		});
+		expect(decideStage(readDeployState(), manifest({ sha: second }))).toEqual({ stage: false, reason: "failed" });
+	});
+
+	test("refuses a staging clone that holds some other commit, touching nothing", async () => {
+		git(staging, "checkout", "-q", "--detach", first);
+		expect(await applyPending(live)).toBeNull();
+		expect(git(live, "rev-parse", "HEAD")).toBe(first);
+		expect(read(join(live, "dist/index.js"))).toBe("old");
+		expect(readDeployState()).toMatchObject({ failed: { sha: second, step: "apply" } });
+	});
+
+	test("refuses to move a live checkout that has commits of its own", async () => {
+		commit(live, "local.ts", "mine");
+		expect(await applyPending(live)).toBeNull();
+		expect(read(join(live, "dist/index.js"))).toBe("old");
+		expect(existsSync(join(live, "local.ts"))).toBe(true);
+	});
+});

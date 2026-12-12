@@ -617,5 +617,19 @@
 				"대기열"
 			]
 		}
-	}
+	},
+	"RESTART_NOT_LINKED": "먼저 대시보드에서 Discord 계정을 연결하세요.",
+	"RESTART_NOT_ADMIN": "이 봇의 관리자만 재시작할 수 있습니다.",
+	"RESTART_NOTHING_STAGED": "대기 중인 새 버전이 없습니다. 그래도 재시작하려면 force를 사용하세요.",
+	"RESTART_APPLYING": "{version}({subject})(으)로 업데이트하고 재시작합니다. 지금 재생 중인 서버: {playing}",
+	"RESTART_IN_PLACE": "같은 버전으로 재시작합니다. 지금 재생 중인 서버: {playing}",
+	"MAINTENANCE_SOON": "알림: 봇이 {start} 업데이트를 위해 약 {minutes}분 동안 오프라인이 됩니다. 그동안 음악이 멈추며 {end}까지 돌아옵니다.",
+	"MAINTENANCE_NOW": "업데이트를 위해 약 {minutes}분 동안 오프라인이 됩니다. {end}까지 돌아옵니다.",
+	"MAINTENANCE_SCHEDULED": "{start}에 점검을 예약했습니다({minutes}분 동안 오프라인). 사용 중인 서버에는 10분 전에 알립니다.",
+	"MAINTENANCE_CANCELLED": "예약된 점검을 취소했습니다.",
+	"MAINTENANCE_NONE": "예약된 점검이 없습니다.",
+	"MAINTENANCE_NEXT": "다음 점검: {start}, {minutes}분 동안",
+	"MAINTENANCE_WAITING": "적용 대기 중: {version} ({subject})",
+	"MAINTENANCE_UP_TO_DATE": "대기 중인 새 버전이 없습니다.",
+	"MAINTENANCE_WILL_SKIP": "새로운 것이 없는 동안 정기 점검은 건너뜁니다."
 }
