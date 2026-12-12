@@ -187,9 +187,10 @@ async function main() {
 			// changed it, exit so launchd or systemd starts the new one; the
 			// probation goes with it in the state file.
 			const before = readDeployState()?.previous?.sha;
+			const changed = sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts", "lib/deployHistory.ts"));
 			// In the queue, so no check starts staging between here and the exit.
-			await exclusive(async () => {
-				if (sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts", "lib/deployHistory.ts"))) {
+			if (changed) {
+				await exclusive(async () => {
 					updateDeployState((s) => ({ ...s, probation: sha }));
 					log("The supervisor changed; exiting so the new one starts");
 					// Started by hand, nothing would start it again: do it here.
@@ -197,8 +198,8 @@ async function main() {
 						spawn(process.execPath, process.argv.slice(1), { cwd: live, stdio: "inherit", detached: true }).unref();
 					}
 					await exit(0);
-				}
-			});
+				});
+			}
 		} else if (asked === false) {
 			log("Restarting in place, as asked");
 			updateDeployState((s) => ({ ...s, applyRequested: undefined }));
