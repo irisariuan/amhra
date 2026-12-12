@@ -154,6 +154,10 @@ impl ClipStore {
 	/// answer, find nothing waiting and are dropped. Returns the clip's name.
 	pub fn outcome(&mut self, guild_id: &str, user_id: u64, outcome: Outcome) -> std::io::Result<Option<String>> {
 		let Some(name) = self.pending.remove(&(guild_id.to_owned(), user_id)) else { return Ok(None) };
+		// They withdrew after the wake was saved: the bot has deleted it.
+		if !consented(user_id) {
+			return Ok(None);
+		}
 		let mut list = OpenOptions::new().create(true).append(true).open(self.dir.join("outcomes.tsv"))?;
 		writeln!(list, "{name}\t{}", outcome.as_str())?;
 		Ok(Some(name))
@@ -268,6 +272,18 @@ mod tests {
 		assert!(store.save("1", 99, &[0.0; 10], 1).unwrap().is_none());
 		assert!(!dir.join("clips.tsv").exists());
 		assert!(store.outcome("1", 99, Outcome::Command).unwrap().is_none());
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[test]
+	fn no_outcome_is_noted_after_they_withdraw() {
+		let dir = scratch("withdrawn");
+		CONSENTED.write().unwrap().insert(55);
+		let mut store = ClipStore::open(dir.clone(), 10).unwrap();
+		assert!(store.save("1", 55, &[0.0; 10], 1).unwrap().is_some());
+		CONSENTED.write().unwrap().remove(&55);
+		assert!(store.outcome("1", 55, Outcome::Command).unwrap().is_none());
+		assert!(!dir.join("outcomes.tsv").exists());
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 
