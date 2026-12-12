@@ -119,13 +119,16 @@ export class SidecarPool extends EventEmitter {
 
 	/** Stops every draining process that no longer holds a server. */
 	private retireIdle() {
+		let stoppedAny = false;
 		for (let i = this.draining.length - 1; i >= 0; i--) {
 			const member = this.draining[i];
 			if (this.holds(member) > 0) continue;
 			this.draining.splice(i, 1);
 			this.leave(member);
+			stoppedAny = true;
 			this.log(`Old voice sidecar ${member.binary} has no servers left; stopped`);
 		}
+		if (stoppedAny) this.emit("retired");
 	}
 
 	private holds(member: Member): number {

@@ -109,6 +109,20 @@ describe("upgrading per server", () => {
 		expect(heard).toEqual([]);
 	});
 
+	test("says when an old binary retires, so its settings can be sent again", async () => {
+		const { p, made } = pool(sayHello());
+		p.send(connect("busy"));
+		made[0].say({ type: "ready", guildId: "busy", daveVersion: 1 });
+		await p.upgradeTo("new");
+		let retired = 0;
+		p.on("retired", () => retired++);
+		made[0].say({ type: "disconnected", guildId: "busy", reason: "Closed" });
+		expect(retired).toBe(0);
+		p.send({ type: "disconnect", guildId: "busy" } as SidecarCommand);
+		expect(made[0].stopped).toBe(true);
+		expect(retired).toBe(1);
+	});
+
 	test("a server moved by a moderator reconnects on the old binary, which still has its queues", async () => {
 		const { p, made } = pool(sayHello());
 		p.send(connect("busy"));
