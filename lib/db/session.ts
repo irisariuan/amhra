@@ -1,4 +1,5 @@
 import type { Account, Session } from "@prisma/client";
+import { existsSync, writeFileSync } from "node:fs";
 import { misc } from "../misc";
 import { hashToken } from "./account";
 import { prisma } from "./core";
@@ -72,4 +73,23 @@ export async function collectGarbage(): Promise<void> {
 	await prisma.account.deleteMany({
 		where: { type: "anonymous", expiresAt: { lt: now } },
 	});
+}
+
+/**
+ * Signs everyone out once: sessions and anonymous tokens made before secure
+ * tokens shipped were built with Math.random. Runs only while the marker file
+ * is missing; on a DB error it throws before writing the marker, so the next
+ * boot tries again. Returns null if it already ran.
+ */
+export async function signOutLegacySessions(
+	marker = `${process.cwd()}/data/sessionReset.done`,
+): Promise<{ sessions: number; anonymous: number } | null> {
+	if (existsSync(marker)) return null;
+	const sessions = await prisma.session.deleteMany({});
+	const anonymous = await prisma.account.updateMany({
+		where: { type: "anonymous", tokenHash: { not: null } },
+		data: { expiresAt: new Date() },
+	});
+	writeFileSync(marker, new Date().toISOString());
+	return { sessions: sessions.count, anonymous: anonymous.count };
 }
