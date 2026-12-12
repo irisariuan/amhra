@@ -118,6 +118,24 @@ export interface DeployState {
 	checkRequested?: string;
 	/** When the supervisor last asked GitHub for a release, and what came of it. */
 	lastCheck?: LastCheck;
+	/**
+	 * The dashboard, when the supervisor runs it too (AMHRA_DASHBOARD_DIR;
+	 * scripts/deploy/dashboard.ts). Absent when it does not.
+	 */
+	dashboard?: DashboardDeployState;
+}
+
+/** The dashboard's deploy: simpler than the bot's, as nothing waits for quiet. */
+export interface DashboardDeployState {
+	/** The commit the dashboard runs. */
+	applied?: { sha: string; appliedAt: string };
+	/** What ran before the last apply; its build is kept to roll back to. */
+	previous?: { sha: string };
+	/** A release that failed to build here, or kept crashing once applied. */
+	failed?: { sha: string; failedAt: string; step: string };
+	/** A release being built right now. */
+	staging?: { sha: string; startedAt: string };
+	lastCheck?: LastCheck;
 }
 
 export interface LastCheck {

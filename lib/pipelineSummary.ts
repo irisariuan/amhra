@@ -162,3 +162,28 @@ export function botDeploy(input: {
 }
 
 export type BotDeploy = ReturnType<typeof botDeploy>;
+
+/**
+ * The dashboard's deploy, when the supervisor runs it (AMHRA_DASHBOARD_DIR,
+ * which the bot inherits from the supervisor). `managed` false means it is
+ * started and updated by hand.
+ */
+export function dashboardDeploy(input: {
+	state: DeployState | null;
+	managed: boolean;
+	releases: Release[];
+}) {
+	const d = input.state?.dashboard;
+	const sha = d?.applied?.sha ?? null;
+	return {
+		managed: input.managed,
+		running: { sha, appliedAt: d?.applied?.appliedAt ?? null, previous: d?.previous?.sha ?? null },
+		latest: latestBuild(input.releases),
+		behind: releasesBehind(sha, input.releases),
+		staging: d?.staging ?? null,
+		failed: d?.failed ?? null,
+		lastCheck: d?.lastCheck ?? null,
+	};
+}
+
+export type DashboardDeploy = ReturnType<typeof dashboardDeploy>;

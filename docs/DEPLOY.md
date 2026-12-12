@@ -152,8 +152,24 @@ state file; the supervisor looks at it every 5 seconds and checks for a
 release at once. It only stages, which never touches the running bot.
 Applying stays with the Update card on the Overview and /restart.
 
-The dashboard itself is not deployed by the supervisor: its CI publishes
-`build-N` releases, but nothing on the host takes them yet.
+## 7. The dashboard
+
+The supervisor can run the dashboard too and keep it on its newest release.
+Set `AMHRA_DASHBOARD_DIR` to the dashboard's live checkout (with its `.env`)
+and stop whatever started the dashboard before; the supervisor now starts it
+with `AMHRA_DASHBOARD_START` (`bun run start`) and starts it again if it exits.
+
+On every check, after the bot's, it builds the dashboard's newest `build-N`
+release in `~/.amhra/dashboard-staging`, with the live `.env` files copied in.
+A build goes in at once (the dashboard is down for a few seconds): it is
+stopped, `.next` and `node_modules` are swapped, the checkout fast-forwards,
+and it starts again. The old build is kept in `~/.amhra/dashboard-previous`; a
+new version that exits twice within two minutes is rolled back to it and
+marked failed. Its state is `dashboard` in the state file, and its events are
+in the same history with `"part": "dashboard"`.
+
+`AMHRA_DASHBOARD_UPDATE=0` runs the dashboard without updating it. Without
+`AMHRA_DASHBOARD_DIR` nothing changes: the dashboard is run by hand.
 
 ## Setting it up
 
@@ -218,7 +234,10 @@ systemctl --user enable --now amhra
 | `AMHRA_STAGE_TESTS` | on | `0` skips the tests while staging |
 | `AMHRA_GITHUB_TOKEN` | none | only for a private fork or rate limits |
 | `AMHRA_REPO` | `irisariuan/amhra` | where releases come from |
-| `AMHRA_DASHBOARD_REPO` | `irisariuan/amhraDashboard` | whose CI the dashboard's CI/CD tab shows |
+| `AMHRA_DASHBOARD_REPO` | `irisariuan/amhraDashboard` | the dashboard's releases and CI |
+| `AMHRA_DASHBOARD_DIR` | none | the dashboard's live checkout; set it to have the supervisor run and update it |
+| `AMHRA_DASHBOARD_START` | `bun run start` | how the dashboard is started |
+| `AMHRA_DASHBOARD_UPDATE` | on | `0` runs the dashboard but never updates it |
 | `AMHRA_DEPLOY_HOME` | `~/.amhra` | staging, backup and state |
 
 To stage by hand: `bun scripts/deploy/stage.ts`.

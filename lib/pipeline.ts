@@ -4,6 +4,7 @@ import { readDeployHistory } from "./deployHistory";
 import {
 	type RepoPipeline,
 	botDeploy,
+	dashboardDeploy,
 	latestBuild,
 	toReleases,
 	toRuns,
@@ -167,6 +168,11 @@ export async function collectPipeline(force = false) {
 			history: readDeployHistory(50),
 			supervised: supervised(),
 			autoUpgrade: autoUpgradeEnabled(),
+		}),
+		dashboardDeploy: dashboardDeploy({
+			state,
+			managed: supervised() && Boolean(process.env.AMHRA_DASHBOARD_DIR),
+			releases: dashboard.releases,
 		}),
 	};
 }

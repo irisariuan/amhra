@@ -4,6 +4,7 @@ import { recordDeployEvent } from "../../lib/deployHistory";
 import { applyPending, rollBack } from "./apply";
 import { git, gitOk, log, sleep } from "./shell";
 import { stageLatest } from "./stage";
+import { DashboardRunner, dashboardDir, recordDashboardCheckout } from "./dashboard";
 
 /**
  * The supervisor: what launchd (or systemd) runs instead of the bot.
@@ -21,6 +22,8 @@ import { stageLatest } from "./stage";
  *   window ends.
  * - When a new version exits on its own twice within PROBATION_MS of
  *   starting, it puts the old version back and marks the release failed.
+ * - With AMHRA_DASHBOARD_DIR set, it runs the dashboard too and keeps it on
+ *   the dashboard's newest release (dashboard.ts).
  *
  * Run it from the live checkout:
  *
@@ -53,6 +56,13 @@ function exclusive<T>(work: () => Promise<T>): Promise<T> {
 
 let child: ChildProcess | null = null;
 let stopping = false;
+let dashboard: DashboardRunner | null = null;
+
+/** Exits, taking the dashboard down first so its port is free for the next supervisor. */
+async function exit(code: number): Promise<never> {
+	await dashboard?.stop().catch(() => undefined);
+	process.exit(code);
+}
 
 function startBot(): Promise<number | null> {
 	return new Promise((resolve) => {
@@ -95,8 +105,16 @@ async function main() {
 			stopping = true;
 			if (child) child.kill(signal);
 			// Let an apply or rollback in progress finish, so the tree is whole.
-			else void exclusive(async () => process.exit(0));
+			else void exclusive(async () => exit(0));
 		});
+	}
+
+	const dashboardLive = dashboardDir();
+	if (dashboardLive) {
+		await recordDashboardCheckout(dashboardLive);
+		dashboard = new DashboardRunner(dashboardLive, exclusive);
+		dashboard.start();
+		log(`Running the dashboard in ${dashboardLive}`);
 	}
 
 	// One check at a time: asks while one is queued or running join it.
@@ -111,6 +129,9 @@ async function main() {
 				updateDeployState((s) => ({ ...s, lastCheck }));
 			})
 			.catch((e) => log(`Staging threw: ${e}`))
+			// The dashboard after the bot: its build waits in the same queue.
+			.then(() => dashboard?.update())
+			.catch((e) => log(`Dashboard update threw: ${e}`))
 			.finally(() => {
 				inFlight = null;
 			}));
@@ -164,7 +185,7 @@ async function main() {
 					if (!process.env.INVOCATION_ID && !process.env.XPC_SERVICE_NAME) {
 						spawn(process.execPath, process.argv.slice(1), { cwd: live, stdio: "inherit", detached: true }).unref();
 					}
-					process.exit(0);
+					await exit(0);
 				}
 			});
 		} else if (asked === false) {
@@ -214,7 +235,7 @@ async function main() {
 		backoffMs = upFor > PROBATION_MS ? 5_000 : Math.min(backoffMs * 2, 60_000);
 		await sleep(backoffMs);
 	}
-	process.exit(0);
+	await exit(0);
 }
 
 if (require.main === module) {

@@ -48,6 +48,8 @@ export interface DeployEvent {
 	/** ISO time it happened. */
 	at: string;
 	kind: DeployEventKind;
+	/** Which part it is about: the bot when absent. */
+	part?: "dashboard";
 	/** The release it is about. */
 	sha?: string;
 	/** What ran before, for an apply or a rollback. */
