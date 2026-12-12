@@ -1,8 +1,8 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { globalApp } from "../misc";
-import { everyoneAllowing } from "../privacyChoices";
-import { clipOwner, clipsToDrop, keptNotes, parseForgotten, WAKE_CLIP_KEEP_DAYS } from "../privacyPlan";
+import { everyoneAllowing, everyoneRefusing } from "../privacyChoices";
+import { clipOwner, clipsToDrop, keptNotes, PRIVACY_DEFAULTS, parseForgotten, WAKE_CLIP_KEEP_DAYS } from "../privacyPlan";
 import { readSetting } from "../setting";
 import { sendWakeClipUsers } from "./sidecar";
 import { WAKE_CLIPS_DIR } from "./voiceSetting";
@@ -12,8 +12,8 @@ import { WAKE_CLIPS_DIR } from "./voiceSetting";
  * keep, deleting them when they are too old or their speaker changes their
  * mind, and counting them for `/privacy`.
  *
- * The sidecar keeps only the clips of people who turned on wake clips with
- * `/privacy`. Someone who turns it off, or asks to be forgotten, has their
+ * The sidecar keeps the clips of everyone `/privacy` allows: everyone who has
+ * not turned voice clips off, as they are on by default. Someone who turns it off, or asks to be forgotten, has their
  * clips deleted here, and their id and the time written to `forgotten.txt`
  * beside them, so amhra-wake's ingest deletes the copies it already took of
  * clips from before then. Clips from after, should they turn it on again, are
@@ -84,8 +84,7 @@ export function clipKeepDays(setting = readSetting()) {
 
 /**
  * Delete clips past their keep, and any clip from before its speaker asked
- * for theirs to go that was being saved as they asked. Clips saved before
- * anyone could choose, from people who never did, are left to age out.
+ * for theirs to go that was being saved as they asked.
  * Returns how many were deleted.
  */
 export function sweepClips(now = Date.now(), keepDays = clipKeepDays()) {
@@ -100,7 +99,12 @@ export function sweepClips(now = Date.now(), keepDays = clipKeepDays()) {
 	);
 }
 
-/** Tell the sidecar whose clips to keep: everyone who turned them on. */
+/**
+ * Tell the sidecar whose clips to keep. On by default, that is everyone but
+ * those who turned them off, since most people never choose; off by default,
+ * only those who turned them on.
+ */
 export function syncClipConsent() {
-	sendWakeClipUsers(everyoneAllowing("wakeClips"));
+	if (PRIVACY_DEFAULTS.wakeClips) sendWakeClipUsers(everyoneRefusing("wakeClips"), true);
+	else sendWakeClipUsers(everyoneAllowing("wakeClips"), false);
 }

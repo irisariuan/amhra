@@ -121,14 +121,15 @@ can be combined with `--speech` to include the models for spoken answers.
 
 ### Privacy: what is kept about each person
 Each person chooses for themselves with **`/privacy`** (or the dashboard's Privacy tab,
-once their Discord account is linked). Anything that follows a person around or keeps
-their voice is off until they turn it on.
+once their Discord account is linked). Listen history, usage history and voice clips are
+on until a person turns them off; anyone who never chose counts as on. The listening
+notice tells members their voice clips are kept and how to say no.
 
 | Choice | Default | What it keeps | Kept for |
 | --- | --- | --- | --- |
-| Listen history | off | Songs played while they are in the channel, under their name, so radio mode knows their taste in every server | the latest 400 |
-| Usage history | off | Which commands they used, when and where (never what they typed or said), shown back as their stats | 90 days |
-| Voice clips | off | The second or so of audio when they say the bot's name, for retraining the wake model | `VOICE_WAKE_CLIP_DAYS`, 90 |
+| Listen history | on | Songs played while they are in the channel, under their name, so radio mode knows their taste in every server | the latest 400 |
+| Usage history | on | Which commands they used, when and where (never what they typed or said), shown back as their stats | 90 days |
+| Voice clips | on | The second or so of audio when they say the bot's name, for retraining the wake model | `VOICE_WAKE_CLIP_DAYS`, 90 |
 | Voice transcripts in the log | off | Their words after the name, in the log, only while the owner has `VOICE_LOG_TRANSCRIPTS` on | as the log |
 | Voice follow-ups | on | Their voice requests from the last minute, in memory only | 1 minute |
 
@@ -138,8 +139,8 @@ choices, and `/privacy export` sends a JSON file of everything kept.
 
 Someone whose voice clips are deleted is written to
 `data/recordings/wake-clips/forgotten.txt` with the time, so amhra-wake's ingest deletes
-the copies it already took. Clips saved before this choice existed, from people who never
-chose, are left to age out after `VOICE_WAKE_CLIP_DAYS`: ingest the ones you want first.
+the copies it already took. Every clip is deleted after `VOICE_WAKE_CLIP_DAYS`: ingest
+the ones you want first.
 
 ### Commands by mention
 

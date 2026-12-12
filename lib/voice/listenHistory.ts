@@ -12,9 +12,9 @@ import type { ListenEvent } from "./radioPlan";
  * restart and needs no database.
  *
  * A play is written to the guild's list, which names nobody. It is also
- * written to the list of each person in the voice channel who turned on
- * listen history with `/privacy`, so their taste follows them from one server
- * to the next. Nobody else's plays are kept under their name.
+ * written to the list of each person in the voice channel who has not turned
+ * listen history off with `/privacy` (it is on by default), so their taste
+ * follows them from one server to the next.
  */
 
 /** The most kept per guild or member; the oldest go first. */

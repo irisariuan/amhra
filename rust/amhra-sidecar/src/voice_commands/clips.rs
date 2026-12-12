@@ -25,10 +25,12 @@
 //!   classifier scores what it does not wake on, so only it has near misses.
 //!
 //! Only guilds that turned voice commands on are heard at all, and only the
-//! members who said yes to it with `/privacy` have their clips kept: the bot
-//! names them with `SetWakeClipUsers`, and until it does, nobody's are.
+//! members `/privacy` allows have their clips kept: the bot sends
+//! `SetWakeClipUsers`, either the members who agreed or, when clips are on
+//! by default, the members who turned them off. Until it does, nobody's are.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, RwLock};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -36,21 +38,32 @@ use std::path::{Path, PathBuf};
 
 use super::SAMPLE_RATE;
 
-/// The members who agreed to have their wake clips kept. Empty until the bot
-/// says otherwise, so a sidecar that never hears from it keeps nothing.
+/// The members the bot named: those who agreed, or, with [`ALL_EXCEPT`],
+/// those who refused. Empty until the bot says otherwise, so a sidecar that
+/// never hears from it keeps nothing.
 static CONSENTED: LazyLock<RwLock<HashSet<u64>>> = LazyLock::new(|| RwLock::new(HashSet::new()));
+/// Everyone's clips are kept except those named.
+static ALL_EXCEPT: AtomicBool = AtomicBool::new(false);
 
-/// Keep the clips of these members, and only these, from now on. Replaces
-/// whoever was named before.
-pub fn set_consented(users: impl IntoIterator<Item = u64>) {
+/// Keep the clips of these members, and only these, from now on; or with
+/// `all_except`, of everyone but these. Replaces whoever was named before.
+pub fn set_consented(users: impl IntoIterator<Item = u64>, all_except: bool) {
 	if let Ok(mut consented) = CONSENTED.write() {
 		*consented = users.into_iter().collect();
+		ALL_EXCEPT.store(all_except, Ordering::SeqCst);
 	}
 }
 
-/// Whether this member agreed to have their wake clips kept.
+/// Whether a member is allowed, given whether they were named.
+fn allowed(all_except: bool, named: bool) -> bool {
+	named != all_except
+}
+
+/// Whether this member's wake clips may be kept.
 pub fn consented(user_id: u64) -> bool {
-	CONSENTED.read().is_ok_and(|consented| consented.contains(&user_id))
+	CONSENTED
+		.read()
+		.is_ok_and(|consented| allowed(ALL_EXCEPT.load(Ordering::SeqCst), consented.contains(&user_id)))
 }
 
 /// What every clip is labelled until someone listens to it.
@@ -273,6 +286,14 @@ mod tests {
 		assert!(!dir.join("clips.tsv").exists());
 		assert!(store.outcome("1", 99, Outcome::Command).unwrap().is_none());
 		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[test]
+	fn on_by_default_everyone_but_those_named_is_kept() {
+		assert!(allowed(false, true));
+		assert!(!allowed(false, false));
+		assert!(allowed(true, false));
+		assert!(!allowed(true, true));
 	}
 
 	#[test]

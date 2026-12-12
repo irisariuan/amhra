@@ -17,9 +17,19 @@ export function allows(userId: string, option: PrivacyOption) {
 	return privacyChoices(userId)[option];
 }
 
-/** Everyone who turned this on, for choices whose default is off. */
+/**
+ * Everyone whose saved choices allow this. For a choice that is on by
+ * default this misses everyone who never chose: see `everyoneRefusing`.
+ */
 export function everyoneAllowing(option: PrivacyOption) {
 	return Object.entries(allUserSettings())
 		.filter(([, setting]) => resolveChoices(setting.privacy)[option])
+		.map(([userId]) => userId);
+}
+
+/** Everyone who turned this off. */
+export function everyoneRefusing(option: PrivacyOption) {
+	return Object.entries(allUserSettings())
+		.filter(([, setting]) => !resolveChoices(setting.privacy)[option])
 		.map(([userId]) => userId);
 }

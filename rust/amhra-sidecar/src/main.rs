@@ -620,10 +620,14 @@ async fn dispatch(
 				engine.set_language(user_id, language);
 			}
 		}
-		Command::SetWakeClipUsers { user_ids } => {
+		Command::SetWakeClipUsers { user_ids, all_except } => {
 			let users: Vec<u64> = user_ids.iter().filter_map(|id| id.parse().ok()).collect();
-			eprintln!("voice commands: {} member(s) agreed to have their wake clips kept", users.len());
-			amhra_sidecar::voice_commands::clips::set_consented(users);
+			if all_except {
+				eprintln!("voice commands: keeping wake clips of everyone but {} member(s) who said no", users.len());
+			} else {
+				eprintln!("voice commands: {} member(s) agreed to have their wake clips kept", users.len());
+			}
+			amhra_sidecar::voice_commands::clips::set_consented(users, all_except);
 		}
 		Command::StreamTranscript { guild_id, user_id } => {
 			if let (Some(engine), Ok(user_id)) = (voice, user_id.parse()) {

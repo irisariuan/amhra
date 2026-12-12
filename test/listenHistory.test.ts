@@ -20,7 +20,7 @@ import { setUserSetting, useUserSettingFile } from "../lib/userSetting";
 const dir = mkdtempSync(join(tmpdir(), "listen-"));
 const file = join(dir, "history.json");
 useHistoryFile(file);
-// u1 and u2 turned listen history on; everyone else never chose.
+// u1 and u2 turned listen history on, as it is by default.
 useUserSettingFile(join(dir, "users.json"));
 setUserSetting("u1", { privacy: { listenHistory: true } });
 setUserSetting("u2", { privacy: { listenHistory: true } });
@@ -71,10 +71,13 @@ describe("listen history", () => {
 		useHistoryFile(file);
 		expect(guildHistory("g1")).toHaveLength(3);
 	});
-	test("nobody's plays are kept under their name unless they turned it on", () => {
-		recordListen("g5", ["u1", "u9"], track("fffffffffff"), 2_000);
+	test("plays are kept under the name of everyone who did not turn it off", () => {
+		setUserSetting("u9", { privacy: { listenHistory: false } });
+		recordListen("g5", ["u1", "u8", "u9"], track("fffffffffff"), 2_000);
 		expect(listensOf("u9")).toEqual([]);
 		expect(listensOf("u1").map((e) => e.id)).toContain("fffffffffff");
+		// u8 never chose: on by default.
+		expect(listensOf("u8").map((e) => e.id)).toContain("fffffffffff");
 		// The server's own list names nobody, and keeps it either way.
 		expect(guildHistory("g5")).toHaveLength(1);
 	});

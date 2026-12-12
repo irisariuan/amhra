@@ -412,9 +412,9 @@ export function syncVoiceTimings(setting = readSetting()) {
  * Tell the running sidecar whose wake clips to keep. Does nothing when it is
  * not running: it is told again on its `hello`.
  */
-export function sendWakeClipUsers(userIds: string[]) {
+export function sendWakeClipUsers(userIds: string[], allExcept: boolean) {
 	if (!shared?.running) return;
-	shared.send({ type: "setWakeClipUsers", userIds });
+	shared.send({ type: "setWakeClipUsers", userIds, allExcept });
 }
 
 export function stopSidecar() {

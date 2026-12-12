@@ -185,8 +185,8 @@ export interface Setting {
 	VOICE_WAKE_CLASSIFIER?: string;
 	/**
 	 * Allow keeping the audio around each wake, for retraining the wake model.
-	 * Only the members who turn on wake clips with `/privacy` have theirs
-	 * kept. On unless set to false.
+	 * Members who turn voice clips off with `/privacy` have none kept; for
+	 * everyone else they are on. On unless set to false.
 	 */
 	VOICE_COLLECT_WAKE_CLIPS?: boolean;
 	/** Days to keep wake clips, 0 for always. Defaults to 90. */
