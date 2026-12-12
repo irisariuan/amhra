@@ -1,8 +1,12 @@
 import {
+	closeSync,
 	existsSync,
 	mkdirSync,
+	openSync,
 	readFileSync,
 	renameSync,
+	statSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -185,13 +189,70 @@ export function writeDeployState(state: DeployState): void {
 	renameSync(tmp, path);
 }
 
-/** Reads, changes and writes the state with as little time between as can be. */
+/** A lock older than this is left over from a process that died holding it. */
+const STALE_LOCK_MS = 10_000;
+/** How long to wait for the lock before giving up with an error. */
+const LOCK_WAIT_MS = 5_000;
+
+function sleepSync(ms: number): void {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Runs `work` while holding `<state>.lock`. The bot and the supervisor are
+ * separate processes that both read, change and write the state, so without
+ * this one side's change (an applyRequested, a checkRequested) can be lost.
+ * Synchronous on purpose: callers expect updateDeployState to return the state.
+ */
+function withStateLock<T>(work: () => T): T {
+	const path = `${statePath()}.lock`;
+	mkdirSync(dirname(path), { recursive: true });
+	const deadline = Date.now() + LOCK_WAIT_MS;
+	let fd: number | null = null;
+	while (fd === null) {
+		try {
+			fd = openSync(path, "wx");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			try {
+				if (Date.now() - statSync(path).mtimeMs > STALE_LOCK_MS) {
+					unlinkSync(path);
+					continue;
+				}
+			} catch {
+				// Released between the open and the stat: try again at once.
+				continue;
+			}
+			if (Date.now() > deadline) {
+				throw new Error(`The deploy state stayed locked for ${LOCK_WAIT_MS} ms (${path})`);
+			}
+			sleepSync(10);
+		}
+	}
+	try {
+		return work();
+	} finally {
+		closeSync(fd);
+		try {
+			unlinkSync(path);
+		} catch {
+			// Removed as stale by another process: nothing left to release.
+		}
+	}
+}
+
+/**
+ * Reads, changes and writes the state under a lock shared by the bot and the
+ * supervisor, so neither overwrites a change the other just made.
+ */
 export function updateDeployState(
 	change: (state: DeployState) => DeployState,
 ): DeployState {
-	const next = change(readDeployState() ?? {});
-	writeDeployState(next);
-	return next;
+	return withStateLock(() => {
+		const next = change(readDeployState() ?? {});
+		writeDeployState(next);
+		return next;
+	});
 }
 
 /** What is waiting to be applied, if anything. */
