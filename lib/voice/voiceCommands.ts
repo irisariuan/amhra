@@ -117,6 +117,7 @@ export function bindVoiceCommands(client: CustomClient, lookup: Lookup) {
 
 	// Whose wake clips to keep: a new sidecar keeps nobody's until told.
 	bus.on("hello", syncClipConsent);
+	bus.on("retired", syncClipConsent);
 	if (bus.running) syncClipConsent();
 
 	client.on("voiceStateUpdate", (before, after) => newcomer(before, after));

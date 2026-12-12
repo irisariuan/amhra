@@ -44,6 +44,8 @@ interface Member {
 	forward: (payload: SidecarEvent) => void;
 	/** Reports it exiting while it is the current one. */
 	onExit: (code: number | null) => void;
+	/** The protocol its last hello gave; unset before it says hello. */
+	version?: number;
 }
 
 /** What `upgradeTo` reports. */
@@ -96,6 +98,7 @@ export class SidecarPool extends EventEmitter {
 	}
 
 	private onEvent(member: Member, payload: SidecarEvent) {
+		if (payload.type === "hello") member.version = payload.version;
 		// Its hello is passed on once it is promoted: listeners answer a hello
 		// by sending state to every process, and it is not one of them yet.
 		if (member === this.candidate) return;
@@ -116,13 +119,16 @@ export class SidecarPool extends EventEmitter {
 
 	/** Stops every draining process that no longer holds a server. */
 	private retireIdle() {
+		let stoppedAny = false;
 		for (let i = this.draining.length - 1; i >= 0; i--) {
 			const member = this.draining[i];
 			if (this.holds(member) > 0) continue;
 			this.draining.splice(i, 1);
 			this.leave(member);
+			stoppedAny = true;
 			this.log(`Old voice sidecar ${member.binary} has no servers left; stopped`);
 		}
+		if (stoppedAny) this.emit("retired");
 	}
 
 	private holds(member: Member): number {
@@ -166,6 +172,11 @@ export class SidecarPool extends EventEmitter {
 	/** Servers still on an older binary, for the status line. */
 	get drainingServers(): number {
 		return this.draining.reduce((n, m) => n + this.holds(m), 0);
+	}
+
+	/** The lowest protocol among live processes; 0 for one yet to say hello. */
+	get oldestProtocol(): number {
+		return Math.min(...[this.current, ...this.draining].filter((m): m is Member => !!m).map((m) => m.version ?? 0));
 	}
 
 	/** Servers whose session is on an older binary, still to move over. */
