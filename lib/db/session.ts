@@ -6,6 +6,8 @@ import { prisma } from "./core";
 
 export const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const SLIDING_REFRESH_MS = 1000 * 60 * 60 * 24; // extend at most once/day
+/** Well past a registration challenge's five minutes. */
+const PENDING_ACCOUNT_TTL_MS = 1000 * 60 * 60;
 
 /**
  * Issues a new session for an account and returns the raw session token. The
@@ -72,6 +74,19 @@ export async function collectGarbage(): Promise<void> {
 	});
 	await prisma.account.deleteMany({
 		where: { type: "anonymous", expiresAt: { lt: now } },
+	});
+	// Sign-ups that never finished. Starting a passkey registration makes an
+	// account up front; a ceremony that is cancelled in the browser never
+	// reaches the finish step that would delete it, so they were kept forever.
+	// One with no passkey, no Discord and no session cannot be signed in to.
+	await prisma.account.deleteMany({
+		where: {
+			type: "web",
+			createdAt: { lt: new Date(now.getTime() - PENDING_ACCOUNT_TTL_MS) },
+			credentials: { none: {} },
+			discord: { is: null },
+			sessions: { none: {} },
+		},
 	});
 }
 

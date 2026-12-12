@@ -755,6 +755,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.startFrom = seconds * 1000;
 		this.pauseCounter = 0;
 		this.updateStartTime();
+		// Seeking while paused: the pause now counts from here. Left at when
+		// the pause began, the clock (here and on the dashboard) read before
+		// the new spot, and the resume added the time before the seek too.
+		if (this.isPaused) this.pauseTimestamp = this.startTime;
 		this.clearSongTimeouts();
 		this.updateSongTimeouts();
 		return true;

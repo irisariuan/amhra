@@ -10,6 +10,12 @@ export const QueueItemSchema = z.object({
 	url: z.url(),
 	repeating: z.boolean(),
 	seek: z.number().nonnegative().optional(),
+	// Kept through a reorder from the dashboard. Zod drops keys a schema does
+	// not name, so without these every reorder wiped the titles and lengths
+	// the timeline draws from, and the lead-ins songs were placed with.
+	gapBeforeMs: z.number().nonnegative().max(MAX_LEAD_IN_MS).optional(),
+	title: z.string().optional(),
+	durationMs: z.number().nonnegative().nullable().optional(),
 });
 
 // Actions without meaningful detail (you pass {}):
