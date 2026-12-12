@@ -1,5 +1,5 @@
 import type { Express } from "express";
-import { supervised } from "../autoUpgrade";
+import { autoUpgradeEnabled, supervised } from "../autoUpgrade";
 import { requestCheck } from "../deploy";
 import { exp, globalApp } from "../misc";
 import { collectPipeline } from "../pipeline";
@@ -10,10 +10,12 @@ import { auth, getRequestAccount } from "./auth";
  * The dashboard's CI/CD page (docs/DEPLOY.md, "In the dashboard"). Admins
  * only: it names commits, and the check button reaches the supervisor.
  */
+const flags = () => ({ supervised: supervised(), autoUpgrade: autoUpgradeEnabled() });
+
 export function registerPipelineRoutes(app: Express) {
 	app.get("/api/admin/pipeline", auth(Permission.Admin, false), async (_req, res) => {
 		try {
-			return res.json(await collectPipeline());
+			return res.json(await collectPipeline(false, flags()));
 		} catch (error) {
 			exp.error(`Failed to collect the pipeline: ${error}`);
 			return res.sendStatus(500);
@@ -29,7 +31,7 @@ export function registerPipelineRoutes(app: Express) {
 		const account = getRequestAccount(res);
 		globalApp.important(`Release check asked for from the dashboard by account ${account?.id}`);
 		try {
-			return res.json(await collectPipeline(true));
+			return res.json(await collectPipeline(true, flags()));
 		} catch (error) {
 			exp.error(`Failed to collect the pipeline: ${error}`);
 			return res.sendStatus(500);

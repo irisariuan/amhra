@@ -1,4 +1,4 @@
-import { autoUpgradeEnabled, supervised } from "./autoUpgrade";
+import { checkoutSha } from "./checkoutSha";
 import { readDeployState } from "./deploy";
 import { readDeployHistory } from "./deployHistory";
 import {
@@ -9,7 +9,6 @@ import {
 	toReleases,
 	toRuns,
 } from "./pipelineSummary";
-import { checkoutSha } from "./server/status";
 
 /**
  * What the dashboard's CI/CD page shows: recent CI runs and releases of the
@@ -149,8 +148,18 @@ async function repoPipeline(
 	}
 }
 
-/** The whole CI/CD page, as GET /api/admin/pipeline serves it. */
-export async function collectPipeline(force = false) {
+/**
+ * The whole CI/CD page, as GET /api/admin/pipeline serves it. The caller
+ * passes the supervisor flags (lib/autoUpgrade.ts): importing that here would
+ * load the whole bot, which tests of this module do not want.
+ */
+export async function collectPipeline(
+	force = false,
+	flags: { supervised: boolean; autoUpgrade: boolean } = {
+		supervised: process.env.AMHRA_SUPERVISED === "1",
+		autoUpgrade: false,
+	},
+) {
 	const [bot, dashboard] = await Promise.all([
 		repoPipeline("bot", botRepo(), force),
 		repoPipeline("dashboard", dashboardRepo(), force),
@@ -166,12 +175,12 @@ export async function collectPipeline(force = false) {
 			runningSha: state?.applied?.sha ?? checkoutSha(),
 			releases: bot.releases,
 			history: readDeployHistory(50),
-			supervised: supervised(),
-			autoUpgrade: autoUpgradeEnabled(),
+			supervised: flags.supervised,
+			autoUpgrade: flags.autoUpgrade,
 		}),
 		dashboardDeploy: dashboardDeploy({
 			state,
-			managed: supervised() && Boolean(process.env.AMHRA_DASHBOARD_DIR),
+			managed: flags.supervised && Boolean(process.env.AMHRA_DASHBOARD_DIR),
 			releases: dashboard.releases,
 		}),
 	};
