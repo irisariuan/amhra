@@ -11,6 +11,7 @@ import { dcb, globalApp } from "./misc";
 import { forgetUsage, pruneUsage, usageOf } from "./usageHistory";
 import { setUserSetting, userSetting } from "./userSetting";
 import { forgetListens, listensOf } from "./voice/listenHistory";
+import { forgetVoiceMemory } from "./voice/voiceCommands";
 import { clipKeepDays, clipsOf, forgetClips, sweepClips, syncClipConsent } from "./voice/wakeClips";
 import { collectsWakeClips } from "./voice/voiceSetting";
 import { readSetting } from "./setting";
@@ -61,6 +62,7 @@ export function setPrivacy(userId: string, change: Partial<PrivacyChoices>) {
 		if (option === "listenHistory") deleted.listens = forgetListens(userId);
 		if (option === "usageHistory") deleted.uses = forgetUsage(userId);
 		if (option === "wakeClips") deleted.clips = forgetClips(userId);
+		if (option === "voiceMemory") forgetVoiceMemory(userId);
 	}
 	return { choices: privacyChoices(userId), deleted };
 }

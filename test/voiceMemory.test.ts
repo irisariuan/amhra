@@ -70,4 +70,15 @@ describe("VoiceMemory", () => {
 		memory.remember("g:1", [...said("a", "1"), ...said("b", "2"), ...said("c", "3")], 4);
 		expect(memory.recall("g:1", 5)).toHaveLength(6);
 	});
+
+	test("forgets every key that matches", () => {
+		const memory = new VoiceMemory();
+		memory.remember("g:1", said("a", "1"), 0);
+		memory.remember("h:1", said("b", "2"), 0);
+		memory.remember("g:2", said("c", "3"), 0);
+		memory.forgetWhere((key) => key.endsWith(":1"));
+		expect(memory.recall("g:1", 1)).toEqual([]);
+		expect(memory.recall("h:1", 1)).toEqual([]);
+		expect(memory.recall("g:2", 1)).toHaveLength(2);
+	});
 });

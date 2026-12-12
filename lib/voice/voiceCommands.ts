@@ -245,6 +245,11 @@ function takeListening(guildId: string, userId: string) {
 /** What each member said to the bot lately, and its answers. */
 const memory = new VoiceMemory(() => readSetting().VOICE_MEMORY_MS ?? REMEMBER_FOR_MS);
 
+/** Forget what they said lately, in every guild: they turned voice follow-ups off. */
+export function forgetVoiceMemory(userId: string) {
+	memory.forgetWhere((key) => key.endsWith(`:${userId}`));
+}
+
 /** Stop the waiting sound for them: the bot has done what it will. */
 function settle(guildId: string, userId: string) {
 	sidecar().send({ type: "settle", guildId, userId });
