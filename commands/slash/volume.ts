@@ -70,7 +70,7 @@ export default {
 		if (queue === null) player.setVolume(volume / 100);
 		else if (queue === 1) player.setMainVolume(volume);
 		else player.setVolume(volume / 100);
-		interaction.reply({
+		await interaction.reply({
 			content:
 				queue === null
 					? languageText("set_volume", language, { volume })

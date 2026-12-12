@@ -36,7 +36,7 @@ use super::classifier::Classifier;
 use super::gemma::GemmaRecogniser;
 use super::second::WithSecond;
 use super::keywords::{self, Vocabulary};
-use super::{Detection, ModelError, Models, SAMPLE_RATE, Spotter, Transcriber, Transcript, Vad};
+use super::{Detection, LoadTranscriber, ModelError, Models, SAMPLE_RATE, Spotter, Transcriber, Transcript, Vad};
 
 const KWS_DIR: &str = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01";
 const KWS_STEM: &str = "epoch-12-avg-2-chunk-16-left-64.int8.onnx";
@@ -373,6 +373,17 @@ impl ModelPaths {
 	}
 }
 
+/// `auto`, or a language the recognisers know.
+fn check_language(what: &'static str, language: &str) -> Result<(), ModelError> {
+	if language != "auto" && !LANGUAGES.contains(&language) {
+		return Err(ModelError::Load {
+			what,
+			reason: format!("unknown language {language:?}; use auto, {}", LANGUAGES.join(", ")),
+		});
+	}
+	Ok(())
+}
+
 fn path_string(path: &Path) -> String {
 	path.to_string_lossy().into_owned()
 }
@@ -386,22 +397,51 @@ fn read(path: &Path) -> Result<Vec<u8>, ModelError> {
 
 /// Load everything: the per-speaker model factory and the recogniser.
 pub fn load(config: &SherpaConfig) -> Result<(Arc<SherpaModels>, Box<dyn Transcriber>), ModelError> {
+	let (models, mut recogniser) = load_lazily(config)?;
+	Ok((models, recogniser()?))
+}
+
+/// The wake word model and the VAD, loaded now, and the recogniser as a way
+/// to load it later (see [`super::lazy::LazyTranscriber`]). The recogniser is
+/// the big one, up to a gigabyte for Qwen3-ASR, against 20MB for the rest.
+/// Every file it needs, and its settings, are still checked here, so a model
+/// that is missing is named at startup as before.
+pub fn load_lazily(config: &SherpaConfig) -> Result<(Arc<SherpaModels>, LoadTranscriber), ModelError> {
 	let paths = ModelPaths::of(config);
 	paths.check(config.classifier.is_none(), config.recogniser)?;
+	check_language(config.recogniser.name(), &config.recogniser_language)?;
+	if config.recogniser.is_gemma() {
+		let (url, model) = gemma_server(config)?;
+		// Cheap: it makes no client and asks nothing of the server yet.
+		GemmaRecogniser::new(url, model, &config.recogniser_language)?;
+		if let Some(second) = config.recogniser_fallback.filter(|second| !second.is_gemma()) {
+			paths.check(false, second)?;
+		}
+	}
 	let models = SherpaModels::load(&paths, config)?;
-	let recogniser: Box<dyn Transcriber> = if config.recogniser.is_gemma() {
-		let missing = |what: &str| ModelError::Load {
-			what: "Gemma 4",
-			reason: format!("{} needs {what}", config.recogniser.name()),
-		};
-		let url = config.recogniser_url.as_deref().ok_or_else(|| missing("--recogniser-url, the server that has the model"))?;
-		let model = config.recogniser_model.as_deref().ok_or_else(|| missing("--recogniser-model, the name the server has it under"))?;
+	let config = config.clone();
+	Ok((Arc::new(models), Box::new(move || load_recogniser(&paths, &config))))
+}
+
+/// The Gemma server's address and the model's name there, or what is missing.
+fn gemma_server(config: &SherpaConfig) -> Result<(&str, &str), ModelError> {
+	let missing = |what: &str| ModelError::Load {
+		what: "Gemma 4",
+		reason: format!("{} needs {what}", config.recogniser.name()),
+	};
+	let url = config.recogniser_url.as_deref().ok_or_else(|| missing("--recogniser-url, the server that has the model"))?;
+	let model = config.recogniser_model.as_deref().ok_or_else(|| missing("--recogniser-model, the name the server has it under"))?;
+	Ok((url, model))
+}
+
+fn load_recogniser(paths: &ModelPaths, config: &SherpaConfig) -> Result<Box<dyn Transcriber>, ModelError> {
+	Ok(if config.recogniser.is_gemma() {
+		let (url, model) = gemma_server(config)?;
 		let gemma = Box::new(GemmaRecogniser::new(url, model, &config.recogniser_language)?);
 		match config.recogniser_fallback.filter(|second| !second.is_gemma()) {
 			Some(second) => {
-				paths.check(false, second)?;
 				let second = OfflineRecogniser::load(
-					&paths,
+					paths,
 					second,
 					config.recogniser_threads,
 					config.recogniser_provider,
@@ -413,14 +453,13 @@ pub fn load(config: &SherpaConfig) -> Result<(Arc<SherpaModels>, Box<dyn Transcr
 		}
 	} else {
 		Box::new(OfflineRecogniser::load(
-			&paths,
+			paths,
 			config.recogniser,
 			config.recogniser_threads,
 			config.recogniser_provider,
 			&config.recogniser_language,
 		)?)
-	};
-	Ok((Arc::new(models), recogniser))
+	})
 }
 
 /// The wake word model, shared, and what each speaker's VAD is made from.
@@ -686,12 +725,7 @@ impl OfflineRecogniser {
 			CString::new(text).map_err(|_| ModelError::Load { what, reason: "a path contains a NUL byte".to_owned() })
 		};
 		let path = |path: &Path| cstring(path_string(path));
-		if language != "auto" && !LANGUAGES.contains(&language) {
-			return Err(ModelError::Load {
-				what,
-				reason: format!("unknown language {language:?}; use auto, {}", LANGUAGES.join(", ")),
-			});
-		}
+		check_language(what, language)?;
 		let provider = cstring(provider.onnx().to_owned())?;
 		let decoding = cstring("greedy_search".to_owned())?;
 		// Every string the config points at, kept alive until it is made.

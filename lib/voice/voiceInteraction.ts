@@ -58,8 +58,16 @@ export function voiceInteraction(
 		message,
 		transcript,
 		onFound,
-	}: { message?: Message | null; transcript?: string; onFound?: (found: Found) => void } = {},
+		typed = false,
+	}: {
+		message?: Message | null;
+		transcript?: string;
+		onFound?: (found: Found) => void;
+		/** Asked for in a chat message mentioning the bot, not by voice. */
+		typed?: boolean;
+	} = {},
 ): ChatInputCommandInteraction {
+	const label = typed ? "mention_heard" : "voice_heard";
 	const name = languageCommandName(intent.command, intent.language)?.name ?? intent.command;
 	const given = Object.entries(intent.options ?? {})
 		.filter(([option]) => !(intent.command === "play" && option === "search"))
@@ -71,15 +79,19 @@ export function voiceInteraction(
 			? `/${name} ${intent.query}${given}`
 			: `/${name}${subcommand ? ` ${subcommand}` : ""}${given}`;
 	const heading = transcript
-		? languageText("voice_heard_transcript", intent.language, {
+		? languageText(`${label}_transcript`, intent.language, {
 				user: `<@${member.id}>`,
 				text: escapeMarkdown(transcript),
 				command,
 			})
-		: languageText("voice_heard", intent.language, { user: `<@${member.id}>`, command });
+		: languageText(label, intent.language, { user: `<@${member.id}>`, command });
 	let reply: Message | null = null;
 	/** Posted before the command ran, and not yet used for its answer. */
 	let waiting = message ?? null;
+	/** Set as soon as an answer starts, before the edit or send finishes. */
+	let answered = false;
+	/** The first answer while it is still being posted. */
+	let sending: Promise<Message> | null = null;
 
 	const options = (payload: ReplyPayload, withHeading: boolean) => {
 		const { ephemeral: _e, withResponse: _w, flags: _f, ...rest } =
@@ -91,15 +103,19 @@ export function voiceInteraction(
 			allowedMentions: { parse: [] },
 		} as MessageCreateOptions;
 	};
-	const send = async (payload: ReplyPayload) => {
-		if (waiting) {
-			const existing = waiting;
-			waiting = null;
-			reply = await existing.edit(options(payload, true) as MessageEditOptions);
-		} else {
-			reply = await channel.send(options(payload, true));
-		}
-		return reply;
+	const send = (payload: ReplyPayload) => {
+		answered = true;
+		sending = (async () => {
+			if (waiting) {
+				const existing = waiting;
+				waiting = null;
+				reply = await existing.edit(options(payload, true) as MessageEditOptions);
+			} else {
+				reply = await channel.send(options(payload, true));
+			}
+			return reply;
+		})();
+		return sending;
 	};
 
 	const values: Record<string, string | boolean | number | undefined> = {
@@ -125,7 +141,8 @@ export function voiceInteraction(
 			getSubcommand: () => subcommand ?? null,
 		},
 		get replied() {
-			return reply !== null;
+			// A command may reply without awaiting it; it has still answered.
+			return answered || reply !== null;
 		},
 		get deferred() {
 			return reply !== null;
@@ -137,8 +154,11 @@ export function voiceInteraction(
 			const message = await send({ content: "…" });
 			return { resource: { message } };
 		},
-		editReply: async (payload: ReplyPayload) =>
-			reply ? reply.edit(options(payload, true) as MessageEditOptions) : send(payload),
+		editReply: async (payload: ReplyPayload) => {
+			// Wait for a first answer still being posted, so this edits it.
+			if (sending) await sending.catch(() => {});
+			return reply ? reply.edit(options(payload, true) as MessageEditOptions) : send(payload);
+		},
 		followUp: async (payload: ReplyPayload) => {
 			if (typeof payload !== "string" && payload.ephemeral) {
 				throw new Error("No ephemeral messages for a voice command");

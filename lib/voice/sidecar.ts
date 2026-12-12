@@ -8,6 +8,7 @@ import { readSetting } from "../setting";
 import { cacheDir } from "./cache";
 import { fadesFrom } from "./fades";
 import { nativeBinary } from "./nativeBinary";
+import { SidecarPool } from "./sidecarPool";
 import {
 	guildListens,
 	voiceCommandArgs,
@@ -178,7 +179,11 @@ export class Sidecar extends EventEmitter {
 	 * function, they are asked for again each time it starts, so a restart
 	 * after a crash starts from the settings as they are then.
 	 */
-	constructor(private readonly extraArgs: string[] | (() => string[]) = []) {
+	constructor(
+		private readonly extraArgs: string[] | (() => string[]) = [],
+		/** Which build to run; the pool hands each process its own. */
+		private readonly binary: () => string = () => sidecarBin.path(),
+	) {
 		super();
 		// An "error" emitted with nobody listening is thrown by EventEmitter,
 		// so one failed DAVE welcome would take the whole bot down. `track` has
@@ -190,7 +195,7 @@ export class Sidecar extends EventEmitter {
 		if (this.child) return;
 		this.stopping = false;
 
-		const binary = sidecarBin.path();
+		const binary = this.binary();
 		dcb.log(`Starting voice sidecar: ${binary}`);
 		const extra = typeof this.extraArgs === "function" ? this.extraArgs() : this.extraArgs;
 		const args = ["--cache-dir", cacheDir(), ...extra];
@@ -215,17 +220,24 @@ export class Sidecar extends EventEmitter {
 			this.pending = Buffer.alloc(0);
 			// Every guild it was holding is gone with it.
 			for (const guildId of this.guilds) {
-				this.emit("disconnected", {
+				const payload: SidecarEvent = {
 					type: "disconnected",
 					guildId,
 					reason: `sidecar exited (${code})`,
-				});
+				};
+				this.emit("disconnected", payload);
+				this.emit("event", payload);
 			}
 			this.guilds.clear();
+			this.emit("exited", code);
 			if (this.stopping) return;
 
 			globalApp.warn(`Voice sidecar exited (${code}), restarting in ${this.backoff}ms`);
-			setTimeout(() => this.start(), this.backoff);
+			// Checked again when it fires: a stop asked for during the wait
+			// must not be undone by the restart.
+			setTimeout(() => {
+				if (!this.stopping) this.start();
+			}, this.backoff);
 			this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
 		});
 	}
@@ -238,6 +250,11 @@ export class Sidecar extends EventEmitter {
 		// The sidecar also exits when its stdin closes, so this is belt and
 		// braces rather than the only route out.
 		this.child.stdin.end();
+		// A hung process ignores both, so it is killed if still there.
+		const child = this.child;
+		setTimeout(() => {
+			if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+		}, 5_000).unref();
 		this.child = null;
 		this.guilds.clear();
 	}
@@ -353,17 +370,31 @@ export function fadeSettings() {
 	return fadesFrom(readSetting());
 }
 
-let shared: Sidecar | null = null;
+let shared: SidecarPool | null = null;
 
 /**
  * The process-wide sidecar, started on first use. With voice commands allowed
  * it loads their models, so changing that setting needs a restart.
+ *
+ * It is a pool (sidecarPool.ts) so a new build of the binary can take over
+ * one server at a time; with no upgrade under way it is one process. It starts
+ * on the build the deploy loop last switched to, when that build still fits
+ * the code running here (lib/nativeUpgrade.ts).
  */
-export function sidecar() {
+export function sidecar(): SidecarPool {
 	if (!shared) {
-		shared = new Sidecar(() => voiceCommandArgs());
+		shared = new SidecarPool(sidecarBin.path(), {
+			make: (binary) => new Sidecar(() => voiceCommandArgs(), () => binary),
+			protocolVersion: PROTOCOL_VERSION,
+			log: (message) => dcb.log(message),
+		});
 		shared.start();
 	}
+	return shared;
+}
+
+/** The pool if it was started, without starting it. */
+export function runningSidecar(): SidecarPool | null {
 	return shared;
 }
 

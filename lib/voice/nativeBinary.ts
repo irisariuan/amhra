@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { activeNative } from "../deploy";
 import { type Setting, readSetting } from "../setting";
 
 /**
@@ -26,11 +28,23 @@ export function nativeBinary(
 	// crate's own name differs between the two.
 	crate: string,
 ): NativeBinary {
+	// A newer build the deploy loop switched to without restarting the bot
+	// (lib/nativeUpgrade.ts) wins over the one in the checkout, as long as it
+	// was made for the code running now.
 	const path = () =>
-		override(readSetting()) ?? `${process.cwd()}/rust/target/release/${crate}`;
+		override(readSetting()) ??
+		activeNativePath(crate) ??
+		`${process.cwd()}/rust/target/release/${crate}`;
 	return {
 		path,
 		enabled: () => use(readSetting()) === true,
 		available: () => existsSync(path()),
 	};
+}
+
+function activeNativePath(crate: string): string | null {
+	const active = activeNative();
+	if (!active) return null;
+	const path = join(active.dir, crate);
+	return existsSync(path) ? path : null;
 }

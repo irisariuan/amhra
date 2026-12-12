@@ -34,6 +34,7 @@ pub mod clips;
 pub mod engine;
 pub mod gate;
 pub mod keywords;
+pub mod lazy;
 #[cfg(feature = "voice-commands")]
 pub mod gemma;
 #[cfg(feature = "voice-commands")]
@@ -131,7 +132,26 @@ pub trait Transcriber: Send {
 		let _ = hint;
 		self.transcribe_in(samples, language)
 	}
+	/// Load whatever is needed now, so the next window is not kept waiting
+	/// on it (see [`lazy::LazyTranscriber`]). Most are always ready.
+	fn warm(&mut self) -> Result<(), ModelError> {
+		Ok(())
+	}
+	/// Whether a window would be recognised without loading anything first.
+	fn is_loaded(&self) -> bool {
+		true
+	}
+	/// Let go of the model if it has gone unused for long enough. Returns
+	/// when to ask again while it is still held and may be let go; `None`
+	/// when there is nothing to let go.
+	fn unload_idle(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
+		let _ = now;
+		None
+	}
 }
+
+/// A way to make a recogniser, as many times as it is let go.
+pub type LoadTranscriber = Box<dyn FnMut() -> Result<Box<dyn Transcriber>, ModelError> + Send>;
 
 /// Makes the per-speaker models. Shared by every gate thread, so whatever is
 /// expensive to load is loaded once and only the per-stream state is made here.
