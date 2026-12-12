@@ -237,8 +237,8 @@ export async function rollBackDashboard(live: string): Promise<boolean> {
 
 /**
  * Runs the dashboard and keeps it running, and updates it when asked.
- * `exclusive` is the supervisor's lock, so a dashboard build never runs at
- * the same time as the bot's.
+ * `exclusive` is the dashboard's own lock, so its builds, swaps and
+ * rollbacks run one at a time without holding up the bot's.
  */
 export class DashboardRunner {
 	private child: ChildProcess | null = null;

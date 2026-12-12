@@ -54,6 +54,17 @@ function exclusive<T>(work: () => Promise<T>): Promise<T> {
 	return next;
 }
 
+/**
+ * The dashboard's own queue: it shares no files with the bot's staging clone
+ * or live tree, so its build never holds up the bot's apply or rollback.
+ */
+let dashQueue: Promise<unknown> = Promise.resolve();
+function dashExclusive<T>(work: () => Promise<T>): Promise<T> {
+	const next = dashQueue.then(work, work);
+	dashQueue = next.catch(() => undefined);
+	return next;
+}
+
 let child: ChildProcess | null = null;
 let stopping = false;
 let dashboard: DashboardRunner | null = null;
@@ -112,7 +123,7 @@ async function main() {
 	const dashboardLive = dashboardDir();
 	if (dashboardLive) {
 		await recordDashboardCheckout(dashboardLive);
-		dashboard = new DashboardRunner(dashboardLive, exclusive);
+		dashboard = new DashboardRunner(dashboardLive, dashExclusive);
 		dashboard.start();
 		log(`Running the dashboard in ${dashboardLive}`);
 	}
@@ -129,7 +140,7 @@ async function main() {
 				updateDeployState((s) => ({ ...s, lastCheck }));
 			})
 			.catch((e) => log(`Staging threw: ${e}`))
-			// The dashboard after the bot: its build waits in the same queue.
+			// The dashboard after the bot, in its own queue.
 			.then(() => dashboard?.update())
 			.catch((e) => log(`Dashboard update threw: ${e}`))
 			.finally(() => {
