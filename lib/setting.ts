@@ -142,7 +142,7 @@ export interface Setting {
 	/** Its wake phrases; defaults to training/wake/keywords.txt */
 	VOICE_WAKE_KEYWORDS?: string;
 	/**
-	 * The wake word classifier from training/wake/classifier/export.py, e.g.
+	 * The wake word classifier from amhra-wake's classifier/export.py (https://github.com/irisariuan/amhra-wake), e.g.
 	 * models/voice/wake-classifier, to hear the name with instead of the wake
 	 * model; VOICE_WAKE_MODEL and VOICE_WAKE_KEYWORDS are then unused. Unset
 	 * by default: it is an experiment.

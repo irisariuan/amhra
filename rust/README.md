@@ -339,8 +339,8 @@ starts:
 | `--wake-provider <p>` | `cpu` | the keyword spotter's, the same way; the wake classifier only runs on `cpu` |
 | `--speech-provider <p>` | `cpu` | the speech models', the same way |
 | `--recogniser-language <l>` | `auto` | pin the recogniser to one language |
-| `--wake-model <dir>` | the stock spotter | a fine-tuned one from `training/wake` |
-| `--wake-classifier <dir>` | off | the wake word classifier from `training/wake/classifier`, instead of any spotter (`VOICE_WAKE_CLASSIFIER`) |
+| `--wake-model <dir>` | the stock spotter | a fine-tuned one from [amhra-wake](https://github.com/irisariuan/amhra-wake) |
+| `--wake-classifier <dir>` | off | the wake word classifier from [amhra-wake](https://github.com/irisariuan/amhra-wake), instead of any spotter (`VOICE_WAKE_CLASSIFIER`) |
 | `--wake-clips <dir>` | off | save the audio each wake was heard in (below) |
 | `--wake-clips-max <n>` | `2000` | stop saving after this many clips (about 75MB) |
 | `--wake-chime` | off | chime in the call when the name is heard, chime again when the command has been taken down, and sound softly every few seconds until it is answered |
@@ -534,7 +534,7 @@ Short windows are sometimes taken for the wrong language. Pinning the language
 per guild would help, since SenseVoice accepts one; it is not done.
 
 **A wake model trained on the name.** Recall above is capped by the model, so
-`training/wake/` fine-tunes the same spotter on recordings of the name
+[amhra-wake](https://github.com/irisariuan/amhra-wake) fine-tunes the same spotter on recordings of the name
 (icefall's own recipe, on a CPU, in minutes) and the sidecar loads the result
 with `--wake-model models/voice/kws-emhara --wake-keywords
 training/wake/keywords.txt`. On one member's real Discord recording, cut into
@@ -554,9 +554,9 @@ the bot's matching tolerates that (below).
 Ten training takes from one speaker is very little, and training longer
 overfits: later epochs heard every take but woke 25–80 times an hour on
 sentences they had not seen. Recordings from more members are what would
-improve it; `training/wake/README.md` has the steps and every number.
+improve it; amhra-wake's `spotter/README.md` has the steps and every number.
 
-**A wake word classifier.** `training/wake/classifier/` trains a small
+**A wake word classifier.** [amhra-wake](https://github.com/irisariuan/amhra-wake)'s `classifier/` trains a small
 network on the name alone, from the collected wake clips screened for
 conversation, and `--wake-classifier models/voice/wake-classifier` (the
 `VOICE_WAKE_CLASSIFIER` setting) hears the name with it instead of any
