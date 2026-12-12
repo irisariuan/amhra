@@ -207,6 +207,7 @@ async function main() {
 					// Started by hand, nothing would start it again: do it here.
 					if (!process.env.INVOCATION_ID && !process.env.XPC_SERVICE_NAME) {
 						// Free the dashboard's port before the new one starts it.
+						await dashInFlight?.catch(() => undefined);
 						await dashboard?.stop().catch(() => undefined);
 						spawn(process.execPath, process.argv.slice(1), { cwd: live, stdio: "inherit", detached: true }).unref();
 					}
