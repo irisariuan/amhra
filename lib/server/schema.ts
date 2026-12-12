@@ -16,6 +16,7 @@ export const QueueItemSchema = z.object({
 	gapBeforeMs: z.number().nonnegative().max(MAX_LEAD_IN_MS).optional(),
 	title: z.string().optional(),
 	durationMs: z.number().nonnegative().nullable().optional(),
+	resumed: z.boolean().optional(),
 });
 
 // Actions without meaningful detail (you pass {}):

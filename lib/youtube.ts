@@ -23,6 +23,8 @@ export interface YouTubeVideo {
 	durationInSec: number;
 	channel: YouTubeChannel;
 	thumbnails: YouTubeThumbnail[];
+	/** How long ago it was uploaded, as search shows it ("3 weeks ago"). */
+	ago?: string;
 }
 
 export interface YouTubePlaylist {
@@ -78,6 +80,7 @@ function normalizeVideo(video: {
 	author?: { name?: string; url?: string };
 	thumbnail?: string;
 	image?: string;
+	ago?: string;
 }): YouTubeVideo {
 	const id = video.videoId;
 	const channelName = video.author?.name ?? "";
@@ -93,6 +96,7 @@ function normalizeVideo(video: {
 		thumbnails: [video.thumbnail ?? video.image]
 			.filter((url): url is string => Boolean(url))
 			.map(url => ({ url })),
+		ago: video.ago || undefined,
 	};
 }
 

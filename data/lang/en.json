@@ -50,6 +50,10 @@
 	"LOOP_ALREADY_FALSE": "Loop mode is already disabled",
 	"SET_LOOP_TRUE": "Loop mode is now enabled",
 	"SET_LOOP_FALSE": "Loop mode is now disabled",
+	"RADIO_ON": "Radio is on: when the queue runs out, I'll keep playing songs picked from what you and this server listen to, plus new releases from artists you like",
+	"RADIO_OFF": "Radio is off",
+	"RADIO_NO_HISTORY": "Radio has nothing to go on yet. Play a few songs with /play first, then try again",
+	"RADIO_STARTED": "Radio is on. Playing **[{title}]({url})**",
 	"TOGGLE_AUTO_SKIP_TRUE": "Auto-skip non-music mode is now enabled",
 	"TOGGLE_AUTO_SKIP_FALSE": "Auto-skip non-music mode is now disabled",
 	"AUTO_SKIP_ALREADY_TRUE": "Auto-skip non-music mode is already enabled",
@@ -355,6 +359,14 @@
 		},
 		"voicelanguage": {
 			"description": "Choose the languages you speak, in order, and the one I answer you in"
+		},
+		"radio": {
+			"description": "Keep playing songs picked from what you and this server listen to",
+			"options": {
+				"enabled": {
+					"description": "Turn radio on or off; switches it if left empty"
+				}
+			}
 		}
 	},
 	"SEARCH_PICK": "Not the right song? Pick another result below.",
