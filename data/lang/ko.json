@@ -508,7 +508,7 @@
 	"PRIVACY_TOP_COMMANDS": "자주 쓰는 명령: {list}",
 	"PRIVACY_UNAVAILABLE": "(이 봇에서는 사용 안 함)",
 	"PRIVACY_STORED_CLIPS_ALWAYS": "{count}개 저장됨",
-	"PRIVACY_STORED_CLIPS": "{count}개 저장됨, {days}일 뒤 삭제",
+	"PRIVACY_STORED_CLIPS": "{count}개 저장됨, {days}일 뒤 삭제. 학습용으로 가져간 사본은 이 설정을 끄거나 삭제할 때까지 보관됩니다",
 	"PRIVACY_STORED_USES": "{count}회 저장됨",
 	"PRIVACY_STORED_LISTENS": "{count}곡 저장됨",
 	"PRIVACY_DESC_VOICEMEMORY": "최근 1분 동안 음성으로 한 요청을 기억해 \"조금 더 크게\"가 \"볼륨 40\"에 이어지게 합니다. 메모리에만 있고 저장하지 않습니다.",

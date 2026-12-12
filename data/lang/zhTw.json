@@ -565,7 +565,7 @@
 	"PRIVACY_TOP_COMMANDS": "你最常用的:{list}",
 	"PRIVACY_UNAVAILABLE": "(此機器人未使用)",
 	"PRIVACY_STORED_CLIPS_ALWAYS": "已保存 {count} 段",
-	"PRIVACY_STORED_CLIPS": "已保存 {count} 段,每段 {days} 天後刪除",
+	"PRIVACY_STORED_CLIPS": "已保存 {count} 段,每段 {days} 天後刪除;用於訓練而取走的副本,會保留到你關閉此選項或刪除為止",
 	"PRIVACY_STORED_USES": "已保存 {count} 次使用",
 	"PRIVACY_STORED_LISTENS": "已保存 {count} 首歌",
 	"PRIVACY_DESC_VOICEMEMORY": "記住你最近一分鐘的語音要求,讓「再大聲一點」能接著「音量 40」。只在記憶體中,不會保存。",

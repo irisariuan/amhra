@@ -497,7 +497,7 @@
 	"PRIVACY_TOP_COMMANDS": "Your most used: {list}",
 	"PRIVACY_UNAVAILABLE": "(not used on this bot)",
 	"PRIVACY_STORED_CLIPS_ALWAYS": "{count} clips kept",
-	"PRIVACY_STORED_CLIPS": "{count} clips kept, each deleted after {days} days",
+	"PRIVACY_STORED_CLIPS": "{count} clips kept, each deleted after {days} days; copies taken for training are kept until you turn this off or delete them",
 	"PRIVACY_STORED_USES": "{count} uses kept",
 	"PRIVACY_STORED_LISTENS": "{count} songs kept",
 	"PRIVACY_DESC_VOICEMEMORY": "What you asked by voice in the last minute, so \"a bit louder\" follows \"volume 40\". In memory only, never saved.",

@@ -534,7 +534,7 @@
 	"PRIVACY_TOP_COMMANDS": "よく使うコマンド:{list}",
 	"PRIVACY_UNAVAILABLE": "(このボットでは未使用)",
 	"PRIVACY_STORED_CLIPS_ALWAYS": "{count} 件を保存中",
-	"PRIVACY_STORED_CLIPS": "{count} 件を保存中({days} 日後に削除)",
+	"PRIVACY_STORED_CLIPS": "{count} 件を保存中({days} 日後に削除。学習用に取ったコピーは、オフにするか削除するまで残ります)",
 	"PRIVACY_STORED_USES": "{count} 回分を保存中",
 	"PRIVACY_STORED_LISTENS": "{count} 曲を保存中",
 	"PRIVACY_DESC_VOICEMEMORY": "直近1分間の音声での依頼を覚え、「もう少し大きく」が「音量40」に続くようにします。メモリのみで保存しません。",
