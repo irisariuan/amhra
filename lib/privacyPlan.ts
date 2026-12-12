@@ -3,9 +3,11 @@
  * behind `/privacy` and the dashboard's Privacy tab. Pure, so it is tested
  * without files; lib/privacy.ts does the reading and deleting.
  *
- * Everything that follows a person around, or keeps their voice, is off until
- * they turn it on (GDPR art. 25, privacy by default). The one choice that is on
- * is kept in memory for a minute and never written down.
+ * Listen history, usage history and voice clips are on until a person turns
+ * them off: the owner chose that (2026-12-12), so radio, stats and the wake
+ * model get data from everyone who has not said no. Anyone who never chose
+ * counts as on. Voice transcripts in the log stay off until turned on, and
+ * voice follow-ups, kept a minute in memory, are on.
  */
 
 export const PRIVACY_OPTIONS = [
@@ -21,20 +23,22 @@ export type PrivacyChoices = Record<PrivacyOption, boolean>;
 export const PRIVACY_DEFAULTS: PrivacyChoices = {
 	/**
 	 * Songs played while they are in the voice channel, kept under their own
-	 * name and used by radio mode in every server they listen in. Off: radio
-	 * still learns from each server's own history, which names nobody.
+	 * name and used by radio mode in every server they listen in. Turned off,
+	 * radio still learns from each server's own history, which names nobody.
+	 * On.
 	 */
-	listenHistory: false,
+	listenHistory: true,
 	/**
 	 * Which commands they used, when and in which server: shown back to them
-	 * as their own stats. Never what they typed or said. Off.
+	 * as their own stats. Never what they typed or said. On.
 	 */
-	usageHistory: false,
+	usageHistory: true,
 	/**
 	 * The second or so of audio in which the bot heard its name, kept to
-	 * train it to hear the name better. Their voice, so off.
+	 * train it to hear the name better. On; the listening notice tells
+	 * members, and how to turn it off.
 	 */
-	wakeClips: false,
+	wakeClips: true,
 	/**
 	 * Their words after the bot's name may go into the bot's log, where the
 	 * owner turned that on to tune the matching. Off.

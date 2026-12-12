@@ -201,11 +201,16 @@ pub enum Command {
 		language: Option<String>,
 	},
 	/// Keep the wake clips of these members, and nobody else's, from now on:
-	/// the ones who said yes with `/privacy`. Replaces the list before. Sent
-	/// on `Hello` and whenever someone changes their mind; until then none are
-	/// kept.
+	/// the ones who said yes with `/privacy`. With `all_except`, keep
+	/// everyone's but these: the ones who said no, when clips are on by
+	/// default. Replaces the list before. Sent on `Hello` and whenever someone
+	/// changes their mind; until then none are kept.
 	#[serde(rename_all = "camelCase")]
-	SetWakeClipUsers { user_ids: Vec<String> },
+	SetWakeClipUsers {
+		user_ids: Vec<String>,
+		#[serde(default)]
+		all_except: bool,
+	},
 	/// Report what this member says as they say it, with `Partial` events, until
 	/// their command ends. Sent after their `Woke`; only for someone who asked
 	/// to see their words.

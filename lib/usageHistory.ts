@@ -4,8 +4,8 @@ import { allows } from "./privacyChoices";
 import { trimUsage } from "./privacyPlan";
 
 /**
- * Which commands each person used, for those who turned on usage history
- * with `/privacy`: shown back to them as their own stats. Only the command's
+ * Which commands each person used, unless they turned usage history off
+ * with `/privacy` (it is on by default): shown back to them as their own stats. Only the command's
  * name, how it was given and where, never what they typed or said. Kept
  * 90 days.
  */

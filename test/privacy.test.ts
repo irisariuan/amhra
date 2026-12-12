@@ -15,6 +15,7 @@ import {
 	turnedOff,
 } from "../lib/privacyPlan";
 import { recordUsage, usageOf, useUsageFile } from "../lib/usageHistory";
+import { everyoneRefusing } from "../lib/privacyChoices";
 import { useUserSettingFile } from "../lib/userSetting";
 import { listensOf, recordListen, useHistoryFile } from "../lib/voice/listenHistory";
 import { clipsOf, FORGOTTEN_FILE, sweepClips, useClipsDir } from "../lib/voice/wakeClips";
@@ -30,11 +31,11 @@ useClipsDir(clips);
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("privacy choices", () => {
-	test("everything that follows a person or keeps their voice is off by default", () => {
+	test("listen history, usage history and voice clips are on by default; log words are off", () => {
 		expect(PRIVACY_DEFAULTS).toEqual({
-			listenHistory: false,
-			usageHistory: false,
-			wakeClips: false,
+			listenHistory: true,
+			usageHistory: true,
+			wakeClips: true,
 			transcriptLogs: false,
 			voiceMemory: true,
 		});
@@ -85,9 +86,22 @@ describe("wake clip names and notes", () => {
 });
 
 describe("usage history", () => {
-	test("nothing is kept for someone who did not turn it on", () => {
+	test("nothing is kept for someone who turned it off", () => {
+		setPrivacy("100", { usageHistory: false });
 		recordUsage("100", { kind: "slash", name: "play" });
 		expect(usageOf("100")).toEqual([]);
+	});
+
+	test("kept for someone who never chose: on by default", () => {
+		recordUsage("102", { kind: "slash", name: "play" });
+		expect(usageOf("102")).toHaveLength(1);
+	});
+
+	test("the sidecar is told who said no to voice clips, not who said yes", () => {
+		setPrivacy("103", { wakeClips: false });
+		expect(everyoneRefusing("wakeClips")).toContain("103");
+		// 102 never chose, so is not listed, and is kept.
+		expect(everyoneRefusing("wakeClips")).not.toContain("102");
 	});
 
 	test("kept for someone who did, and summed", () => {
@@ -132,7 +146,7 @@ describe("wake clips on disk", () => {
 		expect(clipsOf("200")).toBe(0);
 		expect(clipsOf("201")).toBe(1);
 		expect(readFileSync(join(clips, "clips.tsv"), "utf8")).toBe(`1-201-${now - 1000}.wav\tEMHARA\n`);
-		expect(readFileSync(join(clips, FORGOTTEN_FILE), "utf8")).toMatch(/^200\t\d+\n$/);
+		expect(readFileSync(join(clips, FORGOTTEN_FILE), "utf8")).toMatch(/^200\t\d+$/m);
 	});
 
 	test("the sweep deletes clips past their keep, and late clips of the forgotten", () => {

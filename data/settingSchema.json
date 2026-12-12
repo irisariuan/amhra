@@ -238,7 +238,7 @@
   "VOICE_COLLECT_WAKE_CLIPS": {
    "type": "boolean",
    "default": true,
-   "description": "Allow saving the second or so of audio each time the bot hears its name, to data/recordings/wake-clips for retraining the wake model. Only members who turn on wake clips with /privacy have theirs saved. Default on. Restart to apply"
+   "description": "Allow saving the second or so of audio each time the bot hears its name, to data/recordings/wake-clips for retraining the wake model. Members who turn voice clips off with /privacy have none saved; everyone else's are, by default. Default on. Restart to apply"
   },
   "VOICE_WAKE_CLIP_DAYS": {
    "type": "integer",
