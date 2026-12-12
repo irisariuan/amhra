@@ -155,7 +155,7 @@ async function main() {
 			// changed it, exit so launchd or systemd starts the new one; the
 			// probation goes with it in the state file.
 			const before = readDeployState()?.previous?.sha;
-			if (sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts"))) {
+			if (sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts", "lib/deployHistory.ts"))) {
 				updateDeployState((s) => ({ ...s, probation: sha }));
 				log("The supervisor changed; exiting so the new one starts");
 				// Started by hand, nothing would start it again: do it here.
