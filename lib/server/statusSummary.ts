@@ -42,8 +42,8 @@ export interface StatusInput {
 	recentLogs: readonly Log[];
 }
 
-export const ERROR_TYPES = new Set(["error", "errim", "experr"]);
-export const WARNING_TYPES = new Set(["errwn"]);
+export const ERROR_TYPES = new Set(["error", "experr"]);
+export const WARNING_TYPES = new Set(["warn", "errwn"]);
 const DAY_MS = 24 * 60 * 60_000;
 
 /** Counts and flags worked out from the raw parts. */

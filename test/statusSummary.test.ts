@@ -101,4 +101,17 @@ describe("logs", () => {
 		);
 		expect(s.logs).toEqual({ errors24h: 2, warnings24h: 1 });
 	});
+
+	test("counts live warnings and leaves important lines out", () => {
+		const s = summariseStatus(
+			input({
+				recentLogs: [
+					{ time: now - 1000, type: "warn", message: "" },
+					{ time: now - 1000, type: "errim", message: "" },
+					{ time: now - 1000, type: "important", message: "" },
+				] as unknown as StatusInput["recentLogs"],
+			}),
+		);
+		expect(s.logs).toEqual({ errors24h: 0, warnings24h: 1 });
+	});
 });
