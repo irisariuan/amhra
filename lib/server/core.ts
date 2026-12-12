@@ -461,6 +461,18 @@ export async function initServer(client: CustomClient) {
 		},
 	);
 
+	// ---- The bot's own profile picture ----
+
+	// Open to everyone, signed in or not: the dashboard uses it as its logo
+	// and tab icon, on the login page too. It is the same picture anyone sees
+	// on the bot's Discord profile, so nothing private is shared.
+	app.get("/api/bot/avatar", (_req, res) =>
+		res.json({
+			avatarUrl:
+				client.user?.displayAvatarURL({ size: 256, extension: "png", forceStatic: true }) ?? null,
+		}),
+	);
+
 	// ---- Overview for the admin dashboard ----
 
 	app.get("/api/admin/status", auth(Permission.Admin, false), async (_req, res) => {
