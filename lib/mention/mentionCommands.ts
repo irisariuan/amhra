@@ -252,6 +252,11 @@ async function recentChat(message: Message<true>): Promise<string | null> {
 			embedText: embed ? [embed.title, embed.description].filter(Boolean).join(" ") : undefined,
 			mentions,
 			replyTo: each.reference?.messageId,
+			// Counts only: Discord sends them with each message, without who reacted.
+			reactions: each.reactions.cache.map((reaction) => ({
+				emoji: reaction.emoji.id ? (reaction.emoji.name ?? "custom") : (reaction.emoji.name ?? "?"),
+				count: reaction.count,
+			})),
 			command:
 				commandName && ranBy
 					? {

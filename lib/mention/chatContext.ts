@@ -14,6 +14,8 @@
  * - Nothing of anyone whose /privacy choices say no (`chatContext`): not
  *   their messages, nor the bot's answers to them, nor their command runs.
  * - Other bots, webhooks and system messages are left out.
+ * - Reactions show as counts only ("👍 3"), never who reacted, and at most
+ *   {@link MAX_REACTIONS} kinds a line.
  *
  * Nothing here is kept: it is built when someone tags the bot, and thrown
  * away once the model has answered.
@@ -29,6 +31,8 @@ export const MAX_CHAT_LINES = 10;
 export const MAX_LINE_CHARS = 200;
 /** All lines together are kept under this; the oldest go first. */
 export const MAX_CHAT_CHARS = 1500;
+/** The most kinds of reaction shown on a line; the most used first. */
+export const MAX_REACTIONS = 5;
 /** Names are cut to this. */
 const MAX_NAME_CHARS = 32;
 
@@ -51,6 +55,11 @@ export interface ChatMessage {
 	mentions: Map<string, string>;
 	/** The message it replies to, if any. */
 	replyTo?: string;
+	/**
+	 * Its reactions: each emoji (or a custom one's name) and how many reacted
+	 * with it. Never who did.
+	 */
+	reactions?: { emoji: string; count: number }[];
 	/** The slash command this message answers, and who ran it. */
 	command?: { name: string; userId: string; userName: string };
 }
@@ -89,6 +98,16 @@ function readable(message: ChatMessage, botId: string, botName: string, allows: 
 	});
 }
 
+/** " (reactions: 👍 3, :pog: 1)", or nothing for a message without any. */
+function reacted(message: ChatMessage) {
+	const shown = (message.reactions ?? [])
+		.filter((reaction) => reaction.count > 0)
+		.sort((a, b) => b.count - a.count)
+		.slice(0, MAX_REACTIONS)
+		.map((reaction) => `${cut(plain(reaction.emoji).replace(/[[\]:(),]/g, ""), MAX_NAME_CHARS) || "?"} ${reaction.count}`);
+	return shown.length ? ` (reactions: ${shown.join(", ")})` : "";
+}
+
 /**
  * The lines the model is shown, oldest first, or null for none. `messages`
  * are those before the request, in any order; `allows` says whether a person
@@ -122,7 +141,7 @@ export function chatContext(
 		const who = message.fromBot ? `${name(botName)} (this bot)` : name(message.authorName);
 		const ran = message.command ? `, answering /${name(message.command.name)} from ${name(message.command.userName)}` : "";
 		if (!words && !ran) continue;
-		lines.push(`[${who}${ran}]: ${cut(words || "(no text)", MAX_LINE_CHARS)}`);
+		lines.push(`[${who}${ran}]: ${cut(words || "(no text)", MAX_LINE_CHARS)}${reacted(message)}`);
 	}
 	const kept = lines.slice(-MAX_CHAT_LINES);
 	while (kept.length && kept.join("\n").length > MAX_CHAT_CHARS) kept.shift();
