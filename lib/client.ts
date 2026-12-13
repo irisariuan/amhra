@@ -12,12 +12,21 @@ import { event } from "./server/event";
 import { dcb, globalApp, misc } from "./misc";
 import { languageText, parseLocale } from "./language";
 import { recordUsage } from "./usageHistory";
+import { readSetting } from "./setting";
 
 export const client = new CustomClient({
-	// Every confirmation goes through message components, so no reaction or
-	// message content intent is needed. Guild messages are for the ones that
-	// mention the bot (lib/mention), whose content Discord sends without it.
-	intents: [GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+	// Every confirmation goes through message components, so no reaction
+	// intent is needed. Guild messages are for the ones that mention the bot
+	// (lib/mention), whose content Discord sends without the message content
+	// intent. That is asked for only when the owner turns on hearing the
+	// bot's name in plain messages: Discord refuses the login if it is not
+	// also on in the developer portal.
+	intents: [
+		GatewayIntentBits.GuildVoiceStates,
+		GatewayIntentBits.Guilds,
+		GatewayIntentBits.GuildMessages,
+		...(readSetting().MENTION_BY_NAME === true ? [GatewayIntentBits.MessageContent] : []),
+	],
 });
 
 // import commands

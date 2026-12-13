@@ -29,6 +29,21 @@ export function requestText(content: string, botId: string): string | null {
 }
 
 /**
+ * Whether `content` has one of the bot's `names` in it as a word ("amhra
+ * skip", "Amhra, what's this?"), whatever its case, and not inside another
+ * word ("camhrage"). Names under three letters are passed over: too common.
+ */
+export function namesBot(content: string, names: (string | null | undefined)[]): boolean {
+	const text = content.normalize("NFKC").toLowerCase();
+	return names.some((name) => {
+		const wanted = name?.normalize("NFKC").toLowerCase().trim();
+		if (!wanted || [...wanted].length < 3) return false;
+		const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u").test(text);
+	});
+}
+
+/**
  * The language a typed request looks to be in, as the speech recogniser
  * would report it, for which language answers come back in: by its script,
  * since there is no recogniser's guess to go on. English for anything else.

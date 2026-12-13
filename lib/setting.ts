@@ -178,6 +178,23 @@ export interface Setting {
 	 * set. On unless set to false. Read at start.
 	 */
 	MENTION_COMMANDS?: boolean;
+	/**
+	 * With a mention, show the model the channel's last few messages (see
+	 * lib/mention/chatContext.ts), skipping anyone whose /privacy choices say
+	 * no. On unless set to false. Others' plain messages only have text when
+	 * the Message Content Intent is on in the Discord developer portal;
+	 * without it the model still sees the bot's own messages, command runs
+	 * and messages that tag the bot.
+	 */
+	MENTION_CHAT_CONTEXT?: boolean;
+	/**
+	 * Also read plain messages that name the bot without tagging it ("amhra
+	 * skip"), answering only those the model reads as a command; never
+	 * without the model. Off unless set to true: it needs the Message Content
+	 * Intent turned on in the Discord developer portal first, or Discord
+	 * refuses the login. Read at start.
+	 */
+	MENTION_BY_NAME?: boolean;
 	/** The fine-tuned wake model; defaults to models/voice/kws-emhara */
 	VOICE_WAKE_MODEL?: string;
 	/** Its wake phrases; defaults to training/wake/keywords.txt */

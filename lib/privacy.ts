@@ -83,6 +83,7 @@ export function privacyReport(userId: string) {
 			wakeClips: collectsWakeClips(setting),
 			transcriptLogs: setting.VOICE_LOG_TRANSCRIPTS === true,
 			voiceMemory: true,
+			chatContext: setting.MENTION_COMMANDS !== false && setting.MENTION_CHAT_CONTEXT !== false,
 		} satisfies Record<PrivacyOption, boolean>,
 		stored: {
 			listens: listensOf(userId).length,
