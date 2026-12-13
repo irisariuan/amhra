@@ -115,6 +115,17 @@ type SearchRequest = { command: typeof SEARCH; query: string };
 export const RETRANSCRIBE = "retranscribe";
 type RetranscribeRequest = { command: typeof RETRANSCRIBE; language: VoiceLanguage };
 
+/** React to a typed request's message with an emoji; only in the chat. */
+export const REACT = "react";
+/** The most emoji the bot reacts with to one message. */
+export const MAX_REACTIONS_GIVEN = 2;
+type ReactRequest = { command: typeof REACT; emoji: string };
+/** One standard emoji, skin tone and all: never text or a custom one. */
+const ONE_EMOJI = /^\p{RGI_Emoji}$/v;
+
+/** Anything a model's answer may hold. */
+type Parsed = Action | SearchRequest | RetranscribeRequest | ReactRequest;
+
 /** What the recogniser made of them. */
 export type Heard = { text: string; lang: string | null };
 
@@ -336,6 +347,12 @@ export function intentPrompt(
 	const addressed = named
 		? ` This message names the bot without tagging it, so it may be about the bot rather than to it ("Amhra is so good", "I told Amhra to skip"). Act only when it reads as a command to the bot ("amhra skip", "Amhra play some lofi") or as them talking to it, such as a question to it ("amhra what's this song?"). When they talk about it to someone else, or it is only chatter, answer [], and the bot says nothing.`
 		: "";
+	const reacting = typed
+		? `\n- ${REACT}: React to their message with an emoji, instead of writing back or as well: to show it was done, or when a reaction says it best, such as thanks or a joke. Give "emoji": one standard emoji, such as 👍, ❤️, 😂 or 🎶. At most ${MAX_REACTIONS_GIVEN}. A message that only thanks the bot or reacts to what it did may get a ${REACT} instead of [].`
+		: "";
+	const reactExamples = typed
+		? `\n"thanks amhra" -> {"command": "${REACT}", "emoji": "❤️"}\n"skip this one, it's awful lol" -> [{"command": "skip"}, {"command": "${REACT}", "emoji": "😂"}]`
+		: "";
 	const input = typed
 		? `You read chat commands for a Discord music bot named Amhra. The input is a chat message someone typed to the bot by mentioning it, or their reply when the bot has just answered them. Where this says aloud, said or spoken, the answer is written in the chat instead.${addressed}`
 		: `You read voice commands for a Discord music bot named Amhra. The input is a speech-recognition transcript of what someone said right after saying the bot's name, or of their reply when the bot has just answered them aloud. It is often garbled: what is left of the name may appear at the start, misspelled ("I'm Har", "Ehara", "hammer", "Em,"), and words may be misheard ("pay" for "play", "pre" for "pause").`;
@@ -347,7 +364,7 @@ Decide which of these commands they meant, and its options:
 ${catalogue(lookup)}
 - ${SPEAK}: Answer them aloud instead of running a command: a question about what is playing, the queue, the volume or the settings, answered from the state below. Give "text": what to say, one or two short sentences, in the language they spoke. The bot does not listen after it.
 - ${REQUEST_INPUT}: Ask them something aloud and listen for their answer, which they give without saying the name: when what they want is unclear, or a command needs something they did not say. Give "text": the question, one short sentence, in the language they spoke.
-- ${SEARCH}: Look songs up on YouTube before deciding, when a plain play would not do: they want a particular version (live, acoustic, a cover, by someone), describe a song without naming it, or ask about a song that is not playing (who sings it, how long it is). Never answer about such a song from memory: search. Give "search": what to look up. Answer with it alone, not in a list. A plain "play" with a song's name needs no search.${again}
+- ${SEARCH}: Look songs up on YouTube before deciding, when a plain play would not do: they want a particular version (live, acoustic, a cover, by someone), describe a song without naming it, or ask about a song that is not playing (who sings it, how long it is). Never answer about such a song from memory: search. Give "search": what to look up. Answer with it alone, not in a list. A plain "play" with a song's name needs no search.${again}${reacting}
 The results come back as the next message, numbered, each with its title, channel, length and link. Then answer what they asked: a question with ${SPEAK}, from the results; a song to play with play and "result": the number of the one they meant, in place of "search". Play the best fit, usually the first that matches: the official one for a song they named, the first live or acoustic one when they asked for that. Only when they asked to choose, or the results are different songs and nothing says which, ask with ${REQUEST_INPUT}, naming two or three briefly. When they answer such a question, or say "the other one", play from the results already shown by "result", never by "search".
 ${state}
 Messages before the last one are what they said to the bot in the last minute, and how it answered: they are done. Use them only to understand the last one ("a bit louder", "play it again", "no, the other one", "a bit more" after turning it down, which means down again, the answer to a question you asked), and answer only what the last one asks: never do again what an earlier one asked.
@@ -400,7 +417,7 @@ Other examples:
 "how many songs are left" -> {"command": "${SPEAK}", "text": "Three more after this one."}
 "play that one again" -> {"command": "${REQUEST_INPUT}", "text": "Which song do you want to hear again?"}
 "put something on" -> {"command": "${REQUEST_INPUT}", "text": "What would you like to hear?"}
-"Ok." -> []${againExamples}
+"Ok." -> []${againExamples}${reactExamples}
 "thank you" -> []
 "cool, thanks" -> []
 "never mind" -> []
@@ -421,6 +438,8 @@ export type IntentReading = {
 	heard?: Heard;
 	/** The model's answer as it gave it. */
 	answer?: string;
+	/** Emoji to react to a typed request with, besides or instead of answering. */
+	reactions?: string[];
 	/**
 	 * Everything after their words, to carry a conversation on with: each
 	 * search the model asked for and its results, then its answer.
@@ -515,7 +534,7 @@ export function quickIntent(
 	const chosen = recogniserLanguage(answerIn ?? null);
 	for (const { raw, language } of quickMatches(text, lang)) {
 		const action = actionFrom(raw, chosen ?? language, lookup, listedIn([]));
-		if (!action || action.command === SEARCH || action.command === RETRANSCRIBE) continue;
+		if (!action || !isAction(action)) continue;
 		// As the model's own answer, so what follows on from it can lean on it.
 		const answer = JSON.stringify(raw);
 		return { intents: [action], by: "pattern", answer, turns: [{ role: "assistant", content: answer }] };
@@ -584,7 +603,20 @@ export async function readIntent(
 			// Searched enough: what it does with what it has found is its answer.
 			if (!asked || searches >= MAX_SEARCHES) {
 				const intents = actions.filter(isAction);
-				return { intents: intents.slice(0, MAX_ACTIONS), by: "model", answer, turns, ...(again ? { heard: again } : {}) };
+				const reactions = typed
+					? [...new Set(actions.flatMap((action) => (action.command === REACT ? [action.emoji] : [])))].slice(
+							0,
+							MAX_REACTIONS_GIVEN,
+						)
+					: [];
+				return {
+					intents: intents.slice(0, MAX_ACTIONS),
+					by: "model",
+					answer,
+					turns,
+					...(reactions.length ? { reactions } : {}),
+					...(again ? { heard: again } : {}),
+				};
 			}
 			searches++;
 			turns.push({ role: "user", content: searchResults(asked.query, await search(asked.query)) });
@@ -686,12 +718,12 @@ function parsedActions(answer: string, language: Language, lookup: Lookup, liste
 	const items = Array.isArray(json) ? json : [json];
 	return items
 		.map((item) => actionFrom(item, language, lookup, listed))
-		.filter((action): action is Action | SearchRequest | RetranscribeRequest => action !== null);
+		.filter((action): action is Parsed => action !== null);
 }
 
 /** Something to do, rather than something the model wanted to know first. */
-function isAction(action: Action | SearchRequest | RetranscribeRequest): action is Action {
-	return action.command !== SEARCH && action.command !== RETRANSCRIBE;
+function isAction(action: Parsed): action is Action {
+	return action.command !== SEARCH && action.command !== RETRANSCRIBE && action.command !== REACT;
 }
 
 /**
@@ -710,7 +742,7 @@ function actionFrom(
 	language: Language,
 	lookup: Lookup,
 	listed: Listed,
-): Action | SearchRequest | RetranscribeRequest | null {
+): Parsed | null {
 	if (!json || typeof json !== "object" || Array.isArray(json)) return null;
 	const raw = json as Record<string, unknown>;
 	const name = typeof raw.command === "string" ? raw.command.trim().toLowerCase() : "";
@@ -722,6 +754,10 @@ function actionFrom(
 		// No language, no point: hearing it the same way hears the same thing.
 		const asked = typeof raw.language === "string" ? raw.language.trim().toLowerCase() : "";
 		return asked in VOICE_LANGUAGES ? { command: RETRANSCRIBE, language: asked as VoiceLanguage } : null;
+	}
+	if (name === REACT) {
+		const emoji = typeof raw.emoji === "string" ? raw.emoji.trim() : "";
+		return ONE_EMOJI.test(emoji) ? { command: REACT, emoji } : null;
 	}
 	if (name === SPEAK || name === REQUEST_INPUT) {
 		const text = typeof raw.text === "string" ? raw.text.trim() : "";

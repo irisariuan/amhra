@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { SlashCommandBuilder } from "discord.js";
 import type { Command } from "../lib/interaction";
 import {
@@ -10,7 +10,7 @@ import {
 	MAX_LINE_CHARS,
 } from "../lib/mention/chatContext";
 import { namesBot } from "../lib/mention/mentionPlan";
-import { GUARD, intentPrompt } from "../lib/voice/intentModel";
+import { GUARD, intentPrompt, readIntent } from "../lib/voice/intentModel";
 
 /**
  * The chat lines the model is shown with a request made by mentioning the
@@ -162,5 +162,44 @@ describe("the prompt", () => {
 		const named = intentPrompt(lookup, undefined, false, undefined, [], true, { named: true });
 		expect(named).toContain("names the bot without tagging it");
 		expect(intentPrompt(lookup, undefined, false, undefined, [], true)).not.toContain("without tagging it");
+	});
+});
+
+describe("reacting", () => {
+	const realFetch = globalThis.fetch;
+	afterEach(() => {
+		globalThis.fetch = realFetch;
+	});
+	const lookup = (name: string) =>
+		name === "skip"
+			? ({ data: new SlashCommandBuilder().setName("skip").setDescription("Skip"), execute: () => {} } as unknown as Command<SlashCommandBuilder>)
+			: undefined;
+	const answering = (content: string) => {
+		globalThis.fetch = (async () =>
+			new Response(JSON.stringify({ choices: [{ message: { content } }] }))) as unknown as typeof fetch;
+	};
+	const setting = { VOICE_INTENT_MODEL_URL: "http://model.test/v1" } as never;
+
+	test("the model may react, with or without a command; only real emoji, a few at most", async () => {
+		answering(
+			'[{"command": "skip"}, {"command": "react", "emoji": "😂"}, {"command": "react", "emoji": "lol"}, {"command": "react", "emoji": "😂"}, {"command": "react", "emoji": "👍🏽"}, {"command": "react", "emoji": "🎶"}]',
+		);
+		const read = await readIntent("skip lol", "en", lookup, setting, { typed: true });
+		expect(read.intents.map((intent) => intent.command)).toEqual(["skip"]);
+		expect(read.reactions).toEqual(["😂", "👍🏽"]);
+	});
+
+	test("a reaction alone is an answer; spoken requests get none", async () => {
+		answering('{"command": "react", "emoji": "❤️"}');
+		const typed = await readIntent("thanks amhra", "en", lookup, setting, { typed: true });
+		expect(typed.intents).toEqual([]);
+		expect(typed.reactions).toEqual(["❤️"]);
+		const spoken = await readIntent("thanks amhra", "en", lookup, setting);
+		expect(spoken.reactions).toBeUndefined();
+	});
+
+	test("only typed prompts offer it", () => {
+		expect(intentPrompt(lookup, undefined, false, undefined, [], true)).toContain('"emoji"');
+		expect(intentPrompt(lookup)).not.toContain('"emoji"');
 	});
 });

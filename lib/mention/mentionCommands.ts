@@ -52,7 +52,8 @@ import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typed
  * choices say no. Where the owner turns on MENTION_BY_NAME, a message that
  * only names the bot ("amhra skip") is read too, by the model alone, and
  * answered only when it reads as a command or as talking to the bot; any
- * other such message gets no answer, not even a ⏳.
+ * other such message gets no answer, not even a ⏳. The model may also answer
+ * with an emoji reaction on their message, instead of words or as well.
  */
 
 type Lookup = (name: string) => Command<SlashCommandBuilder> | undefined;
@@ -150,11 +151,17 @@ async function handle(
 	}
 	// Without the model nothing decides it was for the bot.
 	if (named && read.by !== "model") return;
-	const { intents, by, turns } = read;
+	const { intents, by, turns, reactions = [] } = read;
+	// The model's emoji, before anything else it does: it may be all it does.
+	for (const emoji of reactions) await message.react(emoji).catch(() => {});
 	if (by !== "fallback") memory.remember(key, [{ role: "user", content: text }, ...(turns ?? [])]);
 	const language = intents[0]?.language ?? recogniserLanguage(lang) ?? Language.English;
 
 	if (!intents.length) {
+		if (reactions.length) {
+			dcb.log(`(Guild ID: ${guildId}) Reacted ${reactions.join("")} to ${member.user.tag}'s mention`);
+			return;
+		}
 		dcb.log(`(Guild ID: ${guildId}) ${member.user.tag} mentioned the bot, but not for a command`);
 		// A reply to one of its messages that asks nothing ("lol") is chatter,
 		// not a request: only someone who named the bot is told what it does.
