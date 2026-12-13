@@ -19,7 +19,9 @@ import { startIntentServer } from "../voice/intentServer";
 import { describePlayback, playbackState } from "../voice/voiceContext";
 import { voiceInteraction } from "../voice/voiceInteraction";
 import { REMEMBER_FOR_MS, VoiceMemory } from "../voice/voiceMemory";
-import { MAX_REQUEST_CHARS, mayUse, RequestLimiter, requestText, typedLanguage } from "./mentionPlan";
+import { allows } from "../privacyChoices";
+import { CHAT_FETCH, type ChatMessage, chatContext } from "./chatContext";
+import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typedLanguage } from "./mentionPlan";
 
 /**
  * Commands typed in plain words to the bot by mentioning it: "@Amhra play
@@ -44,6 +46,14 @@ import { MAX_REQUEST_CHARS, mayUse, RequestLimiter, requestText, typedLanguage }
  *   what it writes back is shown as plain text that pings nobody.
  * - Each member may ask a few times a minute, one at a time, and a server as
  *   a whole a few more; long messages are not read at all.
+ *
+ * The model is also shown the channel's last few messages, so it can follow
+ * the conversation (`chatContext.ts`), leaving out anyone whose /privacy
+ * choices say no. Where the owner turns on MENTION_BY_NAME, a message that
+ * only names the bot ("amhra skip") is read too, by the model alone, and
+ * answered only when it reads as a command or as talking to the bot; any
+ * other such message gets no answer, not even a ⏳. The model may also answer
+ * with an emoji reaction on their message, instead of words or as well.
  */
 
 type Lookup = (name: string) => Command<SlashCommandBuilder> | undefined;
@@ -71,7 +81,14 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	const me = client.user;
 	if (!me || message.author.bot || message.webhookId || message.system || !message.inGuild()) return;
 	// @everyone and role pings are not for the bot; a reply to it is.
-	if (!message.mentions.users.has(me.id) && message.mentions.repliedUser?.id !== me.id) return;
+	const tagged = message.mentions.users.has(me.id) || message.mentions.repliedUser?.id === me.id;
+	// Named without a tag: only with the model, which decides if it was for the bot.
+	const named =
+		!tagged &&
+		readSetting().MENTION_BY_NAME === true &&
+		!!readSetting().VOICE_INTENT_MODEL_URL &&
+		namesBot(message.content, ["Amhra", me.username, message.guild.members.me?.displayName]);
+	if (!tagged && !named) return;
 	const text = requestText(message.content, me.id);
 	if (!text) return;
 	const channel = message.channel;
@@ -84,17 +101,19 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 
 	const verdict = limiter.take(message.guildId, member.id);
 	if (verdict !== "ok") {
-		await message.react("⏳").catch(() => {});
+		if (!named) await message.react("⏳").catch(() => {});
 		return;
 	}
 	// After the limiter, so long messages cannot make the bot reply without limit
 	if ([...text].length > MAX_REQUEST_CHARS) {
-		await message.reply({ content: languageText("mention_too_long", language), ...QUIET }).catch(() => {});
 		limiter.done(message.guildId, member.id);
+		// Long chatter that names the bot is most likely not for it.
+		if (named) return;
+		await message.reply({ content: languageText("mention_too_long", language), ...QUIET }).catch(() => {});
 		return;
 	}
 	try {
-		await handle(client, lookup, message, member, channel, text);
+		await handle(client, lookup, message, member, channel, text, named);
 	} finally {
 		limiter.done(message.guildId, member.id);
 	}
@@ -107,29 +126,42 @@ async function handle(
 	member: GuildMember,
 	channel: SendableChannels,
 	text: string,
+	named: boolean,
 ) {
 	const { guildId } = message;
 	const key = `${guildId}:${channel.id}:${member.id}`;
 	const lang = typedLanguage(text);
 	const { voiceOutputLanguage: answerIn, voiceLanguages } = userSetting(member.id);
-	await channel.sendTyping().catch(() => {});
+	// Named only: no typing until it is known to be for the bot.
+	if (!named) await channel.sendTyping().catch(() => {});
 
-	let read: IntentReading | null = quickIntent(text, lang, lookup, answerIn);
+	// A plain phrase ("skip") is not enough to tell a named message was for the bot.
+	let read: IntentReading | null = named ? null : quickIntent(text, lang, lookup, answerIn);
 	if (!read) {
-		const context = describePlayback(await playbackState(client, guildId));
+		const [state, chat] = await Promise.all([playbackState(client, guildId), recentChat(message)]);
 		read = await readIntent(text, lang, lookup, readSetting(), {
-			context,
+			context: describePlayback(state),
 			history: memory.recall(key),
 			answerIn,
 			speaks: voiceLanguages,
 			typed: true,
+			chat: chat ?? undefined,
+			named,
 		});
 	}
-	const { intents, by, turns } = read;
+	// Without the model nothing decides it was for the bot.
+	if (named && read.by !== "model") return;
+	const { intents, by, turns, reactions = [] } = read;
+	// The model's emoji, before anything else it does: it may be all it does.
+	for (const emoji of reactions) await message.react(emoji).catch(() => {});
 	if (by !== "fallback") memory.remember(key, [{ role: "user", content: text }, ...(turns ?? [])]);
 	const language = intents[0]?.language ?? recogniserLanguage(lang) ?? Language.English;
 
 	if (!intents.length) {
+		if (reactions.length) {
+			dcb.log(`(Guild ID: ${guildId}) Reacted ${reactions.join("")} to ${member.user.tag}'s mention`);
+			return;
+		}
 		dcb.log(`(Guild ID: ${guildId}) ${member.user.tag} mentioned the bot, but not for a command`);
 		// A reply to one of its messages that asks nothing ("lol") is chatter,
 		// not a request: only someone who named the bot is told what it does.
@@ -193,4 +225,58 @@ async function handle(
 			if (waiting && !interaction.replied) await waiting.delete().catch(() => {});
 		}
 	}
+}
+
+/**
+ * The channel's last few messages before `message`, as the model is shown
+ * them (`chatContext.ts`), or null for none: when the owner turned it off,
+ * the bot cannot read the channel's history, or nothing there may be shown.
+ */
+async function recentChat(message: Message<true>): Promise<string | null> {
+	const me = message.client.user;
+	if (readSetting().MENTION_CHAT_CONTEXT === false) return null;
+	const fetched = await message.channel.messages
+		.fetch({ limit: CHAT_FETCH, before: message.id, cache: false })
+		.catch(() => null);
+	if (!fetched) return null;
+	const messages: ChatMessage[] = fetched.map((each) => {
+		const mentions = new Map<string, string>();
+		for (const [id, user] of each.mentions.users) {
+			mentions.set(id, each.mentions.members?.get(id)?.displayName ?? user.displayName);
+		}
+		const embed = each.embeds[0];
+		// The interaction's command name is only on the older field.
+		const commandName = each.interaction?.commandName;
+		const ranBy = each.interactionMetadata?.user ?? each.interaction?.user;
+		return {
+			id: each.id,
+			authorId: each.author.id,
+			authorName: each.member?.displayName ?? each.author.displayName,
+			createdAt: each.createdTimestamp,
+			fromBot: each.author.id === me.id,
+			ignored: each.author.id !== me.id && (each.author.bot || !!each.webhookId || each.system),
+			content: each.content,
+			embedText: embed ? [embed.title, embed.description].filter(Boolean).join(" ") : undefined,
+			mentions,
+			replyTo: each.reference?.messageId,
+			// Counts only: Discord sends them with each message, without who reacted.
+			reactions: each.reactions.cache.map((reaction) => ({
+				emoji: reaction.emoji.id ? (reaction.emoji.name ?? "custom") : (reaction.emoji.name ?? "?"),
+				count: reaction.count,
+			})),
+			command:
+				commandName && ranBy
+					? {
+							name: commandName,
+							userId: ranBy.id,
+							userName: each.guild.members.cache.get(ranBy.id)?.displayName ?? ranBy.displayName,
+						}
+					: undefined,
+		};
+	});
+	return chatContext(messages, {
+		botId: me.id,
+		botName: message.guild.members.me?.displayName ?? me.username,
+		allows: (userId) => allows(userId, "chatContext"),
+	});
 }

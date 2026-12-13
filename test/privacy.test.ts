@@ -38,6 +38,7 @@ describe("privacy choices", () => {
 			wakeClips: true,
 			transcriptLogs: false,
 			voiceMemory: true,
+			chatContext: true,
 		});
 		expect(resolveChoices(undefined)).toEqual(PRIVACY_DEFAULTS);
 	});

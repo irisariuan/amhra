@@ -444,6 +444,8 @@ export const GlobalSettingSchema = z
 		LYRICS_DELAY_MS: z.number().int().min(-10_000).max(10_000).optional(),
 		VOICE_COMMANDS: z.boolean().optional(),
 		MENTION_COMMANDS: z.boolean().optional(),
+		MENTION_CHAT_CONTEXT: z.boolean().optional(),
+		MENTION_BY_NAME: z.boolean().optional(),
 		VOICE_WAKE_MODEL: z.string().optional(),
 		VOICE_WAKE_KEYWORDS: z.string().optional(),
 		VOICE_WAKE_CLASSIFIER: z.string().optional(),
@@ -490,6 +492,7 @@ export const PrivacyUploadSchema = z
 		wakeClips: z.boolean(),
 		transcriptLogs: z.boolean(),
 		voiceMemory: z.boolean(),
+		chatContext: z.boolean(),
 	})
 	.partial()
 	.strict();

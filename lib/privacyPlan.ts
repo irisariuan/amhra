@@ -7,7 +7,8 @@
  * them off: the owner chose that (2026-12-12), so radio, stats and the wake
  * model get data from everyone who has not said no. Anyone who never chose
  * counts as on. Voice transcripts in the log stay off until turned on, and
- * voice follow-ups, kept a minute in memory, are on.
+ * voice follow-ups, kept a minute in memory, are on, as is chat context,
+ * which is read from Discord when someone tags the bot and never kept.
  */
 
 export const PRIVACY_OPTIONS = [
@@ -16,6 +17,7 @@ export const PRIVACY_OPTIONS = [
 	"wakeClips",
 	"transcriptLogs",
 	"voiceMemory",
+	"chatContext",
 ] as const;
 export type PrivacyOption = (typeof PRIVACY_OPTIONS)[number];
 export type PrivacyChoices = Record<PrivacyOption, boolean>;
@@ -49,6 +51,12 @@ export const PRIVACY_DEFAULTS: PrivacyChoices = {
 	 * "set the volume to 40". In memory only. On.
 	 */
 	voiceMemory: true,
+	/**
+	 * Their last few messages in a text channel, shown to the owner's
+	 * language model when someone tags the bot there, so it follows the
+	 * conversation. Read at that moment, never kept. On.
+	 */
+	chatContext: true,
 };
 
 /** Whether turning a choice off also deletes what it kept. */
@@ -59,6 +67,8 @@ export const FORGOTTEN_WHEN_OFF: Record<PrivacyOption, boolean> = {
 	// Already written to the log, which is not edited after the fact.
 	transcriptLogs: false,
 	voiceMemory: true,
+	// Nothing is kept: the messages are read from Discord when needed.
+	chatContext: false,
 };
 
 /** Command use older than this is deleted. */

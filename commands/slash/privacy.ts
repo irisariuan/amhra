@@ -11,6 +11,7 @@ const OPTION_NAMES: Record<PrivacyOption, string> = {
 	wakeClips: "Voice clips (help me hear my name)",
 	transcriptLogs: "Voice transcripts in the bot's log",
 	voiceMemory: "Voice follow-ups (remember the last minute)",
+	chatContext: "Chat context (your recent messages when someone tags me)",
 };
 
 const FORGET_NAMES: Record<ForgetTarget, string> = {
