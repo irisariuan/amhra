@@ -15,8 +15,42 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # A push to main usually lands code a pull request already tested: GitHub
+  # tests a PR as it would look merged, and a merge or squash of an up-to-date
+  # PR produces that same tree. When a passing PR run from this repository
+  # tested exactly this tree (same git tree hash, so the same files byte for
+  # byte), the jobs below are skipped and the release takes that run's Rust
+  # binaries. Anything else (main moved after the PR ran, a direct push, the
+  # PR's binaries expired, a fork PR, an API hiccup) runs everything as before.
+  reuse:
+    name: Reuse PR results
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run-id: ${{ steps.find.outputs.run-id }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          sparse-checkout: .github/scripts
+      - name: Find a PR run that tested this exact code
+        id: find
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        # Never let the lookup itself block main: on any error, run everything.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_ID: ${{ github.repository_id }}
+          # What the release needs from the PR run.
+          NEED: amhra-native-darwin-arm64 amhra-native-linux-x64
+        run: .github/scripts/find-tested-run.sh
+
   rust:
     name: Rust
+    needs: reuse
+    if: needs.reuse.outputs.run-id == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +71,8 @@ jobs:
   # tests use fakes and need no models.
   voice-commands:
     name: Rust (voice commands)
+    needs: reuse
+    if: needs.reuse.outputs.run-id == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +90,8 @@ jobs:
 
   typescript:
     name: TypeScript
+    needs: reuse
+    if: needs.reuse.outputs.run-id == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +123,8 @@ jobs:
   # it reaches main.
   native:
     name: Native (${{ matrix.target }})
+    needs: reuse
+    if: needs.reuse.outputs.run-id == ''
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -115,16 +155,48 @@ jobs:
           path: amhra-native-${{ matrix.target }}.tar.gz
           retention-days: 7
 
-  # Publishes a release for a commit on main once every job above passed for
-  # it, and never otherwise: that is the whole guarantee the hosts rely on. The
-  # deploy supervisor (scripts/deploy/run.ts) only ever stages the newest
-  # release, so a commit that failed CI has no way onto a running bot.
-  release:
-    name: Release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  # On a pull request, once every job passed, leaves a small marker artifact
+  # named after the tree that was tested. The reuse job above looks for it.
+  passed:
+    name: Passed
+    if: github.event_name == 'pull_request'
     needs: [rust, voice-commands, typescript, native]
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Name the tested code
+        id: tree
+        run: |
+          set -euo pipefail
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          jq -n --arg sha "$GITHUB_SHA" --arg tree "$tree" '{sha: $sha, tree: $tree}' > passed.json
+      # Same lifetime as the native artifacts it vouches for.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-passed-${{ steps.tree.outputs.tree }}
+          path: passed.json
+          retention-days: 7
+
+  # Publishes a release for a commit on main once every job above passed for
+  # it (here, or in the PR run that tested the same tree), and never otherwise:
+  # that is the whole guarantee the hosts rely on. The deploy supervisor
+  # (scripts/deploy/run.ts) only ever stages the newest release, so a commit
+  # that failed CI has no way onto a running bot.
+  release:
+    name: Release
+    # Skipped jobs would skip this one too, so the conditions are spelled out.
+    if: >-
+      !cancelled()
+      && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.reuse.result == 'success'
+      && (needs.reuse.outputs.run-id != ''
+        || (needs.rust.result == 'success' && needs.voice-commands.result == 'success'
+          && needs.typescript.result == 'success' && needs.native.result == 'success'))
+    needs: [reuse, rust, voice-commands, typescript, native]
+    runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
@@ -132,13 +204,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        if: needs.reuse.outputs.run-id == ''
         with:
           pattern: amhra-native-*
           merge-multiple: true
           path: assets
+      # Built from the same tree in the PR run, so they are the same binaries
+      # this commit would have produced.
+      - uses: actions/download-artifact@v4
+        if: needs.reuse.outputs.run-id != ''
+        with:
+          pattern: amhra-native-*
+          merge-multiple: true
+          path: assets
+          run-id: ${{ needs.reuse.outputs.run-id }}
+          github-token: ${{ github.token }}
       # release.json names the commit and every file's SHA-256; the host checks
       # both before it uses anything (scripts/deploy/stage.ts).
       - name: Write the manifest
+        env:
+          REUSED: ${{ needs.reuse.outputs.run-id }}
         run: |
           set -euo pipefail
           subject=$(git log -1 --format=%s "$GITHUB_SHA")
@@ -152,7 +237,9 @@ jobs:
             --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --argjson assets "$assets" \
-            '{sha: $sha, subject: $subject, tag: $tag, run: $run, builtAt: $builtAt, assets: $assets}' \
+            --arg testedIn "${REUSED:+$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$REUSED}" \
+            '{sha: $sha, subject: $subject, tag: $tag, run: $run, builtAt: $builtAt, assets: $assets}
+              + (if $testedIn == "" then {} else {testedIn: $testedIn} end)' \
             > release.json
           cat release.json
       - name: Publish
