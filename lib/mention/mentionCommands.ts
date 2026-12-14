@@ -22,6 +22,7 @@ import { REMEMBER_FOR_MS, VoiceMemory } from "../voice/voiceMemory";
 import { allows } from "../privacyChoices";
 import { CHAT_FETCH, type ChatMessage, chatContext } from "./chatContext";
 import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typedLanguage } from "./mentionPlan";
+import { ReplyStream } from "./replyStream";
 
 /**
  * Commands typed in plain words to the bot by mentioning it: "@Amhra play
@@ -54,6 +55,10 @@ import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typed
  * answered only when it reads as a command or as talking to the bot; any
  * other such message gets no answer, not even a ⏳. The model may also answer
  * with an emoji reaction on their message, instead of words or as well.
+ *
+ * When the model answers in words, the reply is shown while it writes them
+ * (`replyStream.ts`): sent with the first few words and edited as more come,
+ * instead of after the whole answer.
  */
 
 type Lookup = (name: string) => Command<SlashCommandBuilder> | undefined;
@@ -128,13 +133,43 @@ async function handle(
 	text: string,
 	named: boolean,
 ) {
+	const lang = typedLanguage(text);
+	const { voiceOutputLanguage: answerIn } = userSetting(member.id);
+	// Named only: no typing until it is known to be for the bot.
+	if (!named) await channel.sendTyping().catch(() => {});
+
+	// The model's words, shown while it writes them. Taken away again if its
+	// answer turns out to be something else, or to come after a command.
+	const shownIn = recogniserLanguage(answerIn ?? null) ?? recogniserLanguage(lang) ?? Language.English;
+	const stream = new ReplyStream<Message>({
+		send: (content) => message.reply({ content, ...QUIET }),
+		edit: (sent, content) => sent.edit({ content, ...QUIET }),
+		remove: (sent) => sent.delete(),
+	});
+	const onSpoken = (said: string) => stream.update(answerText(member, `${said} …`, shownIn));
+	try {
+		await answer(client, lookup, message, member, channel, text, named, stream, onSpoken);
+	} finally {
+		await stream.cancel();
+	}
+}
+
+/** Their request read, and done; see {@link handle}. */
+async function answer(
+	client: CustomClient,
+	lookup: Lookup,
+	message: Message<true>,
+	member: GuildMember,
+	channel: SendableChannels,
+	text: string,
+	named: boolean,
+	stream: ReplyStream<Message>,
+	onSpoken: (said: string) => void,
+) {
 	const { guildId } = message;
 	const key = `${guildId}:${channel.id}:${member.id}`;
 	const lang = typedLanguage(text);
 	const { voiceOutputLanguage: answerIn, voiceLanguages } = userSetting(member.id);
-	// Named only: no typing until it is known to be for the bot.
-	if (!named) await channel.sendTyping().catch(() => {});
-
 	// A plain phrase ("skip") is not enough to tell a named message was for the bot.
 	let read: IntentReading | null = named ? null : quickIntent(text, lang, lookup, answerIn);
 	if (!read) {
@@ -147,11 +182,15 @@ async function handle(
 			typed: true,
 			chat: chat ?? undefined,
 			named,
+			onSpoken,
 		});
 	}
 	// Without the model nothing decides it was for the bot.
 	if (named && read.by !== "model") return;
 	const { intents, by, turns, reactions = [] } = read;
+	// Only words that come first stay where they were being shown.
+	const streamed = intents[0] && isSpoken(intents[0]) ? intents[0] : null;
+	if (!streamed) await stream.cancel();
 	// The model's emoji, before anything else it does: it may be all it does.
 	for (const emoji of reactions) await message.react(emoji).catch(() => {});
 	if (by !== "fallback") memory.remember(key, [{ role: "user", content: text }, ...(turns ?? [])]);
@@ -190,8 +229,13 @@ async function handle(
 	// acts on what the earlier ones did.
 	for (const intent of intents) {
 		if (isSpoken(intent)) {
-			const answer = escapeMarkdown(intent.text);
-			await reply(languageText("mention_answer", intent.language, { user: `<@${member.id}>`, answer }));
+			const content = answerText(member, intent.text, intent.language);
+			// Already being shown: finished in place, or sent anew if it cannot be.
+			if (intent === streamed && first && (await stream.finish(content))) {
+				first = false;
+				continue;
+			}
+			await reply(content);
 			continue;
 		}
 		const command = lookup(intent.command);
@@ -225,6 +269,11 @@ async function handle(
 			if (waiting && !interaction.replied) await waiting.delete().catch(() => {});
 		}
 	}
+}
+
+/** The model's words to `member`, as shown in the chat: plain text. */
+function answerText(member: GuildMember, said: string, language: Language) {
+	return languageText("mention_answer", language, { user: `<@${member.id}>`, answer: escapeMarkdown(said) });
 }
 
 /**

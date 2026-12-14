@@ -3,6 +3,7 @@ import { SlashCommandBuilder } from "discord.js";
 import { type Command, Language } from "../lib/interaction";
 import { languagePatterns } from "../lib/language";
 import {
+	answerFromStream,
 	catalogue,
 	DEFAULT_INTENT_MODEL,
 	intentFrom,
@@ -14,6 +15,7 @@ import {
 	MAX_SPOKEN,
 	readIntent,
 	searchResults,
+	spokenSoFar,
 } from "../lib/voice/intentModel";
 import { heardAs, pinnedLanguage, speaksIt } from "../lib/voice/voiceSetting";
 import type { YouTubeVideo } from "../lib/youtube";
@@ -710,5 +712,100 @@ describe("how much the model may say, and how long it has", () => {
 		const reading = await readIntent("hold on a moment", "en", lookup, { ...MODEL, VOICE_INTENT_TIMEOUT_MS: 1000 } as never);
 		expect(reading.by).toBe("fallback");
 		expect(performance.now() - started).toBeLessThan(3000);
+	});
+});
+
+/** An OpenAI-style event stream that sends `pieces` one by one. */
+function eventStream(pieces: string[], split = 7) {
+	const events = `${pieces.map((piece) => `data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`).join("")}data: [DONE]\n\n`;
+	// In odd-sized chunks, so events and characters are cut across reads.
+	const bytes = new TextEncoder().encode(events);
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (let at = 0; at < bytes.length; at += split) controller.enqueue(bytes.slice(at, at + split));
+			controller.close();
+		},
+	});
+}
+
+describe("showing a typed answer while it is written", () => {
+	test.each([
+		['{"command": "speak", "text": "Three more af', "Three more af"],
+		['{"command": "speak", "text": "Three more after this one."}', "Three more after this one."],
+		['[{"command": "react", "emoji": "👍"}, {"command": "request_input", "text": "Which', "Which"],
+		['{"text": "Hello", "command": "speak"', "Hello"],
+		['{"command": "speak", "text": "say \\"hi\\" \\u00e9\\n', 'say "hi" é\n'],
+		['<think>ok</think>{"command": "speak", "text": "Yes', "Yes"],
+		// Up to an escape that is still being written.
+		['{"command": "speak", "text": "half an escape \\', "half an escape "],
+		['{"command": "speak", "text": "half \\u00', "half "],
+	])("%p shows %p", (answer, shown) => {
+		expect(spokenSoFar(answer)).toBe(shown);
+	});
+
+	test.each([
+		[""],
+		["<think>let me see"],
+		['{"command": "speak"'],
+		['{"command": "speak", "text": "'],
+		['{"text": "Hello"'],
+		['{"command": "skip"}'],
+		['[{"command": "skip"}, {"command": "speak", "text": "Skipped'],
+		['{"command": "search", "search": "bad guy"}'],
+	])("%p shows nothing yet", (answer) => {
+		expect(spokenSoFar(answer)).toBeNull();
+	});
+
+	test("what is shown is cut where the answer is", () => {
+		expect(spokenSoFar(`{"command": "speak", "text": "${"a".repeat(MAX_SPOKEN + 50)}`)).toHaveLength(MAX_SPOKEN);
+	});
+
+	test("a stream is read whole, with each step on the way", async () => {
+		const seen: string[] = [];
+		const answer = await answerFromStream(eventStream(['{"command": ', '"speak", "text": "Bad ', "Guy 🎶", '"}']), (so) =>
+			seen.push(so),
+		);
+		expect(answer).toBe('{"command": "speak", "text": "Bad Guy 🎶"}');
+		expect(seen).toEqual([
+			'{"command": ',
+			'{"command": "speak", "text": "Bad ',
+			'{"command": "speak", "text": "Bad Guy 🎶',
+			'{"command": "speak", "text": "Bad Guy 🎶"}',
+		]);
+	});
+
+	test("a typed request streams, and is told the words as they come", async () => {
+		let body: Record<string, unknown> = {};
+		globalThis.fetch = (async (_url: string, init: RequestInit) => {
+			body = JSON.parse(String(init.body));
+			return new Response(eventStream(['{"command": "speak", ', '"text": "Three ', 'more."}']), {
+				headers: { "content-type": "text/event-stream" },
+			});
+		}) as unknown as typeof fetch;
+		const said: string[] = [];
+		const reading = await readIntent("how many are left", "en", lookup, MODEL, {
+			typed: true,
+			onSpoken: (text) => said.push(text),
+		});
+		expect(body.stream).toBe(true);
+		expect(said).toEqual(["Three ", "Three more."]);
+		expect(reading).toMatchObject({ by: "model", intents: [{ command: "speak", text: "Three more." }] });
+	});
+
+	test("a server that answers all at once is read as before", async () => {
+		answering('{"command": "speak", "text": "Three more."}');
+		const said: string[] = [];
+		const reading = await readIntent("how many are left", "en", lookup, MODEL, {
+			typed: true,
+			onSpoken: (text) => said.push(text),
+		});
+		expect(said).toEqual([]);
+		expect(reading.intents[0]).toMatchObject({ command: "speak", text: "Three more." });
+	});
+
+	test("a spoken request is not streamed", async () => {
+		const asked = answering('{"command": "skip"}');
+		await readIntent("skip", "en", lookup, MODEL, { onSpoken: () => {} });
+		expect(asked[0]?.body.stream).toBeUndefined();
 	});
 });

@@ -167,6 +167,12 @@ export interface Conversation {
 	 * be about the bot rather than to it, and is then left unanswered.
 	 */
 	named?: boolean;
+	/**
+	 * Called with what the model has written so far of its answer to a typed
+	 * request, while it writes it, when that answer is words to show rather
+	 * than a command to run first (see {@link spokenSoFar}). Typed only.
+	 */
+	onSpoken?: (text: string) => void;
 }
 
 type Lookup = (name: string) => Command<SlashCommandBuilder> | undefined;
@@ -558,8 +564,17 @@ export async function readIntent(
 		typed = false,
 		chat,
 		named = false,
+		onSpoken,
 	}: Conversation = {},
 ): Promise<IntentReading> {
+	// Only a typed answer is shown as it is written: a spoken one is said whole.
+	const onText =
+		typed && onSpoken
+			? (answer: string) => {
+					const said = spokenSoFar(answer);
+					if (said) onSpoken(said);
+				}
+			: undefined;
 	let again: Heard | undefined;
 	const chosen = recogniserLanguage(answerIn ?? null);
 	const url = setting.VOICE_INTENT_MODEL_URL;
@@ -581,7 +596,14 @@ export async function readIntent(
 				{ role: "user", content: text },
 				...turns,
 			];
-			const answer = await askModel(url, model, messages, limits(setting), modelEndpoint(setting)?.audio === true);
+			const answer = await askModel(
+				url,
+				model,
+				messages,
+				limits(setting),
+				modelEndpoint(setting)?.audio === true,
+				onText,
+			);
 			if (answer === undefined) break;
 			turns.push({ role: "assistant", content: answer });
 			const actions = parsedActions(answer, language, lookup, listedIn([...history, ...turns]));
@@ -631,13 +653,19 @@ export async function readIntent(
 	};
 }
 
-/** The model's answer, or undefined when there was none to be had. */
+/**
+ * The model's answer, or undefined when there was none to be had. With
+ * `onText`, it is asked to stream its answer, and `onText` is called with all
+ * of it so far each time more comes; a server that answers all at once anyway
+ * is read as before.
+ */
 async function askModel(
 	url: string,
 	model: string,
 	messages: { role: string; content: string }[],
 	{ tokens, within }: { tokens: number; within: number },
 	gemma = false,
+	onText?: (answer: string) => void,
 ): Promise<string | undefined> {
 	try {
 		const response = await fetch(`${url.replace(/\/+$/, "")}/chat/completions`, {
@@ -648,6 +676,7 @@ async function askModel(
 				messages,
 				temperature: 0,
 				max_tokens: tokens,
+				...(onText ? { stream: true } : {}),
 				// Gemma takes no "/no_think": llama-server passes this on to
 				// its template instead, for a server the bot did not start.
 				...(gemma ? { chat_template_kwargs: { enable_thinking: false } } : {}),
@@ -655,6 +684,11 @@ async function askModel(
 			signal: AbortSignal.timeout(within),
 		});
 		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		if (onText && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
+			const content = await answerFromStream(response.body, onText);
+			if (!content) throw new Error("no answer in the reply");
+			return content;
+		}
 		const body = (await response.json()) as {
 			choices?: { message?: { content?: string } }[];
 		};
@@ -667,6 +701,124 @@ async function askModel(
 		globalApp.warn(`Voice command model at ${url} did not answer, falling back to command names: ${error}${cause}`);
 		return undefined;
 	}
+}
+
+/**
+ * The whole answer in an OpenAI-style stream of server-sent events, each
+ * `data: {"choices": [{"delta": {"content": "..."}}]}` up to `data: [DONE]`.
+ * `onText` is called with all of it so far after each piece; a throw from it
+ * is ignored, since showing it early is only a nicety.
+ */
+export async function answerFromStream(
+	body: ReadableStream<Uint8Array>,
+	onText: (answer: string) => void,
+): Promise<string> {
+	const reader = body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = "";
+	let answer = "";
+	for (;;) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		buffer += decoder.decode(value, { stream: true });
+		for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+			const line = buffer.slice(0, end).trim();
+			buffer = buffer.slice(end + 1);
+			if (!line.startsWith("data:")) continue;
+			const data = line.slice(5).trim();
+			if (data === "[DONE]") {
+				await reader.cancel().catch(() => {});
+				return answer;
+			}
+			let piece: unknown;
+			try {
+				piece = (JSON.parse(data) as { choices?: { delta?: { content?: unknown } }[] }).choices?.[0]?.delta
+					?.content;
+			} catch {
+				continue;
+			}
+			if (typeof piece !== "string" || !piece) continue;
+			answer += piece;
+			try {
+				onText(answer);
+			} catch {}
+		}
+	}
+	return answer;
+}
+
+/**
+ * What the model has written so far of the words it answers with, while it
+ * is still writing `answer`: the "text" of a {@link SPEAK} or
+ * {@link REQUEST_INPUT}, cut at {@link MAX_SPOKEN}, or null. Only when that is
+ * the first thing it does (an emoji reaction aside): words that come after a
+ * command are shown after that command has run, as before. Null too while
+ * it is still thinking, or before it has said which command it is writing.
+ */
+export function spokenSoFar(answer: string): string | null {
+	const text = answer.replace(/<think>[\s\S]*?<\/think>/g, "");
+	if (text.includes("<think>")) return null;
+	const start = text.search(/[[{]/);
+	if (start < 0) return null;
+	// Where the actions' own keys are: in the object, or in each one of a list.
+	const at = text[start] === "[" ? 2 : 1;
+	const objects: Record<string, string>[] = [];
+	let fields: Record<string, string> | null = null;
+	let depth = 0;
+	let wantKey = false;
+	let key: string | null = null;
+	let string: string | null = null;
+	for (let index = start; index < text.length; index++) {
+		const character = text[index] as string;
+		if (string !== null) {
+			if (character === '"') {
+				if (depth === at && fields) {
+					if (wantKey) key = string;
+					else if (key !== null) fields[key] = string;
+				}
+				string = null;
+			} else if (character === "\\") {
+				const next = text[index + 1];
+				if (next === undefined) break;
+				if (next === "u") {
+					const hex = text.slice(index + 2, index + 6);
+					if (!/^[0-9a-fA-F]{4}$/.test(hex)) break;
+					string += String.fromCharCode(Number.parseInt(hex, 16));
+					index += 5;
+				} else {
+					string += ({ n: "\n", t: "\t", r: "", b: "", f: "" } as Record<string, string>)[next] ?? next;
+					index++;
+				}
+			} else {
+				string += character;
+			}
+			continue;
+		}
+		if (character === '"') string = "";
+		else if (character === "{" || character === "[") {
+			depth++;
+			if (depth === at && character === "{") {
+				fields = {};
+				objects.push(fields);
+				wantKey = true;
+				key = null;
+			}
+		} else if (character === "}" || character === "]") {
+			if (depth === at) fields = null;
+			if (--depth <= 0) break;
+		} else if (depth === at && character === ":") wantKey = false;
+		else if (depth === at && character === ",") {
+			wantKey = true;
+			key = null;
+		}
+	}
+	// A value still being written counts as far as it goes.
+	if (string !== null && fields && depth === at && !wantKey && key !== null) fields[key] = string;
+	const first = objects.find((each) => each.command?.trim().toLowerCase() !== REACT);
+	const command = first?.command?.trim().toLowerCase();
+	if (command !== SPEAK && command !== REQUEST_INPUT) return null;
+	const said = [...(first?.text ?? "").trimStart()].slice(0, MAX_SPOKEN).join("");
+	return said || null;
 }
 
 /**
