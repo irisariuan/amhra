@@ -207,6 +207,8 @@ export class Sidecar extends EventEmitter {
 		const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"] });
 		this.child = child;
 
+		// A write after the sidecar died (EPIPE) is logged, not thrown
+		child.stdin.on("error", (error) => dcb.log(`sidecar stdin: ${error}`));
 		child.stdout.on("data", (chunk: Buffer) => this.consume(chunk));
 		child.stderr.on("data", (chunk: Buffer) => {
 			for (const line of chunk.toString().split("\n")) {

@@ -101,6 +101,14 @@
 						"queue": {
 							"name": "佇列",
 							"description": "要插播的佇列，留空則為 1；新的編號會開另一個佇列"
+						},
+						"search": {
+							"name": "搜尋",
+							"description": "影片連結或在 YouTube 上搜尋"
+						},
+						"time": {
+							"name": "時間",
+							"description": "10m、1h30m、21:30、2026-10-22 21:30 或 Discord 時間戳記；首播請留空"
 						}
 					}
 				},
@@ -110,7 +118,13 @@
 				},
 				"cancel": {
 					"name": "取消",
-					"description": "取消預約播放"
+					"description": "取消預約播放",
+					"options": {
+						"index": {
+							"name": "編號",
+							"description": "/schedule list 顯示的編號"
+						}
+					}
 				}
 			}
 		},
@@ -248,12 +262,15 @@
 			"description": "設定播放速度，音高不變",
 			"options": {
 				"speed": {
-					"description": "速度，0 到 10，以 0.01 為單位；1 為正常，0 則讓歌曲靜音暫停"
+					"description": "速度，0 到 10，以 0.01 為單位；1 為正常，0 則讓歌曲靜音暫停",
+					"name": "速度"
 				},
 				"queue": {
-					"description": "只設定這個佇列的速度；留空則為佇列 1"
+					"description": "只設定這個佇列的速度；留空則為佇列 1",
+					"name": "佇列"
 				}
-			}
+			},
+			"name": "速度"
 		},
 		"loop": {
 			"name": "循環",
@@ -339,16 +356,19 @@
 			"description": "顯示正在播放歌曲的歌詞，或搜尋歌詞",
 			"options": {
 				"search": {
-					"description": "搜尋歌詞，而不是使用正在播放的歌曲"
+					"description": "搜尋歌詞，而不是使用正在播放的歌曲",
+					"name": "搜尋"
 				},
 				"delay": {
-					"description": "將這首歌的歌詞對所有人延後這麼多毫秒顯示（負數為提前）"
+					"description": "將這首歌的歌詞對所有人延後這麼多毫秒顯示（負數為提前）",
+					"name": "延遲"
 				},
 				"queue": {
 					"name": "佇列",
 					"description": "佇列編號，留空則為 1"
 				}
-			}
+			},
+			"name": "歌詞"
 		},
 		"mix": {
 			"name": "混音",
@@ -356,31 +376,101 @@
 			"options": {
 				"add": {
 					"name": "新增",
-					"description": "把歌曲加入疊加的佇列，或用它開一個新佇列"
+					"description": "把歌曲加入疊加的佇列，或用它開一個新佇列",
+					"options": {
+						"search": {
+							"name": "搜尋",
+							"description": "影片連結或在 YouTube 上搜尋"
+						},
+						"queue": {
+							"name": "佇列",
+							"description": "要加入的佇列（2 以上）；留空則開新佇列"
+						},
+						"volume": {
+							"name": "音量",
+							"description": "佇列音量（0-500）；新佇列留空則為 100"
+						},
+						"gap": {
+							"name": "間隔",
+							"description": "歌曲之間的靜音秒數；新佇列留空則為 0"
+						}
+					}
 				},
 				"remove": {
 					"name": "移除",
-					"description": "移除疊加的佇列，或其中一首歌"
+					"description": "移除疊加的佇列，或其中一首歌",
+					"options": {
+						"queue": {
+							"name": "佇列",
+							"description": "佇列編號（2 以上，如 /mix list 所示）"
+						},
+						"song": {
+							"name": "歌曲",
+							"description": "歌曲在佇列中的位置；留空則移除整個佇列"
+						}
+					}
 				},
 				"skip": {
 					"name": "跳過",
-					"description": "讓疊加的佇列立即跳到下一首"
+					"description": "讓疊加的佇列立即跳到下一首",
+					"options": {
+						"queue": {
+							"name": "佇列",
+							"description": "佇列編號（2 以上，如 /mix list 所示）"
+						}
+					}
 				},
 				"volume": {
 					"name": "音量",
-					"description": "設定疊加佇列的音量"
+					"description": "設定疊加佇列的音量",
+					"options": {
+						"queue": {
+							"name": "佇列",
+							"description": "佇列編號（2 以上，如 /mix list 所示）"
+						},
+						"volume": {
+							"name": "音量",
+							"description": "音量（0-500）"
+						}
+					}
 				},
 				"gap": {
 					"name": "間隔",
-					"description": "設定疊加佇列歌曲之間的間隔"
+					"description": "設定疊加佇列歌曲之間的間隔",
+					"options": {
+						"queue": {
+							"name": "佇列",
+							"description": "佇列編號（2 以上，如 /mix list 所示）"
+						},
+						"seconds": {
+							"name": "秒數",
+							"description": "歌曲之間的靜音秒數"
+						}
+					}
 				},
 				"loop": {
 					"name": "循環",
-					"description": "讓疊加的佇列循環播放"
+					"description": "讓疊加的佇列循環播放",
+					"options": {
+						"queue": {
+							"name": "佇列",
+							"description": "佇列編號（2 以上，如 /mix list 所示）"
+						},
+						"enabled": {
+							"name": "啟用",
+							"description": "開啟或關閉；留空則切換"
+						}
+					}
 				},
 				"main": {
 					"name": "主要",
-					"description": "設定混音中佇列 1 本身的音量"
+					"description": "設定混音中佇列 1 本身的音量",
+					"options": {
+						"volume": {
+							"name": "音量",
+							"description": "音量（0-500）"
+						}
+					}
 				},
 				"list": {
 					"name": "列表",
@@ -388,18 +478,57 @@
 				}
 			}
 		},
-		"voicecommands": {
-			"name": "語音指令",
-			"description": "開啟或關閉在語音頻道聆聽我的名字",
+		"privacy": {
+			"description": "查看並選擇我保存的你的資料,刪除或下載",
+			"name": "隱私",
 			"options": {
-				"enabled": {
-					"name": "啟用",
-					"description": "聽到「Amhra」後執行接著說的指令"
+				"show": {
+					"name": "查看",
+					"description": "查看我保存的你的資料及你的選擇"
+				},
+				"set": {
+					"name": "設定",
+					"description": "開啟或關閉一種資料；關閉也會刪除已保存的部分",
+					"options": {
+						"option": {
+							"name": "項目",
+							"description": "要開啟或關閉的項目",
+							"choices": {
+								"listenHistory": "收聽紀錄（電台學習你的喜好）",
+								"usageHistory": "使用紀錄（你的指令統計）",
+								"wakeClips": "語音片段（幫我聽懂我的名字）",
+								"transcriptLogs": "機器人紀錄中的語音轉錄",
+								"voiceMemory": "語音接續（記住最近一分鐘）",
+								"chatContext": "聊天脈絡（有人標記我時你最近的訊息）"
+							}
+						},
+						"enabled": {
+							"name": "啟用",
+							"description": "開啟為允許，關閉則停止並刪除"
+						}
+					}
+				},
+				"forget": {
+					"name": "刪除",
+					"description": "刪除我保存的你的資料，保留你的選擇",
+					"options": {
+						"what": {
+							"name": "對象",
+							"description": "要刪除的內容",
+							"choices": {
+								"listenHistory": "收聽紀錄",
+								"usageHistory": "使用紀錄",
+								"wakeClips": "語音片段",
+								"all": "全部"
+							}
+						}
+					}
+				},
+				"export": {
+					"name": "下載",
+					"description": "下載我保存的你的所有資料"
 				}
 			}
-		},
-		"privacy": {
-			"description": "查看並選擇我保存的你的資料,刪除或下載"
 		},
 		"transcript": {
 			"name": "顯示轉錄",
@@ -422,15 +551,22 @@
 			}
 		},
 		"voicelanguage": {
-			"description": "依序選擇你說的語言,並選擇我回答你時用的語言"
+			"description": "依序選擇你說的語言,並選擇我回答你時用的語言",
+			"name": "語音語言"
 		},
 		"radio": {
 			"description": "根據你和這個伺服器的收聽紀錄持續播放歌曲",
 			"options": {
 				"enabled": {
-					"description": "開啟或關閉電台；留空則切換"
+					"description": "開啟或關閉電台；留空則切換",
+					"name": "啟用"
 				}
-			}
+			},
+			"name": "電台"
+		},
+		"addbots": {
+			"name": "加入小幫手",
+			"description": "邀請小幫手機器人，讓音樂能同時在多個語音頻道播放"
 		}
 	},
 	"SEARCH_PICK": "不是想要的歌嗎？可以從下面選擇其他搜尋結果。",
@@ -490,19 +626,10 @@
 	"MIX_GAP_SET": "佇列 {track} 的歌曲間隔已設為 {seconds} 秒",
 	"MIX_LOOP_ON": "佇列 {track} 現在會循環播放",
 	"MIX_LOOP_OFF": "佇列 {track} 已停止循環",
-	"VOICE_COMMANDS_ON": "已開啟語音指令。先說「Amhra」(em-ha-ra)再說指令,例如「Amhra,跳過這首歌」。",
-	"VOICE_COMMANDS_OFF": "已關閉語音指令,我不會再在這個伺服器聆聽。",
-	"VOICE_COMMANDS_ALREADY_ON": "語音指令已經是開啟的。",
-	"VOICE_COMMANDS_ALREADY_OFF": "語音指令已經是關閉的。",
-	"AUTO_JOIN_ON": "當我不在其他語音頻道時,有人加入語音頻道我就會自動加入。",
-	"AUTO_JOIN_OFF": "我只會在被要求時加入語音頻道。",
-	"AUTO_JOIN_ALREADY_ON": "自動加入已經是開啟的。",
-	"AUTO_JOIN_ALREADY_OFF": "自動加入已經是關閉的。",
-	"VOICE_COMMANDS_UNAVAILABLE": "這個機器人無法使用語音指令,需要擁有者開啟 VOICE_COMMANDS 和 Rust 語音輔助程式。",
-	"VOICE_LISTENING_NOTICE": "🎙️ **我正在這個頻道聆聽我的名字。** 先說「Amhra」(em-ha-ra)再說指令,例如「Amhra,暫停」、「Amhra,跳過這首歌」、「Amhra,播放晴天」。只有緊接在名字後面說的話會被轉成文字,而且只用來執行指令。開啟 `/transcript` 的人,說的話也會顯示在聊天中。有「管理伺服器」權限的人可以用 `/voicecommands` 關閉。",
-	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **我正在這個頻道聆聽我的名字。** 先說「Amhra」(em-ha-ra)再說指令,例如「Amhra,暫停」、「Amhra,跳過這首歌」、「Amhra,播放晴天」。只有緊接在名字後面說的話會被轉成文字,而且只用來執行指令。為了更聽得懂我的名字,聽到名字的那一秒多的聲音會被保存。可用 `/privacy` 為自己關閉。開啟 `/transcript` 的人,說的話也會顯示在聊天中。有「管理伺服器」權限的人可以用 `/voicecommands` 關閉。",
-	"VOICE_LISTENING_NEWCOMER": "🎙️ {users} 請注意:這裡開啟了語音指令,我會聆聽我的名字「Amhra」。詳見 `/voicecommands`。",
-	"VOICE_LISTENING_NEWCOMER_CLIPS": "🎙️ {users} 請注意:這裡開啟了語音指令,我會聆聽我的名字「Amhra」。為了更聽得懂我的名字,聽到名字的那一秒多的聲音會被保存。可用 `/privacy` 為自己關閉。詳見 `/voicecommands`。",
+	"VOICE_LISTENING_NOTICE": "🎙️ **我正在這個頻道聆聽我的名字。** 先說「Amhra」(em-ha-ra)再說指令,例如「Amhra,暫停」、「Amhra,跳過這首歌」、「Amhra,播放晴天」。只有緊接在名字後面說的話會被轉成文字,而且只用來執行指令。開啟 `/transcript` 的人,說的話也會顯示在聊天中。伺服器管理員可以在儀表板 (`/dashboard`) 關閉。",
+	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **我正在這個頻道聆聽我的名字。** 先說「Amhra」(em-ha-ra)再說指令,例如「Amhra,暫停」、「Amhra,跳過這首歌」、「Amhra,播放晴天」。只有緊接在名字後面說的話會被轉成文字,而且只用來執行指令。為了更聽得懂我的名字,聽到名字的那一秒多的聲音會被保存。可用 `/privacy` 為自己關閉。開啟 `/transcript` 的人,說的話也會顯示在聊天中。伺服器管理員可以在儀表板 (`/dashboard`) 關閉。",
+	"VOICE_LISTENING_NEWCOMER": "🎙️ {users} 請注意:這裡開啟了語音指令,我會聆聽我的名字「Amhra」。伺服器管理員可以在儀表板關閉。",
+	"VOICE_LISTENING_NEWCOMER_CLIPS": "🎙️ {users} 請注意:這裡開啟了語音指令,我會聆聽我的名字「Amhra」。為了更聽得懂我的名字,聽到名字的那一秒多的聲音會被保存。可用 `/privacy` 為自己關閉。伺服器管理員可以在儀表板關閉。",
 	"VOICE_HEARD": "-# 🎙️ {user}:{command}",
 	"VOICE_HEARD_TRANSCRIPT": "-# 🎙️ {user}:「{text}」→ {command}",
 	"VOICE_TRANSCRIPT_LISTENING_1": "-# 🎙️ {user}:聆聽中…",
@@ -523,6 +650,7 @@
 	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}:「{text}」→ {command}",
 	"MENTION_WORKING": "-# 💬 {command}…",
 	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "我只負責音樂。試試 {bot} 播放 lofi,或 {bot} 跳過",
 	"MENTION_NOT_ALLOWED": "你不能在這裡使用 {command}",
 	"MENTION_TOO_LONG": "太長了,我讀不了。請用一兩句話",
@@ -702,30 +830,9 @@
 			]
 		}
 	},
-	"RESTART_NOT_LINKED": "請先在控制面板連結你的 Discord 帳號。",
-	"RESTART_NOT_ADMIN": "只有這個機器人的管理員才能重新啟動它。",
-	"RESTART_NOTHING_STAGED": "沒有等待中的新版本。如仍要重新啟動，請使用 force。",
-	"RESTART_APPLYING": "正在更新到 {version}（{subject}）並重新啟動。目前播放中的伺服器：{playing}",
-	"RESTART_IN_PLACE": "以相同版本重新啟動。目前播放中的伺服器：{playing}",
 	"MAINTENANCE_SOON": "提醒：機器人將於{start}離線約 {minutes} 分鐘進行更新。屆時音樂會停止，{end}前恢復。",
 	"MAINTENANCE_NOW": "現在離線約 {minutes} 分鐘進行更新，{end}前恢復。",
-	"MAINTENANCE_SCHEDULED": "已排定維護於{start}，離線 {minutes} 分鐘。使用中的伺服器會在 10 分鐘前收到通知。",
-	"MAINTENANCE_CANCELLED": "已取消排定的維護。",
-	"MAINTENANCE_NONE": "沒有排定的維護。",
-	"MAINTENANCE_NEXT": "下次維護：{start}，共 {minutes} 分鐘。",
-	"MAINTENANCE_WAITING": "等待套用：{version}（{subject}）",
-	"MAINTENANCE_UP_TO_DATE": "沒有等待中的新版本。",
-	"MAINTENANCE_WILL_SKIP": "沒有新版本時，定期維護會跳過。",
 	"SETTING_LOCKED": "網站管理員已鎖定此伺服器的這項設定。",
-	"SETTINGS_NO_PERMISSION": "你需要管理員權限，或是獲准變更這些設定的身分組。",
-	"MANAGERS_FORBIDDEN": "只有管理員或獲准管理身分組的身分組，才能變更哪些身分組可以管理我的設定。",
-	"MANAGERS_SET": "{role} 現在可以變更：{flags}。",
-	"MANAGERS_NO_FLAGS": "請至少選擇一項該身分組可以變更的項目，或使用 `/managers remove`。",
-	"MANAGERS_REMOVED": "{role} 已無法再變更我的設定。",
-	"MANAGERS_NOT_LISTED": "{role} 本來就沒有變更權限。",
-	"MANAGERS_NONE": "這個伺服器沒有可以變更我設定的身分組。管理員一律可以變更。",
-	"MANAGERS_LIST": "這個伺服器中可以變更我設定的身分組（管理員一律可以）：\n{list}",
-	"MANAGERS_TOO_MANY": "身分組太多了，請先移除一個。",
 	"NO_FREE_HELPER": "我已經在另一個頻道播放，而且沒有空閒的小幫手機器人可以過來。用 /addbots 邀請更多小幫手。",
 	"HELPER_ONE_QUEUE": "小幫手機器人只播放一個佇列，這裡請留空佇列選項。",
 	"HELPER_MOVED": "我被移到其他頻道，所以停止播放了。用 /play 重新開始。",
@@ -734,7 +841,8 @@
 	"NO_HELPERS": "還沒有設定任何小幫手機器人。管理員可以在控制台加入。",
 	"HELPERS_ALL_HERE": "所有小幫手機器人都已經在這個伺服器了。",
 	"HELPER_LABEL": "加入小幫手 {n}",
+	"HELPER_MAIN_ONLY": "這個指令只能用在主機器人上。請在主機器人所在的語音頻道使用。",
+	"VOICE_TRANSCRIPT_GAVE_UP": "-# 這次不會有回應了。請再叫一次我的名字。",
 	"HELPER_ADDED_LABEL": "已加入 {name}",
-	"ADD_BOTS_PAGE": "第 {page}/{pages} 頁",
-	"HELPER_MAIN_ONLY": "這個指令只能用在主機器人上。請在主機器人所在的語音頻道使用。"
+	"ADD_BOTS_PAGE": "第 {page}/{pages} 頁"
 }

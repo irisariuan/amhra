@@ -99,7 +99,16 @@
 					"description": "동영상 끼어들기 재생을 예약합니다. 최초 공개는 자동으로 시간이 정해집니다",
 					"options": {
 						"queue": {
-							"description": "끼어들 대기열, 비워 두면 1; 새 번호를 쓰면 대기열을 하나 더 만듭니다"
+							"description": "끼어들 대기열, 비워 두면 1; 새 번호를 쓰면 대기열을 하나 더 만듭니다",
+							"name": "대기열"
+						},
+						"search": {
+							"name": "검색",
+							"description": "동영상 링크 또는 YouTube 검색어"
+						},
+						"time": {
+							"name": "시간",
+							"description": "10m, 1h30m, 21:30, 2026-10-22 21:30 또는 Discord 타임스탬프. 최초 공개면 비워 두세요"
 						}
 					}
 				},
@@ -109,7 +118,13 @@
 				},
 				"cancel": {
 					"name": "취소",
-					"description": "예약 재생을 취소합니다"
+					"description": "예약 재생을 취소합니다",
+					"options": {
+						"index": {
+							"name": "번호",
+							"description": "/schedule list에 표시된 번호"
+						}
+					}
 				}
 			}
 		},
@@ -118,19 +133,24 @@
 			"description": "YouTube에서 노래 또는 재생 목록을 재생합니다",
 			"options": {
 				"search": {
-					"description": "링크를 재생하거나 YouTube에서 검색합니다"
+					"description": "링크를 재생하거나 YouTube에서 검색합니다",
+					"name": "검색"
 				},
 				"force": {
-					"description": "캐시를 건너뛰고 강제로 다운로드합니다. 노래가 제대로 재생되지 않을 때만 사용하세요"
+					"description": "캐시를 건너뛰고 강제로 다운로드합니다. 노래가 제대로 재생되지 않을 때만 사용하세요",
+					"name": "강제"
 				},
 				"volume": {
-					"description": "볼륨을 설정합니다"
+					"description": "볼륨을 설정합니다",
+					"name": "볼륨"
 				},
 				"next": {
-					"description": "다음에 재생할 곡으로 추가 (이미 재생 중인 곡이 있는 경우)"
+					"description": "다음에 재생할 곡으로 추가 (이미 재생 중인 곡이 있는 경우)",
+					"name": "다음"
 				},
 				"queue": {
-					"description": "재생할 대기열, 비워 두면 1; 새 번호를 쓰면 대기열을 하나 더 만듭니다"
+					"description": "재생할 대기열, 비워 두면 1; 새 번호를 쓰면 대기열을 하나 더 만듭니다",
+					"name": "대기열"
 				}
 			}
 		},
@@ -139,13 +159,16 @@
 			"description": "현재 노래를 건너뜁니다",
 			"options": {
 				"amount": {
-					"description": "건너뛸 곡 수"
+					"description": "건너뛸 곡 수",
+					"name": "개수"
 				},
 				"force": {
-					"description": "음악이 아닌 부분을 건너뜁니다"
+					"description": "투표 없이 강제로 건너뜁니다",
+					"name": "강제"
 				},
 				"queue": {
-					"description": "대기열 번호, 비워 두면 1"
+					"description": "대기열 번호, 비워 두면 1",
+					"name": "대기열"
 				}
 			}
 		},
@@ -154,10 +177,12 @@
 			"description": "현재 노래의 위치를 특정 타임스탬프로 변경합니다",
 			"options": {
 				"position": {
-					"description": "변경할 위치 (초 또는 (HH:)MM:SS 형식)"
+					"description": "변경할 위치 (초 또는 (HH:)MM:SS 형식)",
+					"name": "위치"
 				},
 				"queue": {
-					"description": "대기열 번호, 비워 두면 1"
+					"description": "대기열 번호, 비워 두면 1",
+					"name": "대기열"
 				}
 			}
 		},
@@ -166,10 +191,12 @@
 			"description": "대기열에서 노래를 제거합니다",
 			"options": {
 				"index": {
-					"description": "대기열에서 노래의 인덱스 (1부터 시작)"
+					"description": "대기열에서 노래의 인덱스 (1부터 시작)",
+					"name": "번호"
 				},
 				"queue": {
-					"description": "대기열 번호, 비워 두면 1"
+					"description": "대기열 번호, 비워 두면 1",
+					"name": "대기열"
 				}
 			}
 		},
@@ -178,10 +205,12 @@
 			"description": "현재 대기열을 표시합니다",
 			"options": {
 				"page": {
-					"description": "페이지 번호"
+					"description": "페이지 번호",
+					"name": "페이지"
 				},
 				"queue": {
-					"description": "대기열 번호, 비워 두면 1"
+					"description": "대기열 번호, 비워 두면 1",
+					"name": "대기열"
 				}
 			}
 		},
@@ -190,7 +219,8 @@
 			"description": "현재 노래를 일시 중지합니다",
 			"options": {
 				"queue": {
-					"description": "이 대기열만, 비워 두면 모든 대기열"
+					"description": "이 대기열만, 비워 두면 모든 대기열",
+					"name": "대기열"
 				}
 			}
 		},
@@ -199,7 +229,8 @@
 			"description": "일시 중지된 노래를 다시 시작합니다",
 			"options": {
 				"queue": {
-					"description": "이 대기열만, 비워 두면 모든 대기열"
+					"description": "이 대기열만, 비워 두면 모든 대기열",
+					"name": "대기열"
 				}
 			}
 		},
@@ -208,7 +239,8 @@
 			"description": "음악을 중지하고 대기열을 비웁니다",
 			"options": {
 				"queue": {
-					"description": "이 대기열만, 비워 두면 모든 대기열"
+					"description": "이 대기열만, 비워 두면 모든 대기열",
+					"name": "대기열"
 				}
 			}
 		},
@@ -217,10 +249,12 @@
 			"description": "볼륨을 설정합니다",
 			"options": {
 				"volume": {
-					"description": "볼륨 레벨 (0-500)"
+					"description": "볼륨 레벨 (0-500)",
+					"name": "볼륨"
 				},
 				"queue": {
-					"description": "이 대기열 자체의 음량만, 비워 두면 봇 전체 음량"
+					"description": "이 대기열 자체의 음량만, 비워 두면 봇 전체 음량",
+					"name": "대기열"
 				}
 			}
 		},
@@ -228,22 +262,27 @@
 			"description": "음높이는 그대로 두고 재생 속도를 설정합니다",
 			"options": {
 				"speed": {
-					"description": "속도 (0~10, 0.01 단위). 1이 보통이고 0이면 노래가 소리 없이 멈춥니다"
+					"description": "속도 (0~10, 0.01 단위). 1이 보통이고 0이면 노래가 소리 없이 멈춥니다",
+					"name": "속도"
 				},
 				"queue": {
-					"description": "이 대기열의 속도만. 비워 두면 대기열 1"
+					"description": "이 대기열의 속도만. 비워 두면 대기열 1",
+					"name": "대기열"
 				}
-			}
+			},
+			"name": "속도"
 		},
 		"loop": {
 			"name": "반복",
 			"description": "반복 모드를 전환합니다",
 			"options": {
 				"enabled": {
-					"description": "반복 모드를 설정합니다"
+					"description": "반복 모드를 설정합니다",
+					"name": "사용"
 				},
 				"queue": {
-					"description": "대기열 번호, 비워 두면 1"
+					"description": "대기열 번호, 비워 두면 1",
+					"name": "대기열"
 				}
 			}
 		},
@@ -256,7 +295,8 @@
 			"description": "현재 재생 중인 노래를 표시합니다",
 			"options": {
 				"queue": {
-					"description": "대기열 번호, 비워 두면 1"
+					"description": "대기열 번호, 비워 두면 1",
+					"name": "대기열"
 				}
 			}
 		},
@@ -277,7 +317,8 @@
 			"description": "현재 음악이 아닌 부분을 건너뜁니다",
 			"options": {
 				"queue": {
-					"description": "대기열 번호, 비워 두면 1"
+					"description": "대기열 번호, 비워 두면 1",
+					"name": "대기열"
 				}
 			}
 		},
@@ -306,7 +347,8 @@
 					"description": "음악 외 모드 자동 건너뛰기 설정"
 				},
 				"queue": {
-					"description": "대기열 번호, 비워 두면 1"
+					"description": "대기열 번호, 비워 두면 1",
+					"name": "대기열"
 				}
 			}
 		},
@@ -314,15 +356,19 @@
 			"description": "재생 중인 곡의 가사를 보여주거나 가사를 검색합니다",
 			"options": {
 				"search": {
-					"description": "재생 중인 곡 대신 가사를 검색합니다"
+					"description": "재생 중인 곡 대신 가사를 검색합니다",
+					"name": "검색"
 				},
 				"delay": {
-					"description": "이 곡의 가사를 모두에게 이만큼(밀리초) 늦게 표시합니다 (음수는 빠르게)"
+					"description": "이 곡의 가사를 모두에게 이만큼(밀리초) 늦게 표시합니다 (음수는 빠르게)",
+					"name": "지연"
 				},
 				"queue": {
-					"description": "대기열 번호, 비워 두면 1"
+					"description": "대기열 번호, 비워 두면 1",
+					"name": "대기열"
 				}
-			}
+			},
+			"name": "가사"
 		},
 		"mix": {
 			"name": "믹스",
@@ -330,31 +376,101 @@
 			"options": {
 				"add": {
 					"name": "추가",
-					"description": "겹친 대기열에 곡을 추가하거나, 그 곡으로 새 대기열을 만듭니다"
+					"description": "겹친 대기열에 곡을 추가하거나, 그 곡으로 새 대기열을 만듭니다",
+					"options": {
+						"search": {
+							"name": "검색",
+							"description": "동영상 링크 또는 YouTube 검색어"
+						},
+						"queue": {
+							"name": "대기열",
+							"description": "넣을 대기열 (2 이상). 비워 두면 새 대기열"
+						},
+						"volume": {
+							"name": "음량",
+							"description": "대기열 음량 (0-500). 새 대기열에서 비워 두면 100"
+						},
+						"gap": {
+							"name": "간격",
+							"description": "곡 사이 무음 초. 새 대기열에서 비워 두면 0"
+						}
+					}
 				},
 				"remove": {
 					"name": "제거",
-					"description": "겹친 대기열 또는 그 안의 곡 하나를 제거합니다"
+					"description": "겹친 대기열 또는 그 안의 곡 하나를 제거합니다",
+					"options": {
+						"queue": {
+							"name": "대기열",
+							"description": "대기열 번호 (2 이상, /mix list에 표시된 대로)"
+						},
+						"song": {
+							"name": "곡",
+							"description": "대기열 안 곡의 위치. 비워 두면 대기열 전체"
+						}
+					}
 				},
 				"skip": {
 					"name": "건너뛰기",
-					"description": "겹친 대기열을 지금 다음 곡으로 넘깁니다"
+					"description": "겹친 대기열을 지금 다음 곡으로 넘깁니다",
+					"options": {
+						"queue": {
+							"name": "대기열",
+							"description": "대기열 번호 (2 이상, /mix list에 표시된 대로)"
+						}
+					}
 				},
 				"volume": {
 					"name": "음량",
-					"description": "겹친 대기열의 음량을 설정합니다"
+					"description": "겹친 대기열의 음량을 설정합니다",
+					"options": {
+						"queue": {
+							"name": "대기열",
+							"description": "대기열 번호 (2 이상, /mix list에 표시된 대로)"
+						},
+						"volume": {
+							"name": "음량",
+							"description": "음량 (0-500)"
+						}
+					}
 				},
 				"gap": {
 					"name": "간격",
-					"description": "겹친 대기열의 곡 간격을 설정합니다"
+					"description": "겹친 대기열의 곡 간격을 설정합니다",
+					"options": {
+						"queue": {
+							"name": "대기열",
+							"description": "대기열 번호 (2 이상, /mix list에 표시된 대로)"
+						},
+						"seconds": {
+							"name": "초",
+							"description": "곡 사이 무음 초"
+						}
+					}
 				},
 				"loop": {
 					"name": "반복",
-					"description": "겹친 대기열을 반복합니다"
+					"description": "겹친 대기열을 반복합니다",
+					"options": {
+						"queue": {
+							"name": "대기열",
+							"description": "대기열 번호 (2 이상, /mix list에 표시된 대로)"
+						},
+						"enabled": {
+							"name": "사용",
+							"description": "켜기 또는 끄기. 비워 두면 전환"
+						}
+					}
 				},
 				"main": {
 					"name": "메인",
-					"description": "믹스 내 대기열 1 자체의 음량을 설정합니다"
+					"description": "믹스 내 대기열 1 자체의 음량을 설정합니다",
+					"options": {
+						"volume": {
+							"name": "음량",
+							"description": "음량 (0-500)"
+						}
+					}
 				},
 				"list": {
 					"name": "목록",
@@ -362,18 +478,57 @@
 				}
 			}
 		},
-		"voicecommands": {
-			"name": "음성명령",
-			"description": "음성 채널에서 제 이름을 들을지 켜거나 끕니다",
+		"privacy": {
+			"description": "저장된 당신의 데이터를 보고, 고르고, 삭제하거나 내려받습니다",
+			"name": "개인정보",
 			"options": {
-				"enabled": {
-					"name": "사용",
-					"description": "\"엠하라\" 다음에 하는 말을 명령으로 실행합니다"
+				"show": {
+					"name": "보기",
+					"description": "저장된 당신의 데이터와 선택한 설정을 봅니다"
+				},
+				"set": {
+					"name": "설정",
+					"description": "데이터 종류별로 켜거나 끕니다. 끄면 저장된 것도 삭제합니다",
+					"options": {
+						"option": {
+							"name": "항목",
+							"description": "켜거나 끌 항목",
+							"choices": {
+								"listenHistory": "재생 기록 (라디오가 취향을 학습)",
+								"usageHistory": "사용 기록 (명령어 통계)",
+								"wakeClips": "음성 클립 (이름 인식 개선용)",
+								"transcriptLogs": "봇 로그의 음성 받아쓰기",
+								"voiceMemory": "음성 이어 말하기 (최근 1분 기억)",
+								"chatContext": "채팅 맥락 (저를 태그할 때 최근 메시지)"
+							}
+						},
+						"enabled": {
+							"name": "사용",
+							"description": "켜면 허용, 끄면 중지하고 삭제"
+						}
+					}
+				},
+				"forget": {
+					"name": "삭제",
+					"description": "선택한 설정은 그대로 두고 저장된 당신의 데이터를 삭제합니다",
+					"options": {
+						"what": {
+							"name": "대상",
+							"description": "삭제할 것",
+							"choices": {
+								"listenHistory": "재생 기록",
+								"usageHistory": "사용 기록",
+								"wakeClips": "음성 클립",
+								"all": "전부"
+							}
+						}
+					}
+				},
+				"export": {
+					"name": "내려받기",
+					"description": "저장된 당신의 데이터를 모두 내려받습니다"
 				}
 			}
-		},
-		"privacy": {
-			"description": "저장된 당신의 데이터를 보고, 고르고, 삭제하거나 내려받습니다"
 		},
 		"transcript": {
 			"name": "받아쓰기",
@@ -396,15 +551,22 @@
 			}
 		},
 		"voicelanguage": {
-			"description": "사용하는 언어를 순서대로 고르고 제가 답할 언어를 고릅니다"
+			"description": "사용하는 언어를 순서대로 고르고 제가 답할 언어를 고릅니다",
+			"name": "음성언어"
 		},
 		"radio": {
 			"description": "당신과 이 서버의 재생 기록에서 고른 곡을 계속 재생합니다",
 			"options": {
 				"enabled": {
-					"description": "라디오 켜기/끄기. 비워 두면 전환"
+					"description": "라디오 켜기/끄기. 비워 두면 전환",
+					"name": "사용"
 				}
-			}
+			},
+			"name": "라디오"
+		},
+		"addbots": {
+			"name": "도우미추가",
+			"description": "도우미 봇을 초대해 여러 음성 채널에서 동시에 음악을 재생합니다"
 		}
 	},
 	"SEARCH_PICK": "원하는 곡이 아닌가요? 아래에서 다른 검색 결과를 선택하세요.",
@@ -464,19 +626,10 @@
 	"MIX_GAP_SET": "대기열 {track}의 곡 간격을 {seconds}초로 설정했습니다",
 	"MIX_LOOP_ON": "대기열 {track}을(를) 반복합니다",
 	"MIX_LOOP_OFF": "대기열 {track} 반복을 껐습니다",
-	"VOICE_COMMANDS_ON": "음성 명령을 켰습니다. \"엠하라\"라고 부른 뒤 명령을 말하세요. 예: \"엠하라, 다음 곡\"",
-	"VOICE_COMMANDS_OFF": "음성 명령을 껐습니다. 이 서버에서 더 이상 듣지 않습니다.",
-	"VOICE_COMMANDS_ALREADY_ON": "음성 명령이 이미 켜져 있습니다.",
-	"VOICE_COMMANDS_ALREADY_OFF": "음성 명령이 이미 꺼져 있습니다.",
-	"AUTO_JOIN_ON": "다른 음성 채널에 있지 않을 때 누군가 음성 채널에 들어오면 자동으로 참여합니다.",
-	"AUTO_JOIN_OFF": "요청받을 때만 음성 채널에 참여합니다.",
-	"AUTO_JOIN_ALREADY_ON": "자동 참여가 이미 켜져 있습니다.",
-	"AUTO_JOIN_ALREADY_OFF": "자동 참여가 이미 꺼져 있습니다.",
-	"VOICE_COMMANDS_UNAVAILABLE": "이 봇에서는 음성 명령을 쓸 수 없습니다. 봇 주인이 VOICE_COMMANDS와 Rust 음성 사이드카를 켜야 합니다.",
-	"VOICE_LISTENING_NOTICE": "🎙️ **이 채널에서 제 이름을 듣고 있습니다.** \"엠하라\"라고 부른 뒤 명령을 말하세요 (예: \"엠하라, 일시정지\", \"엠하라, 다음 곡\"). 이름 바로 뒤에 한 말만 글자로 바뀌고, 그 글은 명령을 실행하는 데만 쓰입니다. `/transcript`를 켠 사람은 한 말도 채팅에 표시됩니다. 서버 관리 권한이 있는 사람은 `/voicecommands`로 끌 수 있습니다.",
-	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **이 채널에서 제 이름을 듣고 있습니다.** \"엠하라\"라고 부른 뒤 명령을 말하세요 (예: \"엠하라, 일시정지\", \"엠하라, 다음 곡\"). 이름 바로 뒤에 한 말만 글자로 바뀌고, 그 글은 명령을 실행하는 데만 쓰입니다. 이름을 더 잘 알아듣도록, 이름이 들린 1초 남짓한 소리를 저장합니다. `/privacy`에서 본인 것을 끌 수 있습니다. `/transcript`를 켠 사람은 한 말도 채팅에 표시됩니다. 서버 관리 권한이 있는 사람은 `/voicecommands`로 끌 수 있습니다.",
-	"VOICE_LISTENING_NEWCOMER": "🎙️ {users}님, 여기서는 음성 명령이 켜져 있어서 제 이름 \"엠하라\"를 듣고 있습니다. `/voicecommands`를 참고하세요.",
-	"VOICE_LISTENING_NEWCOMER_CLIPS": "🎙️ {users}님, 여기서는 음성 명령이 켜져 있어서 제 이름 \"엠하라\"를 듣고 있습니다. 이름을 더 잘 알아듣도록, 이름이 들린 1초 남짓한 소리를 저장합니다. `/privacy`에서 본인 것을 끌 수 있습니다. `/voicecommands`를 참고하세요.",
+	"VOICE_LISTENING_NOTICE": "🎙️ **이 채널에서 제 이름을 듣고 있습니다.** \"엠하라\"라고 부른 뒤 명령을 말하세요 (예: \"엠하라, 일시정지\", \"엠하라, 다음 곡\"). 이름 바로 뒤에 한 말만 글자로 바뀌고, 그 글은 명령을 실행하는 데만 쓰입니다. `/transcript`를 켠 사람은 한 말도 채팅에 표시됩니다. 서버 관리자는 대시보드(`/dashboard`)에서 끌 수 있습니다.",
+	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **이 채널에서 제 이름을 듣고 있습니다.** \"엠하라\"라고 부른 뒤 명령을 말하세요 (예: \"엠하라, 일시정지\", \"엠하라, 다음 곡\"). 이름 바로 뒤에 한 말만 글자로 바뀌고, 그 글은 명령을 실행하는 데만 쓰입니다. 이름을 더 잘 알아듣도록, 이름이 들린 1초 남짓한 소리를 저장합니다. `/privacy`에서 본인 것을 끌 수 있습니다. `/transcript`를 켠 사람은 한 말도 채팅에 표시됩니다. 서버 관리자는 대시보드(`/dashboard`)에서 끌 수 있습니다.",
+	"VOICE_LISTENING_NEWCOMER": "🎙️ {users}님, 여기서는 음성 명령이 켜져 있어서 제 이름 \"엠하라\"를 듣고 있습니다. 서버 관리자는 대시보드에서 끌 수 있습니다.",
+	"VOICE_LISTENING_NEWCOMER_CLIPS": "🎙️ {users}님, 여기서는 음성 명령이 켜져 있어서 제 이름 \"엠하라\"를 듣고 있습니다. 이름을 더 잘 알아듣도록, 이름이 들린 1초 남짓한 소리를 저장합니다. `/privacy`에서 본인 것을 끌 수 있습니다. 서버 관리자는 대시보드에서 끌 수 있습니다.",
 	"VOICE_HEARD": "-# 🎙️ {user}: {command}",
 	"VOICE_HEARD_TRANSCRIPT": "-# 🎙️ {user}: “{text}” → {command}",
 	"VOICE_TRANSCRIPT_LISTENING_1": "-# 🎙️ {user}: 듣는 중…",
@@ -497,6 +650,7 @@
 	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}: “{text}” → {command}",
 	"MENTION_WORKING": "-# 💬 {command}…",
 	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "음악만 도와드릴 수 있어요. 예: {bot} 로파이 틀어줘, {bot} 스킵",
 	"MENTION_NOT_ALLOWED": "여기서는 {command}을(를) 쓸 수 없어요",
 	"MENTION_TOO_LONG": "너무 길어서 읽을 수 없어요. 한두 문장으로 말해 주세요",
@@ -659,30 +813,9 @@
 			]
 		}
 	},
-	"RESTART_NOT_LINKED": "먼저 대시보드에서 Discord 계정을 연결하세요.",
-	"RESTART_NOT_ADMIN": "이 봇의 관리자만 재시작할 수 있습니다.",
-	"RESTART_NOTHING_STAGED": "대기 중인 새 버전이 없습니다. 그래도 재시작하려면 force를 사용하세요.",
-	"RESTART_APPLYING": "{version}({subject})(으)로 업데이트하고 재시작합니다. 지금 재생 중인 서버: {playing}",
-	"RESTART_IN_PLACE": "같은 버전으로 재시작합니다. 지금 재생 중인 서버: {playing}",
 	"MAINTENANCE_SOON": "알림: 봇이 {start} 업데이트를 위해 약 {minutes}분 동안 오프라인이 됩니다. 그동안 음악이 멈추며 {end}까지 돌아옵니다.",
 	"MAINTENANCE_NOW": "업데이트를 위해 약 {minutes}분 동안 오프라인이 됩니다. {end}까지 돌아옵니다.",
-	"MAINTENANCE_SCHEDULED": "{start}에 점검을 예약했습니다({minutes}분 동안 오프라인). 사용 중인 서버에는 10분 전에 알립니다.",
-	"MAINTENANCE_CANCELLED": "예약된 점검을 취소했습니다.",
-	"MAINTENANCE_NONE": "예약된 점검이 없습니다.",
-	"MAINTENANCE_NEXT": "다음 점검: {start}, {minutes}분 동안",
-	"MAINTENANCE_WAITING": "적용 대기 중: {version} ({subject})",
-	"MAINTENANCE_UP_TO_DATE": "대기 중인 새 버전이 없습니다.",
-	"MAINTENANCE_WILL_SKIP": "새로운 것이 없는 동안 정기 점검은 건너뜁니다.",
 	"SETTING_LOCKED": "이 설정은 웹 관리자가 이 서버에서 잠가 두었습니다.",
-	"SETTINGS_NO_PERMISSION": "관리자 권한이나 이 설정을 변경하도록 허용된 역할이 필요합니다.",
-	"MANAGERS_FORBIDDEN": "설정을 관리할 역할은 관리자 또는 역할 관리가 허용된 역할만 변경할 수 있습니다.",
-	"MANAGERS_SET": "{role} 역할이 이제 변경할 수 있는 항목: {flags}.",
-	"MANAGERS_NO_FLAGS": "역할이 변경할 수 있는 항목을 하나 이상 선택하거나 `/managers remove`를 사용하세요.",
-	"MANAGERS_REMOVED": "{role} 역할은 더 이상 설정을 변경할 수 없습니다.",
-	"MANAGERS_NOT_LISTED": "{role} 역할에는 변경 권한이 없었습니다.",
-	"MANAGERS_NONE": "이 서버에는 설정을 변경할 수 있는 역할이 없습니다. 관리자는 언제나 변경할 수 있습니다.",
-	"MANAGERS_LIST": "이 서버에서 설정을 변경할 수 있는 역할 (관리자는 언제나 가능):\n{list}",
-	"MANAGERS_TOO_MANY": "역할이 너무 많습니다. 먼저 하나를 제거하세요.",
 	"NO_FREE_HELPER": "이미 다른 채널에서 재생 중이고, 올 수 있는 도우미 봇이 없어요. /addbots 로 도우미를 더 초대하세요.",
 	"HELPER_ONE_QUEUE": "도우미 봇은 대기열 하나만 재생해요. 여기서는 대기열 옵션을 비워 두세요.",
 	"HELPER_MOVED": "다른 채널로 옮겨져서 재생을 멈췄어요. /play 로 다시 시작하세요.",
@@ -691,7 +824,8 @@
 	"NO_HELPERS": "아직 설정된 도우미 봇이 없어요. 관리자가 대시보드에서 추가할 수 있어요.",
 	"HELPERS_ALL_HERE": "모든 도우미 봇이 이미 이 서버에 있어요.",
 	"HELPER_LABEL": "도우미 {n} 추가",
+	"HELPER_MAIN_ONLY": "이 명령어는 메인 봇에서만 쓸 수 있어요. 메인 봇이 있는 음성 채널에서 사용해 주세요.",
+	"VOICE_TRANSCRIPT_GAVE_UP": "-# 이 요청에는 더 이상 응답이 오지 않아요. 다시 제 이름을 불러 주세요.",
 	"HELPER_ADDED_LABEL": "{name} 추가됨",
-	"ADD_BOTS_PAGE": "{page}/{pages} 페이지",
-	"HELPER_MAIN_ONLY": "이 명령어는 메인 봇에서만 쓸 수 있어요. 메인 봇이 있는 음성 채널에서 사용해 주세요."
+	"ADD_BOTS_PAGE": "{page}/{pages} 페이지"
 }

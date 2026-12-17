@@ -283,6 +283,14 @@ export function connectionByKey(key: string) {
 const helperJoins = new Map<string, Promise<NativeConnection>>();
 
 /**
+ * A helper is already on its way to this channel. Callers count that as a
+ * free helper, and their join shares the one in flight.
+ */
+export function helperJoinPending(guildId: string, channelId: string) {
+	return helperJoins.has(`${guildId}:${channelId}`);
+}
+
+/**
  * Seat a free helper in this channel and register its connection. Resolves
  * once the fleet has handed the helper's sidecar its credentials, so commands
  * sent from then on are taken. Rejects with the fleet's `JoinRefused`.
@@ -298,6 +306,8 @@ export function joinHelperVoice(channel: VoiceBasedChannel): Promise<NativeConne
 		if (!fleet) throw new JoinRefused("notRunning");
 		const seat = await fleet.join(channel.guild.id, channel.id);
 		const guildId = channel.guild.id;
+		// A `left` that came with the `joined` has already run: don't save a dead seat
+		if (!fleet.isSeated(seat.botId, guildId)) throw new JoinRefused("botLost");
 		const connection = new NativeConnection(
 			guildId,
 			channel.id,
@@ -438,12 +448,14 @@ export function nativeResume(key: string, queueId: QueueName | null) {
 	send(key, { type: "resume", guildId: guildOfKey(key), queueId });
 }
 
-export function nativeSeek(key: string, queueId: QueueName, positionMs: number) {
+/** `trackId` is the track the seek is for: the sidecar ignores it if another is playing by then. */
+export function nativeSeek(key: string, queueId: QueueName, positionMs: number, trackId: string | null) {
 	send(key, {
 		type: "seek",
 		guildId: guildOfKey(key),
 		queueId,
 		positionMs: Math.max(0, Math.round(positionMs)),
+		trackId,
 	});
 }
 

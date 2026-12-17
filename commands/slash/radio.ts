@@ -60,7 +60,10 @@ export default {
 			});
 		}
 		if (scopedHelper(interaction.guild.id))
-			return await interaction.reply({ content: languageText("helper_main_only", language) });
+			return await interaction.reply({
+				content: languageText("helper_main_only", language),
+				flags: MessageFlags.Ephemeral,
+			});
 		const existing = client.player.get(interaction.guild.id);
 		const wanted =
 			interaction.options.getBoolean("enabled") ??

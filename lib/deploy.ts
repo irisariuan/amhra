@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
  * that restarts itself mid-song is worse than one that is a few commits behind.
  *
  * Applying is two steps that meet in this file. The bot sets `applyRequested`
- * and exits, either because an admin ran /restart or because lib/autoUpgrade.ts
+ * and exits, either because an admin applied it from the dashboard or because lib/autoUpgrade.ts
  * saw that no server was listening to anything. The supervisor, which restarts
  * the bot on every exit, sees the flag while the process is down, fast-forwards
  * the checkout, moves the staged build in, and starts the new version. The swap
@@ -48,7 +48,7 @@ export interface PendingRelease {
 	/**
 	 * Set when the release must not be applied without a person: a changed
 	 * database schema needs `prisma db push`, which nothing here runs. The bot
-	 * leaves such a release for /restart.
+	 * leaves such a release for an admin to apply from the dashboard.
 	 */
 	manualReason?: string;
 }
@@ -73,7 +73,19 @@ export interface NativeBuild {
 export interface DeployState {
 	/** The commit currently running, as of the last apply. */
 	applied?: { sha: string; appliedAt: string };
-	/** Built, tested, and ready — the thing /restart applies. */
+	/**
+	 * Where the live checkout's source is when someone moved it by hand (a
+	 * `git pull`) past `applied`. Only the source moved: the built code (dist,
+	 * node_modules, the Rust binaries) is still from `applied`. Cleared by the
+	 * next apply or rollback.
+	 */
+	liveHead?: {
+		sha: string;
+		seenAt: string;
+		/** Releases dropped because the checkout already had them. */
+		skipped?: string[];
+	};
+	/** Built, tested, and ready — the thing the dashboard's Apply applies. */
 	pending?: PendingRelease;
 	/**
 	 * A commit whose staging build failed. Kept so the agent stops retrying a
@@ -98,7 +110,7 @@ export interface DeployState {
 	 * supervisor updates and keeps it off until then (ISO time).
 	 */
 	maintenanceUntil?: string;
-	/** A one-off maintenance window an admin scheduled with /maintenance. */
+	/** A one-off maintenance window an admin scheduled from the dashboard. */
 	maintenance?: OneOffWindow;
 	/**
 	 * A release being built in staging right now (`pending` is cleared while
@@ -383,6 +395,21 @@ export function requestRestart(): void {
  */
 export function requestCheck(): void {
 	updateDeployState((state) => ({ ...state, checkRequested: new Date().toISOString() }));
+}
+
+/**
+ * When the live checkout was pulled by hand past the last apply: what to tell
+ * a person, as the built code still comes from that apply.
+ */
+export function handPulled(state = readDeployState()) {
+	const head = state?.liveHead?.sha;
+	const built = state?.applied?.sha;
+	if (!head || head === built) return null;
+	return {
+		sha: head,
+		builtFrom: built ?? null,
+		note: `source pulled by hand to ${head.slice(0, 7)}; built code is from ${built ? built.slice(0, 7) : "an unknown commit"}`,
+	};
 }
 
 /**

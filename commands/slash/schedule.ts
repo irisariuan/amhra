@@ -1,6 +1,6 @@
 import { type Command } from "../../lib/interaction";
 
-import { SlashCommandBuilder } from "discord.js";
+import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import { languageText } from "../../lib/language";
 import { dcb, misc } from "../../lib/misc";
 import { searchYouTube } from "../../lib/youtube";
@@ -160,7 +160,10 @@ export default {
 			});
 		}
 		if (scopedHelper(interaction.guild.id))
-			return await interaction.reply({ content: languageText("helper_main_only", language) });
+			return await interaction.reply({
+				content: languageText("helper_main_only", language),
+				flags: MessageFlags.Ephemeral,
+			});
 
 		const input = interaction.options.getString("search", true);
 		const timeInput = interaction.options.getString("time");

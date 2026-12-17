@@ -327,14 +327,6 @@
 				}
 			}
 		},
-		"voicecommands": {
-			"description": "Turn listening for my name in voice channels on or off",
-			"options": {
-				"enabled": {
-					"description": "Listen for \"Amhra\" and act on what follows"
-				}
-			}
-		},
 		"privacy": {
 			"description": "See and choose what I keep about you, delete it or download it"
 		},
@@ -423,19 +415,10 @@
 	"MIX_GAP_SET": "Queue {track} now leaves {seconds}s between songs",
 	"MIX_LOOP_ON": "Queue {track} now loops",
 	"MIX_LOOP_OFF": "Queue {track} no longer loops",
-	"VOICE_COMMANDS_ON": "Voice commands are on. Say \"Amhra\" (em-ha-ra) and then a command, like \"Amhra, skip this song\".",
-	"VOICE_COMMANDS_OFF": "Voice commands are off. I no longer listen in this server.",
-	"VOICE_COMMANDS_ALREADY_ON": "Voice commands are already on.",
-	"VOICE_COMMANDS_ALREADY_OFF": "Voice commands are already off.",
-	"AUTO_JOIN_ON": "I'll join a voice channel when someone joins one, as long as I'm not in another.",
-	"AUTO_JOIN_OFF": "I'll only join voice channels when asked.",
-	"AUTO_JOIN_ALREADY_ON": "Auto-join is already on.",
-	"AUTO_JOIN_ALREADY_OFF": "Auto-join is already off.",
-	"VOICE_COMMANDS_UNAVAILABLE": "Voice commands are not available on this bot. Its owner has to turn on VOICE_COMMANDS and the Rust voice sidecar.",
-	"VOICE_LISTENING_NOTICE": "🎙️ **I'm listening for my name in this channel.** Say \"Amhra\" (em-ha-ra) and then a command: \"Amhra, pause\", \"Amhra, skip this song\", \"Amhra, play Bohemian Rhapsody\". Only what you say right after my name is turned into text, and that text is only used to run the command. Anyone who turns on `/transcript` also has what they said shown in the chat. Anyone with Manage Server can turn this off with `/voicecommands`.",
-	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **I'm listening for my name in this channel.** Say \"Amhra\" (em-ha-ra) and then a command: \"Amhra, pause\", \"Amhra, skip this song\", \"Amhra, play Bohemian Rhapsody\". Only what you say right after my name is turned into text, and that text is only used to run the command. To help me hear my name better, the second or so of audio in which I hear it is saved. Turn this off for yourself with `/privacy`. Anyone who turns on `/transcript` also has what they said shown in the chat. Anyone with Manage Server can turn this off with `/voicecommands`.",
-	"VOICE_LISTENING_NEWCOMER": "🎙️ Heads up, {users}: voice commands are on here, so I listen for my name, \"Amhra\". See `/voicecommands`.",
-	"VOICE_LISTENING_NEWCOMER_CLIPS": "🎙️ Heads up, {users}: voice commands are on here, so I listen for my name, \"Amhra\". The second or so of audio in which I hear it is saved to help me hear it better. Turn this off for yourself with `/privacy`. See `/voicecommands`.",
+	"VOICE_LISTENING_NOTICE": "🎙️ **I'm listening for my name in this channel.** Say \"Amhra\" (em-ha-ra) and then a command: \"Amhra, pause\", \"Amhra, skip this song\", \"Amhra, play Bohemian Rhapsody\". Only what you say right after my name is turned into text, and that text is only used to run the command. Anyone who turns on `/transcript` also has what they said shown in the chat. The server's admins can turn this off on the dashboard (`/dashboard`).",
+	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **I'm listening for my name in this channel.** Say \"Amhra\" (em-ha-ra) and then a command: \"Amhra, pause\", \"Amhra, skip this song\", \"Amhra, play Bohemian Rhapsody\". Only what you say right after my name is turned into text, and that text is only used to run the command. To help me hear my name better, the second or so of audio in which I hear it is saved. Turn this off for yourself with `/privacy`. Anyone who turns on `/transcript` also has what they said shown in the chat. The server's admins can turn this off on the dashboard (`/dashboard`).",
+	"VOICE_LISTENING_NEWCOMER": "🎙️ Heads up, {users}: voice commands are on here, so I listen for my name, \"Amhra\". The server's admins can turn this off on the dashboard.",
+	"VOICE_LISTENING_NEWCOMER_CLIPS": "🎙️ Heads up, {users}: voice commands are on here, so I listen for my name, \"Amhra\". The second or so of audio in which I hear it is saved to help me hear it better. Turn this off for yourself with `/privacy`. The server's admins can turn this off on the dashboard.",
 	"VOICE_HEARD": "-# 🎙️ {user}: {command}",
 	"VOICE_HEARD_TRANSCRIPT": "-# 🎙️ {user}: “{text}” → {command}",
 	"VOICE_TRANSCRIPT_LISTENING_1": "-# 🎙️ {user}: listening…",
@@ -456,6 +439,7 @@
 	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}: “{text}” → {command}",
 	"MENTION_WORKING": "-# 💬 {command}…",
 	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "I only do music. Try {bot} play some lofi, or {bot} skip",
 	"MENTION_NOT_ALLOWED": "You can't use {command} here",
 	"MENTION_TOO_LONG": "That's too long for me to read. Keep it to a sentence or two",
@@ -671,30 +655,9 @@
 			]
 		}
 	},
-	"RESTART_NOT_LINKED": "Link your Discord account from the dashboard first.",
-	"RESTART_NOT_ADMIN": "Only an admin of this bot can restart it.",
-	"RESTART_NOTHING_STAGED": "There is no new version waiting. Use force to restart anyway.",
-	"RESTART_APPLYING": "Updating to {version} ({subject}) and restarting. Servers playing now: {playing}.",
-	"RESTART_IN_PLACE": "Restarting on the same version. Servers playing now: {playing}.",
 	"MAINTENANCE_SOON": "Heads up: the bot goes offline {start} for about {minutes} minutes to update. Music will stop then and it will be back by {end}.",
 	"MAINTENANCE_NOW": "Going offline now for about {minutes} minutes to update. Back by {end}.",
-	"MAINTENANCE_SCHEDULED": "Maintenance scheduled {start}, offline for {minutes} minutes. Servers in use are told 10 minutes before.",
-	"MAINTENANCE_CANCELLED": "The scheduled maintenance is cancelled.",
-	"MAINTENANCE_NONE": "No maintenance is scheduled.",
-	"MAINTENANCE_NEXT": "Next maintenance: {start}, for {minutes} minutes.",
-	"MAINTENANCE_WAITING": "Waiting to be put in: {version} ({subject}).",
-	"MAINTENANCE_UP_TO_DATE": "Nothing new is waiting.",
-	"MAINTENANCE_WILL_SKIP": "The repeating window is skipped while there is nothing new.",
 	"SETTING_LOCKED": "A web admin has locked this setting for this server.",
-	"SETTINGS_NO_PERMISSION": "You need the Administrator permission, or a role that was allowed to change these settings.",
-	"MANAGERS_FORBIDDEN": "Only an administrator, or a role allowed to manage roles, can change which roles manage my settings.",
-	"MANAGERS_SET": "{role} can now change: {flags}.",
-	"MANAGERS_NO_FLAGS": "Pick at least one thing the role may change, or use `/managers remove`.",
-	"MANAGERS_REMOVED": "{role} can no longer change my settings.",
-	"MANAGERS_NOT_LISTED": "{role} was not allowed to change anything.",
-	"MANAGERS_NONE": "No roles can change my settings here. Administrators always can.",
-	"MANAGERS_LIST": "Roles that can change my settings here (administrators always can):\n{list}",
-	"MANAGERS_TOO_MANY": "That is too many roles. Remove one first.",
 	"NO_FREE_HELPER": "I'm already playing in another channel, and no helper bot is free to come to yours. Use /addbots to invite more helpers.",
 	"HELPER_ONE_QUEUE": "Helper bots play one queue. Leave the queue option empty here.",
 	"HELPER_MOVED": "I was moved to another channel, so I stopped playing. Use /play to start again.",
@@ -703,7 +666,8 @@
 	"NO_HELPERS": "No helper bots are set up yet. An admin can add them on the dashboard.",
 	"HELPERS_ALL_HERE": "Every helper bot is already in this server.",
 	"HELPER_LABEL": "Add helper {n}",
+	"HELPER_MAIN_ONLY": "This command works only with the main bot. Use it from the main bot's voice channel.",
+	"VOICE_TRANSCRIPT_GAVE_UP": "-# No answer is coming for this one. Say my name to try again.",
 	"HELPER_ADDED_LABEL": "Added {name}",
-	"ADD_BOTS_PAGE": "Page {page}/{pages}",
-	"HELPER_MAIN_ONLY": "This command works only with the main bot. Use it from the main bot's voice channel."
+	"ADD_BOTS_PAGE": "Page {page}/{pages}"
 }

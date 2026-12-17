@@ -123,7 +123,7 @@ export function startAutoUpgrade(
 				const note = `needs-admin ${pending?.sha}`;
 				if (note !== lastNote) {
 					globalApp.important(
-						`Version ${pending?.sha.slice(0, 7)} is staged but needs an admin: ${pending?.manualReason}. Apply it with /restart.`,
+						`Version ${pending?.sha.slice(0, 7)} is staged but needs an admin: ${pending?.manualReason}. Apply it from the dashboard's Overview.`,
 					);
 					lastNote = note;
 				}

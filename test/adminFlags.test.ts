@@ -51,4 +51,8 @@ describe("web admin flags", () => {
 		expect(withAdminFlags(7, [])).toBe(5);
 		expect(withAdminFlags(7, ["operate"])).toBe(5 | Permission.Operate);
 	});
+
+	test("a revoke (tools/grantAdmin.ts --revoke) clears pieces given one by one too", () => {
+		expect(withAdminFlags(5 | Permission.Servers | Permission.ManageAdmins, [])).toBe(5);
+	});
 });

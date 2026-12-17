@@ -64,6 +64,20 @@ struct Slot {
 	id: String,
 	reader: CacheReader,
 	started: bool,
+	/// Frames sent since the track started or last jumped, so a fade warms
+	/// its codecs only on audio the listener actually heard.
+	heard: usize,
+}
+
+impl Slot {
+	fn new(id: String, reader: CacheReader) -> Self {
+		Self { id, reader, started: false, heard: 0 }
+	}
+
+	/// Up to `PRIME_FRAMES` of the frames just heard, oldest first.
+	fn primes(&self) -> Vec<&[u8]> {
+		(1..=PRIME_FRAMES.min(self.heard)).rev().filter_map(|back| self.reader.previous_frame(back)).collect()
+	}
 }
 
 impl std::fmt::Debug for Slot {
@@ -95,11 +109,14 @@ struct Fade {
 	total_ms: u32,
 	/// Whether the fader has been set up for this seam yet.
 	primed: bool,
+	/// The incoming track was seeked since the last frame mixed, so its side
+	/// of the fader starts again at the new spot.
+	reseat: bool,
 }
 
 impl Fade {
 	fn over(total_ms: u16) -> Self {
-		Self { elapsed_ms: 0, total_ms: total_ms as u32, primed: false }
+		Self { elapsed_ms: 0, total_ms: total_ms as u32, primed: false, reseat: false }
 	}
 }
 
@@ -255,7 +272,7 @@ impl Player {
 	pub fn play(&mut self, id: impl Into<String>, reader: CacheReader) {
 		// A direct play is a cut: whatever was still fading out goes with it.
 		self.drop_outgoing();
-		self.active = Some(Slot { id: id.into(), reader, started: false });
+		self.active = Some(Slot::new(id.into(), reader));
 		self.starving = false;
 		self.reset_stretch();
 	}
@@ -265,7 +282,7 @@ impl Player {
 	/// Safe to call repeatedly — the queue head changing is exactly when it
 	/// should be called — because nothing is consumed until the switch.
 	pub fn set_next(&mut self, id: impl Into<String>, reader: CacheReader) {
-		self.standby = Some(Slot { id: id.into(), reader, started: false });
+		self.standby = Some(Slot::new(id.into(), reader));
 	}
 
 	pub fn clear_next(&mut self) {
@@ -306,13 +323,14 @@ impl Player {
 		};
 		self.starving = false;
 		let landed = slot.reader.seek(timestamp_ms);
+		slot.heard = 0;
 		// Mid-fade only the track coming in jumps: the one going out keeps
-		// fading, and the mix re-primes at the new spot on the next frame. A
-		// seek still waiting for its audio has nothing to mix, so it ends the
-		// fade as before.
+		// fading, and the mix picks the incoming side up at the new spot on
+		// the next frame. A seek still waiting for its audio has nothing to
+		// mix, so it ends the fade as before.
 		let pending = slot.reader.peek_frame(0).is_none();
 		match self.fade.as_mut() {
-			Some(fade) if !pending => fade.primed = false,
+			Some(fade) if !pending => fade.reseat = true,
 			_ => self.drop_outgoing(),
 		}
 		self.reset_stretch();
@@ -366,6 +384,16 @@ impl Player {
 		// A fade needs a frame from each track at once, which no borrow of a
 		// single slot can give, so it is mixed into the fader's own buffer and
 		// only borrowed from there once every slot borrow has ended.
+		// Inside the window, a next track that is not ready yet (a stream
+		// queued late) is checked every tick rather than once a second, so the
+		// fade does not start late.
+		if self.fade.is_none()
+			&& self.in_crossfade_window()
+			&& let Some(next) = self.standby.as_mut()
+			&& next.reader.peek_frame(1).is_none()
+		{
+			let _ = next.reader.refresh();
+		}
 		if self.fade.is_none() && self.should_start_crossfade() {
 			self.hand_over(self.fades.crossfade_ms);
 		}
@@ -386,6 +414,7 @@ impl Player {
 					self.events.push(Event::Started(slot.id.clone()));
 				}
 				self.starving = false;
+				slot.heard += 1;
 				let (bytes, _) = slot.reader.next_frame().expect("step checked a frame is ready");
 				let samples = packet_info(bytes).map_or(960, |info| info.samples());
 				Tick::Frame { bytes, samples }
@@ -429,6 +458,7 @@ impl Player {
 						events.push(Event::Started(slot.id.clone()));
 					}
 					*starving = false;
+					slot.heard += 1;
 					let (bytes, _) = slot.reader.next_frame().expect("step checked a frame is ready");
 					stretch.as_mut().expect("built above").feed(bytes);
 				}
@@ -449,12 +479,24 @@ impl Player {
 	/// coming, and a fade that starts too late is worse than none. A track
 	/// whose length the container never declared simply hard-cuts.
 	fn should_start_crossfade(&self) -> bool {
-		if self.fades.crossfade_ms == 0 {
-			return false;
-		}
 		// The mix reads one frame ahead on the incoming side; wait a tick
 		// rather than start a fade that would fail on its first frame.
-		if !self.standby.as_ref().is_some_and(|next| next.reader.peek_frame(1).is_some()) {
+		// Packets of different lengths cannot be mixed: such a pair never
+		// starts a fade, and gets the gapless switch at the real end instead
+		// of a cut that loses the outgoing tail.
+		let length = |slot: &Slot| slot.reader.peek_frame(0).and_then(packet_info).map(|info| info.samples());
+		self.standby.as_ref().is_some_and(|next| {
+			next.reader.peek_frame(1).is_some()
+				&& self.active.as_ref().is_none_or(|now| match (length(now), length(next)) {
+					(Some(a), Some(b)) => a == b,
+					_ => true,
+				})
+		}) && self.in_crossfade_window()
+	}
+
+	/// Whether the active track has reached the point a crossfade starts at.
+	fn in_crossfade_window(&self) -> bool {
+		if self.fades.crossfade_ms == 0 {
 			return false;
 		}
 		let Some(slot) = self.active.as_ref() else { return false };
@@ -463,8 +505,14 @@ impl Player {
 		if !slot.reader.is_complete() {
 			return false;
 		}
-		let Some(duration) = slot.reader.duration_ms() else { return false };
-		duration.saturating_sub(slot.reader.position_ms()) <= self.fades.crossfade_ms as u32
+		let Some(declared) = slot.reader.duration_ms() else { return false };
+		// Complete means every frame is demuxed, so where the audio really
+		// ends is known, and beats a declared length that can be longer.
+		let end = match slot.reader.buffered_ms() {
+			0 => declared,
+			real => real,
+		};
+		end.saturating_sub(slot.reader.position_ms()) <= self.fades.crossfade_ms as u32
 	}
 
 	/// Start a fade: the standby track becomes the one playing, and the one
@@ -519,20 +567,31 @@ impl Player {
 			self.drop_outgoing();
 			return None;
 		}
+		// The mix moves both tracks on by one packet a frame, so packets of
+		// different lengths would play one side too fast. A single YouTube
+		// stream never mixes them; a pair that does gets a hard cut instead.
+		let length = |slot: &Slot| packet_info(slot.reader.peek_frame(1).expect("checked ready")).map(|info| info.samples());
+		if length(going) != length(coming) {
+			self.drop_outgoing();
+			return None;
+		}
 		let fader = fader.as_mut().expect("built above");
 
 		let mixed = (|| {
 			if !fade.primed {
-				// Oldest first, stopping at the start of the track.
-				let heard: Vec<&[u8]> = (1..=PRIME_FRAMES)
-					.rev()
-					.filter_map(|back| going.reader.previous_frame(back))
-					.collect();
+				// Oldest first, stopping at the start of the track or at the
+				// last seek: frames before a seek were never heard.
 				fader.begin(
-					&heard,
+					&going.primes(),
 					going.reader.peek_frame(0).expect("checked ready"),
 					coming.reader.peek_frame(0).expect("checked ready"),
 				)?;
+			} else if fade.reseat {
+				// Warmed on the source just ahead of the new spot, which is
+				// what a decoder playing straight through would have seen.
+				let before: Vec<&[u8]> =
+					(1..=PRIME_FRAMES).rev().filter_map(|back| coming.reader.previous_frame(back)).collect();
+				fader.reseat_incoming(&before, coming.reader.peek_frame(0).expect("checked ready"))?;
 			}
 			// Counted at the end of this frame, so the last one lands on 1.
 			let progress = (fade.elapsed_ms + 20) as f32 / fade.total_ms.max(1) as f32;
@@ -551,12 +610,14 @@ impl Player {
 		// Both sides move on by the frame just sent.
 		going.reader.next_frame();
 		coming.reader.next_frame();
+		going.heard += 1;
+		coming.heard += 1;
 		// The incoming track is audible from here, so it counts as started.
 		if !coming.started {
 			coming.started = true;
 			events.push(Event::Started(coming.id.clone()));
 		}
-		self.fade = Some(Fade { elapsed_ms: fade.elapsed_ms + 20, primed: true, ..fade });
+		self.fade = Some(Fade { elapsed_ms: fade.elapsed_ms + 20, primed: true, reseat: false, ..fade });
 		Some(samples)
 	}
 
@@ -1076,6 +1137,167 @@ mod tests {
 		assert!(bytes != a.as_slice() && bytes != b.as_slice(), "the outgoing track should still be mixed");
 		assert_eq!(player.position_ms(), 220);
 		assert!(player.drain_events().is_empty());
+		std::fs::remove_file(&first_path).ok();
+		std::fs::remove_file(&second_path).ok();
+	}
+
+	#[test]
+	fn a_fade_warms_up_only_on_frames_heard_since_the_last_seek() {
+		let (source, path) = timed("primes", 50, 0x78);
+		let mut player = Player::new();
+		player.play("a", source);
+		let primes = |player: &Player| player.active.as_ref().unwrap().primes().len();
+		assert_eq!(primes(&player), 0);
+		for _ in 0..2 {
+			player.tick();
+		}
+		assert_eq!(primes(&player), 2);
+		for _ in 0..10 {
+			player.tick();
+		}
+		assert_eq!(primes(&player), PRIME_FRAMES);
+		player.seek(800);
+		assert_eq!(primes(&player), 0, "frames before a seek were never heard");
+		player.tick();
+		assert_eq!(primes(&player), 1);
+		std::fs::remove_file(&path).ok();
+	}
+
+	/// A seek deep into a crossfade must not reset the encoder: the listener's
+	/// decoder last heard the quiet mix, and a fresh start would dip the level
+	/// of the track going out for a few frames.
+	#[test]
+	fn a_seek_late_in_a_crossfade_keeps_the_level_of_the_track_going_out() {
+		let tone = test_support::tone_packet(8000);
+		let silence = test_support::tone_packet(0);
+		let (first, first_path) = test_support::timed_reader("player-latefade-a", &vec![tone; 100]);
+		let (second, second_path) = test_support::timed_reader("player-latefade-b", &vec![silence; 200]);
+		let mut player = faded_player(2000);
+		player.play("a", first);
+		player.set_next("b", second);
+
+		let mut listener = opus::Decoder::new(amhra_audio::opus::SAMPLE_RATE, opus::Channels::Stereo).unwrap();
+		let mut pcm = vec![0i16; MAX_SAMPLES];
+		let mut level = |player: &mut Player| {
+			let Tick::Frame { bytes, .. } = player.tick() else { panic!("expected a frame") };
+			let samples = listener.decode(bytes, &mut pcm, false).unwrap() * 2;
+			(pcm[..samples].iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / samples as f64).sqrt()
+		};
+		let mut levels = Vec::new();
+		for _ in 0..80 {
+			levels.push(level(&mut player));
+		}
+		assert!(player.is_fading());
+		player.seek(1_000);
+		assert!(player.is_fading());
+		for _ in 0..8 {
+			levels.push(level(&mut player));
+		}
+		// The old track keeps falling smoothly: no frame after the seek drops
+		// far below the one before it.
+		for pair in levels[78..].windows(2) {
+			assert!(pair[1] > pair[0] * 0.8, "level fell from {} to {}: {levels:?}", pair[0], pair[1]);
+		}
+		std::fs::remove_file(&first_path).ok();
+		std::fs::remove_file(&second_path).ok();
+	}
+
+	#[test]
+	fn a_stream_queued_inside_the_window_starts_the_fade_once_it_has_audio() {
+		let (first, first_path) = timed("lateq-a", 20, 0x79);
+		let mut player = faded_player(100);
+		player.play("a", first);
+		for _ in 0..14 {
+			player.tick();
+		}
+		let (mut writer, feed) = amhra_audio::stream::channel();
+		player.set_next("b", CacheReader::streaming(feed));
+		player.tick();
+		assert!(!player.is_fading(), "nothing to fade into yet");
+		writer.push(&webm(20, 0x7a));
+		player.tick();
+		assert!(player.is_fading(), "the fade should start on the next tick, not the next refresh");
+		assert_eq!(player.current_id(), Some("b"));
+		std::fs::remove_file(&first_path).ok();
+	}
+
+	#[test]
+	fn a_crossfade_starts_from_where_the_audio_really_ends() {
+		// The container claims a second, but only 400ms of audio is there.
+		let path = temp_path("shortreal-a");
+		std::fs::write(&path, webm(20, 0x7b)).unwrap();
+		let header = amhra_audio::index::Header {
+			complete: true,
+			channels: amhra_audio::opus::CHANNELS,
+			sample_rate: amhra_audio::opus::SAMPLE_RATE,
+			pre_skip: 312,
+			interval_ms: 20,
+			duration_ms: 1_000,
+			entry_count: 0,
+		};
+		let first = CacheReader::open_path(&path, Some(header)).unwrap();
+		let (second, second_path) = timed("shortreal-b", 20, 0x7c);
+		let mut player = faded_player(100);
+		player.play("a", first);
+		player.set_next("b", second);
+		for _ in 0..15 {
+			player.tick();
+		}
+		assert!(!player.is_fading());
+		player.tick();
+		assert!(player.is_fading(), "the fade should start 100ms before the real end");
+		std::fs::remove_file(&path).ok();
+		std::fs::remove_file(&second_path).ok();
+	}
+
+	#[test]
+	fn packets_of_different_lengths_cut_instead_of_blending() {
+		let (first, first_path) = tone_reader("mixedlen-a", 50);
+		// Real 40ms packets against the first track's 20ms ones.
+		let mut encoder = crate::dsp::encoder().unwrap();
+		let mut long = vec![0u8; 4000];
+		let written = encoder.encode(&vec![1000i16; 1920 * 2], &mut long).unwrap();
+		long.truncate(written);
+		let (second, second_path) = test_support::reader("player-mixedlen-b", &vec![long.clone(); 10]);
+		let mut player = faded_player(0);
+		player.play("a", first);
+		player.set_next("b", second);
+		player.tick();
+		player.skip();
+		let Tick::Frame { bytes, samples } = player.tick() else { panic!("expected a frame") };
+		assert_eq!(bytes, long.as_slice(), "the next track plays as it is, unmixed");
+		assert_eq!(samples, 1920);
+		assert!(!player.is_fading());
+		std::fs::remove_file(&first_path).ok();
+		std::fs::remove_file(&second_path).ok();
+	}
+
+	#[test]
+	fn packets_of_different_lengths_never_start_a_crossfade() {
+		let (first, first_path) = timed("mixedfade-a", 20, 0x7d);
+		// Real 40ms packets against the first track's 20ms ones.
+		let mut encoder = crate::dsp::encoder().unwrap();
+		let mut long = vec![0u8; 4000];
+		let written = encoder.encode(&vec![1000i16; 1920 * 2], &mut long).unwrap();
+		long.truncate(written);
+		let (second, second_path) = test_support::reader("player-mixedfade-b", &vec![long.clone(); 10]);
+		let mut player = faded_player(100);
+		player.play("a", first);
+		player.set_next("b", second);
+		// The whole first track plays, tail included, then the next follows
+		let mut first_frames = 0;
+		let mut switched = false;
+		for _ in 0..30 {
+			if let Tick::Frame { bytes, .. } = player.tick() {
+				if bytes == long.as_slice() {
+					switched = true;
+					break;
+				}
+				first_frames += 1;
+			}
+		}
+		assert!(switched, "the next track should follow at the end");
+		assert_eq!(first_frames, 20, "the first track's tail should not be cut");
 		std::fs::remove_file(&first_path).ok();
 		std::fs::remove_file(&second_path).ok();
 	}

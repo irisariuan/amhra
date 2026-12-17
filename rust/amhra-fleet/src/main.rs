@@ -38,6 +38,10 @@ use tokio::sync::mpsc;
 const TICK: Duration = Duration::from_millis(250);
 /// How long a sidecar told to stop gets before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// The same at shutdown: short enough that, after the 0.5 s for the leaves,
+/// a hung sidecar is killed before the bot's own 5 s kill of the fleet would
+/// leave it orphaned.
+const SHUTDOWN_STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// Everything the main loop reacts to. Gateway and sidecar inputs carry the
 /// generation they were started under, so one replaced a moment ago cannot
@@ -85,6 +89,11 @@ struct Runtime {
 	events: std_mpsc::Sender<FleetEvent>,
 	gateways: HashMap<String, (u64, GatewayHandle)>,
 	sidecars: HashMap<String, SidecarProcess>,
+	/// Threads seeing stopped sidecars out (or killing them), which shutdown
+	/// waits for so none is left orphaned.
+	stopping: Vec<std::thread::JoinHandle<()>>,
+	/// Shutting down: stopped sidecars get SHUTDOWN_STOP_GRACE.
+	shutting_down: bool,
 	generation: u64,
 }
 
@@ -215,8 +224,10 @@ impl Runtime {
 		// Dropping the sender ends the writer thread, which closes stdin: the
 		// sidecar's own signal to exit.
 		drop(process.commands);
-		std::thread::spawn(move || {
-			let deadline = Instant::now() + STOP_GRACE;
+		self.stopping.retain(|handle| !handle.is_finished());
+		let grace = if self.shutting_down { SHUTDOWN_STOP_GRACE } else { STOP_GRACE };
+		self.stopping.push(std::thread::spawn(move || {
+			let deadline = Instant::now() + grace;
 			while Instant::now() < deadline {
 				if let Ok(Some(_)) = process.child.try_wait() {
 					return;
@@ -225,7 +236,7 @@ impl Runtime {
 			}
 			let _ = process.child.kill();
 			let _ = process.child.wait();
-		});
+		}));
 	}
 
 	/// Returns false when the process should exit.
@@ -269,7 +280,7 @@ impl Runtime {
 				if self.sidecars.get(&bot).is_none_or(|process| process.generation != generation) {
 					return true;
 				}
-				let effects = self.fleet.on_sidecar(&bot, event);
+				let effects = self.fleet.on_sidecar(&bot, event, Instant::now());
 				self.apply(effects);
 			}
 			Input::SidecarExited { bot, generation } => {
@@ -357,6 +368,8 @@ async fn run(args: Args) {
 		events,
 		gateways: HashMap::new(),
 		sidecars: HashMap::new(),
+		stopping: Vec::new(),
+		shutting_down: false,
 		generation: 0,
 	};
 	state.emit(FleetEvent::Hello { version: FLEET_PROTOCOL_VERSION, pid: std::process::id() });
@@ -379,6 +392,7 @@ async fn run(args: Args) {
 	}
 
 	eprintln!("amhra-fleet: shutting down");
+	state.shutting_down = true;
 	let effects = state.fleet.shutdown();
 	state.apply(effects);
 	// Give the leaves a moment to reach Discord before the sockets close.
@@ -390,7 +404,14 @@ async fn run(args: Args) {
 	for bot in bots {
 		state.stop_sidecar(&bot);
 	}
-	tokio::time::sleep(Duration::from_millis(200)).await;
+	// Each stop thread ends within SHUTDOWN_STOP_GRACE, killing a sidecar that hangs.
+	let stopping = std::mem::take(&mut state.stopping);
+	let _ = tokio::task::spawn_blocking(move || {
+		for handle in stopping {
+			let _ = handle.join();
+		}
+	})
+	.await;
 	drop(state);
 	let _ = writer.join();
 }

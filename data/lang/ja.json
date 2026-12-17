@@ -101,6 +101,14 @@
 						"queue": {
 							"name": "キュー",
 							"description": "割り込むキュー。空欄なら 1、新しい番号なら別のキューを作ります"
+						},
+						"search": {
+							"name": "検索",
+							"description": "動画のリンク、またはYouTubeでの検索"
+						},
+						"time": {
+							"name": "時間",
+							"description": "10m、1h30m、21:30、2026-10-22 21:30、Discordのタイムスタンプ。プレミアなら空欄"
 						}
 					}
 				},
@@ -110,7 +118,13 @@
 				},
 				"cancel": {
 					"name": "キャンセル",
-					"description": "予約再生をキャンセルします"
+					"description": "予約再生をキャンセルします",
+					"options": {
+						"index": {
+							"name": "番号",
+							"description": "/schedule list で表示される番号"
+						}
+					}
 				}
 			}
 		},
@@ -248,12 +262,15 @@
 			"description": "音程を変えずに再生速度を設定します",
 			"options": {
 				"speed": {
-					"description": "速度（0〜10、0.01刻み）。1が通常、0で曲を無音のまま止めます"
+					"description": "速度（0〜10、0.01刻み）。1が通常、0で曲を無音のまま止めます",
+					"name": "速度"
 				},
 				"queue": {
-					"description": "このキューの速度だけ。空欄ならキュー 1"
+					"description": "このキューの速度だけ。空欄ならキュー 1",
+					"name": "キュー"
 				}
-			}
+			},
+			"name": "速度"
 		},
 		"loop": {
 			"name": "ループ",
@@ -339,16 +356,19 @@
 			"description": "再生中の曲の歌詞を表示、または歌詞を検索",
 			"options": {
 				"search": {
-					"description": "再生中の曲の代わりに歌詞を検索"
+					"description": "再生中の曲の代わりに歌詞を検索",
+					"name": "検索"
 				},
 				"delay": {
-					"description": "この曲の歌詞を全員に対してこのミリ秒だけ遅らせて表示（負の値で早める）"
+					"description": "この曲の歌詞を全員に対してこのミリ秒だけ遅らせて表示（負の値で早める）",
+					"name": "遅延"
 				},
 				"queue": {
 					"name": "キュー",
 					"description": "キューの番号。空欄なら 1"
 				}
-			}
+			},
+			"name": "歌詞"
 		},
 		"mix": {
 			"name": "ミックス",
@@ -356,31 +376,101 @@
 			"options": {
 				"add": {
 					"name": "追加",
-					"description": "重ねたキューに曲を追加するか、その曲で新しいキューを作ります"
+					"description": "重ねたキューに曲を追加するか、その曲で新しいキューを作ります",
+					"options": {
+						"search": {
+							"name": "検索",
+							"description": "動画のリンク、またはYouTubeでの検索"
+						},
+						"queue": {
+							"name": "キュー",
+							"description": "追加先のキュー（2以上）。空欄なら新しいキュー"
+						},
+						"volume": {
+							"name": "音量",
+							"description": "キューの音量（0〜500）。新しいキューで空欄なら100"
+						},
+						"gap": {
+							"name": "間隔",
+							"description": "曲と曲の間の無音の秒数。新しいキューで空欄なら0"
+						}
+					}
 				},
 				"remove": {
 					"name": "削除",
-					"description": "重ねたキュー、またはその曲を1曲削除します"
+					"description": "重ねたキュー、またはその曲を1曲削除します",
+					"options": {
+						"queue": {
+							"name": "キュー",
+							"description": "キューの番号（2以上、/mix list の表示どおり）"
+						},
+						"song": {
+							"name": "曲",
+							"description": "キュー内の曲の位置。空欄ならキュー全体"
+						}
+					}
 				},
 				"skip": {
 					"name": "スキップ",
-					"description": "重ねたキューを今すぐ次の曲へ進めます"
+					"description": "重ねたキューを今すぐ次の曲へ進めます",
+					"options": {
+						"queue": {
+							"name": "キュー",
+							"description": "キューの番号（2以上、/mix list の表示どおり）"
+						}
+					}
 				},
 				"volume": {
 					"name": "音量",
-					"description": "重ねたキューの音量を設定します"
+					"description": "重ねたキューの音量を設定します",
+					"options": {
+						"queue": {
+							"name": "キュー",
+							"description": "キューの番号（2以上、/mix list の表示どおり）"
+						},
+						"volume": {
+							"name": "音量",
+							"description": "音量（0〜500）"
+						}
+					}
 				},
 				"gap": {
 					"name": "間隔",
-					"description": "重ねたキューの曲と曲の間隔を設定します"
+					"description": "重ねたキューの曲と曲の間隔を設定します",
+					"options": {
+						"queue": {
+							"name": "キュー",
+							"description": "キューの番号（2以上、/mix list の表示どおり）"
+						},
+						"seconds": {
+							"name": "秒",
+							"description": "曲と曲の間の無音の秒数"
+						}
+					}
 				},
 				"loop": {
 					"name": "ループ",
-					"description": "重ねたキューをループします"
+					"description": "重ねたキューをループします",
+					"options": {
+						"queue": {
+							"name": "キュー",
+							"description": "キューの番号（2以上、/mix list の表示どおり）"
+						},
+						"enabled": {
+							"name": "有効",
+							"description": "オンまたはオフ。空欄なら切り替え"
+						}
+					}
 				},
 				"main": {
 					"name": "メイン",
-					"description": "ミックス内のキュー 1 自身の音量を設定します"
+					"description": "ミックス内のキュー 1 自身の音量を設定します",
+					"options": {
+						"volume": {
+							"name": "音量",
+							"description": "音量（0〜500）"
+						}
+					}
 				},
 				"list": {
 					"name": "一覧",
@@ -388,18 +478,57 @@
 				}
 			}
 		},
-		"voicecommands": {
-			"name": "音声コマンド",
-			"description": "ボイスチャンネルで名前を聞き取るかどうかを切り替えます",
+		"privacy": {
+			"description": "保存しているあなたのデータを確認・選択・削除・ダウンロードします",
+			"name": "プライバシー",
 			"options": {
-				"enabled": {
-					"name": "有効",
-					"description": "「エムハラ」と呼ばれたら続くコマンドを実行します"
+				"show": {
+					"name": "表示",
+					"description": "保存しているあなたのデータと、選んだ設定を確認します"
+				},
+				"set": {
+					"name": "設定",
+					"description": "データの種類ごとにオン・オフします。オフにすると保存済みの分も削除します",
+					"options": {
+						"option": {
+							"name": "項目",
+							"description": "オン・オフする項目",
+							"choices": {
+								"listenHistory": "再生履歴（ラジオが好みを学習）",
+								"usageHistory": "利用履歴（コマンドの統計）",
+								"wakeClips": "音声クリップ（名前の聞き取り改善用）",
+								"transcriptLogs": "ボットのログ内の音声文字起こし",
+								"voiceMemory": "音声の続き（直前1分間を記憶）",
+								"chatContext": "チャットの文脈（メンション時の最近のメッセージ）"
+							}
+						},
+						"enabled": {
+							"name": "有効",
+							"description": "オンで許可、オフで停止して削除"
+						}
+					}
+				},
+				"forget": {
+					"name": "削除",
+					"description": "選んだ設定は残したまま、保存しているあなたのデータを削除します",
+					"options": {
+						"what": {
+							"name": "対象",
+							"description": "削除するもの",
+							"choices": {
+								"listenHistory": "再生履歴",
+								"usageHistory": "利用履歴",
+								"wakeClips": "音声クリップ",
+								"all": "すべて"
+							}
+						}
+					}
+				},
+				"export": {
+					"name": "ダウンロード",
+					"description": "保存しているあなたのデータをすべてダウンロードします"
 				}
 			}
-		},
-		"privacy": {
-			"description": "保存しているあなたのデータを確認・選択・削除・ダウンロードします"
 		},
 		"transcript": {
 			"name": "文字起こし",
@@ -422,15 +551,22 @@
 			}
 		},
 		"voicelanguage": {
-			"description": "話す言語を順に選び、私が答える言語を選びます"
+			"description": "話す言語を順に選び、私が答える言語を選びます",
+			"name": "音声言語"
 		},
 		"radio": {
 			"description": "あなたとこのサーバーの再生履歴から選んだ曲を流し続けます",
 			"options": {
 				"enabled": {
-					"description": "ラジオのオン・オフ。空欄なら切り替え"
+					"description": "ラジオのオン・オフ。空欄なら切り替え",
+					"name": "有効"
 				}
-			}
+			},
+			"name": "ラジオ"
+		},
+		"addbots": {
+			"name": "ヘルパー追加",
+			"description": "ヘルパーボットを招待して、複数のボイスチャンネルで同時に音楽を流せるようにします"
 		}
 	},
 	"SEARCH_PICK": "違う曲でしたか？下から別の検索結果を選べます。",
@@ -490,19 +626,10 @@
 	"MIX_GAP_SET": "キュー {track} の曲間を {seconds}秒にしました",
 	"MIX_LOOP_ON": "キュー {track} をループします",
 	"MIX_LOOP_OFF": "キュー {track} のループを止めました",
-	"VOICE_COMMANDS_ON": "音声コマンドをオンにしました。「エムハラ」と呼んでからコマンドを言ってください。例:「エムハラ、スキップ」",
-	"VOICE_COMMANDS_OFF": "音声コマンドをオフにしました。このサーバーでは聞き取りをやめます。",
-	"VOICE_COMMANDS_ALREADY_ON": "音声コマンドはすでにオンです。",
-	"VOICE_COMMANDS_ALREADY_OFF": "音声コマンドはすでにオフです。",
-	"AUTO_JOIN_ON": "ほかのボイスチャンネルにいないときは、誰かがボイスチャンネルに入ったら自動で参加します。",
-	"AUTO_JOIN_OFF": "ボイスチャンネルには呼ばれたときだけ参加します。",
-	"AUTO_JOIN_ALREADY_ON": "自動参加はすでにオンです。",
-	"AUTO_JOIN_ALREADY_OFF": "自動参加はすでにオフです。",
-	"VOICE_COMMANDS_UNAVAILABLE": "このボットでは音声コマンドを使えません。オーナーが VOICE_COMMANDS と Rust 音声サイドカーを有効にする必要があります。",
-	"VOICE_LISTENING_NOTICE": "🎙️ **このチャンネルでは私の名前を聞き取っています。**「エムハラ」と呼んでからコマンドを言ってください(例:「エムハラ、一時停止」「エムハラ、スキップ」)。名前の直後に話した内容だけが文字に変換され、コマンドの実行にのみ使われます。`/transcript` をオンにした人は、話した内容もチャットに表示されます。サーバー管理権限のある人は `/voicecommands` でオフにできます。",
-	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **このチャンネルでは私の名前を聞き取っています。**「エムハラ」と呼んでからコマンドを言ってください(例:「エムハラ、一時停止」「エムハラ、スキップ」)。名前の直後に話した内容だけが文字に変換され、コマンドの実行にのみ使われます。名前の聞き取りを改善するため、名前を聞き取った約1秒間の音声を保存します。`/privacy` で自分の分をオフにできます。`/transcript` をオンにした人は、話した内容もチャットに表示されます。サーバー管理権限のある人は `/voicecommands` でオフにできます。",
-	"VOICE_LISTENING_NEWCOMER": "🎙️ {users} さん、ここでは音声コマンドがオンなので、私の名前「エムハラ」を聞き取っています。詳しくは `/voicecommands`。",
-	"VOICE_LISTENING_NEWCOMER_CLIPS": "🎙️ {users} さん、ここでは音声コマンドがオンなので、私の名前「エムハラ」を聞き取っています。名前の聞き取りを改善するため、名前を聞き取った約1秒間の音声を保存します。`/privacy` で自分の分をオフにできます。詳しくは `/voicecommands`。",
+	"VOICE_LISTENING_NOTICE": "🎙️ **このチャンネルでは私の名前を聞き取っています。**「エムハラ」と呼んでからコマンドを言ってください(例:「エムハラ、一時停止」「エムハラ、スキップ」)。名前の直後に話した内容だけが文字に変換され、コマンドの実行にのみ使われます。`/transcript` をオンにした人は、話した内容もチャットに表示されます。サーバーの管理者はダッシュボード (`/dashboard`) でオフにできます。",
+	"VOICE_LISTENING_NOTICE_CLIPS": "🎙️ **このチャンネルでは私の名前を聞き取っています。**「エムハラ」と呼んでからコマンドを言ってください(例:「エムハラ、一時停止」「エムハラ、スキップ」)。名前の直後に話した内容だけが文字に変換され、コマンドの実行にのみ使われます。名前の聞き取りを改善するため、名前を聞き取った約1秒間の音声を保存します。`/privacy` で自分の分をオフにできます。`/transcript` をオンにした人は、話した内容もチャットに表示されます。サーバーの管理者はダッシュボード (`/dashboard`) でオフにできます。",
+	"VOICE_LISTENING_NEWCOMER": "🎙️ {users} さん、ここでは音声コマンドがオンなので、私の名前「エムハラ」を聞き取っています。サーバーの管理者はダッシュボードでオフにできます。",
+	"VOICE_LISTENING_NEWCOMER_CLIPS": "🎙️ {users} さん、ここでは音声コマンドがオンなので、私の名前「エムハラ」を聞き取っています。名前の聞き取りを改善するため、名前を聞き取った約1秒間の音声を保存します。`/privacy` で自分の分をオフにできます。サーバーの管理者はダッシュボードでオフにできます。",
 	"VOICE_HEARD": "-# 🎙️ {user}: {command}",
 	"VOICE_HEARD_TRANSCRIPT": "-# 🎙️ {user}:「{text}」→ {command}",
 	"VOICE_TRANSCRIPT_LISTENING_1": "-# 🎙️ {user}:聞いています…",
@@ -523,6 +650,7 @@
 	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}:「{text}」→ {command}",
 	"MENTION_WORKING": "-# 💬 {command}…",
 	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "音楽のことだけお手伝いできます。例:{bot} lofiを流して、{bot} スキップ",
 	"MENTION_NOT_ALLOWED": "ここでは {command} を使えません",
 	"MENTION_TOO_LONG": "長すぎて読めません。一、二文でお願いします",
@@ -687,30 +815,9 @@
 			]
 		}
 	},
-	"RESTART_NOT_LINKED": "先にダッシュボードでDiscordアカウントを連携してください。",
-	"RESTART_NOT_ADMIN": "このボットの管理者だけが再起動できます。",
-	"RESTART_NOTHING_STAGED": "待機中の新しいバージョンはありません。それでも再起動するには force を使ってください。",
-	"RESTART_APPLYING": "{version}（{subject}）に更新して再起動します。現在再生中のサーバー: {playing}",
-	"RESTART_IN_PLACE": "同じバージョンのまま再起動します。現在再生中のサーバー: {playing}",
 	"MAINTENANCE_SOON": "お知らせ：ボットは{start}に約{minutes}分間、更新のためオフラインになります。その間は音楽が止まり、{end}までに戻ります。",
 	"MAINTENANCE_NOW": "更新のため約{minutes}分間オフラインになります。{end}までに戻ります。",
-	"MAINTENANCE_SCHEDULED": "メンテナンスを{start}に予約しました（{minutes}分間オフライン）。使用中のサーバーには10分前に通知します。",
-	"MAINTENANCE_CANCELLED": "予約したメンテナンスを取り消しました。",
-	"MAINTENANCE_NONE": "予約されたメンテナンスはありません。",
-	"MAINTENANCE_NEXT": "次のメンテナンス：{start}（{minutes}分間）",
-	"MAINTENANCE_WAITING": "適用待ち：{version}（{subject}）",
-	"MAINTENANCE_UP_TO_DATE": "待機中の新しいバージョンはありません。",
-	"MAINTENANCE_WILL_SKIP": "新しいものがない間、定期メンテナンスはスキップされます。",
 	"SETTING_LOCKED": "この設定はウェブ管理者によってこのサーバーでロックされています。",
-	"SETTINGS_NO_PERMISSION": "管理者権限、またはこの設定の変更を許可されたロールが必要です。",
-	"MANAGERS_FORBIDDEN": "設定を管理できるロールを変更できるのは、管理者またはロール管理を許可されたロールだけです。",
-	"MANAGERS_SET": "{role} は次を変更できるようになりました：{flags}。",
-	"MANAGERS_NO_FLAGS": "ロールが変更できる項目を1つ以上選ぶか、`/managers remove` を使ってください。",
-	"MANAGERS_REMOVED": "{role} は設定を変更できなくなりました。",
-	"MANAGERS_NOT_LISTED": "{role} にはもともと変更の許可がありません。",
-	"MANAGERS_NONE": "このサーバーには設定を変更できるロールがありません。管理者はいつでも変更できます。",
-	"MANAGERS_LIST": "このサーバーで設定を変更できるロール（管理者は常に可能）：\n{list}",
-	"MANAGERS_TOO_MANY": "ロールが多すぎます。先に1つ削除してください。",
 	"NO_FREE_HELPER": "別のチャンネルで再生中で、空いているヘルパーボットがいません。/addbots でヘルパーを招待してください。",
 	"HELPER_ONE_QUEUE": "ヘルパーボットはキューを1つだけ再生します。ここではキューの指定を空にしてください。",
 	"HELPER_MOVED": "別のチャンネルに移動されたので、再生を止めました。/play でもう一度始めてください。",
@@ -719,7 +826,8 @@
 	"NO_HELPERS": "ヘルパーボットはまだ設定されていません。管理者がダッシュボードで追加できます。",
 	"HELPERS_ALL_HERE": "すべてのヘルパーボットがすでにこのサーバーにいます。",
 	"HELPER_LABEL": "ヘルパー {n} を追加",
+	"HELPER_MAIN_ONLY": "このコマンドはメインのボットでのみ使えます。メインのボットがいるボイスチャンネルから使ってください。",
+	"VOICE_TRANSCRIPT_GAVE_UP": "-# これへの応答はもう来ません。もう一度名前を呼んでください。",
 	"HELPER_ADDED_LABEL": "{name} 追加済み",
-	"ADD_BOTS_PAGE": "{page}/{pages} ページ",
-	"HELPER_MAIN_ONLY": "このコマンドはメインのボットでのみ使えます。メインのボットがいるボイスチャンネルから使ってください。"
+	"ADD_BOTS_PAGE": "{page}/{pages} ページ"
 }

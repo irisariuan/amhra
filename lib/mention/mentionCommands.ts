@@ -3,6 +3,7 @@ import { serverValue } from "../serverSetting";
 import {
 	escapeMarkdown,
 	Events,
+	GatewayIntentBits,
 	type GuildMember,
 	type Message,
 	MessageFlags,
@@ -16,14 +17,15 @@ import { dcb, globalApp } from "../misc";
 import { readSetting } from "../setting";
 import { userSetting } from "../userSetting";
 import { recogniserLanguage } from "../voice/intent";
-import { type IntentReading, isSpoken, quickIntent, readIntent } from "../voice/intentModel";
+import { type IntentReading, isSpoken, quickIntent, readIntent, writeWithModel } from "../voice/intentModel";
 import { startIntentServer } from "../voice/intentServer";
 import { describePlayback, playbackState } from "../voice/voiceContext";
-import { voiceInteraction } from "../voice/voiceInteraction";
+import { abandonReply, type Held, heldReplies, voiceInteraction } from "../voice/voiceInteraction";
 import { REMEMBER_FOR_MS, VoiceMemory } from "../voice/voiceMemory";
 import { allows } from "../privacyChoices";
 import { CHAT_FETCH, type ChatMessage, chatContext } from "./chatContext";
 import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typedLanguage } from "./mentionPlan";
+import { type Outcome, replyFrom, replyPrompt } from "./naturalReply";
 import { ReplyStream } from "./replyStream";
 
 /**
@@ -61,6 +63,14 @@ import { ReplyStream } from "./replyStream";
  * When the model answers in words, the reply is shown while it writes them
  * (`replyStream.ts`): sent with the first few words and edited as more come,
  * instead of after the whole answer.
+ *
+ * When the model read the request, the commands' plain-text answers ("🎶 Now
+ * playing: …", "Volume set to 40%") are not posted as they are: the model is
+ * shown them and writes one reply about all of it in its own words, in their
+ * language (`naturalReply.ts`). Answers that have to be shown as they are
+ * (embeds, buttons) still are. Without the model, or when it does not
+ * answer, the fixed texts are posted as before. MENTION_NATURAL_REPLIES
+ * false turns this off.
  */
 
 type Lookup = (name: string) => Command<SlashCommandBuilder> | undefined;
@@ -79,6 +89,7 @@ export function bindMentionCommands(client: CustomClient, lookup: Lookup) {
 	if (bound === client) return;
 	bound = client;
 	startIntentServer();
+	warnByName(client);
 	client.on(Events.MessageCreate, (message) => {
 		onMessage(client, lookup, message).catch((error) => globalApp.err("Mention command failed", error));
 	});
@@ -178,8 +189,10 @@ async function answer(
 	const { voiceOutputLanguage: answerIn, voiceLanguages } = userSetting(member.id);
 	// A plain phrase ("skip") is not enough to tell a named message was for the bot.
 	let read: IntentReading | null = named ? null : quickIntent(text, lang, lookup, answerIn);
+	let chat: string | null = null;
 	if (!read) {
-		const [state, chat] = await Promise.all([playbackState(client, guildId), recentChat(message)]);
+		const [state, fetched] = await Promise.all([playbackState(client, guildId), recentChat(message)]);
+		chat = fetched;
 		read = await readIntent(text, lang, lookup, readSetting(), {
 			context: describePlayback(state),
 			history: memory.recall(key),
@@ -192,7 +205,12 @@ async function answer(
 		});
 	}
 	// Without the model nothing decides it was for the bot.
-	if (named && read.by !== "model") return;
+	if (named && read.by !== "model") {
+		dcb.log(
+			`(Guild ID: ${guildId}) ${member.user.tag} named the bot, but the model at VOICE_INTENT_MODEL_URL did not answer (still starting, or too slow), so it was left alone`,
+		);
+		return;
+	}
 	const { intents, by, turns, reactions = [] } = read;
 	// Only words that come first stay where they were being shown.
 	const streamed = intents[0] && isSpoken(intents[0]) ? intents[0] : null;
@@ -207,7 +225,9 @@ async function answer(
 			dcb.log(`(Guild ID: ${guildId}) Reacted ${reactions.join("")} to ${member.user.tag}'s mention`);
 			return;
 		}
-		dcb.log(`(Guild ID: ${guildId}) ${member.user.tag} mentioned the bot, but not for a command`);
+		dcb.log(
+			`(Guild ID: ${guildId}) ${member.user.tag} ${named ? "named" : "mentioned"} the bot, but the model read it as not for a command`,
+		);
 		// A reply to one of its messages that asks nothing ("lol") is chatter,
 		// not a request: only someone who named the bot is told what it does.
 		if (!new RegExp(`<@!?${message.client.user.id}>`).test(message.content)) return;
@@ -219,6 +239,16 @@ async function answer(
 	dcb.log(
 		`(Guild ID: ${guildId}) ${member.user.tag} asked by mention for ${intents.map((intent) => intent.command).join(", ")} (read by the ${by})`,
 	);
+
+	// Plain answers held back for the model to put in its own words; only
+	// when it read the request, as it is answering now.
+	const natural = by === "model" && readSetting().MENTION_NATURAL_REPLIES !== false;
+	const outcomes: Outcome[] = [];
+	const held: Held[] = [];
+	/** What the model already wrote back, so the reply does not repeat it. */
+	const said: string[] = [];
+	const writeBack = () =>
+		naturalAnswer(message, member, text, outcomes, held, said, intents[0]?.language ?? language, chat);
 
 	// The first answer is a reply to their message; the rest follow it.
 	let first = true;
@@ -235,6 +265,7 @@ async function answer(
 	// acts on what the earlier ones did.
 	for (const intent of intents) {
 		if (isSpoken(intent)) {
+			said.push(intent.text);
 			const content = answerText(member, intent.text, intent.language);
 			// Already being shown: finished in place, or sent anew if it cannot be.
 			if (intent === streamed && first && (await stream.finish(content))) {
@@ -248,6 +279,7 @@ async function answer(
 		if (!command) continue;
 		const name = `/${intent.command}`;
 		if (!mayUse(message.channel.permissionsFor(member), command.data.toJSON().default_member_permissions)) {
+			await writeBack();
 			await reply(languageText("mention_not_allowed", intent.language, { command: name }));
 			return;
 		}
@@ -262,12 +294,28 @@ async function answer(
 				allowedMentions: { parse: [], repliedUser: false },
 			});
 		}
-		const interaction = voiceInteraction(member, channel, intent, { message: waiting, typed: true });
+		const interaction = voiceInteraction(member, channel, intent, { message: waiting, typed: true, hold: natural });
 		try {
 			await command.execute({ interaction, client, language: intent.language });
+			const kept = heldReplies(interaction);
+			if (kept?.texts.length) {
+				outcomes.push({ command: commandLine(interaction, name), said: kept.texts });
+				held.push(kept);
+			} else {
+				// One that deferred and never answered leaves no loading emoji.
+				await abandonReply(interaction);
+			}
 		} catch (error) {
 			// What came after it may have counted on it.
 			globalApp.err(`Mention command ${intent.command} failed; not doing the rest`, error);
+			// A deferred reply still spinning stops: nothing will replace it.
+			await abandonReply(interaction);
+			const kept = heldReplies(interaction);
+			if (kept?.texts.length) {
+				outcomes.push({ command: commandLine(interaction, name), said: kept.texts, failed: true });
+				held.push(kept);
+			}
+			await writeBack();
 			await channel.send({ content: languageText("error", intent.language), ...QUIET }).catch(() => {});
 			return;
 		} finally {
@@ -275,6 +323,55 @@ async function answer(
 			if (waiting && !interaction.replied) await waiting.delete().catch(() => {});
 		}
 	}
+	await writeBack();
+}
+
+/** The command as shown in its heading, such as "/play lofi". */
+function commandLine(interaction: object, fallback: string) {
+	return (interaction as { commandLine?: string }).commandLine ?? fallback;
+}
+
+/**
+ * The commands' held answers, put in the model's own words in one reply
+ * (`naturalReply.ts`), in the first message still waiting on an answer, or
+ * a new reply. Any other waiting messages go. When the model has nothing to
+ * say, each held answer is posted as it would have been without holding it.
+ */
+async function naturalAnswer(
+	message: Message<true>,
+	member: GuildMember,
+	request: string,
+	outcomes: Outcome[],
+	held: Held[],
+	said: string[],
+	language: Language,
+	chat: string | null,
+) {
+	if (!held.length) return;
+	const kept = held.splice(0);
+	const ran = outcomes.splice(0);
+	const written = replyFrom(
+		await writeWithModel(replyPrompt({ request, outcomes: ran, language, said, chat })),
+	);
+	if (!written) {
+		for (const each of kept) await each.release().catch((error) => globalApp.err("Posting a mention command's answer failed", error));
+		return;
+	}
+	dcb.log(`(Guild ID: ${message.guildId}) Answered ${member.user.tag}'s mention in the model's own words`);
+	const content = languageText("mention_ran", language, {
+		user: `<@${member.id}>`,
+		command: ran.map((outcome) => outcome.command).join(" · "),
+		answer: escapeMarkdown(written),
+	});
+	const placeholders = kept.flatMap((each) => (each.placeholder ? [each.placeholder] : []));
+	const [target, ...rest] = [...new Set(placeholders)];
+	const payload = { content, ...QUIET };
+	const edited = target ? await target.edit(payload).catch(() => null) : null;
+	if (!edited) {
+		await message.reply(payload).catch(() => {});
+		if (target) rest.push(target);
+	}
+	for (const other of rest) await other.delete().catch(() => {});
 }
 
 /** The model's words to `member`, as shown in the chat: plain text. */
@@ -334,4 +431,25 @@ async function recentChat(message: Message<true>): Promise<string | null> {
 		botName: message.guild.members.me?.displayName ?? me.username,
 		allows: (userId) => allows(userId, "chatContext"),
 	});
+}
+
+/**
+ * Say at start why hearing the bot's name in plain messages cannot work,
+ * since a message it cannot read gets no answer and leaves no other trace.
+ */
+function warnByName(client: CustomClient) {
+	const setting = readSetting();
+	const wanted = setting.MENTION_BY_NAME as unknown;
+	if (wanted !== true) {
+		if (wanted !== undefined && wanted !== false) {
+			globalApp.warn(`MENTION_BY_NAME is ${JSON.stringify(wanted)}; it must be true (not in quotes) to hear the bot's name`);
+		}
+		return;
+	}
+	if (!setting.VOICE_INTENT_MODEL_URL) {
+		globalApp.warn("MENTION_BY_NAME is on, but VOICE_INTENT_MODEL_URL is not set: only the model can tell a message naming the bot is for it, so none are answered");
+	}
+	if (!client.options.intents.has(GatewayIntentBits.MessageContent)) {
+		globalApp.warn("MENTION_BY_NAME is on, but the bot logged in without the Message Content Intent: restart it to hear its name");
+	}
 }

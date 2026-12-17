@@ -51,6 +51,9 @@ It starts the bot and starts it again whenever it exits. Around that it:
 3. **Rolls back** if the new version exits on its own twice within two minutes
    of starting: the old commit and build go back, and the release is marked
    failed so it is not tried again. The next release gets a fresh try.
+   Do not `git pull` the live checkout by hand during those two minutes: the
+   rollback expects the checkout where the apply left it, and a hand pull can
+   be undone by it or leave it nothing to roll back to.
 
 State lives in `~/.amhra/state.json`; the build that ran before the last
 upgrade is kept in `~/.amhra/previous`.
@@ -71,13 +74,13 @@ has been idle for `AUTO_LEAVE`.
 
 Some releases are left for a person: when `prisma/schema.prisma` changed, the
 database needs `bunx prisma db push`, so the bot logs that and waits for an
-admin's `/restart` instead.
+admin to apply it from the dashboard's Overview instead.
 
-| Setting / command | Effect |
+| Setting / button | Effect |
 | --- | --- |
-| `AUTO_UPGRADE: false` in `data/setting.json` | never upgrade alone; only `/restart` applies |
-| `/restart` | apply the staged release now, cutting off whoever is listening |
-| `/restart force:true` | restart on the same version |
+| `AUTO_UPGRADE: false` in `data/setting.json` | never upgrade alone; only the dashboard's Apply does |
+| Overview: Apply update | apply the staged release now, cutting off whoever is listening |
+| Overview: Restart | restart on the same version |
 
 There are two ways round waiting for every server: the Rust voice binary
 moves on per server (4), and maintenance windows (5).
@@ -124,9 +127,9 @@ At the start it says so again and goes offline. The supervisor puts in the
 newest release, whoever was listening, and starts the bot when the window ends.
 A release that needs `prisma db push` still waits for an admin.
 
-| How | Settings / command |
+| How | Settings |
 | --- | --- |
-| Once | `/maintenance schedule in:<minutes> minutes:<length> reason:<text>`; `/maintenance cancel`; `/maintenance status` (admin only) |
+| Once | Overview: schedule a window (start, length, reason) or cancel it (admin only) |
 | Repeating | `MAINTENANCE_TIME` ("04:00"), `MAINTENANCE_TIMEZONE` ("Asia/Hong_Kong"), `MAINTENANCE_DAYS` (["sun"]; every day if empty), `MAINTENANCE_MINUTES` (15), all in the dashboard |
 
 A repeating window is skipped, and not announced, when nothing new is waiting
@@ -150,7 +153,7 @@ The admin dashboard's CI/CD tab reads `GET /api/admin/pipeline`:
 "Check now" (`POST /api/admin/pipeline/check`) sets `checkRequested` in the
 state file; the supervisor looks at it every 5 seconds and checks for a
 release at once. It only stages, which never touches the running bot.
-Applying stays with the Update card on the Overview and /restart.
+Applying stays with the Update card on the Overview.
 
 ## 7. The dashboard
 
@@ -250,4 +253,4 @@ systemctl --user enable --now amhra
 | `AMHRA_DASHBOARD_UPDATE` | on | `0` runs the dashboard but never updates it |
 | `AMHRA_DEPLOY_HOME` | `~/.amhra` | staging, backup and state |
 
-To stage by hand: `bun scripts/deploy/stage.ts`.
+To stage by hand, from the bot's live checkout (it refuses any other folder): `bun scripts/deploy/stage.ts`.

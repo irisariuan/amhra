@@ -1,4 +1,4 @@
-import type { DeployState } from "./deploy";
+import { type DeployState, handPulled } from "./deploy";
 import type { DeployEvent } from "./deployHistory";
 
 /**
@@ -142,6 +142,8 @@ export function botDeploy(input: {
 			appliedAt: state?.applied?.appliedAt ?? null,
 			previous: state?.previous?.sha ?? null,
 			nativeSha: state?.native?.sha ?? null,
+			/** Set when the source was pulled by hand past `sha`, whose built code still runs. */
+			handPulled: handPulled(state),
 		},
 		latest: latestBuild(releases),
 		behind: releasesBehind(runningSha, releases),

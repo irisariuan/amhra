@@ -6,7 +6,7 @@
  * application's own emoji only, which work in every server. Emoji of the
  * servers it is in are never used, since any server could add one with the
  * same name. Until then, or if none are found, the plain "…" stands in for
- * them.
+ * them. A failed lookup is tried again every few minutes.
  */
 import type { Client } from "discord.js";
 import { dcb, globalApp } from "./misc";
@@ -44,13 +44,25 @@ export function loadingEmoji(fallback = "…"): string {
 	return pickLoading(found, fallback);
 }
 
-/** Look the emoji up; call once the client is ready. */
-export async function findLoadingEmojis(client: Client<true>) {
+/** How long after a failed lookup it is tried again. */
+export const LOADING_EMOJI_RETRY_MS = 5 * 60_000;
+
+/**
+ * Look the emoji up; call once the client is ready. A lookup that fails is
+ * tried again after `retryMs`, until one gets through.
+ */
+export async function findLoadingEmojis(client: Client<true>, retryMs = LOADING_EMOJI_RETRY_MS) {
 	const own = await client.application.emojis.fetch().catch((error) => {
-		globalApp.warn(`Could not fetch the application's emoji: ${error}`);
+		globalApp.warn(
+			`Could not fetch the application's emoji, trying again in ${Math.round(retryMs / 1000)} s: ${error}`,
+		);
 		return null;
 	});
-	found = loadingEmojiText(own?.values() ?? []);
+	if (!own) {
+		setTimeout(() => void findLoadingEmojis(client, retryMs), retryMs).unref?.();
+		return;
+	}
+	found = loadingEmojiText(own.values());
 	dcb.log(
 		found.length
 			? `Loading emoji: ${found.join(" ")}`

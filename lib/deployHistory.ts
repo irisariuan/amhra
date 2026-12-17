@@ -35,6 +35,8 @@ export type DeployEventKind =
 	| "rolled-back"
 	/** A new version kept crashing and could not be rolled back. */
 	| "rollback-failed"
+	/** A release the live checkout was already pulled past by hand; not applied. */
+	| "skipped"
 	/** The bot was restarted in place, with no version change. */
 	| "restarted"
 	/** Servers began moving to a release's Rust binaries, without a restart. */

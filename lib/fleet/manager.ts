@@ -1,6 +1,7 @@
 import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { languageText } from "../language";
 import { dcb, globalApp } from "../misc";
+import { withTimeout } from "../serverAccess";
 import { bindHelperVoice, nativeVoiceActive } from "../voice/native";
 import { fleet, runningFleet, stopFleet, type Fleet } from "./fleet";
 import { helperConfigs } from "./helpers";
@@ -28,13 +29,30 @@ function onHelperLeft(player: CustomAudioPlayer, reason: string) {
 		.catch((error) => dcb.log(`Could not say why a helper stopped: ${error}`));
 }
 
-/** Load the helpers and start the fleet when there are any. Safe to call often. */
-export async function refreshHelpers(client: CustomClient | null = boundClient): Promise<void> {
+/** How long one refresh waits for the database before giving up. */
+const HELPER_READ_MS = 10_000;
+
+/** The refresh running now, so the next one waits for it. */
+let refreshing: Promise<void> = Promise.resolve();
+
+/**
+ * Load the helpers and start the fleet when there are any. Safe to call often:
+ * refreshes run one at a time, so an older read never lands after a newer one.
+ */
+export function refreshHelpers(client: CustomClient | null = boundClient): Promise<void> {
 	if (client) boundClient = client;
+	refreshing = refreshing.then(applyHelpers, applyHelpers);
+	return refreshing;
+}
+
+async function applyHelpers(): Promise<void> {
 	if (!nativeVoiceActive()) return;
 	let configs: { id: string; token: string }[];
 	try {
-		configs = await helperConfigs();
+		// Bounded, so one stuck read cannot hold up every later refresh
+		const read = await withTimeout(helperConfigs(), HELPER_READ_MS);
+		if (!read) throw new Error(`no answer in ${HELPER_READ_MS} ms`);
+		configs = read;
 	} catch (error) {
 		globalApp.err("Could not read the helper bots:", error);
 		return;

@@ -351,10 +351,13 @@ export function intentPrompt(
 		? `\n"스킵 더 송" -> {"command": "${RETRANSCRIBE}", "language": "en"}\n  Heard again in en: "skip the song" -> {"command": "skip"}\n"pose zan ting" -> {"command": "${RETRANSCRIBE}", "language": "zh"}`
 		: "";
 	const addressed = named
-		? ` This message names the bot without tagging it, so it may be about the bot rather than to it ("Amhra is so good", "I told Amhra to skip"). Act only when it reads as a command to the bot ("amhra skip", "Amhra play some lofi") or as them talking to it, such as a question to it ("amhra what's this song?"). When they talk about it to someone else, or it is only chatter, answer [], and the bot says nothing.`
+		? ` This message names the bot without tagging it, so it may be about the bot rather than to it ("Amhra is so good", "I told Amhra to skip"). Act only when it reads as a command to the bot ("amhra skip", "Amhra play some lofi") or as them talking to it, such as a question to it ("amhra what's this song?"). When they talk about it to someone else, or it is only chatter, answer [], and the bot says nothing. A request or question put to the bot is for it even when it is unclear or polite ("amhra can you play my favorite song?", "amhra could you put something on?"): ask what they mean with ${REQUEST_INPUT} rather than answering [].`
 		: "";
 	const reacting = typed
 		? `\n- ${REACT}: React to their message with an emoji, instead of writing back or as well: to show it was done, or when a reaction says it best, such as thanks or a joke. Give "emoji": one standard emoji, such as 👍, ❤️, 😂 or 🎶. At most ${MAX_REACTIONS_GIVEN}. A message that only thanks the bot or reacts to what it did may get a ${REACT} instead of [].`
+		: "";
+	const namedExamples = named
+		? `\n"amhra can you play my favorite song?" -> {"command": "${REQUEST_INPUT}", "text": "Sure! Which song is your favorite?"}\n"Amhra, play some lofi" -> {"command": "play", "search": "lofi"}\n"lol amhra is so good" -> []\n"I told amhra to skip it" -> []`
 		: "";
 	const reactExamples = typed
 		? `\n"thanks amhra" -> {"command": "${REACT}", "emoji": "❤️"}\n"skip this one, it's awful lol" -> [{"command": "skip"}, {"command": "${REACT}", "emoji": "😂"}]`
@@ -423,7 +426,7 @@ Other examples:
 "how many songs are left" -> {"command": "${SPEAK}", "text": "Three more after this one."}
 "play that one again" -> {"command": "${REQUEST_INPUT}", "text": "Which song do you want to hear again?"}
 "put something on" -> {"command": "${REQUEST_INPUT}", "text": "What would you like to hear?"}
-"Ok." -> []${againExamples}${reactExamples}
+"Ok." -> []${againExamples}${reactExamples}${namedExamples}
 "thank you" -> []
 "cool, thanks" -> []
 "never mind" -> []
@@ -654,6 +657,30 @@ export async function readIntent(
 }
 
 /**
+ * The model's answer to `messages` as plain writing rather than a command:
+ * undefined when there is no model set, its server is still starting, or it
+ * did not answer in time. `temperature` above 0 lets it word things freshly.
+ */
+export async function writeWithModel(
+	messages: { role: string; content: string }[],
+	setting: Setting = readSetting(),
+	temperature = 0.7,
+): Promise<string | undefined> {
+	const url = setting.VOICE_INTENT_MODEL_URL;
+	if (!url || intentServer()?.ready === false) return undefined;
+	const endpoint = modelEndpoint(setting);
+	return askModel(
+		url,
+		endpoint?.model ?? defaultIntentModel(),
+		messages,
+		limits(setting),
+		endpoint?.audio === true,
+		undefined,
+		temperature,
+	);
+}
+
+/**
  * The model's answer, or undefined when there was none to be had. With
  * `onText`, it is asked to stream its answer, and `onText` is called with all
  * of it so far each time more comes; a server that answers all at once anyway
@@ -666,6 +693,7 @@ async function askModel(
 	{ tokens, within }: { tokens: number; within: number },
 	gemma = false,
 	onText?: (answer: string) => void,
+	temperature = 0,
 ): Promise<string | undefined> {
 	try {
 		const response = await fetch(`${url.replace(/\/+$/, "")}/chat/completions`, {
@@ -674,7 +702,7 @@ async function askModel(
 			body: JSON.stringify({
 				model,
 				messages,
-				temperature: 0,
+				temperature,
 				max_tokens: tokens,
 				...(onText ? { stream: true } : {}),
 				// Gemma takes no "/no_think": llama-server passes this on to
