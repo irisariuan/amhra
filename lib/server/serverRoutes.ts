@@ -101,6 +101,8 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 				editable: mayChange(actor, key, global, scope === "server" ? stored : {}),
 			};
 		}),
+		// This level's own locks, also where the key is locked for all servers as well
+		serverLocked: scope === "server" ? (stored.locked ?? []) : (global.locked ?? []),
 		roles: scope === "server" ? (stored.roles ?? {}) : {},
 		roleFlags: ROLE_FLAGS,
 		// The server's roles, to pick from; none for a server the bot is not in
