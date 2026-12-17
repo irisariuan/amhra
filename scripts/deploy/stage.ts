@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readDeployState, updateDeployState } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
@@ -266,7 +266,15 @@ export async function stageLatest(live = process.cwd()): Promise<StageResult> {
 }
 
 if (require.main === module) {
-	stageLatest().then((result) => {
+	// The folder it runs in is taken as the live checkout, whose HEAD goes in
+	// the state file: refuse any folder but the checkout this script is in.
+	const live = process.cwd();
+	const root = join(__dirname, "..", "..");
+	if (realpathSync(live) !== realpathSync(root) || (existsSync(stagingDir()) && realpathSync(root) === realpathSync(stagingDir()))) {
+		log(`Run this from the bot's live checkout (cd there, then \`bun scripts/deploy/stage.ts\`), not ${live}`);
+		process.exit(1);
+	}
+	stageLatest(live).then((result) => {
 		log(`Result: ${JSON.stringify(result)}`);
 		process.exit(result.outcome === "failed" ? 1 : 0);
 	});

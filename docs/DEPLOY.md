@@ -250,4 +250,4 @@ systemctl --user enable --now amhra
 | `AMHRA_DASHBOARD_UPDATE` | on | `0` runs the dashboard but never updates it |
 | `AMHRA_DEPLOY_HOME` | `~/.amhra` | staging, backup and state |
 
-To stage by hand: `bun scripts/deploy/stage.ts`.
+To stage by hand, from the bot's live checkout (it refuses any other folder): `bun scripts/deploy/stage.ts`.
