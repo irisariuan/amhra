@@ -28,6 +28,12 @@ export const SECRET_NAMES = {
 	 * resolving `env("DATABASE_URL")` out of the schema on its own.
 	 */
 	DATABASE_URL: "DATABASE_URL",
+	/**
+	 * Encrypts the helper bots' tokens in the database (lib/fleet/helpers.ts).
+	 * Any long random string; changing it makes the stored tokens unreadable,
+	 * so the helpers would need adding again.
+	 */
+	HELPER_TOKEN_KEY: "HELPER_TOKEN_KEY",
 } as const;
 
 export type SecretName = keyof typeof SECRET_NAMES;

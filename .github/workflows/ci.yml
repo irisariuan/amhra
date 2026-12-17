@@ -102,8 +102,9 @@ jobs:
           workspaces: rust
       # test/sidecar.test.ts talks to the real binary and skips itself when it is
       # missing. Build it, or that whole file silently no-ops in CI.
-      - name: Build the sidecar
-        run: cargo build --manifest-path rust/Cargo.toml --locked --release -p amhra-sidecar
+      # test/fleet.test.ts does the same with the helper fleet.
+      - name: Build the sidecar and the helper fleet
+        run: cargo build --manifest-path rust/Cargo.toml --locked --release -p amhra-sidecar -p amhra-fleet
       # bun.lock is committed; CI and the host both install exactly what it pins.
       - name: Install
         run: bun install --frozen-lockfile
@@ -144,11 +145,11 @@ jobs:
       - name: Build
         run: >-
           cargo build --manifest-path rust/Cargo.toml --locked --release
-          -p amhra-fetch -p amhra-sidecar --features amhra-sidecar/voice-commands
+          -p amhra-fetch -p amhra-sidecar -p amhra-fleet --features amhra-sidecar/voice-commands
       # The name is what scripts/deploy/releases.ts looks for:
       # amhra-native-<process.platform>-<process.arch>.tar.gz
       - name: Package
-        run: tar -czf amhra-native-${{ matrix.target }}.tar.gz -C rust/target/release amhra-sidecar amhra-fetch
+        run: tar -czf amhra-native-${{ matrix.target }}.tar.gz -C rust/target/release amhra-sidecar amhra-fetch amhra-fleet
       - uses: actions/upload-artifact@v4
         with:
           name: amhra-native-${{ matrix.target }}

@@ -1,7 +1,9 @@
 import type { Command } from "../../lib/interaction";
 
 import { SlashCommandBuilder } from "discord.js";
-import { joinVoice, getAudioPlayer, getConnection } from "../../lib/voice/core";
+import { joinVoice, getAudioPlayer, getConnection, needsHelper } from "../../lib/voice/core";
+import { joinHelperVoice } from "../../lib/voice/native";
+import { runningFleet } from "../../lib/fleet/fleet";
 import { dcb } from "../../lib/misc";
 import { misc } from "../../lib/misc";
 import { languageText } from "../../lib/language";
@@ -23,6 +25,21 @@ export default {
 			return interaction.reply({
 				content: languageText("user_not_in_voice", language),
 			});
+		}
+
+		// The main bot is busy in another channel: send a helper bot here.
+		if (
+			needsHelper(interaction.guild, interaction.member.voice.channel.id) &&
+			runningFleet()?.hasFreeHelper(interaction.guild.id)
+		) {
+			await interaction.deferReply();
+			try {
+				await joinHelperVoice(interaction.member.voice.channel);
+			} catch {
+				return interaction.editReply(languageText("no_free_helper", language));
+			}
+			getAudioPlayer(client, interaction.guildId, interaction.channel, language);
+			return interaction.editReply(languageText("joined_voice", language));
 		}
 
 		const existingPlayer = getAudioPlayer(

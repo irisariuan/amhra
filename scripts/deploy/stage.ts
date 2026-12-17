@@ -124,6 +124,7 @@ export async function nativeFits(dir: string, from: string | null, to: string): 
 	return gitOk(
 		dir, "diff", "--quiet", from, to, "--",
 		"rust/amhra-sidecar/bindings", "rust/amhra-sidecar/src/protocol.rs",
+		"rust/amhra-fleet/bindings", "rust/amhra-fleet/src/protocol.rs",
 	);
 }
 

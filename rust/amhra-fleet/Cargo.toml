@@ -1,0 +1,26 @@
+[package]
+name = "amhra-fleet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "amhra-fleet"
+path = "src/main.rs"
+
+[dependencies]
+# The voice half of every helper is an amhra-sidecar process, so the wire to
+# it is that crate's own protocol and framing, not a copy.
+amhra-sidecar = { path = "../amhra-sidecar" }
+amhra-voice = { path = "../amhra-voice" }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = [
+	"connect",
+	"rustls-tls-webpki-roots",
+] }
+ts-rs = "12"

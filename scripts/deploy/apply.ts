@@ -36,6 +36,7 @@ export function nativeFiles(dir: string): string[] {
 		(name) =>
 			name === "amhra-sidecar" ||
 			name === "amhra-fetch" ||
+			name === "amhra-fleet" ||
 			/\.(dylib|so)(\.|$)/.test(name),
 	);
 }
