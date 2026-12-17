@@ -82,6 +82,27 @@ pub fn tone_packet(amplitude: i16) -> Vec<u8> {
 	out
 }
 
+/// `count` packets of one continuous 440Hz tone at `amplitude`, from one
+/// encoder, the way a real track's packets follow on from each other.
+pub fn tone_stream(count: usize, amplitude: i16) -> Vec<Vec<u8>> {
+	let mut encoder = crate::dsp::encoder().unwrap();
+	let mut phase = 0usize;
+	(0..count)
+		.map(|_| {
+			let mut pcm = vec![0i16; FRAME_SIZE as usize * CHANNELS as usize];
+			for frame in pcm.chunks_mut(CHANNELS as usize) {
+				let t = phase as f32 / SAMPLE_RATE as f32;
+				frame.fill(((t * 440.0 * std::f32::consts::TAU).sin() * amplitude as f32) as i16);
+				phase += 1;
+			}
+			let mut out = vec![0u8; 4000];
+			let written = encoder.encode(&pcm, &mut out).unwrap();
+			out.truncate(written);
+			out
+		})
+		.collect()
+}
+
 pub fn temp_path(name: &str) -> PathBuf {
 	let mut path = std::env::temp_dir();
 	path.push(format!("amhra-voice-{name}-{}.music", std::process::id()));

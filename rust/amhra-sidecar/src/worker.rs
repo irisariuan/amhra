@@ -619,7 +619,7 @@ fn apply(
 			if let Some(queue) = queues.get(&queue) {
 				// Faded to silence over the next frame, then dropped.
 				queue.leaving = true;
-				mixer.set_gain(&queue.id, 0.0);
+				mixer.fade_out(&queue.id);
 			} else {
 				mixer.remove(&queue);
 			}

@@ -11,11 +11,12 @@
 //! is the unavoidable price of two signals sharing one stream, and it is paid
 //! only while they do.
 //!
-//! No gain is ever applied as a step. Each queue remembers the gain its last
-//! frame ended at and slides to the new one across the next frame, which is
-//! what keeps a volume change, a queue joining and a queue leaving from
-//! clicking. A queue that drops out while others play comes back in with a
-//! fade, and one being removed is faded to silence over its last frame.
+//! No gain is ever applied as a step. A volume change glides to the new level
+//! over [`VOLUME_GLIDE_MS`], so turning a song down or up sounds like a hand
+//! on a fader rather than a jump. A queue joining or leaving is quicker: it
+//! slides across one frame, which is enough to keep it from clicking. A queue
+//! that drops out while others play comes back in that way, and one being
+//! removed is faded to silence over its last frame.
 //!
 //! The sum saturates rather than limits. Two loud songs at full gain will clip,
 //! and turning one of them down is the fix; a limiter would be quietly changing
@@ -33,6 +34,19 @@ use crate::dsp::{DspError, MAX_SAMPLES, UNITY_EPSILON, encoder};
 /// up hundreds of them.
 pub const MAX_QUEUES: usize = 9;
 
+/// How long a volume change takes to reach its new level.
+///
+/// Long enough to be heard as a smooth move, short enough that the volume
+/// still feels like it answers at once. A change that arrives mid-glide starts
+/// a fresh glide from wherever the level has got to.
+pub const VOLUME_GLIDE_MS: u32 = 300;
+
+/// Frames of a passed-through queue kept to warm the codecs on, for when the
+/// mix leaves the free path. A decoder and an encoder that start cold come out
+/// well under the true level for their first few frames, which is heard as a
+/// dip at the very moment the volume starts to move.
+const WARM_FRAMES: usize = 4;
+
 /// One Opus packet and the RTP time it covers.
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
@@ -48,6 +62,11 @@ struct Source {
 	/// Effective gain (own × master) the last mixed frame ended at. Starts at
 	/// unity, because a queue that starts alone is passed through untouched.
 	applied: f32,
+	/// The level change in progress, if any.
+	glide: Option<Glide>,
+	/// The next change is a join or a leave rather than a volume change, so it
+	/// takes one frame instead of a full glide.
+	snap: bool,
 	/// Built on the first mixed frame. Opus decoding carries state from packet
 	/// to packet, so each queue needs its own.
 	decoder: Option<opus::Decoder>,
@@ -61,8 +80,44 @@ impl std::fmt::Debug for Source {
 
 impl Source {
 	fn new(id: &str) -> Self {
-		Self { id: id.to_owned(), gain: 1.0, applied: 1.0, decoder: None }
+		// Not heard yet, so its first level is a join, not a change.
+		Self { id: id.to_owned(), gain: 1.0, applied: 1.0, glide: None, snap: true, decoder: None }
 	}
+
+	/// The gain this frame should end at, moving towards `target` by one
+	/// frame of `frame_ms`.
+	///
+	/// Only a source that was heard on the frame before glides. One that is
+	/// joining, or was silent, takes its level within this frame.
+	fn step(&mut self, target: f32, frame_ms: u32) -> f32 {
+		if std::mem::take(&mut self.snap) {
+			self.glide = None;
+			return target;
+		}
+		if self.glide.is_none_or(|glide| glide.to != target) {
+			if self.applied == target {
+				self.glide = None;
+				return target;
+			}
+			self.glide = Some(Glide { from: self.applied, to: target, done_ms: 0 });
+		}
+		let glide = self.glide.as_mut().expect("set above");
+		glide.done_ms += frame_ms;
+		if glide.done_ms >= VOLUME_GLIDE_MS {
+			self.glide = None;
+			return target;
+		}
+		let progress = glide.done_ms as f32 / VOLUME_GLIDE_MS as f32;
+		glide.from + (glide.to - glide.from) * progress
+	}
+}
+
+/// A level change spread over [`VOLUME_GLIDE_MS`].
+#[derive(Debug, Clone, Copy)]
+struct Glide {
+	from: f32,
+	to: f32,
+	done_ms: u32,
 }
 
 pub struct Mixer {
@@ -78,6 +133,10 @@ pub struct Mixer {
 	/// Queues whose frame could not be decoded, with why, since the last
 	/// `drain_failures`.
 	failures: Vec<(String, String)>,
+	/// The last few packets passed through untouched, oldest first, and whose
+	/// they were.
+	recent: std::collections::VecDeque<Vec<u8>>,
+	recent_id: String,
 }
 
 impl std::fmt::Debug for Mixer {
@@ -105,6 +164,8 @@ impl Mixer {
 			sum: vec![0.0; MAX_SAMPLES],
 			out: vec![0; 4000],
 			failures: Vec::new(),
+			recent: std::collections::VecDeque::with_capacity(WARM_FRAMES),
+			recent_id: String::new(),
 		}
 	}
 
@@ -124,6 +185,14 @@ impl Mixer {
 
 	pub fn set_gain(&mut self, id: &str, gain: f32) {
 		self.source_mut(id).gain = gain.max(0.0);
+	}
+
+	/// Silence a queue over its next frame rather than a whole glide: for one
+	/// that is about to be removed, so it is gone before it is dropped.
+	pub fn fade_out(&mut self, id: &str) {
+		let source = self.source_mut(id);
+		source.gain = 0.0;
+		source.snap = true;
 	}
 
 	/// Forget a queue: its level and its decoder.
@@ -156,22 +225,37 @@ impl Mixer {
 			// Back on the free path: the codec state is dead weight, and
 			// holding it would cost every idle guild ~50KB per queue. The
 			// others are silent, so they fade in when they next sound.
+			self.source_mut(id);
 			for source in &mut self.sources {
 				source.decoder = None;
+				source.glide = None;
+				// The one passed through is being heard at unity, so a change
+				// to it glides; the rest are silent and join when they return.
+				source.snap = source.id != *id;
 				if source.id != *id {
 					source.applied = 0.0;
 				}
 			}
 			self.encoder = None;
+			self.remember(id, frame.bytes);
 			return Ok(Some(*frame));
 		}
 		if frames.is_empty() {
+			// Nothing is heard, so nothing is mid-glide: a level set now is
+			// simply where the next sound starts.
+			for source in &mut self.sources {
+				source.glide = None;
+				source.snap = true;
+			}
 			return Ok(None);
 		}
 
 		// Every queue sounding gets a place, so it carries its ramp from here.
 		for (id, _) in frames {
 			self.source_mut(id);
+		}
+		if self.encoder.is_none() {
+			self.warm_up()?;
 		}
 		let Self { master, sources, pcm, sum, failures, .. } = self;
 		// Interleaved samples in this frame. Set by the first queue to produce
@@ -183,6 +267,8 @@ impl Mixer {
 				// Absent from this frame, so it fades back in rather than
 				// cutting in when it returns.
 				source.applied = 0.0;
+				source.glide = None;
+				source.snap = true;
 				continue;
 			};
 			let decoder = match &mut source.decoder {
@@ -206,9 +292,10 @@ impl Mixer {
 			// overhang. YouTube's Opus is 20ms throughout, so in practice this
 			// never bites.
 			let span = decoded.min(filled);
-			let target = source.gain * *master;
-			accumulate(&mut sum[..span], &pcm[..span], source.applied, target);
-			source.applied = target;
+			let frame_ms = (span / CHANNELS as usize * 1000 / SAMPLE_RATE as usize) as u32;
+			let next = source.step(source.gain * *master, frame_ms);
+			accumulate(&mut sum[..span], &pcm[..span], source.applied, next);
+			source.applied = next;
 		}
 
 		if filled == 0 {
@@ -230,6 +317,48 @@ impl Mixer {
 			info.samples()
 		});
 		Ok(Some(Frame { bytes, samples }))
+	}
+
+	/// Keep a copy of a packet passed through, for [`Self::warm_up`].
+	fn remember(&mut self, id: &str, packet: &[u8]) {
+		if self.recent_id != id {
+			self.recent.clear();
+			self.recent_id.clear();
+			self.recent_id.push_str(id);
+		}
+		let mut slot = if self.recent.len() >= WARM_FRAMES {
+			self.recent.pop_front().unwrap_or_default()
+		} else {
+			Vec::new()
+		};
+		slot.clear();
+		slot.extend_from_slice(packet);
+		self.recent.push_back(slot);
+	}
+
+	/// Build the encoder, and the decoder of the queue that was just passed
+	/// through, already run over what the listener last heard, so the first
+	/// mixed frame comes out at the level it should.
+	///
+	/// What this encodes is thrown away: the listener has that audio already.
+	fn warm_up(&mut self) -> Result<(), DspError> {
+		let mut encoder = encoder()?;
+		let recent = std::mem::take(&mut self.recent);
+		let id = std::mem::take(&mut self.recent_id);
+		if let Some(index) = self.sources.iter().position(|source| source.id == id)
+			&& self.sources[index].decoder.is_none()
+		{
+			let mut decoder = stereo_decoder()?;
+			for packet in &recent {
+				// A packet that will not decode is only a worse warm-up.
+				if let Ok(samples) = decoder.decode(packet, &mut self.pcm, false) {
+					let _ = encoder.encode(&self.pcm[..samples * CHANNELS as usize], &mut self.out);
+				}
+			}
+			self.sources[index].decoder = Some(decoder);
+		}
+		self.encoder = Some(encoder);
+		Ok(())
 	}
 
 	fn source_mut(&mut self, id: &str) -> &mut Source {
@@ -432,6 +561,69 @@ mod tests {
 		assert_eq!(sum[0], 0.0);
 		assert!(sum.windows(2).all(|pair| pair[1] > pair[0]));
 		assert!(sum.iter().all(|total| *total <= 1000.0));
+	}
+
+	/// Root-mean-square level of each packet as a listener decodes them.
+	fn levels(packets: &[Vec<u8>]) -> Vec<f64> {
+		let mut decoder = stereo_decoder().unwrap();
+		let mut pcm = vec![0i16; MAX_SAMPLES];
+		packets
+			.iter()
+			.map(|packet| {
+				let samples = decoder.decode(packet, &mut pcm, false).unwrap() * CHANNELS as usize;
+				(pcm[..samples].iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / samples as f64).sqrt()
+			})
+			.collect()
+	}
+
+	#[test]
+	fn a_volume_change_glides_instead_of_jumping() {
+		let tone = crate::test_support::tone_stream(60, 16_000);
+		let mut mixer = Mixer::new();
+		let mut sent = Vec::new();
+		for (index, packet) in tone.iter().enumerate() {
+			if index == 20 {
+				mixer.set_master(0.25);
+			}
+			sent.push(mixer.mix(&[("1", frame(packet))]).unwrap().unwrap().bytes.to_vec());
+		}
+		let level = levels(&sent);
+		let source = level[19];
+		let glide_frames = (VOLUME_GLIDE_MS / 20) as usize;
+
+		// The first frame of the change is still close to where it was: no
+		// jump, and no dip from codecs starting cold.
+		assert!(level[20] > source * 0.85, "first frame fell to {:.2}", level[20] / source);
+		// Halfway through it is clearly on its way, not there yet.
+		let middle = level[20 + glide_frames / 2] / source;
+		assert!((0.45..0.8).contains(&middle), "halfway it was at {middle:.2}");
+		// And it settles at the new level.
+		let settled = level[20 + glide_frames + 5] / source;
+		assert!((0.2..0.3).contains(&settled), "it settled at {settled:.2}");
+	}
+
+	#[test]
+	fn a_level_set_before_anything_plays_applies_at_once() {
+		let tone = crate::test_support::tone_stream(30, 16_000);
+		let loud = levels(&tone)[20];
+		let mut mixer = Mixer::new();
+		mixer.set_master(0.25);
+		let sent: Vec<Vec<u8>> =
+			tone.iter().map(|packet| mixer.mix(&[("1", frame(packet))]).unwrap().unwrap().bytes.to_vec()).collect();
+		// A song starting quiet starts quiet, rather than gliding down from full.
+		let early = levels(&sent)[3] / loud;
+		assert!(early < 0.35, "three frames in it was still at {early:.2}");
+	}
+
+	#[test]
+	fn a_queue_fading_out_is_silent_after_one_frame() {
+		let tone = tone_packet(8_000);
+		let mut mixer = Mixer::new();
+		mixer.mix(&[("1", frame(&tone)), ("2", frame(&tone))]).unwrap();
+		mixer.fade_out("2");
+		mixer.mix(&[("1", frame(&tone)), ("2", frame(&tone))]).unwrap();
+		let source = mixer.sources.iter().find(|source| source.id == "2").unwrap();
+		assert_eq!(source.applied, 0.0, "a queue being removed must not take a whole glide");
 	}
 
 	#[test]
