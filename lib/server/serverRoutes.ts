@@ -98,7 +98,10 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 					: scope === "server" && stored.locked?.includes(key)
 						? "server"
 						: null,
-				editable: mayChange(actor, key, global, scope === "server" ? stored : {}),
+				// A server's own value does nothing while the key is locked for all servers
+				editable:
+					mayChange(actor, key, global, scope === "server" ? stored : {}) &&
+					!(scope === "server" && global.locked?.includes(key)),
 			};
 		}),
 		// This level's own locks, also where the key is locked for all servers as well
