@@ -1,3 +1,4 @@
+import { loadingEmoji } from "../loadingEmoji";
 import { serverValue } from "../serverSetting";
 import {
 	escapeMarkdown,
@@ -23,7 +24,7 @@ import { getNativeConnection } from "./native";
 import { type SidecarEvent, sidecar } from "./sidecar";
 import { type TranscriptStage, TranscriptStatus } from "./transcriptStatus";
 import { describePlayback, playbackState } from "./voiceContext";
-import { voiceInteraction } from "./voiceInteraction";
+import { abandonReply, voiceInteraction } from "./voiceInteraction";
 import { REMEMBER_FOR_MS, VoiceMemory } from "./voiceMemory";
 import { syncClipConsent } from "./wakeClips";
 import {
@@ -139,8 +140,12 @@ function stageWordings(guild: Guild, userId: string) {
 		transcribing: "voice_transcript_transcribing",
 		generating: "voice_transcript_generating",
 	};
-	return (stage: TranscriptStage) =>
-		languageVariants(keys[stage], guildLanguage(guild), { user: `<@${userId}>` });
+	// One loading emoji for the whole wait, after each wording
+	const working = loadingEmoji("");
+	return (stage: TranscriptStage, settled = false) =>
+		languageVariants(keys[stage], guildLanguage(guild), { user: `<@${userId}>` }).map((wording) =>
+			working && !settled ? `${wording} ${working}` : wording,
+		);
 }
 
 function listeningKey(guildId: string, userId: string) {
@@ -211,8 +216,8 @@ async function onWoke(
 		return;
 	}
 	const key = listeningKey(guildId, userId);
-	// One from an earlier wake that never got an answer stays as it is.
-	void takeListening(guildId, userId);
+	// One from an earlier wake that never got an answer stays, settled.
+	void dropListening(guildId, userId);
 	const guild = client.guilds.cache.get(guildId);
 	if (!guild) return;
 	const wordings = stageWordings(guild, userId);
@@ -242,6 +247,14 @@ function takeListening(guildId: string, userId: string) {
 	const status = listening.get(key);
 	listening.delete(key);
 	return status?.finish() ?? Promise.resolve(null);
+}
+
+/** The wake's status line, if one was posted, left settled: nothing will replace it. */
+async function dropListening(guildId: string, userId: string) {
+	const key = listeningKey(guildId, userId);
+	const status = listening.get(key);
+	listening.delete(key);
+	await status?.settle();
 }
 
 /** What each member said to the bot lately, and its answers. */
@@ -304,7 +317,7 @@ async function handleUtterance(
 	let lang = heardAs(said.lang, voiceLanguages);
 	const found = await speaker(client, guildId, userId);
 	if (!found) {
-		await takeListening(guildId, userId);
+		await dropListening(guildId, userId);
 		return false;
 	}
 	const { guild, member } = found;
@@ -336,7 +349,7 @@ async function handleUtterance(
 			});
 		} catch (error) {
 			// Or the status line rotates on with nothing to replace it.
-			await takeListening(guildId, userId);
+			await dropListening(guildId, userId);
 			throw error;
 		}
 	}
@@ -357,6 +370,7 @@ async function handleUtterance(
 	// Labels the wake clip this followed, if the sidecar saved one: a name
 	// followed by a command is very likely the name.
 	sidecar().send({ type: "understood", guildId, userId, command: intents.length > 0 });
+	const waitingStatus = listening.get(key);
 	const waiting = await takeListening(guildId, userId);
 	// Not the fallback's: it has no answer to carry on from.
 	// And only for someone who lets it remember them.
@@ -425,6 +439,7 @@ async function handleUtterance(
 		if (!command) continue;
 		if (!channel) {
 			globalApp.warn(`(Guild ID: ${guildId}) Nowhere to answer a voice command`);
+			if (message) await waitingStatus?.settle();
 			return answered;
 		}
 		// Said as it starts, not once it is done: "Leaving the channel" after
@@ -432,24 +447,29 @@ async function handleUtterance(
 		// why in the chat. Play is said once its search has found something.
 		const said = speaks ? announcement(intent, answerLang) : null;
 		if (said) say(said);
+		const interaction = voiceInteraction(member, channel, intent, {
+			message,
+			transcript,
+			onFound: speaks ? (found) => say(foundAnnouncement(found, intent.language, answerLang)) : undefined,
+		});
 		try {
 			await command.execute({
-				interaction: voiceInteraction(member, channel, intent, {
-					message,
-					transcript,
-					onFound: speaks ? (found) => say(foundAnnouncement(found, intent.language, answerLang)) : undefined,
-				}),
+				interaction,
 				client,
 				language: intent.language,
 			});
 		} catch (error) {
 			// What came after it may have counted on it.
 			globalApp.err(`Voice command ${intent.command} failed; not doing the rest`, error);
+			// Nothing will replace a loading emoji it left up.
+			if (await abandonReply(interaction) && message) await waitingStatus?.settle();
 			return answered;
 		}
 		message = null;
 		transcript = undefined;
 	}
+	// Every command was unknown: the status line was never used.
+	if (message) await waitingStatus?.settle();
 	return answered;
 }
 

@@ -10,6 +10,7 @@ import {
 import { loadCommands } from "./core";
 import { CustomClient } from "./custom";
 import { event } from "./server/event";
+import { findLoadingEmojis } from "./loadingEmoji";
 import { dcb, globalApp, misc } from "./misc";
 import { languageText, parseLocale } from "./language";
 import { recordUsage } from "./usageHistory";
@@ -35,8 +36,9 @@ export const client = new CustomClient({
 let commands = loadCommands<SlashCommandBuilder>("slash");
 let contextCommands = loadCommands<ContextMenuCommandBuilder>("context");
 
-client.on(Events.ClientReady, () => {
+client.on(Events.ClientReady, (ready) => {
 	dcb.log(`Logged in as ${client.user?.tag}!`);
+	void findLoadingEmojis(ready);
 	dcb.log(`Loaded commands ${Array.from(commands.keys()).join(", ")}`);
 	dcb.log(
 		`Loaded context commands ${Array.from(contextCommands.keys()).join(", ")}`,
