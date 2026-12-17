@@ -439,7 +439,11 @@ async function handleUtterance(
 		status?.set("generating");
 		try {
 			const context = describePlayback(
-				await playbackState(client, guildId, { playerOf: (id) => playerOf(client, ear, id) }),
+				await playbackState(client, guildId, {
+					playerOf: (id) => playerOf(client, ear, id),
+					// A helper plays queue 1 only: the main bot's mix is not its.
+					mixOf: ear.botId ? async () => [] : undefined,
+				}),
 			);
 			read = await readIntent(text, lang, lookup, readSetting(), {
 				context,
