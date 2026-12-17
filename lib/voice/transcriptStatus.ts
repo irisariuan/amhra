@@ -52,6 +52,8 @@ export class TranscriptStatus<M extends EditableMessage> {
 	private heardQueued = false;
 	/** The last edit made shows the line settled, so settling has nothing to do. */
 	private settledShown = false;
+	/** It stopped rotating for good: whatever shows from here shows settled. */
+	private frozen = false;
 
 	/**
 	 * `message` is the status already posted, at its first wording of
@@ -87,7 +89,7 @@ export class TranscriptStatus<M extends EditableMessage> {
 	heard(line: string) {
 		if (this.finished) return;
 		this.said = line;
-		this.settledShown = false;
+		this.settledShown = this.frozen;
 		// Behind a slow edit only the latest counts: a queue of them would only
 		// get further behind what is being said.
 		if (!this.heardQueued) {
@@ -129,8 +131,11 @@ export class TranscriptStatus<M extends EditableMessage> {
 			if (this.clock.now() - this.started >= ROTATE_FOR_MS) {
 				this.stopTimer?.();
 				this.stopTimer = null;
+				if (this.frozen) return;
 				// It stays as it is from here: show it settled.
-				if (this.current(true) !== this.current()) this.show(true);
+				const changed = this.current(true) !== this.current();
+				this.frozen = true;
+				if (changed) this.show(true);
 				return;
 			}
 			this.variant += 1;
@@ -141,13 +146,13 @@ export class TranscriptStatus<M extends EditableMessage> {
 	private show(settled = false) {
 		const content = this.current(settled);
 		if (content === undefined) return;
-		this.settledShown = settled;
+		this.settledShown = settled || this.frozen;
 		this.queue(() => content);
 	}
 
 	/** The line as it stands: the wording, and what they have said under it. */
 	private current(settled = false) {
-		const wordings = this.wordings(this.stage, settled);
+		const wordings = this.wordings(this.stage, settled || this.frozen);
 		const wording = wordings[this.variant % wordings.length];
 		return wording !== undefined && this.said ? `${wording}\n${this.said}` : wording;
 	}
