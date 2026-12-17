@@ -7,6 +7,7 @@ import {
 	getAudioPlayer,
 	getBotVoiceChannel,
 	getConnection,
+	scopedHelper,
 } from "../../lib/voice/core";
 import { languageText } from "../../lib/language";
 import { dcb, misc } from "../../lib/misc";
@@ -58,6 +59,8 @@ export default {
 				content: languageText("not_same_voice", language),
 			});
 		}
+		if (scopedHelper(interaction.guild.id))
+			return await interaction.reply({ content: languageText("helper_main_only", language) });
 		const existing = client.player.get(interaction.guild.id);
 		const wanted =
 			interaction.options.getBoolean("enabled") ??

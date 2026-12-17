@@ -159,6 +159,7 @@ export async function topUpRadio(
 	player: CustomAudioPlayer,
 ): Promise<string | null> {
 	if (
+		player.helper ||
 		player.queueId !== 1 ||
 		!player.customSetting.autoSuggest ||
 		player.queue.length > 0

@@ -733,5 +733,6 @@
 	"ADD_BOTS_NO_PERMISSION": "只有擁有「管理伺服器」權限的成員可以加入小幫手機器人。",
 	"NO_HELPERS": "還沒有設定任何小幫手機器人。管理員可以在控制台加入。",
 	"HELPERS_ALL_HERE": "所有小幫手機器人都已經在這個伺服器了。",
-	"HELPER_LABEL": "加入小幫手 {n}"
+	"HELPER_LABEL": "加入小幫手 {n}",
+	"HELPER_MAIN_ONLY": "這個指令只能用在主機器人上。請在主機器人所在的語音頻道使用。"
 }

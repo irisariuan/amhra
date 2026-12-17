@@ -29,6 +29,8 @@ import type {
 
 export const FLEET_PROTOCOL_VERSION = 1;
 const MIN_BACKOFF_MS = 1_000;
+/** How long the fleet must stay up before a crash restarts it at the shortest delay again. */
+const STABLE_UPTIME_MS = 10 * 60_000;
 const MAX_BACKOFF_MS = 60_000;
 /** Longer than the fleet's own join timeout, so its answer always lands first. */
 const JOIN_WAIT_MS = 20_000;
@@ -118,6 +120,7 @@ export class Fleet extends EventEmitter {
 	private child: ChildProcessWithoutNullStreams | null = null;
 	private pending = Buffer.alloc(0);
 	private backoff = MIN_BACKOFF_MS;
+	private startedAt = 0;
 	private stopping = false;
 	private bots: HelperStatus[] = [];
 	private configs: BotConfig[] = [];
@@ -171,7 +174,9 @@ export class Fleet extends EventEmitter {
 		const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"] });
 		this.child = child;
 		this.binary = binary;
+		this.startedAt = Date.now();
 
+		child.stdin.on("error", (error) => dcb.log(`fleet stdin: ${error}`));
 		child.stdout.on("data", (chunk: Buffer) => this.consume(chunk));
 		child.stderr.on("data", (chunk: Buffer) => {
 			for (const line of chunk.toString().split("\n")) {
@@ -197,6 +202,7 @@ export class Fleet extends EventEmitter {
 				this.joins.delete(requestId);
 			}
 			if (this.stopping) return;
+			if (Date.now() - this.startedAt >= STABLE_UPTIME_MS) this.backoff = MIN_BACKOFF_MS;
 			globalApp.warn(`The helper fleet exited (${code}), restarting in ${this.backoff}ms`);
 			setTimeout(() => {
 				if (!this.stopping) this.start();
@@ -290,7 +296,6 @@ export class Fleet extends EventEmitter {
 				if (payload.version !== FLEET_PROTOCOL_VERSION) {
 					globalApp.warn(`The helper fleet speaks protocol ${payload.version}, this bot speaks ${FLEET_PROTOCOL_VERSION}`);
 				}
-				this.backoff = MIN_BACKOFF_MS;
 				dcb.log(`Helper fleet ready (pid ${payload.pid})`);
 				this.send({ type: "setBots", bots: this.configs });
 				break;

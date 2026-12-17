@@ -279,28 +279,38 @@ export function connectionByKey(key: string) {
 	return connections.get(key);
 }
 
+/** Helper joins in flight, per guild and channel, so concurrent callers share one. */
+const helperJoins = new Map<string, Promise<NativeConnection>>();
+
 /**
  * Seat a free helper in this channel and register its connection. Resolves
  * once the fleet has handed the helper's sidecar its credentials, so commands
  * sent from then on are taken. Rejects with the fleet's `JoinRefused`.
  */
-export async function joinHelperVoice(channel: VoiceBasedChannel): Promise<NativeConnection> {
+export function joinHelperVoice(channel: VoiceBasedChannel): Promise<NativeConnection> {
 	const existing = helperConnectionIn(channel.guild.id, channel.id);
-	if (existing) return existing;
-	const fleet = runningFleet();
-	if (!fleet) throw new JoinRefused("notRunning");
-	const seat = await fleet.join(channel.guild.id, channel.id);
-	const guildId = channel.guild.id;
-	const connection = new NativeConnection(
-		guildId,
-		channel.id,
-		Promise.resolve(),
-		() => runningFleet()?.leave(seat.botId, guildId),
-		seat,
-	);
-	connections.set(connection.key, connection);
-	dcb.log(`Helper ${seat.botId} joined ${channel.id} in ${guildId}`);
-	return connection;
+	if (existing) return Promise.resolve(existing);
+	const joinKey = `${channel.guild.id}:${channel.id}`;
+	const inflight = helperJoins.get(joinKey);
+	if (inflight) return inflight;
+	const join = (async () => {
+		const fleet = runningFleet();
+		if (!fleet) throw new JoinRefused("notRunning");
+		const seat = await fleet.join(channel.guild.id, channel.id);
+		const guildId = channel.guild.id;
+		const connection = new NativeConnection(
+			guildId,
+			channel.id,
+			Promise.resolve(),
+			() => runningFleet()?.leave(seat.botId, guildId),
+			seat,
+		);
+		connections.set(connection.key, connection);
+		dcb.log(`Helper ${seat.botId} joined ${channel.id} in ${guildId}`);
+		return connection;
+	})().finally(() => helperJoins.delete(joinKey));
+	helperJoins.set(joinKey, join);
+	return join;
 }
 
 /**
