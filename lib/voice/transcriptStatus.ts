@@ -50,8 +50,8 @@ export class TranscriptStatus<M extends EditableMessage> {
 	private said: string | null = null;
 	/** An edit showing them is waiting its turn, and will show the latest. */
 	private heardQueued = false;
-	/** The last edit made shows the line settled, so settling has nothing to do. */
-	private settledShown = false;
+	/** What the message shows: its first wording, then each edit that landed. */
+	private lastShown: string | undefined;
 	/** It stopped rotating for good: whatever shows from here shows settled. */
 	private frozen = false;
 	/** Something happened after the freeze, so an answer may still come: no gave-up line. */
@@ -74,6 +74,7 @@ export class TranscriptStatus<M extends EditableMessage> {
 	) {
 		this.stage = stage;
 		this.started = clock.now();
+		this.lastShown = this.current();
 		this.rotate();
 	}
 
@@ -96,7 +97,6 @@ export class TranscriptStatus<M extends EditableMessage> {
 		if (this.finished) return;
 		if (this.frozen) this.gaveUpCleared = true;
 		this.said = line;
-		this.settledShown = this.frozen;
 		// Behind a slow edit only the latest counts: a queue of them would only
 		// get further behind what is being said.
 		if (!this.heardQueued) {
@@ -128,8 +128,14 @@ export class TranscriptStatus<M extends EditableMessage> {
 	async settle() {
 		const message = await this.finish();
 		const settled = this.current(true);
-		if (!message || this.settledShown || settled === undefined || settled === this.current()) return;
-		await message.edit({ content: settled, allowedMentions: { parse: [] } }).catch(() => {});
+		// Checked against what landed: an edit made but skipped by finish() never showed.
+		if (!message || settled === undefined || settled === this.lastShown) return;
+		await message.edit({ content: settled, allowedMentions: { parse: [] } }).then(
+			() => {
+				this.lastShown = settled;
+			},
+			() => {},
+		);
 	}
 
 	private rotate() {
@@ -153,7 +159,6 @@ export class TranscriptStatus<M extends EditableMessage> {
 	private show(settled = false) {
 		const content = this.current(settled);
 		if (content === undefined) return;
-		this.settledShown = settled || this.frozen;
 		this.queue(() => content);
 	}
 
@@ -173,7 +178,12 @@ export class TranscriptStatus<M extends EditableMessage> {
 			// queued behind a slow edit must not land after the answer.
 			if (this.finished || latest === undefined) return;
 			const message = await this.message;
-			await message?.edit({ content: latest, allowedMentions: { parse: [] } }).catch(() => {});
+			await message?.edit({ content: latest, allowedMentions: { parse: [] } }).then(
+				() => {
+					this.lastShown = latest;
+				},
+				() => {},
+			);
 		});
 	}
 }

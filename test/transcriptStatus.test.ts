@@ -186,6 +186,36 @@ describe("TranscriptStatus", () => {
 		expect(contents.length).toBe(edits);
 	});
 
+	test("settling before the freeze's settled edit lands still settles the line", async () => {
+		const wordings = (stage: TranscriptStage, settled?: boolean) =>
+			WORDINGS[stage].map((wording) => (settled ? wording : `${wording} <a:loading1:1>`));
+		const { clock, advance } = fakeClock();
+		const contents: string[] = [];
+		let slow = false;
+		let release = () => {};
+		const message: EditableMessage = {
+			edit: ({ content }) => {
+				contents.push(content);
+				if (!slow) return Promise.resolve();
+				return new Promise<void>((resolve) => {
+					release = resolve;
+				});
+			},
+		};
+		const status = new TranscriptStatus(Promise.resolve(message), "listening", wordings, clock);
+		advance(ROTATE_FOR_MS - ROTATE_MS);
+		await settle();
+		// The freeze queues its settled edit, and settle() comes before its turn,
+		// so that edit never lands
+		slow = true;
+		advance(ROTATE_MS);
+		const settling = status.settle();
+		slow = false;
+		release();
+		await settling;
+		expect(contents.at(-1)).not.toContain("loading1");
+	});
+
 	test("once it stopped rotating, later words and stages show without the emoji", async () => {
 		const wordings = (stage: TranscriptStage, settled?: boolean) =>
 			WORDINGS[stage].map((wording) => (settled ? wording : `${wording} <a:loading1:1>`));
