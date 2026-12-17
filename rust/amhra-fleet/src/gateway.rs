@@ -348,8 +348,8 @@ async fn session(
 						if let Some(event) = dispatch(kind, &frame.d, resume.user_id.as_deref()) {
 							emit(event);
 						}
-						if kind == "RESUMED" && presence.is_some() {
-							// A change made while the connection was down.
+						if kind == "RESUMED" {
+							// A change made while the connection was down, a cleared one too.
 							send!(json!({ "op": 3, "d": presence_payload(presence) }));
 						}
 						if kind == "READY" || kind == "RESUMED" {
