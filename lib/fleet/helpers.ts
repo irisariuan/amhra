@@ -41,7 +41,7 @@ export function openToken(sealed: string, with_: Buffer | null = key()): string 
 	const [version, iv, tag, data] = sealed.split(":");
 	if (version !== VERSION || !iv || !tag || !data) return null;
 	try {
-		const decipher = createDecipheriv("aes-256-gcm", with_, Buffer.from(iv, "base64"));
+		const decipher = createDecipheriv("aes-256-gcm", with_, Buffer.from(iv, "base64"), { authTagLength: 16 });
 		decipher.setAuthTag(Buffer.from(tag, "base64"));
 		return Buffer.concat([decipher.update(Buffer.from(data, "base64")), decipher.final()]).toString("utf8");
 	} catch {
