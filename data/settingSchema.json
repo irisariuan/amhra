@@ -221,6 +221,21 @@
    "default": true,
    "description": "Let people ask for music in plain words by mentioning the bot in a chat message (\"@Amhra play some lofi\", \"@Amhra skip this and turn it down\"). Read by the model at VOICE_INTENT_MODEL_URL when set, else only a command's own name is understood (\"@Amhra skip\"). Each request runs as the member's own slash command would, with the same checks; a few per minute per member. Restart to apply"
   },
+  "MENTION_CHAT_CONTEXT": {
+   "type": "boolean",
+   "default": true,
+   "description": "With a mention, show the model the channel's last few messages so it can follow the conversation, leaving out anyone whose /privacy choices say no. Never stored. Others' plain messages only have text when the Message Content Intent is on (see MENTION_BY_NAME). Default on"
+  },
+  "MENTION_BY_NAME": {
+   "type": "boolean",
+   "default": false,
+   "description": "Also read plain messages that name the bot without tagging it (\"amhra skip\", \"Amhra, can you play something calm?\"), answering only those the model reads as a command or as talking to the bot. Needs VOICE_INTENT_MODEL_URL, since only the model can tell, and the Message Content Intent turned on for the bot in the Discord developer portal first, or Discord refuses the login. Default off. Restart to apply"
+  },
+  "MENTION_NATURAL_REPLIES": {
+   "type": "boolean",
+   "default": true,
+   "description": "When someone asks for music by mentioning the bot and the model read their request, have the model answer in its own words, in their language, from what the commands did (\"Now playing Hello by Adele, enjoy!\"), instead of posting each command's fixed text. Embeds and buttons are still shown as they are. Falls back to the fixed texts when the model does not answer. Default on"
+  },
   "VOICE_WAKE_MODEL": {
    "type": "string",
    "default": "models/voice/kws-emhara",
@@ -394,6 +409,11 @@
    "type": "string",
    "default": "mlx-community/Qwen3-4B-4bit",
    "description": "The model that server should use for voice commands"
+  },
+  "VOICE_INTENT_MODEL_SERVE": {
+   "type": "boolean",
+   "default": true,
+   "description": "Start the server at VOICE_INTENT_MODEL_URL when it is on this machine and nothing answers there: mlx_lm.server on Apple silicon, llama.cpp's llama-server elsewhere. Default on. Restart to apply"
   },
   "VOICE_INTENT_MAX_TOKENS": {
    "type": "integer",

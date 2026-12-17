@@ -188,6 +188,14 @@ export interface Setting {
 	 */
 	MENTION_CHAT_CONTEXT?: boolean;
 	/**
+	 * After commands asked for by mention have run, have the model write the
+	 * answer in its own words, in their language, from what the commands
+	 * reported, instead of posting the commands' fixed texts (see
+	 * lib/mention/naturalReply.ts). Only when the model read the request;
+	 * the fixed texts are posted when it does not answer. On unless false.
+	 */
+	MENTION_NATURAL_REPLIES?: boolean;
+	/**
 	 * Also read plain messages that name the bot without tagging it ("amhra
 	 * skip"), answering only those the model reads as a command; never
 	 * without the model. Off unless set to true: it needs the Message Content

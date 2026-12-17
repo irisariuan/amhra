@@ -11,7 +11,7 @@ import { languageText } from "../lib/language";
 import { renamed, type Setting } from "../lib/setting";
 import { GlobalSettingSchema } from "../lib/server/schema";
 import type { Command } from "../lib/interaction";
-import { voiceInteraction } from "../lib/voice/voiceInteraction";
+import { heldReplies, voiceInteraction } from "../lib/voice/voiceInteraction";
 import {
 	collectsWakeClips,
 	recogniserTakesLanguage,
@@ -222,6 +222,64 @@ describe("the voice interaction", () => {
 			interaction.followUp({ content: "only for you", ephemeral: true }),
 		).rejects.toThrow();
 		expect(sent).toHaveLength(0);
+	});
+});
+
+describe("holding plain answers back for the model's own words", () => {
+	const intent = { command: "pause", language: Language.English } as const;
+
+	test("a plain answer is held, not posted, and released as it would have been", async () => {
+		const { channel, sent } = fakeChannel();
+		const interaction = voiceInteraction(fakeMember(), channel, intent, { typed: true, hold: true });
+		await pause.execute({ interaction, client, language: Language.English });
+		expect(sent).toHaveLength(0);
+		// It counts as answered, so the "working on it" message is kept for the reply.
+		expect(interaction.replied).toBe(true);
+		const held = heldReplies(interaction);
+		expect(held?.texts).toEqual([languageText("not_playing", Language.English)]);
+		await held?.release();
+		expect(sent).toHaveLength(1);
+		expect(sent[0].content).toBe(
+			`${languageText("mention_heard", Language.English, { user: "<@42>", command: "/pause" })}\n${languageText("not_playing", Language.English)}`,
+		);
+	});
+
+	test("the message it was given stays the placeholder while only words were held", async () => {
+		const { channel, sent } = fakeChannel();
+		const waiting = await channel.send({ content: "working" });
+		const interaction = voiceInteraction(fakeMember(), channel, intent, {
+			typed: true,
+			hold: true,
+			message: waiting as unknown as import("discord.js").Message,
+		});
+		await interaction.deferReply();
+		await interaction.editReply({ content: "Paused" });
+		const held = heldReplies(interaction);
+		expect(held?.texts).toEqual(["Paused"]);
+		expect(held?.placeholder).not.toBeNull();
+		// Only the loading emoji was put in it.
+		expect(sent[0].edits).toHaveLength(1);
+	});
+
+	test("embeds and buttons are posted, and so is any later edit of them", async () => {
+		const { channel, sent } = fakeChannel();
+		const interaction = voiceInteraction(fakeMember(), channel, intent, { typed: true, hold: true });
+		await interaction.reply({ content: "vote", components: [{ type: 1 } as never] });
+		await interaction.editReply({ content: "skipped" });
+		await interaction.followUp({ content: "and one more thing" });
+		expect(sent).toHaveLength(1);
+		expect(sent[0].edits.at(-1)?.content).toContain("skipped");
+		const held = heldReplies(interaction);
+		expect(held?.texts).toEqual(["and one more thing"]);
+		expect(held?.placeholder).toBeNull();
+	});
+
+	test("without hold nothing is held", async () => {
+		const { channel, sent } = fakeChannel();
+		const interaction = voiceInteraction(fakeMember(), channel, intent, { typed: true });
+		await interaction.reply("done");
+		expect(sent).toHaveLength(1);
+		expect(heldReplies(interaction)).toBeNull();
 	});
 });
 

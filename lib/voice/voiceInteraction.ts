@@ -40,6 +40,40 @@ export function reportFound(interaction: object, found: Found) {
 
 const abandoners = new WeakMap<object, () => Promise<boolean>>();
 
+/** A command's plain-text answers, held back instead of posted. */
+export interface Held {
+	/** Its answer (the last reply or edit of it), then any follow-ups. */
+	texts: string[];
+	/**
+	 * The message it was given or posted that shows no answer of its own
+	 * yet, only the "working on it" line or a loading emoji: null when there
+	 * is none, or it has since shown something real, such as an embed.
+	 */
+	placeholder: Message | null;
+	/** Post what was held as it would have been without holding it. */
+	release(): Promise<void>;
+}
+
+const holders = new WeakMap<object, () => Held>();
+
+/**
+ * What a command run with `hold` answered in plain text and did not post;
+ * null for one not run with it.
+ */
+export function heldReplies(interaction: object): Held | null {
+	return holders.get(interaction)?.() ?? null;
+}
+
+/** A plain answer: only words, nothing that has to be shown as it is. */
+function plainText(payload: ReplyPayload): string | null {
+	if (typeof payload === "string") return payload.trim() ? payload : null;
+	const { content, embeds, components, files, attachments, poll } = payload as MessageCreateOptions & {
+		attachments?: unknown[];
+	};
+	if (embeds?.length || components?.length || files?.length || attachments?.length || poll) return null;
+	return typeof content === "string" && content.trim() ? content : null;
+}
+
 /**
  * A voice command failed: a deferred reply still showing only the loading
  * emoji shows "…" instead, as nothing will replace it. True if the message
@@ -71,12 +105,19 @@ export function voiceInteraction(
 		transcript,
 		onFound,
 		typed = false,
+		hold = false,
 	}: {
 		message?: Message | null;
 		transcript?: string;
 		onFound?: (found: Found) => void;
 		/** Asked for in a chat message mentioning the bot, not by voice. */
 		typed?: boolean;
+		/**
+		 * Hold plain-text answers back instead of posting them, for the bot to
+		 * answer in its own words (`heldReplies`). Answers with embeds, buttons
+		 * or files are posted as usual, and so is any later edit of them.
+		 */
+		hold?: boolean;
 	} = {},
 ): ChatInputCommandInteraction {
 	const label = typed ? "mention_heard" : "voice_heard";
@@ -106,6 +147,13 @@ export function voiceInteraction(
 	let loading: string | null = null;
 	/** The first answer while it is still being posted. */
 	let sending: Promise<Message> | null = null;
+	/** Something other than held words or a loading emoji has been posted. */
+	let shown = false;
+	/** The held answer: its last reply or edit. */
+	let heldAnswer: string | null = null;
+	const heldFollowUps: string[] = [];
+	/** What a held answer gives back: the message, if there is one yet. */
+	const holding = () => Promise.resolve((reply ?? waiting) as Message);
 
 	const options = (payload: ReplyPayload, withHeading: boolean) => {
 		const { ephemeral: _e, withResponse: _w, flags: _f, ...rest } =
@@ -140,6 +188,8 @@ export function voiceInteraction(
 
 	const interaction = {
 		commandName: intent.command,
+		/** The command as its heading shows it, such as "/play lofi". */
+		commandLine: command,
 		guild: member.guild,
 		guildId: member.guild.id,
 		member,
@@ -162,7 +212,14 @@ export function voiceInteraction(
 			return reply !== null;
 		},
 		reply: (payload: ReplyPayload) => {
+			const text = hold && !shown ? plainText(payload) : null;
+			if (text !== null) {
+				answered = true;
+				heldAnswer = text;
+				return holding();
+			}
 			loading = null;
+			shown = true;
 			return send(payload);
 		},
 		// There is no "thinking…" for a message, so the heading stands in for
@@ -173,7 +230,14 @@ export function voiceInteraction(
 			return { resource: { message } };
 		},
 		editReply: async (payload: ReplyPayload) => {
+			const text = hold && !shown ? plainText(payload) : null;
+			if (text !== null) {
+				answered = true;
+				heldAnswer = text;
+				return holding();
+			}
 			loading = null;
+			shown = true;
 			// Wait for a first answer still being posted, so this edits it.
 			if (sending) await sending.catch(() => {});
 			return reply ? reply.edit(options(payload, true) as MessageEditOptions) : send(payload);
@@ -181,6 +245,11 @@ export function voiceInteraction(
 		followUp: async (payload: ReplyPayload) => {
 			if (typeof payload !== "string" && payload.ephemeral) {
 				throw new Error("No ephemeral messages for a voice command");
+			}
+			const text = hold ? plainText(payload) : null;
+			if (text !== null) {
+				heldFollowUps.push(text);
+				return holding();
 			}
 			return channel.send(options(payload, false));
 		},
@@ -190,6 +259,25 @@ export function voiceInteraction(
 		},
 	};
 	if (onFound) finders.set(interaction, onFound);
+	if (hold) {
+		holders.set(interaction, () => ({
+			texts: [...(heldAnswer !== null ? [heldAnswer] : []), ...heldFollowUps],
+			placeholder: shown ? null : (reply ?? waiting),
+			release: async () => {
+				if (sending) await sending.catch(() => {});
+				const answer = heldAnswer;
+				const followUps = heldFollowUps.splice(0);
+				heldAnswer = null;
+				if (answer !== null) {
+					loading = null;
+					shown = true;
+					if (reply) await reply.edit(options({ content: answer }, true) as MessageEditOptions);
+					else await send({ content: answer });
+				}
+				for (const text of followUps) await channel.send(options({ content: text }, false));
+			},
+		}));
+	}
 	abandoners.set(interaction, async () => {
 		if (sending) await sending.catch(() => {});
 		if (loading !== null && loading !== "…" && reply) {

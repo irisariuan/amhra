@@ -497,6 +497,7 @@
 	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}: “{text}” → {command}",
 	"MENTION_WORKING": "-# 💬 {command}…",
 	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "음악만 도와드릴 수 있어요. 예: {bot} 로파이 틀어줘, {bot} 스킵",
 	"MENTION_NOT_ALLOWED": "여기서는 {command}을(를) 쓸 수 없어요",
 	"MENTION_TOO_LONG": "너무 길어서 읽을 수 없어요. 한두 문장으로 말해 주세요",

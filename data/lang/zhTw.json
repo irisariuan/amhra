@@ -523,6 +523,7 @@
 	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}:「{text}」→ {command}",
 	"MENTION_WORKING": "-# 💬 {command}…",
 	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "我只負責音樂。試試 {bot} 播放 lofi,或 {bot} 跳過",
 	"MENTION_NOT_ALLOWED": "你不能在這裡使用 {command}",
 	"MENTION_TOO_LONG": "太長了,我讀不了。請用一兩句話",
