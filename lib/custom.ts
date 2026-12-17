@@ -535,6 +535,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.hardStop({ keepMix: true });
 		this.resetPlaying();
 		this.isPaused = false;
+		// Ran dry: the next song starts a new session, with its starter's choices
+		if (!this.queue.length) this.startedFor = null;
 	}
 
 	/**
