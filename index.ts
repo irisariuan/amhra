@@ -9,6 +9,7 @@ import { readSetting } from "./lib/setting";
 import { watch } from "node:fs";
 import { updateYtdlpVersion } from "./lib/voice/ytdlp";
 import { bindNativeVoice, nativeVoiceActive } from "./lib/voice/native";
+import { refreshHelpers } from "./lib/fleet/manager";
 import { startLeaveSweeper } from "./lib/voice/leave";
 import { bindQueueWaits } from "./lib/voice/core";
 import { bindSchedules } from "./lib/voice/schedule";
@@ -84,6 +85,8 @@ const setting = readSetting();
 	if (nativeVoiceActive()) {
 		console.log(chalk.bgBlue.whiteBright("Voice runs through the Rust sidecar"));
 		bindNativeVoice(client);
+		// Helper bots, for playing in more than one channel of a server.
+		void refreshHelpers(client);
 		if (voiceCommandsAllowed()) {
 			console.log(chalk.bgBlue.whiteBright("Voice commands can be turned on per server"));
 			bindVoiceCommands(client, slashCommand);

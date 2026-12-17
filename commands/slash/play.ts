@@ -18,7 +18,11 @@ import {
 	getVideoInfo,
 	isPlaylist,
 	isVideo,
+	needsHelper,
+	scopedHelper,
 } from "../../lib/voice/core";
+import { joinHelperVoice } from "../../lib/voice/native";
+import { runningFleet } from "../../lib/fleet/fleet";
 import { sendInteractionSkipMessage } from "../../lib/voice/segment";
 import { offerQueueAlternatives } from "../../lib/voice/searchPick";
 import {
@@ -79,19 +83,28 @@ export default {
 				content: languageText("user_not_in_voice", language),
 			});
 		const botVoiceChannel = getBotVoiceChannel(interaction.guild, client);
+		// The main bot is playing in another channel: a free helper bot comes
+		// to this one instead (lib/fleet/).
+		const wantsHelper = needsHelper(interaction.guild, interaction.member.voice.channel.id);
+		const helpers = runningFleet();
 		if (
 			botVoiceChannel &&
 			// existing connection
 			getConnection(interaction.guild.id) &&
-			interaction.member.voice.channel.id !== botVoiceChannel.id
+			interaction.member.voice.channel.id !== botVoiceChannel.id &&
+			!(wantsHelper && helpers?.hasFreeHelper(interaction.guild.id))
 		) {
 			return await interaction.reply({
-				content: languageText("not_same_voice", language),
+				content: languageText(helpers?.status().length ? "no_free_helper" : "not_same_voice", language),
 			});
 		}
 		const queue = queueOf(interaction);
 		const refusal = queueRefusal(queue, language);
 		if (refusal) return interaction.reply({ content: refusal });
+		// A helper plays one queue; the extra ones mix into the main bot.
+		if ((wantsHelper || scopedHelper(interaction.guild.id)) && queue !== null && queue !== 1) {
+			return interaction.reply({ content: languageText("helper_one_queue", language) });
+		}
 		//prevent error caused by long response time
 
 		await interaction.deferReply();
@@ -104,6 +117,14 @@ export default {
 		const force = interaction.options.getBoolean("force") ?? false;
 		const next = interaction.options.getBoolean("next") ?? false;
 		const voiceChannel = interaction.member.voice.channel;
+		if (wantsHelper) {
+			try {
+				await joinHelperVoice(voiceChannel);
+			} catch (error) {
+				globalApp.warn(`No helper could join ${voiceChannel.id}: ${(error as Error).message}`);
+				return interaction.editReply(languageText("no_free_helper", language));
+			}
+		}
 		const connection = ensureVoiceConnection(interaction);
 
 		dcb.log(

@@ -81,6 +81,7 @@ import { requestApply, requestRestart } from "../deploy";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
 import { registerPipelineRoutes } from "./pipelineRoutes";
+import { helpersIn, registerHelperRoutes } from "./helperRoutes";
 
 const setting = readSetting(`${process.cwd()}/data/setting.json`);
 /**
@@ -487,6 +488,7 @@ export async function initServer(client: CustomClient) {
 	});
 
 	registerPipelineRoutes(app);
+	registerHelperRoutes(app, client);
 
 	// One-off maintenance windows, as /maintenance schedules them. Only under
 	// the supervisor: nothing else would start the bot again afterwards.
@@ -909,7 +911,7 @@ export async function initServer(client: CustomClient) {
 			const data = client.player.get(guildId)?.getData();
 			return res.send(
 				JSON.stringify(
-					data ? { ...data, schedules: publicSchedules(guildId) } : null,
+					data ? { ...data, schedules: publicSchedules(guildId), helpers: helpersIn(client, guildId) } : null,
 				),
 			);
 		},

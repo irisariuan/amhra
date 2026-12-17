@@ -57,12 +57,16 @@ import { clampGap, gapBefore } from "./queuePlan";
 import { addQueue, allExtraQueues, extraQueues, findQueue, removeQueue } from "./queues";
 import {
 	getNativeConnection,
+	helperConnectionIn,
+	helperKey,
 	joinVoiceNative,
 	nativeNoCache,
 	nativeVoiceActive,
 	type NativeConnection,
 } from "./native";
 import { nativeFetchReady } from "./nativeFetch";
+import { helperPlayers } from "../fleet/players";
+import { scopedChannel } from "../fleet/scope";
 import { markUsed } from "./cache";
 
 const setting = readSetting();
@@ -178,7 +182,7 @@ export function bindQueueWaits(client: CustomClient) {
 	if (waitSweeper) return;
 	waitSweeper = setInterval(() => {
 		const now = Date.now();
-		for (const player of [...client.player.values(), ...allExtraQueues()]) {
+		for (const player of [...client.player.values(), ...allExtraQueues(), ...helperPlayers.values()]) {
 			if (!player.isDue(now)) continue;
 			player.wait = null;
 			void playNext(player);
@@ -266,6 +270,22 @@ export function getAudioPlayer(
 	option: GetAudioPlayerOption = { createPlayer: true },
 ): CustomAudioPlayer | null {
 	const queue = option.queue ?? 1;
+	// A helper sitting in the caller's channel plays for them. It has queue 1
+	// only: the extra queues mix into the main bot.
+	const helper = scopedHelper(guildId);
+	if (helper?.helper) {
+		if (queue !== 1) return null;
+		const key = helperKey(guildId, helper.helper.botId);
+		let player = helperPlayers.get(key) ?? null;
+		if (!player && option.createPlayer) {
+			player = createAudioPlayer(guildId, channel, {});
+			player.helper = helper.helper;
+			helperPlayers.set(key, player);
+		}
+		if (channel) player?.setChannel(channel);
+		if (player && player.currentLanguage !== language) player.currentLanguage = language;
+		return player;
+	}
 	let player = client.player.get(guildId) ?? null;
 	if (!player && option.createPlayer) {
 		// Made for queue 1 as well when another is asked for: the guild's own
@@ -288,6 +308,18 @@ export function destroyAudioPlayer(
 	client: CustomClient,
 	guildId: string,
 ): boolean {
+	const helper = scopedHelper(guildId);
+	if (helper?.helper) {
+		const key = helperKey(guildId, helper.helper.botId);
+		const player = helperPlayers.get(key);
+		player?.resetAll();
+		return helperPlayers.delete(key);
+	}
+	// Called by someone in a channel the main bot is not in (a helper's, which
+	// may have just left): the main bot's player is not theirs to reset.
+	const scoped = scopedChannel(guildId);
+	const mainChannel = client.guilds.cache.get(guildId)?.members.me?.voice.channelId;
+	if (scoped && mainChannel && mainChannel !== scoped) return false;
 	if (client.player.has(guildId)) {
 		// reset player to the init status
 		client.player.get(guildId)?.resetAll();
@@ -297,8 +329,27 @@ export function destroyAudioPlayer(
 	return false;
 }
 
+/** The helper seated in the running command's caller's channel, if any. */
+export function scopedHelper(guildId: string | null) {
+	const channelId = scopedChannel(guildId);
+	return guildId && channelId ? helperConnectionIn(guildId, channelId) : undefined;
+}
+
+/**
+ * Whether the caller of the running command needs a helper: the main bot is in
+ * another channel of this server, and no helper is in theirs yet.
+ */
+export function needsHelper(guild: Guild, channelId: string): boolean {
+	const mainChannel = guild.members.me?.voice.channelId;
+	if (!mainChannel || mainChannel === channelId) return false;
+	if (!getNativeConnection(guild.id) && !getVoiceConnection(guild.id)) return false;
+	return !helperConnectionIn(guild.id, channelId);
+}
+
 export function getConnection(guildId: string | null): VoiceHandle | undefined {
 	if (!guildId) return;
+	const helper = scopedHelper(guildId);
+	if (helper) return helper;
 	// Checked first so a guild joined natively is not reported as absent just
 	// because @discordjs/voice has never heard of it.
 	return getNativeConnection(guildId) ?? getVoiceConnection(guildId);
@@ -533,6 +584,11 @@ export function getBotVoiceChannel(
 	guild: Guild,
 	client: CustomClient,
 ): VoiceChannel | undefined {
+	const helper = scopedHelper(guild.id);
+	if (helper) {
+		const channel = guild.channels.cache.get(helper.channelId);
+		if (channel?.isVoiceBased()) return channel as VoiceChannel;
+	}
 	return guild.channels.cache.find((channel): channel is VoiceChannel => {
 		return !!(
 			channel.isVoiceBased() &&

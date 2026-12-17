@@ -13,6 +13,7 @@ import { dcb, globalApp, misc } from "./misc";
 import { languageText, parseLocale } from "./language";
 import { recordUsage } from "./usageHistory";
 import { readSetting } from "./setting";
+import { scopeOf, withVoiceScope } from "./fleet/scope";
 
 export const client = new CustomClient({
 	// Every confirmation goes through message components, so no reaction
@@ -46,7 +47,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
 	if (interaction.isAutocomplete()) {
 		const command = commands.get(interaction.commandName);
 		try {
-			await command?.autocomplete?.({ interaction, client, language });
+			await withVoiceScope(scopeOf(interaction), () =>
+				command?.autocomplete?.({ interaction, client, language }),
+			);
 		} catch (e) {
 			globalApp.err(e);
 		}
@@ -75,11 +78,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
 				name: interaction.commandName,
 				guildId: interaction.guildId ?? undefined,
 			});
-			await command.execute({
-				interaction,
-				client,
-				language,
-			});
+			await withVoiceScope(scopeOf(interaction), () =>
+				command.execute({
+					interaction,
+					client,
+					language,
+				}),
+			);
 		} catch (e) {
 			globalApp.err(e);
 			await interaction
@@ -117,11 +122,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
 				name: interaction.commandName,
 				guildId: interaction.guildId ?? undefined,
 			});
-			await command.execute({
-				interaction,
-				client,
-				language,
-			});
+			await withVoiceScope(scopeOf(interaction), () =>
+				command.execute({
+					interaction,
+					client,
+					language,
+				}),
+			);
 		} catch (e) {
 			globalApp.err(e);
 			await interaction

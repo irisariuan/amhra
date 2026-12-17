@@ -5,6 +5,7 @@ members = [
 	"amhra-voice",
 	"amhra-fetch",
 	"amhra-audio",
+	"amhra-fleet",
 ]
 
 [workspace.package]

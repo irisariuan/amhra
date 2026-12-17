@@ -382,6 +382,20 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.customSetting = {};
 	}
 
+	/**
+	 * Set on a helper's player: the helper bot that plays it, in another
+	 * channel of the same server as the main bot (lib/fleet/).
+	 */
+	helper: { botId: string; userId: string } | null = null;
+
+	/**
+	 * Its name in the voice bridge: the guild for the main bot, and
+	 * `<guild>/<helper>` for a helper (lib/voice/native.ts `helperKey`).
+	 */
+	get voiceKey() {
+		return this.helper ? `${this.guildId}/${this.helper.botId}` : this.guildId;
+	}
+
 	/** This queue's name in the sidecar. */
 	get sidecarQueue() {
 		return String(this.queueId);
@@ -411,8 +425,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (!this.nativePlayback) return this.nowPlaying?.volume?.setVolume(gain);
 		// Queue 1's volume is the whole guild's, as it was before there were
 		// other queues; theirs is their own, under it.
-		if (this.queueId === 1) return nativeSetVolume(this.guildId, gain);
-		nativeSetQueueVolume(this.guildId, this.sidecarQueue, gain);
+		if (this.queueId === 1) return nativeSetVolume(this.voiceKey, gain);
+		nativeSetQueueVolume(this.voiceKey, this.sidecarQueue, gain);
 	}
 
 	/** What the backend is given for a volume: the configured boost applies once, on the guild's. */
@@ -425,7 +439,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	setMainVolume(volume: number) {
 		this.mainVolume = volume;
 		if (this.nativePlayback)
-			nativeSetQueueVolume(this.guildId, this.sidecarQueue, gainFromPercent(volume));
+			nativeSetQueueVolume(this.voiceKey, this.sidecarQueue, gainFromPercent(volume));
 	}
 
 	resetAll() {
@@ -449,14 +463,14 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.nativePlayback.armed = null;
 		this.nativePlayback.promoted = null;
 		this.wait = null;
-		nativeStop(this.guildId, this.sidecarQueue);
+		nativeStop(this.voiceKey, this.sidecarQueue);
 		// Stopping queue 1 outright stops the guild: the other queues go too.
-		if (!keepMix && this.queueId === 1) dropExtraQueues(this.guildId);
+		if (!keepMix && this.queueId === 1 && !this.helper) dropExtraQueues(this.guildId);
 		return wasPlaying;
 	}
 
 	reset() {
-		if (this.queueId === 1) clearRadioPicks(this.guildId);
+		if (this.queueId === 1 && !this.helper) clearRadioPicks(this.guildId);
 		this.pauseCounter = 0;
 		this.pauseTimestamp = 0;
 
@@ -484,7 +498,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.closed = true;
 		this.clearSongTimeouts();
 		this.reset();
-		if (send && this.nativePlayback) nativeRemoveQueue(this.guildId, this.sidecarQueue);
+		if (send && this.nativePlayback) nativeRemoveQueue(this.voiceKey, this.sidecarQueue);
 	}
 
 	/** Stop and clear the queue. On queue 1, every other queue goes too, unless `keepMix`. */
@@ -650,11 +664,11 @@ export class CustomAudioPlayer extends AudioPlayer {
 		// restart, or a player created after the connection came up all end up
 		// with this guild's fades rather than the sidecar's defaults.
 		this.pushFades();
-		nativeSetSpeed(this.guildId, this.sidecarQueue, this.speed);
+		nativeSetSpeed(this.voiceKey, this.sidecarQueue, this.speed);
 		const promoted = playback.takePromotion();
 		if (shouldSendPlay(promoted, trackId, startMs, Date.now())) {
 			playback.armed = null;
-			nativePlay(this.guildId, this.sidecarQueue, trackId, startMs);
+			nativePlay(this.voiceKey, this.sidecarQueue, trackId, startMs);
 		}
 		armNext(this);
 	}
@@ -692,7 +706,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		}
 		this.speed = next;
 		this.nativePlayback.speed = next;
-		nativeSetSpeed(this.guildId, this.sidecarQueue, next);
+		nativeSetSpeed(this.voiceKey, this.sidecarQueue, next);
 		// Segments come sooner or later on the clock now
 		this.clearSongTimeouts();
 		this.updateSongTimeouts();
@@ -738,7 +752,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	/** Send the current fades to the sidecar, if it is the one playing. */
 	pushFades() {
 		if (!this.nativePlayback) return;
-		nativeSetFades(this.guildId, this.sidecarQueue, this.crossfadeMs, this.skipFadeMs);
+		nativeSetFades(this.voiceKey, this.sidecarQueue, this.crossfadeMs, this.skipFadeMs);
 	}
 
 	/**
@@ -753,7 +767,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			// The sidecar plays from an indexed cache file, or from a stream it
 			// keeps whole while the track is loaded, so every track it can play
 			// at all, it can seek in — ahead of the download too, by waiting.
-			nativeSeek(this.guildId, this.sidecarQueue, seconds * 1000);
+			nativeSeek(this.voiceKey, this.sidecarQueue, seconds * 1000);
 			this.nativePlayback.anchorAt(seconds * 1000, Date.now());
 		} else {
 			const stream = this.nowPlaying.volume;
@@ -818,7 +832,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			canMix: this.native,
 			mix: this.mixData(),
 			gapMs: this.gapMs,
-			queues: [this.laneData(), ...extraQueues(this.guildId).map((queue) => queue.laneData())],
+			queues: [this.laneData(), ...(this.helper ? [] : extraQueues(this.guildId)).map((queue) => queue.laneData())],
 		};
 	}
 
@@ -827,7 +841,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		return {
 			mainVolume: this.mainVolume / 100,
 			maxTracks: MAX_QUEUES - 1,
-			tracks: extraQueues(this.guildId).map((queue) => queue.laneData()),
+			tracks: (this.helper ? [] : extraQueues(this.guildId)).map((queue) => queue.laneData()),
 		};
 	}
 
@@ -909,7 +923,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			// No report arrives while paused, so the wall clock must stop
 			// contributing to the position too.
 			this.nativePlayback.anchorAt(position ?? 0, Date.now());
-			nativePause(this.guildId, this.sidecarQueue);
+			nativePause(this.voiceKey, this.sidecarQueue);
 		} else {
 			super.pause();
 		}
@@ -930,7 +944,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			this.updateSongTimeouts();
 		}
 		if (this.nativePlayback) {
-			nativeResume(this.guildId, this.sidecarQueue);
+			nativeResume(this.voiceKey, this.sidecarQueue);
 			// The callers announce success from this, so it has to mean "was
 			// paused and is not any more" rather than "the message was sent".
 			return wasPaused;
@@ -950,7 +964,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (!this.nativePlayback) return super.stop(force);
 		if (!this.isPlaying) return false;
 		this.skipping = true;
-		nativeSkip(this.guildId, this.sidecarQueue);
+		nativeSkip(this.voiceKey, this.sidecarQueue);
 		return true;
 	}
 

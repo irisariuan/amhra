@@ -672,5 +672,13 @@
 	"MAINTENANCE_NEXT": "다음 점검: {start}, {minutes}분 동안",
 	"MAINTENANCE_WAITING": "적용 대기 중: {version} ({subject})",
 	"MAINTENANCE_UP_TO_DATE": "대기 중인 새 버전이 없습니다.",
-	"MAINTENANCE_WILL_SKIP": "새로운 것이 없는 동안 정기 점검은 건너뜁니다."
+	"MAINTENANCE_WILL_SKIP": "새로운 것이 없는 동안 정기 점검은 건너뜁니다.",
+	"NO_FREE_HELPER": "이미 다른 채널에서 재생 중이고, 올 수 있는 도우미 봇이 없어요. /addbots 로 도우미를 더 초대하세요.",
+	"HELPER_ONE_QUEUE": "도우미 봇은 대기열 하나만 재생해요. 여기서는 대기열 옵션을 비워 두세요.",
+	"HELPER_MOVED": "다른 채널로 옮겨져서 재생을 멈췄어요. /play 로 다시 시작하세요.",
+	"ADD_BOTS": "각 버튼을 누르고 '승인'을 선택해 도우미 봇 {count}개를 추가하세요.",
+	"ADD_BOTS_NO_PERMISSION": "서버 관리 권한이 있는 멤버만 도우미 봇을 추가할 수 있어요.",
+	"NO_HELPERS": "아직 설정된 도우미 봇이 없어요. 관리자가 대시보드에서 추가할 수 있어요.",
+	"HELPERS_ALL_HERE": "모든 도우미 봇이 이미 이 서버에 있어요.",
+	"HELPER_LABEL": "도우미 {n} 추가"
 }

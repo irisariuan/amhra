@@ -700,5 +700,13 @@
 	"MAINTENANCE_NEXT": "次のメンテナンス：{start}（{minutes}分間）",
 	"MAINTENANCE_WAITING": "適用待ち：{version}（{subject}）",
 	"MAINTENANCE_UP_TO_DATE": "待機中の新しいバージョンはありません。",
-	"MAINTENANCE_WILL_SKIP": "新しいものがない間、定期メンテナンスはスキップされます。"
+	"MAINTENANCE_WILL_SKIP": "新しいものがない間、定期メンテナンスはスキップされます。",
+	"NO_FREE_HELPER": "別のチャンネルで再生中で、空いているヘルパーボットがいません。/addbots でヘルパーを招待してください。",
+	"HELPER_ONE_QUEUE": "ヘルパーボットはキューを1つだけ再生します。ここではキューの指定を空にしてください。",
+	"HELPER_MOVED": "別のチャンネルに移動されたので、再生を止めました。/play でもう一度始めてください。",
+	"ADD_BOTS": "各ボタンを押して「認証」を選ぶと、{count} 個のヘルパーボットを追加できます。",
+	"ADD_BOTS_NO_PERMISSION": "ヘルパーボットを追加できるのは「サーバー管理」権限を持つメンバーだけです。",
+	"NO_HELPERS": "ヘルパーボットはまだ設定されていません。管理者がダッシュボードで追加できます。",
+	"HELPERS_ALL_HERE": "すべてのヘルパーボットがすでにこのサーバーにいます。",
+	"HELPER_LABEL": "ヘルパー {n} を追加"
 }

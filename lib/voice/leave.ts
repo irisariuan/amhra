@@ -9,6 +9,8 @@ import {
 import { type LeaveLimits, type LeaveReason, planLeave } from "./leavePlan";
 import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
+import { helperConnections } from "./native";
+import { helperPlayers } from "../fleet/players";
 
 /**
  * Asks every player whether the bot should still be in its voice channel.
@@ -92,7 +94,51 @@ export function sweepLeave(client: CustomClient, now = Date.now()) {
 		}
 		leave(client, guildId, plan.reason);
 	}
+	sweepHelpers(client, current, now);
 	sweepOrphans(client, current, now);
+}
+
+/** Idle and alone times of helpers seated with no player yet. */
+const bareHelpers = new Map<string, { idleSince: number | null; aloneSince: number | null }>();
+
+/**
+ * The same rules for every helper: it leaves its channel when idle or alone
+ * for as long as the main bot would.
+ */
+function sweepHelpers(client: CustomClient, current: LeaveLimits, now: number) {
+	const seen = new Set<string>();
+	for (const connection of helperConnections()) {
+		seen.add(connection.key);
+		const player = helperPlayers.get(connection.key);
+		const channel = client.guilds.cache.get(connection.guildId)?.channels.cache.get(connection.channelId);
+		const listeners =
+			channel?.isVoiceBased() ? channel.members.filter((member) => !member.user.bot).size : null;
+		const carried = player ?? bareHelpers.get(connection.key);
+		const plan = planLeave(
+			{
+				busy: !!player && !player.isPaused && (player.isPlaying || player.wait !== null),
+				listeners,
+				idleSince: carried?.idleSince ?? null,
+				aloneSince: carried?.aloneSince ?? null,
+			},
+			current,
+			now,
+		);
+		if (plan.action === "wait") {
+			if (player) {
+				player.idleSince = plan.idleSince;
+				player.aloneSince = plan.aloneSince;
+			} else {
+				bareHelpers.set(connection.key, { idleSince: plan.idleSince, aloneSince: plan.aloneSince });
+			}
+			continue;
+		}
+		dcb.log(`Helper leaving ${connection.channelId} in ${connection.guildId}: ${plan.reason}`);
+		connection.disconnect();
+	}
+	for (const key of bareHelpers.keys()) {
+		if (!seen.has(key)) bareHelpers.delete(key);
+	}
 }
 
 /**

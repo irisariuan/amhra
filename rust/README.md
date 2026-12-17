@@ -9,6 +9,7 @@ independently revertable; the TypeScript bot keeps working throughout.
 | `amhra-fetch` | InnerTube extraction, ranged download, yt-dlp fallback | 1 ✅ |
 | `amhra-voice` | gateway v8, UDP/RTP/AEAD, DAVE, player, volume, crossfade, receive | 2, 3 ✅ |
 | `amhra-sidecar` | the long-lived process: RPC, per-guild playback, voice commands | 4 |
+| `amhra-fleet` | helper bots: their logins, picking a free one, one sidecar each | — |
 
 ## Build
 
@@ -1027,3 +1028,47 @@ False wakes land there too, so listen before training on them:
   above is single-threaded.
 - The Linux link, which no machine here could do. The Linux build script and
   its archive were checked, and CI's voice-commands job links and tests it.
+
+## Helper bots (`amhra-fleet`)
+
+The main bot plays in one voice channel per server. Helpers are extra bot
+accounts that play in other channels of the same server at the same time.
+
+```text
+/play in #A ─▶ main bot free? ──yes──▶ main bot plays in #A
+                    │ no (busy in #B)
+                    ▼
+              amhra-fleet ─▶ first free helper joins #A ─▶ its own amhra-sidecar plays
+```
+
+- **Who does what.** The main bot keeps every command, queue and message.
+  `amhra-fleet` logs each helper in to Discord's gateway (intents `GUILDS` and
+  `GUILD_VOICE_STATES`, neither privileged), picks a free one, joins and
+  leaves voice, and runs one `amhra-sidecar` per helper for the audio. The bot
+  drives a helper with the sidecar's own commands, wrapped in `voice`
+  (`src/protocol.rs`, exported to `bindings/fleet.d.ts`).
+- **Free** is per server: a helper playing in one server is free in all the
+  others. The first free helper in the configured order is sent.
+- **Moved means stop.** A helper someone drags to another channel stops and
+  leaves, instead of following as the main bot does. Disconnected, it is
+  freed too.
+- **Which bot a command means.** A command acts on the bot in the caller's
+  voice channel: a helper if one sits there, otherwise the main bot
+  (`lib/fleet/scope.ts`). Helpers play queue 1 only; extra queues mix into the
+  main bot. Radio and voice commands stay with the main bot.
+- **Tokens** are added on the dashboard's admin Overview and kept in the
+  database encrypted (AES-256-GCM) with `HELPER_TOKEN_KEY` from `.env`. They
+  never leave the bot again. Without the key, adding one is refused.
+- **Inviting.** A bot cannot add another bot. `/addbots` (Manage Server only)
+  replies with one invite button per helper not yet in the server; someone
+  with Manage Server presses each and chooses Authorize.
+- **Needs** `USE_RUST_VOICE` and both binaries (`bun run build:native`).
+- **Upgrades.** CI ships `amhra-fleet` with the other binaries. A staged build
+  takes over once no helper is playing; a full upgrade waits for helpers like
+  any other player, and a maintenance window restarts it with the bot.
+
+Run it by hand (the bot normally starts it):
+
+```bash
+cargo run --release -p amhra-fleet -- --sidecar rust/target/release/amhra-sidecar -- --cache-dir cache
+```

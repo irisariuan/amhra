@@ -1,0 +1,390 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { dcb, globalApp } from "../misc";
+import { cacheDir } from "../voice/cache";
+import { nativeBinary } from "../voice/nativeBinary";
+import { parseEvent, sidecarBin, type SidecarCommand, type SidecarEvent } from "../voice/sidecar";
+import type {
+	BotConfig,
+	BotStatus,
+	FleetCommand as WireCommand,
+	FleetEvent as WireEvent,
+} from "../../rust/amhra-fleet/bindings/fleet";
+
+/**
+ * Client for `amhra-fleet`, the Rust process that runs the helper bots.
+ *
+ * The main bot plays in one voice channel per server. Helpers are extra bot
+ * accounts that play in the others at the same time. The fleet logs them in,
+ * picks a free one when asked for a channel, and runs a sidecar for each, so a
+ * helper plays exactly as the main bot does. Everything a person sees — the
+ * queue, the replies — stays here, and drives a helper with the sidecar's own
+ * commands through `voice`.
+ *
+ * Same framing as the sidecar: length-prefixed JSON over stdin and stdout.
+ */
+
+export const FLEET_PROTOCOL_VERSION = 1;
+const MIN_BACKOFF_MS = 1_000;
+const MAX_BACKOFF_MS = 60_000;
+/** Longer than the fleet's own join timeout, so its answer always lands first. */
+const JOIN_WAIT_MS = 20_000;
+
+export type HelperStatus = BotStatus;
+export type FleetCommand = WireCommand;
+
+const botStatus = z.object({
+	id: z.string(),
+	state: z.enum(["connecting", "online", "failed"]),
+	error: z.string().nullable(),
+	userId: z.string().nullable(),
+	username: z.string().nullable(),
+	avatar: z.string().nullable(),
+	guildIds: z.array(z.string()),
+	seats: z.array(z.object({ guildId: z.string(), channelId: z.string(), ready: z.boolean() })),
+});
+
+const leaveReason = z.enum(["asked", "moved", "removed", "sidecarExited", "botGone"]);
+
+/** The fleet's events. A helper's voice event is checked by the sidecar's own schema. */
+const event = z.discriminatedUnion("type", [
+	z.object({ type: z.literal("hello"), version: z.number(), pid: z.number() }),
+	z.object({ type: z.literal("bots"), bots: z.array(botStatus) }),
+	z.object({
+		type: z.literal("joined"),
+		requestId: z.string(),
+		botId: z.string(),
+		userId: z.string(),
+		guildId: z.string(),
+		channelId: z.string(),
+	}),
+	z.object({
+		type: z.literal("joinFailed"),
+		requestId: z.string(),
+		guildId: z.string(),
+		reason: z.enum(["noFreeBot", "timedOut", "botLost"]),
+	}),
+	z.object({ type: z.literal("left"), botId: z.string(), guildId: z.string(), reason: leaveReason }),
+	z.object({ type: z.literal("voice"), botId: z.string(), event: z.unknown().transform((value) => parseEvent(value)) }),
+	z.object({ type: z.literal("error"), botId: z.string().nullable(), message: z.string() }),
+]);
+
+export type FleetEvent = z.infer<typeof event>;
+export type LeaveReason = z.infer<typeof leaveReason>;
+
+/** True only when the two types are each other. */
+type SameShape<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+/**
+ * Fails to compile when the schema above and the Rust enum drift apart.
+ * Regenerate with `cargo test --manifest-path rust/Cargo.toml -p amhra-fleet`.
+ */
+const sameShape: SameShape<FleetEvent, WireEvent> = true;
+void sameShape;
+
+export function parseFleetEvent(payload: unknown): FleetEvent {
+	return event.parse(payload);
+}
+
+export const fleetBin = nativeBinary(
+	// Used whenever helpers are configured; the voice path decides the rest.
+	() => true,
+	() => undefined,
+	"amhra-fleet",
+);
+
+/** Where a join landed. */
+export interface HelperSeat {
+	botId: string;
+	userId: string;
+}
+
+export class JoinRefused extends Error {
+	constructor(readonly reason: "noFreeBot" | "timedOut" | "botLost" | "notRunning") {
+		super(`No helper could join (${reason})`);
+	}
+}
+
+/**
+ * The running fleet, restarted if it dies.
+ *
+ * Emits `left` ({ botId, guildId, reason }) when a helper is out of a channel
+ * for any reason, `voice` ({ botId, event }) for each helper sidecar event,
+ * and `bots` when the helper list changes.
+ */
+export class Fleet extends EventEmitter {
+	private child: ChildProcessWithoutNullStreams | null = null;
+	private pending = Buffer.alloc(0);
+	private backoff = MIN_BACKOFF_MS;
+	private stopping = false;
+	private bots: HelperStatus[] = [];
+	private configs: BotConfig[] = [];
+	private readonly joins = new Map<
+		string,
+		{ resolve: (seat: HelperSeat) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
+	>();
+	/** Which build is running, to tell when a newer one was staged. */
+	binary: string | null = null;
+
+	constructor() {
+		super();
+		this.on("error", () => {});
+	}
+
+	get running() {
+		return this.child !== null;
+	}
+
+	/** The last helper list the fleet sent. */
+	status(): HelperStatus[] {
+		return this.bots;
+	}
+
+	/** Whether any helper is seated anywhere: restarting now would cut it off. */
+	busy(): boolean {
+		return this.bots.some((bot) => bot.seats.length > 0) || this.joins.size > 0;
+	}
+
+	/** Whether some helper could be sent to this server now. */
+	hasFreeHelper(guildId: string): boolean {
+		return (
+			this.running &&
+			this.bots.some(
+				(bot) =>
+					bot.state === "online" &&
+					bot.guildIds.includes(guildId) &&
+					!bot.seats.some((seat) => seat.guildId === guildId),
+			)
+		);
+	}
+
+	start() {
+		if (this.child) return;
+		this.stopping = false;
+		const binary = fleetBin.path();
+		const args = ["--sidecar", sidecarBin.path(), "--", "--cache-dir", cacheDir()];
+		const clients = `${process.cwd()}/data/youtube-clients.json`;
+		if (existsSync(clients)) args.push("--profiles", clients);
+		dcb.log(`Starting the helper fleet: ${binary}`);
+		const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"] });
+		this.child = child;
+		this.binary = binary;
+
+		child.stdout.on("data", (chunk: Buffer) => this.consume(chunk));
+		child.stderr.on("data", (chunk: Buffer) => {
+			for (const line of chunk.toString().split("\n")) {
+				if (line.trim()) dcb.log(`fleet: ${line.trim()}`);
+			}
+		});
+		child.on("error", (error) => globalApp.err(`The helper fleet failed to run: ${binary}`, error));
+		child.on("close", (code) => {
+			if (this.child !== child) return;
+			this.child = null;
+			this.pending = Buffer.alloc(0);
+			// Every seat went with it.
+			for (const bot of this.bots) {
+				for (const seat of bot.seats) {
+					this.emit("left", { botId: bot.id, guildId: seat.guildId, reason: "sidecarExited" });
+				}
+			}
+			this.bots = [];
+			this.emit("bots", this.bots);
+			for (const [requestId, join] of this.joins) {
+				clearTimeout(join.timer);
+				join.reject(new JoinRefused("botLost"));
+				this.joins.delete(requestId);
+			}
+			if (this.stopping) return;
+			globalApp.warn(`The helper fleet exited (${code}), restarting in ${this.backoff}ms`);
+			setTimeout(() => {
+				if (!this.stopping) this.start();
+			}, this.backoff);
+			this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
+		});
+	}
+
+	stop() {
+		this.stopping = true;
+		const child = this.child;
+		if (!child) return;
+		this.send({ type: "shutdown" });
+		child.stdin.end();
+		setTimeout(() => {
+			if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+		}, 5_000).unref();
+	}
+
+	/** Stop and start again, on whatever build `fleetBin` points at now. */
+	restart() {
+		const child = this.child;
+		if (!child) return this.start();
+		child.once("close", () => {
+			this.backoff = MIN_BACKOFF_MS;
+			this.start();
+		});
+		this.stop();
+	}
+
+	/** The helpers to keep logged in. Sent again on every start. */
+	setBots(configs: BotConfig[]) {
+		this.configs = configs;
+		if (this.child) this.send({ type: "setBots", bots: configs });
+	}
+
+	send(command: FleetCommand) {
+		const child = this.child;
+		if (!child) return false;
+		const payload = Buffer.from(JSON.stringify(command), "utf8");
+		const header = Buffer.alloc(4);
+		header.writeUInt32BE(payload.length, 0);
+		return child.stdin.write(Buffer.concat([header, payload]));
+	}
+
+	/** A playback command for one helper. */
+	voice(botId: string, command: SidecarCommand) {
+		return this.send({ type: "voice", botId, command });
+	}
+
+	/** Seat a free helper in this channel. Rejects with {@link JoinRefused}. */
+	join(guildId: string, channelId: string): Promise<HelperSeat> {
+		if (!this.child) return Promise.reject(new JoinRefused("notRunning"));
+		const requestId = randomUUID();
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this.joins.delete(requestId);
+				reject(new JoinRefused("timedOut"));
+			}, JOIN_WAIT_MS);
+			this.joins.set(requestId, { resolve, reject, timer });
+			this.send({ type: "join", requestId, guildId, channelId });
+		});
+	}
+
+	leave(botId: string, guildId: string) {
+		this.send({ type: "leave", botId, guildId });
+	}
+
+	private consume(chunk: Buffer) {
+		this.pending = Buffer.concat([this.pending, chunk]);
+		for (;;) {
+			if (this.pending.length < 4) return;
+			const length = this.pending.readUInt32BE(0);
+			if (this.pending.length < 4 + length) return;
+			const body = this.pending.subarray(4, 4 + length);
+			this.pending = this.pending.subarray(4 + length);
+			let parsed: FleetEvent;
+			try {
+				parsed = parseFleetEvent(JSON.parse(body.toString("utf8")));
+			} catch (error) {
+				globalApp.err(`Unrecognised fleet event: ${body.toString("utf8").slice(0, 200)}`, error as Error);
+				continue;
+			}
+			this.handle(parsed);
+		}
+	}
+
+	private handle(payload: FleetEvent) {
+		switch (payload.type) {
+			case "hello":
+				if (payload.version !== FLEET_PROTOCOL_VERSION) {
+					globalApp.warn(`The helper fleet speaks protocol ${payload.version}, this bot speaks ${FLEET_PROTOCOL_VERSION}`);
+				}
+				this.backoff = MIN_BACKOFF_MS;
+				dcb.log(`Helper fleet ready (pid ${payload.pid})`);
+				this.send({ type: "setBots", bots: this.configs });
+				break;
+			case "bots":
+				this.bots = payload.bots;
+				this.emit("bots", this.bots);
+				break;
+			case "joined": {
+				const join = this.joins.get(payload.requestId);
+				if (!join) {
+					// Nobody is waiting any more: give the seat back.
+					this.leave(payload.botId, payload.guildId);
+					break;
+				}
+				clearTimeout(join.timer);
+				this.joins.delete(payload.requestId);
+				join.resolve({ botId: payload.botId, userId: payload.userId });
+				break;
+			}
+			case "joinFailed": {
+				const join = this.joins.get(payload.requestId);
+				if (!join) break;
+				clearTimeout(join.timer);
+				this.joins.delete(payload.requestId);
+				join.reject(new JoinRefused(payload.reason));
+				break;
+			}
+			case "left":
+				this.emit("left", payload);
+				break;
+			case "voice":
+				this.emit("voice", payload as { botId: string; event: SidecarEvent });
+				break;
+			case "error":
+				globalApp.err(`Helper fleet error${payload.botId ? ` (${payload.botId})` : ""}: ${payload.message}`);
+				break;
+		}
+	}
+}
+
+let shared: Fleet | null = null;
+
+/** The fleet, if it was started. */
+export function runningFleet(): Fleet | null {
+	return shared;
+}
+
+/**
+ * The fleet, started on first use. Helpers need both Rust binaries: the fleet
+ * for the logins and the sidecar for the audio.
+ */
+export function fleet(): Fleet | null {
+	if (shared) return shared;
+	if (!fleetBin.available() || !sidecarBin.available()) return null;
+	shared = new Fleet();
+	shared.start();
+	return shared;
+}
+
+export function stopFleet() {
+	shared?.stop();
+	shared = null;
+}
+
+/**
+ * Restart the fleet on a newer build once no helper is playing. Called from
+ * the upgrade sweep: the main bot's own binary moves per server, but a
+ * helper's music lives in the fleet's process, so it moves when they are all
+ * quiet. A maintenance window restarts the whole bot, fleet included.
+ */
+export function sweepFleetUpgrade() {
+	const running = shared;
+	if (!running?.running || !running.binary) return;
+	const latest = fleetBin.path();
+	if (latest === running.binary || !existsSync(latest) || running.busy()) return;
+	dcb.log(`No helper is playing: moving the helper fleet to ${latest}`);
+	running.restart();
+}
+
+/**
+ * The invite link that adds one helper to a server: to this one when named,
+ * otherwise to one the person picks. Asks for View Channel, Connect and
+ * Speak, nothing else.
+ */
+export function helperInvite(userId: string, guildId?: string): string {
+	const permissions = (1n << 10n) | (1n << 20n) | (1n << 21n);
+	const query = new URLSearchParams({
+		client_id: userId,
+		scope: "bot",
+		permissions: permissions.toString(),
+	});
+	if (guildId) {
+		query.set("guild_id", guildId);
+		query.set("disable_guild_select", "true");
+	}
+	return `https://discord.com/oauth2/authorize?${query}`;
+}

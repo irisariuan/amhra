@@ -8,6 +8,8 @@ import { nativeFetchBin } from "./nativeFetch";
 import { planArm } from "./nativePlan";
 import { gapBefore } from "./queuePlan";
 import { dropExtraQueues, findQueue } from "./queues";
+import { JoinRefused, runningFleet, type HelperSeat } from "../fleet/fleet";
+import { helperPlayers } from "../fleet/players";
 import {
 	joinVoiceViaSidecar,
 	LeftVoiceError,
@@ -84,8 +86,30 @@ const MOVE_GRACE_MS = 5_000;
 /** The sidecar's reason for a 4014 close: moved or kicked, not yet known which. */
 const MOVED_OR_KICKED = "disconnected from the channel";
 
+/**
+ * A helper's connection is named `<guild>/<helper>`, the main bot's by the
+ * guild alone, so one server can hold one of each per helper.
+ */
+export function helperKey(guildId: string, botId: string) {
+	return `${guildId}/${botId}`;
+}
+
+/** The server a connection's name belongs to. */
+export function guildOfKey(key: string) {
+	return key.split("/")[0] as string;
+}
+
+/** The helper a connection's name belongs to, or null for the main bot. */
+export function helperOfKey(key: string): string | null {
+	return key.split("/")[1] ?? null;
+}
+
 export class NativeConnection {
 	readonly guildId: string;
+	/** Its name in the connection map: see {@link helperKey}. */
+	readonly key: string;
+	/** Set when a helper holds this channel rather than the main bot. */
+	readonly helper: HelperSeat | null;
 	/** Follows the bot when someone else moves it to another channel. */
 	channelId: string;
 	/**
@@ -110,8 +134,11 @@ export class NativeConnection {
 		channelId: string,
 		connected: Promise<void>,
 		leaveGateway: () => void,
+		helper: HelperSeat | null = null,
 	) {
 		this.guildId = guildId;
+		this.helper = helper;
+		this.key = helper ? helperKey(guildId, helper.botId) : guildId;
 		this.channelId = channelId;
 		this.connected = connected;
 		this.leaveGateway = leaveGateway;
@@ -127,14 +154,21 @@ export class NativeConnection {
 	}
 
 	disconnect() {
-		const registered = connections.get(this.guildId) === this;
+		const registered = connections.get(this.key) === this;
 		if (!registered) {
 			// A newer connection owns this guild. Sending `disconnect` for it
 			// would tear down a session someone is listening to, on behalf of
 			// one that is already gone.
 			return false;
 		}
-		connections.delete(this.guildId);
+		connections.delete(this.key);
+		if (this.helper) {
+			// The fleet tells the helper's sidecar and gives up its seat. The
+			// helper's player goes with it: nothing else could reach it.
+			this.leaveGateway();
+			dropHelperPlayer(this.key);
+			return true;
+		}
 		dropExtraQueues(this.guildId, { send: false });
 		sidecar().send({ type: "disconnect", guildId: this.guildId });
 		// Closing the voice socket alone leaves the bot sitting in the channel:
@@ -150,8 +184,13 @@ export class NativeConnection {
 	 */
 	dropped() {
 		this.cancelPendingDrop();
-		if (connections.get(this.guildId) !== this) return;
-		connections.delete(this.guildId);
+		if (connections.get(this.key) !== this) return;
+		connections.delete(this.key);
+		if (this.helper) {
+			this.leaveGateway();
+			dropHelperPlayer(this.key);
+			return;
+		}
 		dropExtraQueues(this.guildId, { send: false });
 		sidecar().send({ type: "disconnect", guildId: this.guildId });
 		this.leaveGateway();
@@ -198,14 +237,70 @@ export class NativeConnection {
 	 * here, so this is a no-op once it has been done.
 	 */
 	destroy() {
-		if (connections.get(this.guildId) === this) this.disconnect();
+		if (connections.get(this.key) === this) this.disconnect();
 	}
 }
 
 const connections = new Map<string, NativeConnection>();
 
+/** Forget a helper's player, silencing its timers. Returns it, if there was one. */
+function dropHelperPlayer(key: string) {
+	const player = helperPlayers.get(key);
+	if (!player) return null;
+	helperPlayers.delete(key);
+	player.nativePlayback?.clear();
+	player.clearSongTimeouts();
+	player.reset();
+	return player;
+}
+
+/** The main bot's connection in a server. */
 export function getNativeConnection(guildId: string) {
 	return connections.get(guildId);
+}
+
+/** The helper seated in this channel, if one is. */
+export function helperConnectionIn(guildId: string, channelId: string): NativeConnection | undefined {
+	for (const connection of connections.values()) {
+		if (connection.helper && connection.guildId === guildId && connection.channelId === channelId) {
+			return connection;
+		}
+	}
+	return undefined;
+}
+
+/** Every helper connection, for the sweeps and the dashboard. */
+export function helperConnections(): NativeConnection[] {
+	return [...connections.values()].filter((connection) => connection.helper);
+}
+
+/** A helper's connection by its name. */
+export function connectionByKey(key: string) {
+	return connections.get(key);
+}
+
+/**
+ * Seat a free helper in this channel and register its connection. Resolves
+ * once the fleet has handed the helper's sidecar its credentials, so commands
+ * sent from then on are taken. Rejects with the fleet's `JoinRefused`.
+ */
+export async function joinHelperVoice(channel: VoiceBasedChannel): Promise<NativeConnection> {
+	const existing = helperConnectionIn(channel.guild.id, channel.id);
+	if (existing) return existing;
+	const fleet = runningFleet();
+	if (!fleet) throw new JoinRefused("notRunning");
+	const seat = await fleet.join(channel.guild.id, channel.id);
+	const guildId = channel.guild.id;
+	const connection = new NativeConnection(
+		guildId,
+		channel.id,
+		Promise.resolve(),
+		() => runningFleet()?.leave(seat.botId, guildId),
+		seat,
+	);
+	connections.set(connection.key, connection);
+	dcb.log(`Helper ${seat.botId} joined ${channel.id} in ${guildId}`);
+	return connection;
 }
 
 /**
@@ -269,8 +364,8 @@ export function joinVoiceNative(channel: VoiceBasedChannel) {
  * On an established connection the promise is already settled, so this costs a
  * microtask and preserves the order the commands were issued in.
  */
-function send(guildId: string, command: SidecarCommand) {
-	const connection = connections.get(guildId);
+function send(key: string, command: SidecarCommand) {
+	const connection = connections.get(key);
 	if (!connection) {
 		// With no connection the sidecar would answer most of these with "not
 		// connected to a voice channel", which is noise rather than news.
@@ -281,13 +376,20 @@ function send(guildId: string, command: SidecarCommand) {
 		// about. Dropping the one command that ends it is how a guild is left
 		// playing with nothing able to stop it, and the worst answer it can
 		// draw is that there was nothing to stop.
-		if (command.type === "stop") sidecar().send(command);
+		if (command.type === "stop") route(key, command);
 		return;
 	}
 	connection.connected.then(
-		() => sidecar().send(command),
+		() => route(key, command),
 		() => {},
 	);
+}
+
+/** The main bot's commands go to its sidecar, a helper's through the fleet. */
+function route(key: string, command: SidecarCommand) {
+	const botId = helperOfKey(key);
+	if (botId) runningFleet()?.voice(botId, command);
+	else sidecar().send(command);
 }
 
 /**
@@ -298,10 +400,10 @@ function send(guildId: string, command: SidecarCommand) {
 type QueueName = string;
 
 /** Start a track on a queue. Its own pause ends with it; other queues' do not. */
-export function nativePlay(guildId: string, queueId: QueueName, trackId: string, startMs = 0) {
-	send(guildId, {
+export function nativePlay(key: string, queueId: QueueName, trackId: string, startMs = 0) {
+	send(key, {
 		type: "play",
-		guildId,
+		guildId: guildOfKey(key),
 		queueId,
 		trackId,
 		startMs: Math.max(0, Math.round(startMs)),
@@ -309,59 +411,59 @@ export function nativePlay(guildId: string, queueId: QueueName, trackId: string,
 	});
 }
 
-export function nativeSkip(guildId: string, queueId: QueueName) {
-	send(guildId, { type: "skip", guildId, queueId });
+export function nativeSkip(key: string, queueId: QueueName) {
+	send(key, { type: "skip", guildId: guildOfKey(key), queueId });
 }
 
 /** Silence a queue's track, or every queue's. Each reports its track finished. */
-export function nativeStop(guildId: string, queueId: QueueName | null) {
-	send(guildId, { type: "stop", guildId, queueId });
+export function nativeStop(key: string, queueId: QueueName | null) {
+	send(key, { type: "stop", guildId: guildOfKey(key), queueId });
 }
 
-export function nativePause(guildId: string, queueId: QueueName | null) {
-	send(guildId, { type: "pause", guildId, queueId });
+export function nativePause(key: string, queueId: QueueName | null) {
+	send(key, { type: "pause", guildId: guildOfKey(key), queueId });
 }
 
-export function nativeResume(guildId: string, queueId: QueueName | null) {
-	send(guildId, { type: "resume", guildId, queueId });
+export function nativeResume(key: string, queueId: QueueName | null) {
+	send(key, { type: "resume", guildId: guildOfKey(key), queueId });
 }
 
-export function nativeSeek(guildId: string, queueId: QueueName, positionMs: number) {
-	send(guildId, {
+export function nativeSeek(key: string, queueId: QueueName, positionMs: number) {
+	send(key, {
 		type: "seek",
-		guildId,
+		guildId: guildOfKey(key),
 		queueId,
 		positionMs: Math.max(0, Math.round(positionMs)),
 	});
 }
 
 /** The level of the whole guild's sound, every queue together. */
-export function nativeSetVolume(guildId: string, gain: number) {
-	send(guildId, { type: "setVolume", guildId, gain });
+export function nativeSetVolume(key: string, gain: number) {
+	send(key, { type: "setVolume", guildId: guildOfKey(key), gain });
 }
 
 /** One queue's level, under the guild's. */
-export function nativeSetQueueVolume(guildId: string, queueId: QueueName, gain: number) {
-	send(guildId, { type: "setQueueVolume", guildId, queueId, gain });
+export function nativeSetQueueVolume(key: string, queueId: QueueName, gain: number) {
+	send(key, { type: "setQueueVolume", guildId: guildOfKey(key), queueId, gain });
 }
 
 /** One queue's playback speed, 0 to 10, pitch kept. 0 holds it silent. */
-export function nativeSetSpeed(guildId: string, queueId: QueueName, speed: number) {
-	send(guildId, { type: "setSpeed", guildId, queueId, speed });
+export function nativeSetSpeed(key: string, queueId: QueueName, speed: number) {
+	send(key, { type: "setSpeed", guildId: guildOfKey(key), queueId, speed });
 }
 
 /** Fade a queue out and drop it. Nothing it was playing is reported finished. */
-export function nativeRemoveQueue(guildId: string, queueId: QueueName) {
-	send(guildId, { type: "removeQueue", guildId, queueId });
+export function nativeRemoveQueue(key: string, queueId: QueueName) {
+	send(key, { type: "removeQueue", guildId: guildOfKey(key), queueId });
 }
 
 export function nativeSetFades(
-	guildId: string,
+	key: string,
 	queueId: QueueName | null,
 	crossfadeMs: number,
 	skipFadeMs: number,
 ) {
-	send(guildId, { type: "setFades", guildId, queueId, crossfadeMs, skipFadeMs });
+	send(key, { type: "setFades", guildId: guildOfKey(key), queueId, crossfadeMs, skipFadeMs });
 }
 
 /** The cache id for a URL, but only when the whole track is already on disk. */
@@ -404,11 +506,12 @@ export function armNext(player: CustomAudioPlayer) {
 	const armable = next && !next.seek && !gapBefore("song", player.gapMs, next);
 	const plan = planArm(armable ? armableTrackId(next.url) : null, playback.armed);
 	const guildId = player.guildId;
+	const key = player.voiceKey;
 
 	switch (plan.action) {
 		case "arm":
 			playback.armed = plan.trackId;
-			send(guildId, {
+			send(key, {
 				type: "setNext",
 				guildId,
 				queueId: player.sidecarQueue,
@@ -418,7 +521,7 @@ export function armNext(player: CustomAudioPlayer) {
 			break;
 		case "clear":
 			playback.armed = null;
-			send(guildId, { type: "clearNext", guildId, queueId: player.sidecarQueue });
+			send(key, { type: "clearNext", guildId, queueId: player.sidecarQueue });
 			break;
 		case "none":
 			break;
@@ -453,33 +556,11 @@ export function bindNativeVoice(client: CustomClient) {
 	});
 
 	bus.on("position", (payload: { guildId: string; queueId: string; positionMs: number }) => {
-		const player = playerFor(payload.guildId, payload.queueId);
-		if (!player) return;
-		player.nativePlayback?.anchorAt(payload.positionMs, Date.now());
-		armNext(player);
+		onPosition(playerFor(payload.guildId, payload.queueId), payload.positionMs);
 	});
 
 	bus.on("finished", (payload: { guildId: string; queueId: string; trackId: string }) => {
-		const player = playerFor(payload.guildId, payload.queueId);
-		const playback = player?.nativePlayback;
-		if (!player || !playback) return;
-		// A report for a track that is no longer the current one is stale — a
-		// direct `play` replaces the active slot without finishing it — and
-		// advancing on it would skip whatever just started.
-		if (player.nowPlaying?.videoId && player.nowPlaying.videoId !== payload.trackId) {
-			return;
-		}
-		// An armed track is playing already: the sidecar promoted it on the
-		// same tick the last one ended, which is what makes the seam seamless.
-		// Captured here, before the advance below runs, because that advance
-		// is asynchronous and a position report landing part-way through it
-		// re-arms the new queue head over the top of this.
-		playback.promote(Date.now());
-		player.clearSongTimeouts();
-		// Nothing drives the base player's state machine in this mode, so the
-		// queue-advance handler is triggered from here instead. One path, the
-		// same one the discord.js player takes when a track ends.
-		player.signalIdle();
+		onFinished(playerFor(payload.guildId, payload.queueId), payload.trackId);
 	});
 
 	bus.on("starved", (payload: { guildId: string; queueId: string; trackId: string }) => {
@@ -513,5 +594,82 @@ export function bindNativeVoice(client: CustomClient) {
 		// was just moved into, so the connection waits to see which it was.
 		if (connection && payload.reason === MOVED_OR_KICKED) connection.lost(drop);
 		else drop();
+	});
+}
+
+/** A queue reported where it is: re-anchor its clock and arm what follows. */
+function onPosition(player: CustomAudioPlayer | null, positionMs: number) {
+	if (!player) return;
+	player.nativePlayback?.anchorAt(positionMs, Date.now());
+	armNext(player);
+}
+
+/** A queue's track ended. The same for the main bot and every helper. */
+function onFinished(player: CustomAudioPlayer | null, trackId: string) {
+	const playback = player?.nativePlayback;
+	if (!player || !playback) return;
+	// A report for a track that is no longer the current one is stale — a
+	// direct `play` replaces the active slot without finishing it — and
+	// advancing on it would skip whatever just started.
+	if (player.nowPlaying?.videoId && player.nowPlaying.videoId !== trackId) {
+		return;
+	}
+	// An armed track is playing already: the sidecar promoted it on the
+	// same tick the last one ended, which is what makes the seam seamless.
+	// Captured here, before the advance below runs, because that advance
+	// is asynchronous and a position report landing part-way through it
+	// re-arms the new queue head over the top of this.
+	playback.promote(Date.now());
+	player.clearSongTimeouts();
+	// Nothing drives the base player's state machine in this mode, so the
+	// queue-advance handler is triggered from here instead. One path, the
+	// same one the discord.js player takes when a track ends.
+	player.signalIdle();
+}
+
+/** What a helper's player is told when its helper leaves on its own. */
+export type HelperLeft = (player: CustomAudioPlayer, reason: string) => void;
+
+/**
+ * Route the fleet's reports into the helpers' players, the way
+ * {@link bindNativeVoice} does for the main bot's sidecar. A helper only has
+ * queue 1. `onLeft` hears a helper that left without being asked: moved
+ * (helpers stop rather than follow), disconnected, or its process gone.
+ */
+export function bindHelperVoice(
+	fleet: NonNullable<ReturnType<typeof runningFleet>>,
+	onLeft: HelperLeft = () => {},
+) {
+	const playerFor = (key: string, queueId: string) =>
+		queueId === "1" ? (helperPlayers.get(key) ?? null) : null;
+
+	fleet.on("voice", ({ botId, event }: { botId: string; event: SidecarEvent }) => {
+		if (!("guildId" in event) || !event.guildId) return;
+		const key = helperKey(event.guildId, botId);
+		switch (event.type) {
+			case "position":
+				onPosition(playerFor(key, event.queueId), event.positionMs);
+				break;
+			case "finished":
+				onFinished(playerFor(key, event.queueId), event.trackId);
+				break;
+			case "starved":
+				globalApp.warn(`Helper ${botId} stalled waiting on the download of ${event.trackId} in ${event.guildId}`);
+				break;
+			default:
+				break;
+		}
+	});
+
+	fleet.on("left", ({ botId, guildId, reason }: { botId: string; guildId: string; reason: string }) => {
+		// Our own leave: the connection and player are already gone.
+		if (reason === "asked") return;
+		const key = helperKey(guildId, botId);
+		connections.delete(key);
+		const player = dropHelperPlayer(key);
+		if (player) {
+			dcb.log(`Helper ${botId} left ${guildId}: ${reason}`);
+			onLeft(player, reason);
+		}
 	});
 }

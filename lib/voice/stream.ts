@@ -35,6 +35,7 @@ import {
 import { nativeNoCache, nativeVoiceActive } from "./native";
 import { stopIntentServer } from "./intentServer";
 import { stopSidecar } from "./sidecar";
+import { stopFleet } from "../fleet/fleet";
 
 // Nothing is downloading yet, so this also clears what a run that did not shut
 // down cleanly left behind
@@ -81,6 +82,8 @@ export async function closeAllStreams() {
 	// The sidecar is a child process: without this it survives the bot and
 	// keeps holding its voice connections open.
 	stopSidecar();
+	// The helpers' process too, which takes their sidecars down with it.
+	stopFleet();
 	// Started detached, so it too would outlive the bot.
 	stopIntentServer();
 	for (const [id, stream] of streams) {
