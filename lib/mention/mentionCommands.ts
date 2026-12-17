@@ -265,6 +265,8 @@ async function answer(
 		const interaction = voiceInteraction(member, channel, intent, { message: waiting, typed: true });
 		try {
 			await command.execute({ interaction, client, language: intent.language });
+			// One that deferred and never answered leaves no loading emoji.
+			await abandonReply(interaction);
 		} catch (error) {
 			// What came after it may have counted on it.
 			globalApp.err(`Mention command ${intent.command} failed; not doing the rest`, error);

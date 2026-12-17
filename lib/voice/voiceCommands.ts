@@ -348,8 +348,9 @@ async function handleUtterance(
 					: undefined,
 			});
 		} catch (error) {
-			// Or the status line rotates on with nothing to replace it.
-			await dropListening(guildId, userId);
+			// Or the status line rotates on with nothing to replace it. Only
+			// this wake's: a newer wake meanwhile settled it and has its own.
+			if (listening.get(key) === status) await dropListening(guildId, userId);
 			throw error;
 		}
 	}
@@ -397,6 +398,9 @@ async function handleUtterance(
 			const answer = { content, allowedMentions: { parse: [] } };
 			if (waiting) await waiting.edit(answer).catch(postFailed(guildId, "transcript", waiting.channel));
 			else await channel?.send(answer).catch(postFailed(guildId, "transcript", channel));
+		} else if (waiting) {
+			// /transcript was turned off after the wake: its line stays, settled
+			await waitingStatus?.settle();
 		}
 		return false;
 	}
@@ -465,6 +469,9 @@ async function handleUtterance(
 			if (await abandonReply(interaction) && message) await waitingStatus?.settle();
 			return answered;
 		}
+		// One that deferred and never answered leaves no loading emoji either,
+		// nor a wake line it never used.
+		if (await abandonReply(interaction) && message) await waitingStatus?.settle();
 		message = null;
 		transcript = undefined;
 	}
