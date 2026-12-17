@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { readDeployState, updateDeployState } from "../../lib/deploy";
+import { type PendingRelease, readDeployState, updateDeployState } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
 import {
 	StepError,
@@ -85,7 +85,16 @@ export async function applyPending(live: string): Promise<string | null> {
 		// From the staging clone, which already has the commit: no network.
 		await run("apply", "git", ["fetch", "--quiet", staging, pending.sha], live);
 		if (!(await gitOk(live, "merge-base", "--is-ancestor", "HEAD", pending.sha))) {
-			throw new StepError("apply", "the live checkout has commits the release does not");
+			// Someone moved the live checkout by hand (a `git pull`) past this
+			// release: it is already running, or something newer is. Not a failure.
+			if (await gitOk(live, "merge-base", "--is-ancestor", pending.sha, "HEAD")) {
+				return skipOlder(pending, before);
+			}
+			throw new StepError(
+				"apply",
+				`the live checkout has commits the release does not (it is at ${before.slice(0, 7)}; ` +
+					"run `git status` and `git log` there: a local commit or another branch is checked out)",
+			);
 		}
 		swapOut(live, backupDir());
 		swapped = true;
@@ -119,6 +128,7 @@ export async function applyPending(live: string): Promise<string | null> {
 		applyRequested: undefined,
 		// The full apply brings its own Rust binaries.
 		nativeStaged: undefined,
+		liveHead: undefined,
 	}));
 	log(`Applied ${pending.sha.slice(0, 7)} (${pending.subject}), was ${before.slice(0, 7)}`);
 	recordDeployEvent({
@@ -129,6 +139,63 @@ export async function applyPending(live: string): Promise<string | null> {
 		subject: pending.subject,
 	});
 	return pending.sha;
+}
+
+/**
+ * Drops a pending release the live checkout already has, because it was moved
+ * past it by hand. The old release is not tried again.
+ */
+function skipOlder(pending: PendingRelease, head: string): null {
+	log(`${pending.sha.slice(0, 7)} is already in the live checkout (at ${head.slice(0, 7)}); nothing to apply`);
+	updateDeployState((s) => ({ ...s, pending: undefined, applyRequested: undefined }));
+	movedByHand(head, pending);
+	return null;
+}
+
+/**
+ * Records that someone moved the live checkout to `head` by hand (a `git
+ * pull`). Only the source moved: dist, node_modules and the Rust binaries are
+ * still from the last apply, so `applied`, `previous` and the Rust builds stay
+ * as they are and `liveHead` says where the source is. A `release` the
+ * checkout already has is noted once, in the log and the history, as it will
+ * not be applied. A checkout back at `applied` clears `liveHead`.
+ */
+export function movedByHand(
+	head: string,
+	release?: Pick<PendingRelease, "sha" | "tag" | "subject">,
+): void {
+	let moved = false;
+	let skip = false;
+	let built: string | undefined;
+	updateDeployState((s) => {
+		built = s.applied?.sha;
+		if (built === head) return s.liveHead ? { ...s, liveHead: undefined } : s;
+		const same = s.liveHead?.sha === head;
+		const skipped = (same && s.liveHead?.skipped) || [];
+		moved = !same;
+		skip = Boolean(release) && !skipped.includes(release!.sha);
+		return {
+			...s,
+			liveHead: {
+				sha: head,
+				seenAt: (same && s.liveHead?.seenAt) || new Date().toISOString(),
+				skipped: skip ? [...skipped, release!.sha].slice(-10) : skipped,
+			},
+		};
+	});
+	const builtNote = `built code is still from ${built ? built.slice(0, 7) : "an unknown commit"}`;
+	if (moved) log(`The live checkout was moved by hand to ${head.slice(0, 7)}; ${builtNote}`);
+	if (skip && release) {
+		const detail = `the live checkout was pulled past it by hand (to ${head.slice(0, 7)}); ${builtNote}`;
+		log(`Skipped ${release.tag ?? release.sha.slice(0, 7)}: ${detail}`);
+		recordDeployEvent({
+			kind: "skipped",
+			sha: release.sha,
+			tag: release.tag,
+			subject: release.subject,
+			detail,
+		});
+	}
 }
 
 /**
@@ -155,6 +222,7 @@ export async function rollBack(live: string): Promise<boolean> {
 		...s,
 		applied: { sha: previous, appliedAt: new Date().toISOString() },
 		previous: undefined,
+		liveHead: undefined,
 		failed: { sha: broken, failedAt: new Date().toISOString(), step: "startup" },
 	}));
 	log(`Rolled back from ${broken.slice(0, 7)} to ${previous.slice(0, 7)}`);

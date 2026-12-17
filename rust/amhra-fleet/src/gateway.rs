@@ -40,8 +40,11 @@ pub enum GatewayEvent {
 	Resumed,
 	/// In a server, with where the helper is sitting there now, if anywhere.
 	GuildAvailable { guild_id: String, own_channel: Option<String> },
-	/// Out of a server (an outage is not reported).
+	/// Out of a server.
 	GuildGone { guild_id: String },
+	/// A server in an outage: still in it, but not a place to send anyone
+	/// until GUILD_CREATE says it is back.
+	GuildUnavailable { guild_id: String },
 	/// The helper's own voice state changed in a server.
 	VoiceState {
 		guild_id: String,
@@ -373,7 +376,7 @@ pub(crate) fn dispatch(kind: &str, data: &Value, own_id: Option<&str>) -> Option
 			// An outage, not a kick: the helper is still in the server and
 			// Discord sends GUILD_CREATE when it is back.
 			if data.get("unavailable").and_then(Value::as_bool) == Some(true) {
-				return None;
+				return Some(GatewayEvent::GuildUnavailable { guild_id: string(data, "id")? });
 			}
 			Some(GatewayEvent::GuildGone { guild_id: string(data, "id")? })
 		}
@@ -462,7 +465,10 @@ mod tests {
 	#[test]
 	fn a_server_outage_is_not_a_removal() {
 		let outage = json!({ "id": "g", "unavailable": true });
-		assert_eq!(dispatch("GUILD_DELETE", &outage, Some("me")), None);
+		assert_eq!(
+			dispatch("GUILD_DELETE", &outage, Some("me")),
+			Some(GatewayEvent::GuildUnavailable { guild_id: "g".into() })
+		);
 		let kicked = json!({ "id": "g" });
 		assert_eq!(dispatch("GUILD_DELETE", &kicked, Some("me")), Some(GatewayEvent::GuildGone { guild_id: "g".into() }));
 		let kicked = json!({ "id": "g", "unavailable": false });

@@ -51,6 +51,9 @@ It starts the bot and starts it again whenever it exits. Around that it:
 3. **Rolls back** if the new version exits on its own twice within two minutes
    of starting: the old commit and build go back, and the release is marked
    failed so it is not tried again. The next release gets a fresh try.
+   Do not `git pull` the live checkout by hand during those two minutes: the
+   rollback expects the checkout where the apply left it, and a hand pull can
+   be undone by it or leave it nothing to roll back to.
 
 State lives in `~/.amhra/state.json`; the build that ran before the last
 upgrade is kept in `~/.amhra/previous`.
@@ -250,4 +253,4 @@ systemctl --user enable --now amhra
 | `AMHRA_DASHBOARD_UPDATE` | on | `0` runs the dashboard but never updates it |
 | `AMHRA_DEPLOY_HOME` | `~/.amhra` | staging, backup and state |
 
-To stage by hand: `bun scripts/deploy/stage.ts`.
+To stage by hand, from the bot's live checkout (it refuses any other folder): `bun scripts/deploy/stage.ts`.

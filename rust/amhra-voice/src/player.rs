@@ -481,7 +481,17 @@ impl Player {
 	fn should_start_crossfade(&self) -> bool {
 		// The mix reads one frame ahead on the incoming side; wait a tick
 		// rather than start a fade that would fail on its first frame.
-		self.standby.as_ref().is_some_and(|next| next.reader.peek_frame(1).is_some()) && self.in_crossfade_window()
+		// Packets of different lengths cannot be mixed: such a pair never
+		// starts a fade, and gets the gapless switch at the real end instead
+		// of a cut that loses the outgoing tail.
+		let length = |slot: &Slot| slot.reader.peek_frame(0).and_then(packet_info).map(|info| info.samples());
+		self.standby.as_ref().is_some_and(|next| {
+			next.reader.peek_frame(1).is_some()
+				&& self.active.as_ref().is_none_or(|now| match (length(now), length(next)) {
+					(Some(a), Some(b)) => a == b,
+					_ => true,
+				})
+		}) && self.in_crossfade_window()
 	}
 
 	/// Whether the active track has reached the point a crossfade starts at.
@@ -1258,6 +1268,36 @@ mod tests {
 		assert_eq!(bytes, long.as_slice(), "the next track plays as it is, unmixed");
 		assert_eq!(samples, 1920);
 		assert!(!player.is_fading());
+		std::fs::remove_file(&first_path).ok();
+		std::fs::remove_file(&second_path).ok();
+	}
+
+	#[test]
+	fn packets_of_different_lengths_never_start_a_crossfade() {
+		let (first, first_path) = timed("mixedfade-a", 20, 0x7d);
+		// Real 40ms packets against the first track's 20ms ones.
+		let mut encoder = crate::dsp::encoder().unwrap();
+		let mut long = vec![0u8; 4000];
+		let written = encoder.encode(&vec![1000i16; 1920 * 2], &mut long).unwrap();
+		long.truncate(written);
+		let (second, second_path) = test_support::reader("player-mixedfade-b", &vec![long.clone(); 10]);
+		let mut player = faded_player(100);
+		player.play("a", first);
+		player.set_next("b", second);
+		// The whole first track plays, tail included, then the next follows
+		let mut first_frames = 0;
+		let mut switched = false;
+		for _ in 0..30 {
+			if let Tick::Frame { bytes, .. } = player.tick() {
+				if bytes == long.as_slice() {
+					switched = true;
+					break;
+				}
+				first_frames += 1;
+			}
+		}
+		assert!(switched, "the next track should follow at the end");
+		assert_eq!(first_frames, 20, "the first track's tail should not be cut");
 		std::fs::remove_file(&first_path).ok();
 		std::fs::remove_file(&second_path).ok();
 	}

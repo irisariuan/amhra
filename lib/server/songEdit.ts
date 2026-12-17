@@ -313,9 +313,10 @@ export async function handleSongInterruption(
 				else setTrackVolume(track, percent(volume));
 			}
 			if (gapMs !== undefined) setTrackGap(track, gapMs);
-			if (loop !== undefined) setTrackLoop(track, loop);
 			if (paused === true) track.pause();
 			if (paused === false) track.unpause();
+			// Last, so the other fields still apply: a locked loop says so
+			if (loop !== undefined && !setTrackLoop(track, loop)) return 403;
 			dcb.log(
 				`Set queue ${track.queueId} from dashboard: ${JSON.stringify({ volume, gapMs, loop, paused })}`,
 			);

@@ -115,11 +115,13 @@ function sweepHelpers(client: CustomClient, now: number) {
 			channel?.isVoiceBased() ? channel.members.filter((member) => !member.user.bot).size : null;
 		const carried = player ?? bareHelpers.get(connection.key);
 		const busy = !!player && !player.isPaused && (player.isPlaying || player.wait !== null);
-		// The main bot was moved into this channel: an idle helper steps aside,
-		// so commands here reach the main bot again
+		// The main bot was moved into this channel: a helper with nothing at all
+		// steps aside, so commands here reach the main bot again. A paused song or
+		// a queue is kept; the normal idle timeout handles those.
 		const mainHere =
 			client.guilds.cache.get(connection.guildId)?.members.me?.voice.channelId === connection.channelId;
-		if (mainHere && !busy) {
+		const empty = !busy && (!player || (!player.nowPlaying && player.queue.length === 0));
+		if (mainHere && empty) {
 			dcb.log(`Helper leaving ${connection.channelId} in ${connection.guildId}: the main bot is here`);
 			connection.disconnect();
 			continue;
