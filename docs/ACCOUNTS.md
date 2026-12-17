@@ -69,8 +69,8 @@ every server makes all of them run the every-server value; either lock stops eve
 a web admin from changing it, members' commands included.
 
 A server admin gives roles flags: one per chunk, plus `roles`, which lets the role change
-the role table itself. `/managers set|remove|list` does this in Discord, and `/autojoin` and
-`/voicecommands` follow the same rule (the `voice` chunk).
+the role table itself. This is done on the dashboard's Server settings page; there are no
+Discord commands for server settings.
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |

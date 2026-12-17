@@ -897,8 +897,8 @@ starts:
 | `VOICE_SPEECH` | off | say aloud what a voice command does, with the models in models/voice (see Speaking) |
 | `VOICE_SPEECH_THREADS` | `1` | CPU threads for making speech |
 
-- **Per-server opt-in.** `/voicecommands enabled:true`, by default for members
-  with Manage Server, kept in `data/guildSetting.json` (gitignored). It takes
+- **Per-server opt-in.** Turned on in the dashboard's Server settings (Voice),
+  by the server's admins or roles they allow, kept in `data/guildSetting.json` (gitignored). It takes
   effect in a call already under way, through `setListen`.
 - **Telling people.** When the bot joins a call in a server that opted in,
   and when the server turns it on, the voice channel's chat says the bot
