@@ -322,6 +322,27 @@ describe("swapping a release in and out", () => {
 		expect(readDeployHistory()[0]).toMatchObject({ kind: "apply-failed", sha: second, step: "apply" });
 	});
 
+	test("skips a release the live checkout was already pulled past by hand", async () => {
+		const third = commit(origin, "code.ts", "three");
+		git(live, "pull", "-q", "--ff-only");
+		writeDeployState({
+			applied: { sha: first, appliedAt: "" },
+			previous: { sha: first },
+			pending: { sha: second, subject: "two", builtAt: "" },
+			applyRequested: true,
+		});
+		expect(await applyPending(live)).toBeNull();
+		expect(git(live, "rev-parse", "HEAD")).toBe(third);
+		expect(read(join(live, "dist/index.js"))).toBe("old");
+		const state = readDeployState();
+		expect(state?.applied?.sha).toBe(third);
+		expect(state?.failed).toBeUndefined();
+		expect(state?.pending).toBeUndefined();
+		expect(state?.applyRequested).toBeUndefined();
+		expect(state?.previous).toBeUndefined();
+		expect(readDeployHistory()).toEqual([]);
+	});
+
 	test("refuses to move a live checkout that has commits of its own", async () => {
 		commit(live, "local.ts", "mine");
 		expect(await applyPending(live)).toBeNull();

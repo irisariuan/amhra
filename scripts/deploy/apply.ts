@@ -85,7 +85,16 @@ export async function applyPending(live: string): Promise<string | null> {
 		// From the staging clone, which already has the commit: no network.
 		await run("apply", "git", ["fetch", "--quiet", staging, pending.sha], live);
 		if (!(await gitOk(live, "merge-base", "--is-ancestor", "HEAD", pending.sha))) {
-			throw new StepError("apply", "the live checkout has commits the release does not");
+			// Someone moved the live checkout by hand (a `git pull`) past this
+			// release: it is already running, or something newer is. Not a failure.
+			if (await gitOk(live, "merge-base", "--is-ancestor", pending.sha, "HEAD")) {
+				return skipOlder(pending.sha, before);
+			}
+			throw new StepError(
+				"apply",
+				`the live checkout has commits the release does not (it is at ${before.slice(0, 7)}; ` +
+					"run `git status` and `git log` there: a local commit or another branch is checked out)",
+			);
 		}
 		swapOut(live, backupDir());
 		swapped = true;
@@ -129,6 +138,35 @@ export async function applyPending(live: string): Promise<string | null> {
 		subject: pending.subject,
 	});
 	return pending.sha;
+}
+
+/**
+ * Drops a pending release the live checkout already has, because it was moved
+ * past it by hand. The state file then names what really runs, and the old
+ * release is not tried again.
+ */
+function skipOlder(sha: string, head: string): null {
+	log(`${sha.slice(0, 7)} is already in the live checkout (at ${head.slice(0, 7)}); nothing to apply`);
+	updateDeployState((s) => ({
+		...s,
+		pending: undefined,
+		applyRequested: undefined,
+		...(s.applied?.sha === head ? {} : movedByHand(head)),
+	}));
+	return null;
+}
+
+/**
+ * The state for a live checkout someone moved to `head` by hand. The last
+ * apply's backup is no longer what ran before, so there is nothing to roll
+ * back to.
+ */
+export function movedByHand(head: string) {
+	return {
+		applied: { sha: head, appliedAt: new Date().toISOString() },
+		previous: undefined,
+		nativeStaged: undefined,
+	};
 }
 
 /**

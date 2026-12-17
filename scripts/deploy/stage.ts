@@ -12,7 +12,7 @@ import {
 	nativeAssetName,
 	readManifest,
 } from "./releases";
-import { nativeFiles } from "./apply";
+import { movedByHand, nativeFiles } from "./apply";
 import {
 	StepError,
 	copy,
@@ -158,7 +158,7 @@ export type StageResult =
 	| { outcome: "unreachable"; error: string };
 
 /** Checks for a new release and builds it. Never throws: failures are recorded. */
-export async function stageLatest(): Promise<StageResult> {
+export async function stageLatest(live = process.cwd()): Promise<StageResult> {
 	let release: GithubRelease | null;
 	let manifest: ReleaseManifest;
 	try {
@@ -171,12 +171,23 @@ export async function stageLatest(): Promise<StageResult> {
 		return { outcome: "unreachable", error: (error as Error).message };
 	}
 
+	// What the live checkout really holds: someone may have moved it by hand
+	// (a `git pull`) since the last apply. Then the state file catches up, and
+	// a release it already has is not staged, which could only fail to apply.
+	const head = await git(live, "rev-parse", "HEAD").catch(() => null);
+	if (head && readDeployState()?.applied?.sha !== head) {
+		log(`The live checkout was moved by hand to ${head.slice(0, 7)}`);
+		updateDeployState((s) => ({ ...s, ...movedByHand(head) }));
+	}
 	const state = readDeployState();
 	const decision = decideStage(state, manifest);
 	if (!decision.stage) return { outcome: decision.reason, sha: manifest.sha };
+	if (head && (await gitOk(live, "merge-base", "--is-ancestor", manifest.sha, "HEAD"))) {
+		return { outcome: "running", sha: manifest.sha };
+	}
 
 	const dir = stagingDir();
-	const liveSha = state?.applied?.sha ?? null;
+	const liveSha = head ?? state?.applied?.sha ?? null;
 	log(`Staging ${manifest.tag} (${manifest.sha.slice(0, 7)}: ${manifest.subject})`);
 	// The release staged earlier is about to be overwritten in this directory,
 	// so it must not be applied while this one builds.

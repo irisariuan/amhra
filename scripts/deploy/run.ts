@@ -137,7 +137,7 @@ async function main() {
 	let inFlight: Promise<void> | null = null;
 	let dashInFlight: Promise<void> | null = null;
 	const checkBot = () =>
-		(inFlight ??= exclusive(stageLatest)
+		(inFlight ??= exclusive(() => stageLatest(live))
 			.then((result) => {
 				// Kept for the dashboard, so "is it checking at all?" has an answer.
 				const lastCheck: LastCheck = { at: new Date().toISOString(), outcome: result.outcome };
