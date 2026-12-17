@@ -94,6 +94,10 @@ export default {
 		if (!managesRoles(actor)) return reply("managers_forbidden");
 
 		const role = interaction.options.getRole("role", true);
+		// @everyone (whose id is the server's) and bot-managed roles are not given flags
+		if (subcommand === "set" && (role.id === guildId || ("managed" in role && role.managed))) {
+			return reply("managers_forbidden");
+		}
 		const mention = `<@&${role.id}>`;
 		const next = { ...roles };
 		let flags: RoleFlag[] = [];

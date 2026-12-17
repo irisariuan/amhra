@@ -205,6 +205,14 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 			}
 			if (body.$unset !== undefined && !isList(body.$unset)) return res.sendStatus(400);
 			if (body.locked !== undefined && !isList(body.locked)) return res.sendStatus(400);
+			// @everyone (whose id is the server's) and bot-managed roles are not given flags
+			if (typeof body.roles === "object" && body.roles !== null) {
+				const guild = client.guilds.cache.get(id);
+				const refused = Object.keys(body.roles).find(
+					(roleId) => roleId === id || guild?.roles.cache.get(roleId)?.managed,
+				);
+				if (refused) return res.status(400).json({ error: `Role ${refused} cannot be given flags` });
+			}
 
 			const global = guildSetting(GLOBAL_SERVER_ID) as StoredLevel;
 			const patched = applyServerPatch(
