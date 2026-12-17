@@ -172,6 +172,7 @@ export class Fleet extends EventEmitter {
 		this.child = child;
 		this.binary = binary;
 
+		child.stdin.on("error", (error) => dcb.log(`fleet stdin: ${error}`));
 		child.stdout.on("data", (chunk: Buffer) => this.consume(chunk));
 		child.stderr.on("data", (chunk: Buffer) => {
 			for (const line of chunk.toString().split("\n")) {
