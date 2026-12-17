@@ -269,7 +269,7 @@ impl Runtime {
 				if self.sidecars.get(&bot).is_none_or(|process| process.generation != generation) {
 					return true;
 				}
-				let effects = self.fleet.on_sidecar(&bot, event);
+				let effects = self.fleet.on_sidecar(&bot, event, Instant::now());
 				self.apply(effects);
 			}
 			Input::SidecarExited { bot, generation } => {

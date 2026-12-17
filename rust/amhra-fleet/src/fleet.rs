@@ -30,6 +30,9 @@ use crate::protocol::{
 pub const JOIN_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long to wait for an old voice state to clear before joining anyway.
 pub const CLEAR_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long a seat whose voice connection dropped waits for the gateway's
+/// voice state, which says whether the helper was moved or removed.
+pub const MOVE_GRACE: Duration = Duration::from_secs(2);
 /// The sidecar's reason when the bot itself said `disconnect`.
 const ASKED_TO_LEAVE: &str = "asked to leave";
 /// Most commands held for a helper still joining. A join is seconds long and a
@@ -361,7 +364,7 @@ impl Fleet {
 		effects
 	}
 
-	pub fn on_sidecar(&mut self, bot_id: &str, event: VoiceEvent) -> Vec<Effect> {
+	pub fn on_sidecar(&mut self, bot_id: &str, event: VoiceEvent, now: Instant) -> Vec<Effect> {
 		let mut effects = Vec::new();
 		let Some(bot) = self.bot_mut(bot_id) else { return effects };
 		match &event {
@@ -374,13 +377,18 @@ impl Fleet {
 			VoiceEvent::Disconnected { guild_id, reason } => {
 				// Its answer to our own `disconnect` says nothing new. Anything
 				// else is the voice connection gone: kicked, moved (which a
-				// helper does not follow), or lost for good.
+				// helper does not follow), or lost for good. The voice socket
+				// often closes before the gateway's voice state arrives, so the
+				// seat waits briefly for it to tell moved from removed; `tick`
+				// ends it as removed if nothing comes.
 				if reason == ASKED_TO_LEAVE {
 					return effects;
 				}
-				if bot.seats.get(guild_id).is_some_and(|seat| seat.phase == Phase::Connected) {
-					end_seat(bot, &guild_id.clone(), LeaveReason::Removed, true, &mut effects);
-					self.dirty = true;
+				if let Some(seat) = bot.seats.get_mut(guild_id)
+					&& seat.phase == Phase::Connected
+					&& seat.deadline.is_none()
+				{
+					seat.deadline = Some(now + MOVE_GRACE);
 				}
 				return effects;
 			}
@@ -404,7 +412,8 @@ impl Fleet {
 		effects
 	}
 
-	/// Time out joins Discord never answered.
+	/// Time out joins Discord never answered, and seats whose voice
+	/// connection dropped with no voice state to explain it.
 	pub fn tick(&mut self, now: Instant) -> Vec<Effect> {
 		let mut effects = Vec::new();
 		for bot in &mut self.bots {
@@ -695,7 +704,7 @@ mod tests {
 		seat(&mut fleet, "a", "g", "c1", now);
 		fleet.leave("a", "g");
 		let effects =
-			fleet.on_sidecar("a", VoiceEvent::Disconnected { guild_id: "g".into(), reason: ASKED_TO_LEAVE.into() });
+			fleet.on_sidecar("a", VoiceEvent::Disconnected { guild_id: "g".into(), reason: ASKED_TO_LEAVE.into() }, now);
 		assert!(effects.is_empty());
 	}
 
@@ -708,8 +717,55 @@ mod tests {
 		let effects = fleet.on_sidecar(
 			"a",
 			VoiceEvent::Disconnected { guild_id: "g".into(), reason: "disconnected from the channel".into() },
+			now,
 		);
+		// It waits for the gateway to say why.
+		assert!(effects.is_empty());
+		assert!(fleet.tick(now + Duration::from_millis(500)).is_empty());
+		let effects = fleet.tick(now + MOVE_GRACE);
 		assert!(effects.iter().any(|e| matches!(e, Effect::VoiceState { channel_id: None, .. })));
+		assert!(matches!(emitted(&effects)[..], [FleetEvent::Left { reason: LeaveReason::Removed, .. }]));
+	}
+
+	#[test]
+	fn a_move_reported_after_the_voice_socket_closed_is_still_a_move() {
+		let now = Instant::now();
+		let mut fleet = two_bots(now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		seat(&mut fleet, "a", "g", "c1", now);
+		let effects = fleet.on_sidecar(
+			"a",
+			VoiceEvent::Disconnected { guild_id: "g".into(), reason: "disconnected from the channel".into() },
+			now,
+		);
+		assert!(effects.is_empty());
+		let later = now + Duration::from_millis(300);
+		let effects = fleet.on_gateway(
+			"a",
+			GatewayEvent::VoiceState { guild_id: "g".into(), channel_id: Some("other".into()), session_id: "s".into() },
+			later,
+		);
+		assert!(matches!(emitted(&effects)[..], [FleetEvent::Left { reason: LeaveReason::Moved, .. }]));
+		assert!(fleet.tick(now + MOVE_GRACE).is_empty());
+	}
+
+	#[test]
+	fn a_removal_reported_after_the_voice_socket_closed_is_a_removal() {
+		let now = Instant::now();
+		let mut fleet = two_bots(now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		seat(&mut fleet, "a", "g", "c1", now);
+		fleet.on_sidecar(
+			"a",
+			VoiceEvent::Disconnected { guild_id: "g".into(), reason: "disconnected from the channel".into() },
+			now,
+		);
+		let effects = fleet.on_gateway(
+			"a",
+			GatewayEvent::VoiceState { guild_id: "g".into(), channel_id: None, session_id: "s".into() },
+			now,
+		);
+		assert!(!effects.iter().any(|e| matches!(e, Effect::VoiceState { .. })));
 		assert!(matches!(emitted(&effects)[..], [FleetEvent::Left { reason: LeaveReason::Removed, .. }]));
 	}
 
@@ -812,7 +868,7 @@ mod tests {
 		fleet.join("r1".into(), "g".into(), "c1".into(), now);
 		assert!(fleet.status()[0].seats.is_empty());
 		seat(&mut fleet, "a", "g", "c1", now);
-		fleet.on_sidecar("a", VoiceEvent::Ready { guild_id: "g".into(), dave_version: 1 });
+		fleet.on_sidecar("a", VoiceEvent::Ready { guild_id: "g".into(), dave_version: 1 }, now);
 		let status = &fleet.status()[0];
 		assert_eq!(status.seats, vec![SeatStatus { guild_id: "g".into(), channel_id: "c1".into(), ready: true }]);
 		assert_eq!(status.user_id.as_deref(), Some("user-a"));
