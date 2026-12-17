@@ -1000,7 +1000,8 @@ export async function initServer(client: CustomClient) {
 		if (!setting.importedAccountSetting) {
 			// Tried again next time if the database can't be read now
 			const row = await getAccountSetting(accountId).catch(() => undefined);
-			if (row !== undefined) {
+			// Another request may have finished the import while this one waited
+			if (row !== undefined && !userSetting(discordId).importedAccountSetting) {
 				const imported = row ? fromAccountSetting(row) : {};
 				// What they already chose here wins over the old table
 				setUserSetting(discordId, { ...imported, ...userSetting(discordId), importedAccountSetting: true });
