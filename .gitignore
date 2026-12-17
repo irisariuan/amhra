@@ -21,6 +21,8 @@ data/guildSetting.json
 data/guildSetting.json.tmp
 data/userSetting.json
 data/userSetting.json.tmp
+data/botPresence.json
+data/botPresence.json.tmp
 data/lyricsDelay.json
 data/lyricsDelay.json.tmp
 data/recordings/*

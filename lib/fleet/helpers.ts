@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { globalApp } from "../misc";
 import { secret } from "../secrets";
+import { helperPresence } from "../botProfile";
+import type { BotConfig } from "../../rust/amhra-fleet/bindings/fleet";
 
 /**
  * The helper bots' tokens, kept in the database and encrypted there.
@@ -93,23 +95,31 @@ export async function listHelpers(): Promise<HelperRecord[]> {
 }
 
 /** Every enabled helper with its token opened, for the fleet. */
-export async function helperConfigs(): Promise<{ id: string; token: string }[]> {
+export async function helperConfigs(): Promise<BotConfig[]> {
 	const prisma = await db();
 	const rows = await prisma.helperBot.findMany({
 		where: { enabled: true },
 		orderBy: [{ position: "asc" }, { createdAt: "asc" }],
 	});
 	const k = key();
-	const configs: { id: string; token: string }[] = [];
+	const configs: BotConfig[] = [];
 	for (const row of rows) {
 		const token = openToken(row.token, k);
 		if (!token) {
 			globalApp.warn(`Helper ${row.id}'s token cannot be read with this HELPER_TOKEN_KEY; it stays offline`);
 			continue;
 		}
-		configs.push({ id: row.id, token });
+		const presence = helperPresence(row.id);
+		configs.push(presence ? { id: row.id, token, presence } : { id: row.id, token });
 	}
 	return configs;
+}
+
+/** One helper's token, opened, to change its profile with. Null when unknown or unreadable. */
+export async function helperToken(id: string): Promise<string | null> {
+	const prisma = await db();
+	const row = await prisma.helperBot.findUnique({ where: { id }, select: { token: true } });
+	return row ? openToken(row.token) : null;
 }
 
 export async function addHelper(token: string, label: string | null): Promise<HelperRecord> {

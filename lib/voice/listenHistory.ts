@@ -106,12 +106,17 @@ export function isRadioPick(guildId: string, url: string) {
 	return !!id && !!radioPicks.get(guildId)?.has(id);
 }
 
-/** A track started: write it to the guild, and to each listener who allows it. */
+/**
+ * A track started: write it to the guild, and to each listener who allows it.
+ * `playing` names the bot that plays it (the player's `voiceKey`): the main
+ * bot and each helper play their own song in a server at once.
+ */
 export function recordListen(
 	guildId: string,
 	listeners: string[],
 	track: { url: string; title: string; channel: string; durationSec: number },
 	now = Date.now(),
+	playing = guildId,
 ) {
 	const id = getYouTubeVideoId(track.url);
 	if (!id) return;
@@ -127,18 +132,19 @@ export function recordListen(
 	const store = load();
 	append(store.guilds, guildId, event);
 	for (const user of listeners) append(store.users, user, { ...event });
-	current.set(guildId, { id, at: now, durationSec: track.durationSec, listeners });
+	current.set(playing, { id, at: now, durationSec: track.durationSec, listeners });
 	scheduleWrite();
 }
 
 /**
- * The guild's track was skipped. Counted against it only if it was skipped
- * early: before halfway, or before 30 seconds when its length is unknown.
+ * A track was skipped, on the main bot (`guildId`) or a helper (the player's
+ * `voiceKey`). Counted against it only if it was skipped early: before
+ * halfway, or before 30 seconds when its length is unknown.
  */
-export function recordSkip(guildId: string, now = Date.now()) {
-	const playing = current.get(guildId);
+export function recordSkip(guildId: string, now = Date.now(), key = guildId) {
+	const playing = current.get(key);
 	if (!playing) return false;
-	current.delete(guildId);
+	current.delete(key);
 	const heardSec = (now - playing.at) / 1000;
 	const limit = playing.durationSec > 0 ? playing.durationSec / 2 : 30;
 	if (heardSec >= limit) return false;
@@ -205,10 +211,18 @@ export function guildHistory(guildId: string): ListenEvent[] {
 	return load().guilds[guildId] ?? [];
 }
 
-/** The people, not bots, in the voice channel the bot is in for this guild. */
-export function listenersOf(channel: Channel | null): string[] {
+/**
+ * The people, not bots, in the voice channel this player plays in: the main
+ * bot's, or for a helper's player the helper's own.
+ */
+export function listenersOf(player: Pick<CustomAudioPlayer, "channel" | "helper"> | null | undefined): string[] {
+	const channel: Channel | null = player?.channel ?? null;
 	if (!channel || !("guild" in channel) || !channel.guild) return [];
-	const voice = channel.guild.members.me?.voice.channel;
+	const { guild } = channel;
+	// A helper's voice state is known from the gateway even if its member is not cached
+	const voice = player?.helper
+		? guild.voiceStates.cache.get(player.helper.userId)?.channel
+		: guild.members.me?.voice.channel;
 	if (!voice) return [];
 	return [...voice.members.filter((member) => !member.user.bot).keys()];
 }
@@ -222,24 +236,30 @@ export function noteTrackStart(player: CustomAudioPlayer, resource: Resource) {
 		const id = getYouTubeVideoId(resource.url);
 		const began = id && guildHistory(player.guildId).findLast((e) => e.id === id);
 		if (!id || !began) {
-			current.delete(player.guildId);
+			current.delete(player.voiceKey);
 			return;
 		}
-		current.set(player.guildId, {
+		current.set(player.voiceKey, {
 			id,
 			at: began.at,
 			durationSec: resource.details?.durationInSec ?? 0,
-			listeners: listenersOf(player.channel).filter((user) => allows(user, "listenHistory")),
+			listeners: listenersOf(player).filter((user) => allows(user, "listenHistory")),
 		});
 		return;
 	}
 	try {
-		recordListen(player.guildId, listenersOf(player.channel), {
-			url: resource.url,
-			title: resource.title,
-			channel: resource.channel?.name ?? "",
-			durationSec: resource.details?.durationInSec ?? 0,
-		});
+		recordListen(
+			player.guildId,
+			listenersOf(player),
+			{
+				url: resource.url,
+				title: resource.title,
+				channel: resource.channel?.name ?? "",
+				durationSec: resource.details?.durationInSec ?? 0,
+			},
+			Date.now(),
+			player.voiceKey,
+		);
 	} catch (error) {
 		globalApp.warn(`Failed to record a listen: ${error}`);
 	}

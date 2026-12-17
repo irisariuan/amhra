@@ -35,10 +35,11 @@ keep exactly what they had and nothing is migrated.
 | `Logs` | 32 | `/api/log` |
 | `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/api/admin/helpers` (helper bots), `/restart`, `/maintenance` |
 | `ManageAdmins` | 128 | `/api/admin/accounts`: give and take these flags on other accounts |
+| `BotProfile` | 256 | `/api/admin/botProfile`: the main bot's and helpers' status, activity, name, avatar and banner |
 
 Any one of them opens `/api/admin/status`. `GET /api/admin/accounts` lists web accounts with
 their flags; `POST /api/admin/accounts/:id/flags` with `{ "flags": ["logs", "operate"] }` sets
-them (all five are stored as `Admin`). Nobody changes their own flags, so whoever manages
+them (all six are stored as `Admin`). Nobody changes their own flags, so whoever manages
 admins stays one. `tools/grantAdmin.ts` still makes the first admin.
 
 Opening the player of a server you are not a member of (`accountCanAccessGuild` in
@@ -123,6 +124,14 @@ Files from before are read as they are.
 `/api/song/get/:guildId`, `/api/song/edit`, `/api/live`, `/api/search`, `/api/getVideoDetail`,
 `/api/getPlaylistDetail`, `/api/suggestions/:guildId`, `/api/playingGuildIds`, `/api/setting` (GET/POST).
 
+`/api/setting` reads and writes the signed-in person's own settings in `data/userSetting.json`,
+under their linked Discord id: the same store `/transcript`, `/voicefeedback` and
+`/voicelanguage` write, so a change in either place shows in the other. GET returns `values`,
+`chosen` (the keys they set; the rest are defaults) and `defaults`; POST takes any of the keys,
+with `null` or `$unset: [...]` for "back to the default". Without a linked Discord account
+GET shows the defaults with `linked: false` and POST answers 409. The old `AccountSetting`
+table is read once per person and its non-default values copied in (lib/personalSettings.ts).
+
 `/api/getPlaylistDetail` takes `{ url }` (a YouTube playlist link, including a
 `watch?v=…&list=…` one) and returns `{ url, title, videos[] }` so the dashboard can
 show a playlist before queueing it. To queue it, POST `/api/song/edit` with
@@ -146,7 +155,9 @@ scope; Discord-linked web accounts → guilds they are a member of.
 
 ## Auto song suggestions (radio)
 
-`AccountSetting.autoSuggest` and the per-player `autoSuggest` flag enable radio mode: when a
+A member's own "start with radio" choice (`startRadio` in `data/userSetting.json`, set on
+the dashboard's Settings tab), the server's starting choice and the per-player `autoSuggest`
+flag enable radio mode: when a
 player's queue empties, a suggested track is auto-appended (source: YouTube search,
 excluding recent history). The dashboard also lists clickable suggestions from
 `/api/suggestions/:guildId`. Toggle radio from the dashboard (`autoSuggest` song action).

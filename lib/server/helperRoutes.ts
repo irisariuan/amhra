@@ -20,6 +20,7 @@ import { exp, globalApp } from "../misc";
 import { hasSecret } from "../secrets";
 import { helperConnections, helperKey, nativeVoiceActive } from "../voice/native";
 import { auth, getRequestAccount } from "./auth";
+import { forgetHelperPresence } from "./botProfileRoutes";
 
 /**
  * The helper bots, for the dashboard's admin Overview: who they are, whether
@@ -151,6 +152,7 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 	app.delete("/api/admin/helpers/:id", auth(Permission.Operate, false), async (req, res) => {
 		try {
 			if (!(await removeHelper(String(req.params.id)))) return res.sendStatus(404);
+			forgetHelperPresence(String(req.params.id));
 			const account = getRequestAccount(res);
 			globalApp.important(`Helper bot ${req.params.id} removed from the dashboard by account ${account?.id}`);
 			await refreshHelpers();

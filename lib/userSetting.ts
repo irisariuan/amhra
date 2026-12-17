@@ -1,5 +1,6 @@
 import { settingStore } from "./settingStore";
 import type { PrivacyChoices } from "./privacyPlan";
+import type { Language } from "./interaction";
 import type { VoiceLanguage } from "./voice/voiceSetting";
 
 /** What each user has chosen for themselves, in every guild. */
@@ -31,6 +32,22 @@ export interface UserSetting {
 	 * dashboard. Unset choices take the defaults in lib/privacyPlan.ts.
 	 */
 	privacy?: Partial<PrivacyChoices>;
+	/**
+	 * The language of the bot's replies to their slash commands, whatever
+	 * their Discord language is. Unset, their Discord language; a server whose
+	 * admin locked its language still answers in that.
+	 */
+	language?: Language;
+	/**
+	 * How a session they start begins: radio, loop and skipping non-music
+	 * on or off. Unset, as the server starts it. A lock on the server wins.
+	 * Set from the dashboard's Settings tab (lib/personalSettings.ts).
+	 */
+	startRadio?: boolean;
+	startLoop?: boolean;
+	startAutoSkip?: boolean;
+	/** Their old per-account Settings row was copied in (lib/personalSettings.ts `fromAccountSetting`). */
+	importedAccountSetting?: boolean;
 }
 
 const store = settingStore<UserSetting>(`${process.cwd()}/data/userSetting.json`);
@@ -38,5 +55,6 @@ const store = settingStore<UserSetting>(`${process.cwd()}/data/userSetting.json`
 export const userSetting = store.get;
 export const setUserSetting = store.set;
 export const allUserSettings = store.all;
+export const replaceUserSetting = store.replace;
 /** Point the store at another file, for tests. */
 export const useUserSettingFile = store.use;

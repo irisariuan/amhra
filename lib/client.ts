@@ -16,6 +16,7 @@ import { languageText, parseLocale } from "./language";
 import { recordUsage } from "./usageHistory";
 import { readSetting } from "./setting";
 import { scopeOf, withVoiceScope } from "./fleet/scope";
+import { applyMainPresence } from "./botProfile";
 
 export const client = new CustomClient({
 	// Every confirmation goes through message components, so no reaction
@@ -45,8 +46,21 @@ client.on(Events.ClientReady, (ready) => {
 	);
 });
 
+// The status and activity chosen on the dashboard, on every fresh login and
+// after a resume, so a change made while the connection was down still lands.
+// A hand-broken data/botPresence.json is logged, not thrown inside the listener.
+const restorePresence = () => {
+	try {
+		applyMainPresence(client);
+	} catch (error) {
+		globalApp.err("Failed to restore the bot's presence: ", error);
+	}
+};
+client.on(Events.ShardReady, restorePresence);
+client.on(Events.ShardResume, restorePresence);
+
 client.on(Events.InteractionCreate, async (interaction) => {
-	const language = memberLanguage(interaction.locale, interaction.guildId);
+	const language = memberLanguage(interaction.locale, interaction.guildId, interaction.user.id);
 	if (interaction.isAutocomplete()) {
 		const command = commands.get(interaction.commandName);
 		try {

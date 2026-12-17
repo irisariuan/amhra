@@ -14,6 +14,7 @@ import { type Command, Language } from "../interaction";
 import { languageText, languageVariants, parseLocale } from "../language";
 import { dcb, globalApp } from "../misc";
 import { allows } from "../privacyChoices";
+import { forgetMentionMemory } from "../mention/mentionMemory";
 import { readSetting } from "../setting";
 import { recordUsage } from "../usageHistory";
 import { userSetting } from "../userSetting";
@@ -360,9 +361,13 @@ async function dropListening(guildId: string, userId: string) {
 /** What each member said to the bot lately, and its answers. */
 const memory = new VoiceMemory(() => readSetting().VOICE_MEMORY_MS ?? REMEMBER_FOR_MS);
 
-/** Forget what they said lately, in every guild: they turned voice follow-ups off. */
+/**
+ * Forget what they said lately, in every guild: they turned follow-ups off.
+ * What they typed to the bot goes too, as the choice covers both.
+ */
 export function forgetVoiceMemory(userId: string) {
 	memory.forgetWhere((key) => key.endsWith(`:${userId}`));
+	forgetMentionMemory(userId);
 }
 
 /** Stop the waiting sound for them: the bot has done what it will. */

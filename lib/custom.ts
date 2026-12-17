@@ -30,7 +30,9 @@ import {
 	nativeVoiceActive,
 } from "./voice/native";
 import { fadeSettings } from "./voice/sidecar";
-import { serverValue } from "./serverSetting";
+import { serverLocked, serverValue } from "./serverSetting";
+import { personalStart } from "./personalSettings";
+import { userSetting } from "./userSetting";
 import { nextFades, syncedFades, type Fades } from "./voice/fades";
 import { NativePlayback, clampSpeed, shouldSendPlay, wallDelay } from "./voice/nativePlan";
 import {
@@ -294,6 +296,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 	customSetting: Partial<AudioPlayerSetting>;
 	/** The server starts sessions looping, and this one's first song has not played yet. */
 	private loopFromStart = false;
+	/** Whose own start choices this session took, once: see {@link startedBy}. */
+	private startedFor: string | null = null;
 
 	activeSkipMessage: Message | null;
 	/**
@@ -531,6 +535,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.hardStop({ keepMix: true });
 		this.resetPlaying();
 		this.isPaused = false;
+		// Ran dry: the next song starts a new session, with its starter's choices
+		if (!this.queue.length) this.startedFor = null;
 	}
 
 	/**
@@ -542,6 +548,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		const choices: Partial<AudioPlayerSetting> = {};
 		// Starting choices are for the session, which is queue 1; extra queues start plain.
 		this.loopFromStart = false;
+		this.startedFor = null;
 		if (this.queueId !== 1) return choices;
 		if (serverValue(this.guildId, "autoSkip")) choices.autoSkipSegment = true;
 		// Radio stays with the main bot; a helper's player is reset with this too
@@ -549,6 +556,27 @@ export class CustomAudioPlayer extends AudioPlayer {
 		// Loop repeats a song, and there is none yet: it goes on with the first.
 		this.loopFromStart = serverValue(this.guildId, "loop") === true;
 		return choices;
+	}
+
+	/**
+	 * A member is starting this session with a song: their own start choices
+	 * (the dashboard's Settings tab) go on top of the server's, unless a web
+	 * admin locked the server's. Once per session, on queue 1, and only before
+	 * anything has played, so joining someone else's session changes nothing.
+	 */
+	startedBy(userId: string) {
+		if (this.queueId !== 1 || this.startedFor !== null || this.nowPlaying || this.queue.length) return;
+		this.startedFor = userId;
+		const start = personalStart(userSetting(userId), (key) => serverLocked(this.guildId, key), {
+			helper: !!this.helper,
+		});
+		if (start.radio !== undefined) this.customSetting.autoSuggest = start.radio;
+		if (start.autoSkip !== undefined) this.customSetting.autoSkipSegment = start.autoSkip;
+		if (start.loop !== undefined) {
+			// Loop repeats a song, and there is none yet: it goes on with the first.
+			this.loopFromStart = start.loop;
+			if (!start.loop) this.customSetting.looping = false;
+		}
 	}
 
 	toggleLoop(): boolean {

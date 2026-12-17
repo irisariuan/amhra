@@ -24,6 +24,104 @@ pub struct BotConfig {
 	/// The bot's own id for this helper (its database row), not Discord's.
 	pub id: String,
 	pub token: String,
+	/// How the helper shows in Discord's member list. Absent means online
+	/// with no activity. A change with the same token is sent live (op 3),
+	/// without logging in again.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[ts(optional)]
+	pub presence: Option<Presence>,
+}
+
+/// The dot by a bot's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "fleet.d.ts")]
+pub enum PresenceStatus {
+	Online,
+	Idle,
+	Dnd,
+	Invisible,
+}
+
+/// The line under a bot's name: "Playing …", "Listening to …", a custom status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "fleet.d.ts")]
+pub enum ActivityKind {
+	Playing,
+	/// Needs a Twitch or YouTube `url`, or Discord shows it as Playing.
+	Streaming,
+	Listening,
+	Watching,
+	/// Just the text, with no verb in front.
+	Custom,
+	Competing,
+}
+
+impl ActivityKind {
+	/// Discord's number for it.
+	pub fn code(self) -> u8 {
+		match self {
+			Self::Playing => 0,
+			Self::Streaming => 1,
+			Self::Listening => 2,
+			Self::Watching => 3,
+			Self::Custom => 4,
+			Self::Competing => 5,
+		}
+	}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "fleet.d.ts")]
+pub struct Activity {
+	pub kind: ActivityKind,
+	pub text: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[ts(optional)]
+	pub url: Option<String>,
+}
+
+/// A helper's status and activity.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "fleet.d.ts")]
+pub struct Presence {
+	pub status: PresenceStatus,
+	pub activity: Option<Activity>,
+}
+
+impl Presence {
+	/// The `d` of a gateway op 3, which is also identify's `presence`.
+	pub fn gateway_payload(&self) -> serde_json::Value {
+		let status = match self.status {
+			PresenceStatus::Online => "online",
+			PresenceStatus::Idle => "idle",
+			PresenceStatus::Dnd => "dnd",
+			PresenceStatus::Invisible => "invisible",
+		};
+		let activities: Vec<serde_json::Value> = self
+			.activity
+			.iter()
+			.filter(|activity| !activity.text.trim().is_empty())
+			.map(|activity| {
+				let mut value = if activity.kind == ActivityKind::Custom {
+					// Discord shows a custom status's `state`; `name` must be this.
+					serde_json::json!({ "type": 4, "name": "Custom Status", "state": activity.text })
+				} else {
+					serde_json::json!({ "type": activity.kind.code(), "name": activity.text })
+				};
+				if activity.kind == ActivityKind::Streaming
+					&& let Some(url) = &activity.url
+				{
+					value["url"] = serde_json::Value::String(url.clone());
+				}
+				value
+			})
+			.collect();
+		serde_json::json!({ "since": null, "activities": activities, "status": status, "afk": false })
+	}
 }
 
 /// What the bot asks the fleet to do.
@@ -198,6 +296,39 @@ mod tests {
 		};
 		let json = serde_json::to_string(&event).unwrap();
 		assert_eq!(json, r#"{"type":"left","botId":"b","guildId":"g","reason":"sidecarExited"}"#);
+	}
+
+	#[test]
+	fn a_custom_status_is_sent_as_discord_wants_it() {
+		let presence = Presence {
+			status: PresenceStatus::Dnd,
+			activity: Some(Activity { kind: ActivityKind::Custom, text: "Busy".into(), url: None }),
+		};
+		assert_eq!(
+			presence.gateway_payload(),
+			serde_json::json!({
+				"since": null,
+				"activities": [{ "type": 4, "name": "Custom Status", "state": "Busy" }],
+				"status": "dnd",
+				"afk": false,
+			})
+		);
+		let listening = Presence {
+			status: PresenceStatus::Online,
+			activity: Some(Activity { kind: ActivityKind::Listening, text: "/play".into(), url: None }),
+		};
+		assert_eq!(listening.gateway_payload()["activities"][0], serde_json::json!({ "type": 2, "name": "/play" }));
+		let blank = Presence {
+			status: PresenceStatus::Idle,
+			activity: Some(Activity { kind: ActivityKind::Playing, text: "  ".into(), url: None }),
+		};
+		assert_eq!(blank.gateway_payload()["activities"], serde_json::json!([]));
+	}
+
+	#[test]
+	fn a_config_without_presence_still_reads() {
+		let config: BotConfig = serde_json::from_str(r#"{"id":"a","token":"t"}"#).unwrap();
+		assert_eq!(config.presence, None);
 	}
 
 	#[test]

@@ -48,7 +48,7 @@ export function refreshHelpers(client: CustomClient | null = boundClient): Promi
 
 async function applyHelpers(): Promise<void> {
 	if (!nativeVoiceActive()) return;
-	let configs: { id: string; token: string }[];
+	let configs: Awaited<ReturnType<typeof helperConfigs>>;
 	try {
 		// Bounded, so one stuck read cannot hold up every later refresh
 		const read = await withTimeout(helperConfigs(), HELPER_READ_MS);

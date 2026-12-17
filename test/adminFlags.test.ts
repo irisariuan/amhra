@@ -24,10 +24,11 @@ describe("web admin flags", () => {
 			Permission.Logs,
 			Permission.Operate,
 			Permission.ManageAdmins,
+			Permission.BotProfile,
 		]) {
 			expect(hasPermission(oldAdmin, piece)).toBe(true);
 		}
-		expect(adminFlagsOf(7)).toEqual(["globalSettings", "servers", "logs", "operate", "manageAdmins"]);
+		expect(adminFlagsOf(7)).toEqual(["globalSettings", "servers", "logs", "operate", "manageAdmins", "botProfile"]);
 	});
 
 	test("a user from before holds none, and keeps their own settings", () => {
@@ -47,7 +48,7 @@ describe("web admin flags", () => {
 	});
 
 	test("every piece is stored as the old admin bit, and none as the old user", () => {
-		expect(withAdminFlags(5, ["globalSettings", "servers", "logs", "operate", "manageAdmins"])).toBe(7);
+		expect(withAdminFlags(5, ["globalSettings", "servers", "logs", "operate", "manageAdmins", "botProfile"])).toBe(7);
 		expect(withAdminFlags(7, [])).toBe(5);
 		expect(withAdminFlags(7, ["operate"])).toBe(5 | Permission.Operate);
 	});

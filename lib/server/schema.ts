@@ -364,12 +364,6 @@ export const MaintenanceScheduleSchema = z.object({
 	reason: z.string().trim().max(200).optional(),
 });
 
-export const UserSettingUploadSchema = z.object({
-	loop: z.boolean().optional(),
-	language: z.enum(Language).optional(),
-	autoSkip: z.boolean().optional(),
-	autoSuggest: z.boolean().optional(),
-});
 
 /**
  * The editable global bot configuration. Required fields mirror
@@ -496,6 +490,44 @@ export const PrivacyUploadSchema = z
 		transcriptLogs: z.boolean(),
 		voiceMemory: z.boolean(),
 		chatContext: z.boolean(),
+		/** Back to the default, as if never chosen. */
+		$unset: z.array(z.enum(["listenHistory", "usageHistory", "wakeClips", "transcriptLogs", "voiceMemory", "chatContext"])),
+	})
+	.partial()
+	.strict();
+
+const voiceLanguage = z.enum(["en", "zh", "yue", "ja", "ko"]);
+const personalKey = z.enum([
+	"startRadio",
+	"startLoop",
+	"startAutoSkip",
+	"language",
+	"showTranscript",
+	"spokenAnswers",
+	"voiceLanguages",
+	"voiceOutputLanguage",
+]);
+
+/**
+ * A change to someone's own settings from the dashboard (lib/personalSettings.ts).
+ * null, or a key in $unset, puts a setting back to its default. The old
+ * names (autoSuggest, loop, autoSkip) from dashboards before this are read
+ * as the start choices.
+ */
+export const PersonalSettingUploadSchema = z
+	.object({
+		startRadio: z.boolean().nullable(),
+		startLoop: z.boolean().nullable(),
+		startAutoSkip: z.boolean().nullable(),
+		language: z.enum(["en", "zhTw", "ja", "ko"]).nullable(),
+		showTranscript: z.boolean().nullable(),
+		spokenAnswers: z.boolean().nullable(),
+		voiceLanguages: z.array(voiceLanguage).max(5).nullable(),
+		voiceOutputLanguage: voiceLanguage.nullable(),
+		$unset: z.array(personalKey),
+		autoSuggest: z.boolean(),
+		loop: z.boolean(),
+		autoSkip: z.boolean(),
 	})
 	.partial()
 	.strict();

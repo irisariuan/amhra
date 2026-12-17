@@ -9,6 +9,7 @@ import {
 	type ServerValues,
 } from "./serverSettingPlan";
 import { readSetting, type Setting } from "./setting";
+import { userSetting } from "./userSetting";
 
 /**
  * The value a server runs with: its own choice, else what a web admin set for
@@ -37,12 +38,16 @@ export function serverLocked(guildId: string, key: ServerSettingKey) {
 }
 
 /**
- * The language to answer a member in. Their own Discord language is their
- * choice and wins, as the most specific one; the server's is for members
- * whose language the bot has no texts in, and for everyone once it is locked.
+ * The language to answer a member in. The one they chose for the bot (the
+ * dashboard's Settings tab) wins, then their own Discord language; the
+ * server's is for members whose language the bot has no texts in, and for
+ * everyone once it is locked.
  */
-export function memberLanguage(locale: Locale, guildId: string | null): Language {
-	const own = parseLocale(locale);
+export function memberLanguage(locale: Locale, guildId: string | null, userId?: string): Language {
+	const saved = userId ? userSetting(userId).language : undefined;
+	// Only a language the bot has texts in; anything else is as if unset
+	const personal = saved && saved !== Language.Unsupported && Object.values(Language).includes(saved) ? saved : undefined;
+	const own = personal ?? parseLocale(locale);
 	if (!guildId) return own;
 	const chosen = serverValue(guildId, "language") as Language | undefined;
 	if (!chosen) return own;

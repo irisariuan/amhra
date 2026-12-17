@@ -210,8 +210,13 @@ with `addLayer` under an id the bot picks. Each source has its own gain
 (`setMainVolume`, `setLayerVolume`), and `setVolume` is the master over the sum.
 With no layers and an overall unity gain, frames still pass through
 byte-for-byte. While anything is layered, every source is decoded, summed and
-encoded once per frame. Every gain change slides across one frame instead of
-stepping, so layers join, leave and change level without clicks. The sum
+encoded once per frame. A volume change glides to its new level over 300ms
+(`VOLUME_GLIDE_MS`), so turning a song up or down sounds like moving a fader,
+not a jump; a level set while nothing is playing applies at once. Layers
+joining or leaving slide across one frame, which is enough to stop clicks.
+When the mix leaves the free path, its codecs are first run over the last few
+packets the listener heard, so the first re-encoded frame is not quieter than
+the one before it. The sum
 saturates instead of limiting, so two loud tracks at full gain will clip, and
 turning one down fixes it. `stop` silences the layers along with the queue.
 `swapLayer` trades a layer with the queue's track on one tick: gain, position
