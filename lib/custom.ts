@@ -30,6 +30,7 @@ import {
 	nativeVoiceActive,
 } from "./voice/native";
 import { fadeSettings } from "./voice/sidecar";
+import { serverValue } from "./serverSetting";
 import { nextFades, syncedFades, type Fades } from "./voice/fades";
 import { NativePlayback, clampSpeed, shouldSendPlay, wallDelay } from "./voice/nativePlan";
 import {
@@ -291,6 +292,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 */
 	playCounter: number;
 	customSetting: Partial<AudioPlayerSetting>;
+	/** The server starts sessions looping, and this one's first song has not played yet. */
+	private loopFromStart = false;
 
 	activeSkipMessage: Message | null;
 	/**
@@ -347,7 +350,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.mainVolume = 100;
 		this.nativePlayback = nativeVoiceActive() ? new NativePlayback() : null;
 
-		const fades = fadeSettings();
+		const fades = fadeSettings(guildId);
 		this.crossfadeMs = fades.crossfadeMs;
 		this.skipFadeMs = fades.skipFadeMs;
 		this.fadesOverridden = false;
@@ -379,7 +382,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.activeSkipMessage = null;
 		this.skipMessageFor = null;
 		this.currentLanguage = Language.English;
-		this.customSetting = {};
+		this.customSetting = this.startingChoices();
 	}
 
 	/**
@@ -432,7 +435,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	/** What the backend is given for a volume: the configured boost applies once, on the guild's. */
 	private gainFor(volume: number) {
 		if (this.isMuting) return 0;
-		return this.queueId === 1 ? volume * (setting.VOLUME_MODIFIER ?? 1) : volume;
+		return this.queueId === 1 ? volume * (serverValue(this.guildId, "volumeModifier") ?? 1) : volume;
 	}
 
 	/** Queue 1's own level within the guild's sound, in percent. */
@@ -481,7 +484,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.isPaused = false;
 		this.nowPlaying = null;
 
-		this.customSetting = {};
+		this.customSetting = this.startingChoices();
 
 		this.startTime = 0;
 		this.startFrom = 0;
@@ -528,6 +531,20 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.hardStop({ keepMix: true });
 		this.resetPlaying();
 		this.isPaused = false;
+	}
+
+	/**
+	 * What a session starts with, from the server's starting choices
+	 * (lib/serverSettingPlan.ts). Only what is switched on is written, so a
+	 * server that chose nothing starts exactly as it always did.
+	 */
+	private startingChoices(): Partial<AudioPlayerSetting> {
+		const choices: Partial<AudioPlayerSetting> = {};
+		if (serverValue(this.guildId, "autoSkip")) choices.autoSkipSegment = true;
+		if (serverValue(this.guildId, "radio")) choices.autoSuggest = true;
+		// Loop repeats a song, and there is none yet: it goes on with the first.
+		this.loopFromStart = serverValue(this.guildId, "loop") === true;
+		return choices;
 	}
 
 	toggleLoop(): boolean {
@@ -639,6 +656,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 			this.play(resource.resource);
 		}
 		this.applyGain(this.gainFor(this.volume));
+		if (this.loopFromStart) {
+			this.loopFromStart = false;
+			this.enableLoop();
+		}
 
 		this.clearSongTimeouts();
 		this.updateSongTimeouts();
@@ -741,7 +762,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		const next = syncedFades(
 			{ crossfadeMs: this.crossfadeMs, skipFadeMs: this.skipFadeMs },
 			this.fadesOverridden,
-			fadeSettings(),
+			fadeSettings(this.guildId),
 		);
 		if (!next) return;
 		this.crossfadeMs = next.crossfadeMs;

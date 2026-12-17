@@ -1,3 +1,4 @@
+import { serverLocked, serverValue } from "../serverSetting";
 import { CustomClient, type CustomAudioPlayer } from "../custom";
 import { languageText } from "../language";
 import { globalApp, dcb } from "../misc";
@@ -82,7 +83,7 @@ export async function handleSongInterruption(
 		}
 		case SongEditType.AddSong: {
 			// 202 tells the dashboard a premiere was scheduled rather than queued
-			if (readSetting().AUTO_SCHEDULE_PREMIERES !== false) {
+			if (serverValue(guildId, "autoSchedulePremieres") !== false) {
 				const upcoming = await findUpcoming(data.detail.url);
 				if (upcoming) {
 					const result = await requestSchedule({
@@ -191,6 +192,12 @@ export async function handleSongInterruption(
 			break;
 		}
 		case SongEditType.SetCrossfade: {
+			if (
+				(data.detail.crossfadeMs !== undefined && serverLocked(guildId, "crossfadeMs")) ||
+				(data.detail.skipFadeMs !== undefined && serverLocked(guildId, "skipFadeMs"))
+			) {
+				return 403;
+			}
 			dcb.log(
 				`Setting fades from dashboard: crossfade ${data.detail.crossfadeMs ?? player.crossfadeMs}ms, skip ${data.detail.skipFadeMs ?? player.skipFadeMs}ms`,
 			);
@@ -233,6 +240,8 @@ export async function handleSongInterruption(
 			break;
 		}
 		case SongEditType.Loop: {
+			// A web admin's lock holds the server's starting choice in place.
+			if (serverLocked(guildId, "loop")) return 403;
 			dcb.log("Setting loop from dashboard");
 			if (data.detail.loop) {
 				dcb.log("Enabled loop");
@@ -244,6 +253,7 @@ export async function handleSongInterruption(
 			break;
 		}
 		case SongEditType.AutoSuggest: {
+			if (serverLocked(guildId, "radio")) return 403;
 			player.customSetting.autoSuggest = data.detail.autoSuggest;
 			dcb.log(
 				`${data.detail.autoSuggest ? "Enabled" : "Disabled"} radio mode from dashboard`,

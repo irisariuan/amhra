@@ -1,6 +1,6 @@
 import type { CustomClient } from "../custom";
 import { dcb } from "../misc";
-import { readSetting } from "../setting";
+import { serverValue } from "../serverSetting";
 import {
 	destroyAudioPlayer,
 	disconnectConnection,
@@ -28,13 +28,14 @@ import { helperPlayers } from "../fleet/players";
  */
 export const SWEEP_INTERVAL_MS = 15_000;
 
-const setting = readSetting();
-
-/** Read per sweep: the dashboard can change these while the bot is running. */
-function limits(): LeaveLimits {
+/**
+ * Read per sweep: the dashboard can change these while the bot is running.
+ * Each server's own, else the ones for every server (lib/serverSetting.ts).
+ */
+function limits(guildId: string): LeaveLimits {
 	return {
-		inactivityMs: setting.AUTO_LEAVE ?? 15 * 60 * 1000,
-		aloneMs: setting.AUTO_LEAVE_ALONE ?? 60 * 1000,
+		inactivityMs: serverValue(guildId, "autoLeaveMs") ?? 15 * 60 * 1000,
+		aloneMs: serverValue(guildId, "autoLeaveAloneMs") ?? 60 * 1000,
 	};
 }
 
@@ -69,7 +70,6 @@ function leave(client: CustomClient, guildId: string, reason: LeaveReason) {
 
 /** One pass over every live player. Exported for tests and manual triggering. */
 export function sweepLeave(client: CustomClient, now = Date.now()) {
-	const current = limits();
 	for (const [guildId, player] of client.player) {
 		const plan = planLeave(
 			{
@@ -84,7 +84,7 @@ export function sweepLeave(client: CustomClient, now = Date.now()) {
 				aloneSince: player.aloneSince,
 				scheduled: hasSchedule(guildId),
 			},
-			current,
+			limits(guildId),
 			now,
 		);
 		if (plan.action === "wait") {
@@ -94,8 +94,8 @@ export function sweepLeave(client: CustomClient, now = Date.now()) {
 		}
 		leave(client, guildId, plan.reason);
 	}
-	sweepHelpers(client, current, now);
-	sweepOrphans(client, current, now);
+	sweepHelpers(client, now);
+	sweepOrphans(client, now);
 }
 
 /** Idle and alone times of helpers seated with no player yet. */
@@ -105,7 +105,7 @@ const bareHelpers = new Map<string, { idleSince: number | null; aloneSince: numb
  * The same rules for every helper: it leaves its channel when idle or alone
  * for as long as the main bot would.
  */
-function sweepHelpers(client: CustomClient, current: LeaveLimits, now: number) {
+function sweepHelpers(client: CustomClient, now: number) {
 	const seen = new Set<string>();
 	for (const connection of helperConnections()) {
 		seen.add(connection.key);
@@ -121,7 +121,7 @@ function sweepHelpers(client: CustomClient, current: LeaveLimits, now: number) {
 				idleSince: carried?.idleSince ?? null,
 				aloneSince: carried?.aloneSince ?? null,
 			},
-			current,
+			limits(connection.guildId),
 			now,
 		);
 		if (plan.action === "wait") {
@@ -148,7 +148,7 @@ function sweepHelpers(client: CustomClient, current: LeaveLimits, now: number) {
  */
 const orphans = new Map<string, { idleSince: number | null; aloneSince: number | null }>();
 
-function sweepOrphans(client: CustomClient, current: LeaveLimits, now: number) {
+function sweepOrphans(client: CustomClient, now: number) {
 	const seen = new Set<string>();
 	for (const [guildId, guild] of client.guilds.cache) {
 		if (!guild.members.me?.voice.channelId) continue;
@@ -162,7 +162,7 @@ function sweepOrphans(client: CustomClient, current: LeaveLimits, now: number) {
 				idleSince: carried?.idleSince ?? null,
 				aloneSince: carried?.aloneSince ?? null,
 			},
-			current,
+			limits(guildId),
 			now,
 		);
 		if (plan.action === "wait") {

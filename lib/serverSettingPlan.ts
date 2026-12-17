@@ -1,0 +1,433 @@
+/**
+ * Which value a server runs with, and who may change it.
+ *
+ * Three levels can each say something about a setting:
+ *
+ *   global   what a web admin set for every server
+ *   server   what one server set for itself (or a web admin set for it)
+ *   member   what someone picks while using the bot (/loop, /radio, ...)
+ *
+ * The most specific one wins, so a server's choice beats the global one, and
+ * a member's command beats both. A web admin can lock a setting, for every
+ * server or for one: a global lock makes every server run the global value,
+ * and either lock stops everyone below a web admin from changing it.
+ *
+ * This file only decides. lib/serverSetting.ts reads the stored choices and
+ * lib/serverAccess.ts works out who is asking.
+ */
+
+/** The languages the bot has texts in. Mirrors `Language`, without Unsupported. */
+export const SERVER_LANGUAGES = ["en", "zhTw", "ja", "ko"] as const;
+export type ServerLanguage = (typeof SERVER_LANGUAGES)[number];
+
+/** Everything a server can set for itself. */
+export interface ServerValues {
+	/** Listen for the bot's name in this guild's voice channels. */
+	voiceCommands?: boolean;
+	/** Join a member's voice channel as they enter it, when in no other. */
+	autoJoin?: boolean;
+	/** Answer members who @mention the bot. */
+	mentionCommands?: boolean;
+	/** Leave after this long with nothing playing, in milliseconds. */
+	autoLeaveMs?: number;
+	/** Leave after this long alone in the channel, in milliseconds. */
+	autoLeaveAloneMs?: number;
+	/** What every volume is multiplied by. */
+	volumeModifier?: number;
+	/** Overlap between one track and the next, in milliseconds. */
+	crossfadeMs?: number;
+	/** Overlap when a listener skips, in milliseconds. */
+	skipFadeMs?: number;
+	/** Schedule a premiere to cut in when it starts, instead of queueing it. */
+	autoSchedulePremieres?: boolean;
+	/** The language members are answered in; unset, each member's own. */
+	language?: ServerLanguage;
+	/** Start with loop on. */
+	loop?: boolean;
+	/** Start with skipping non-music parts on. */
+	autoSkip?: boolean;
+	/** Start with radio on: suggest songs when the queue runs out. */
+	radio?: boolean;
+}
+
+export type ServerSettingKey = keyof ServerValues;
+
+/**
+ * Settings come in chunks, and the right to change them is given a chunk at a
+ * time, so a role can be trusted with one area and not the rest.
+ */
+export const SERVER_CHUNKS = {
+	voice: {
+		label: "Voice",
+		description: "Listening in voice channels, joining them and when to leave.",
+	},
+	chat: {
+		label: "Chat",
+		description: "Answering @mentions, and the language answers come in.",
+	},
+	playback: {
+		label: "Playback",
+		description: "Volume, fades between tracks and premieres.",
+	},
+	starting: {
+		label: "Starting choices",
+		description: "What every session starts with. Members can change these while they listen.",
+	},
+} as const;
+export type ServerChunk = keyof typeof SERVER_CHUNKS;
+export const SERVER_CHUNK_KEYS = Object.keys(SERVER_CHUNKS) as ServerChunk[];
+
+/**
+ * What a role can be given in a server: one flag per chunk, to change its
+ * settings, and "roles", to change which roles hold which flags.
+ */
+export const ROLE_FLAGS = [...SERVER_CHUNK_KEYS, "roles"] as const;
+export type RoleFlag = (typeof ROLE_FLAGS)[number];
+
+export function isRoleFlag(flag: unknown): flag is RoleFlag {
+	return typeof flag === "string" && (ROLE_FLAGS as readonly string[]).includes(flag);
+}
+
+interface Spec {
+	type: "boolean" | "integer" | "number" | "enum";
+	/** The chunk it is shown and permitted under */
+	chunk: ServerChunk;
+	label: string;
+	description: string;
+	/** The value with nothing set anywhere; undefined when there is none. */
+	builtin?: boolean | number | string;
+	/** The key of setting.json that gives the value when no level set one. */
+	settingKey?: string;
+	min?: number;
+	max?: number;
+	options?: readonly string[];
+}
+
+export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
+	voiceCommands: {
+		type: "boolean",
+		chunk: "voice",
+		label: "Voice commands",
+		description: "Listen for the bot's name in voice channels. Only where the bot's owner allows voice commands at all.",
+		builtin: false,
+	},
+	autoJoin: {
+		type: "boolean",
+		chunk: "voice",
+		label: "Auto-join",
+		description: "Join a voice channel when someone joins one, if not in another.",
+		builtin: false,
+	},
+	mentionCommands: {
+		type: "boolean",
+		chunk: "chat",
+		label: "@mention commands",
+		description: "Answer members who @mention the bot. Only where the bot's owner allows mention commands at all.",
+		builtin: true,
+	},
+	autoLeaveMs: {
+		type: "integer",
+		chunk: "voice",
+		label: "Leave when idle (ms)",
+		description: "Leave the voice channel after this long with nothing playing.",
+		builtin: 15 * 60 * 1000,
+		settingKey: "AUTO_LEAVE",
+		min: 0,
+		max: 24 * 60 * 60 * 1000,
+	},
+	autoLeaveAloneMs: {
+		type: "integer",
+		chunk: "voice",
+		label: "Leave when alone (ms)",
+		description: "Leave the voice channel after this long with nobody else in it.",
+		builtin: 60 * 1000,
+		settingKey: "AUTO_LEAVE_ALONE",
+		min: 0,
+		max: 24 * 60 * 60 * 1000,
+	},
+	volumeModifier: {
+		type: "number",
+		chunk: "playback",
+		label: "Volume modifier",
+		description: "What every volume is multiplied by. 1 leaves it as it is.",
+		builtin: 1,
+		settingKey: "VOLUME_MODIFIER",
+		min: 0,
+		max: 4,
+	},
+	crossfadeMs: {
+		type: "integer",
+		chunk: "playback",
+		label: "Crossfade (ms)",
+		description: "Overlap between one track and the next. 0 is a hard cut.",
+		builtin: 0,
+		settingKey: "CROSSFADE_IN_MS",
+		min: 0,
+		max: 15000,
+	},
+	skipFadeMs: {
+		type: "integer",
+		chunk: "playback",
+		label: "Skip fade (ms)",
+		description: "Overlap when a listener skips.",
+		builtin: 40,
+		settingKey: "SKIP_FADE_IN_MS",
+		min: 0,
+		max: 5000,
+	},
+	autoSchedulePremieres: {
+		type: "boolean",
+		chunk: "playback",
+		label: "Schedule premieres",
+		description: "Set a premiere to cut in when it starts, instead of queueing something that cannot play yet.",
+		builtin: true,
+		settingKey: "AUTO_SCHEDULE_PREMIERES",
+	},
+	language: {
+		type: "enum",
+		chunk: "chat",
+		label: "Language",
+		description: "The language of the bot's own notices, and of answers to members whose Discord language it has no texts in. Locked, everyone is answered in it.",
+		options: SERVER_LANGUAGES,
+	},
+	loop: {
+		type: "boolean",
+		chunk: "starting",
+		label: "Loop",
+		description: "Start with loop on. Members can still change it with /loop unless it is locked.",
+		builtin: false,
+	},
+	autoSkip: {
+		type: "boolean",
+		chunk: "starting",
+		label: "Auto-skip non-music",
+		description: "Start with skipping non-music parts on. Members can still change it unless it is locked.",
+		builtin: false,
+	},
+	radio: {
+		type: "boolean",
+		chunk: "starting",
+		label: "Radio",
+		description: "Start with radio on: suggest songs when the queue runs out. Members can still change it unless it is locked.",
+		builtin: false,
+	},
+};
+
+export const SERVER_SETTING_KEYS = Object.keys(SERVER_SETTINGS) as ServerSettingKey[];
+
+export function isServerSettingKey(key: string): key is ServerSettingKey {
+	return Object.hasOwn(SERVER_SETTINGS, key);
+}
+
+/** A level's stored choices: its values and what a web admin locked there. */
+export type StoredLevel = ServerValues & {
+	locked?: string[];
+	/** Role id to the flags its members hold in this server */
+	roles?: Record<string, RoleFlag[]>;
+};
+
+/**
+ * The value under every level: setting.json's, where the setting has a key
+ * there, or the built-in one. Undefined only for a setting with neither.
+ */
+export function baseValue(key: ServerSettingKey, setting: Record<string, unknown> = {}) {
+	const spec = SERVER_SETTINGS[key];
+	const fromSetting = spec.settingKey ? setting[spec.settingKey] : undefined;
+	return (fromSetting ?? spec.builtin) as ServerValues[typeof key];
+}
+
+/** Whether a web admin locked `key`, for every server or for this one. */
+export function isLocked(key: ServerSettingKey, global: StoredLevel, server: StoredLevel = {}) {
+	return !!global.locked?.includes(key) || !!server.locked?.includes(key);
+}
+
+/**
+ * The value a server runs with. A global lock means the global value, whatever
+ * the server chose before the lock went on.
+ */
+export function resolveServerValue<K extends ServerSettingKey>(
+	key: K,
+	global: StoredLevel,
+	server: StoredLevel,
+	setting: Record<string, unknown> = {},
+): ServerValues[K] {
+	const fallback = (global[key] ?? baseValue(key, setting)) as ServerValues[K];
+	if (global.locked?.includes(key)) return fallback;
+	return (server[key] ?? fallback) as ServerValues[K];
+}
+
+/**
+ * Who is asking.
+ *   webAdmin  the dashboard account may change every server's settings
+ *   admin     has Discord's Administrator permission in the server
+ *   flags     what their roles in the server were given
+ * A web admin outranks the other two, and an admin holds every flag.
+ */
+export interface ServerActor {
+	webAdmin: boolean;
+	admin: boolean;
+	flags: ReadonlySet<RoleFlag>;
+}
+
+export const NO_FLAGS: ReadonlySet<RoleFlag> = new Set();
+
+/** Whether they may change anything at all in the server. */
+export function managesServer(actor: ServerActor) {
+	return actor.webAdmin || actor.admin || actor.flags.size > 0;
+}
+
+/** Whether they may change the settings of a chunk, locks aside. */
+export function holdsChunk(actor: ServerActor, chunk: ServerChunk) {
+	return actor.webAdmin || actor.admin || actor.flags.has(chunk);
+}
+
+/** Whether they may change which roles hold which flags. */
+export function managesRoles(actor: ServerActor) {
+	return actor.webAdmin || actor.admin || actor.flags.has("roles");
+}
+
+/**
+ * Whether they may change one setting of a server: they hold its chunk, and
+ * no web admin locked it. A web admin is the one the locks do not bind.
+ */
+export function mayChange(
+	actor: ServerActor,
+	key: ServerSettingKey,
+	global: StoredLevel,
+	server: StoredLevel = {},
+) {
+	if (actor.webAdmin) return true;
+	return holdsChunk(actor, SERVER_SETTINGS[key].chunk) && !isLocked(key, global, server);
+}
+
+/** Reads one value of a patch; undefined when it is not one the setting takes. */
+export function parseServerValue(key: ServerSettingKey, value: unknown) {
+	const spec = SERVER_SETTINGS[key];
+	if (spec.type === "boolean") return typeof value === "boolean" ? value : undefined;
+	if (spec.type === "enum") {
+		return typeof value === "string" && spec.options?.includes(value) ? value : undefined;
+	}
+	if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+	if (spec.type === "integer" && !Number.isInteger(value)) return undefined;
+	if (spec.min !== undefined && value < spec.min) return undefined;
+	if (spec.max !== undefined && value > spec.max) return undefined;
+	return value;
+}
+
+export interface ServerPatch {
+	/** Settings to choose a value for */
+	values?: Record<string, unknown>;
+	/** Settings to stop choosing, so the level above decides again */
+	unset?: readonly string[];
+	/** The whole new table of roles and their flags */
+	roles?: Record<string, unknown>;
+	/** The whole new list of locked settings */
+	locked?: readonly string[];
+}
+
+/** A Discord id: digits only. Keeps anything else out of the stored lists. */
+const SNOWFLAKE = /^\d{5,25}$/;
+
+/**
+ * The next stored level after `patch`, or why it may not be made.
+ *
+ * `scope` is "global" for the every-server level, which only a web admin
+ * reaches and which has no roles. `global` is the every-server level as
+ * stored, for its locks; for scope "global" it is `current` itself.
+ */
+export function applyServerPatch(
+	current: StoredLevel,
+	patch: ServerPatch,
+	actor: ServerActor,
+	scope: "global" | "server",
+	global: StoredLevel,
+): { next: StoredLevel } | { error: string; status: 400 | 403 } {
+	if (scope === "global" && !actor.webAdmin) {
+		return { error: "Only a web admin changes the settings for every server", status: 403 };
+	}
+	const next: StoredLevel = { ...current };
+	const values = patch.values ?? {};
+	const unset = patch.unset ?? [];
+
+	for (const key of [...Object.keys(values), ...unset]) {
+		if (!isServerSettingKey(key)) return { error: `${key} is not a server setting`, status: 400 };
+		if (actor.webAdmin) continue;
+		if (!holdsChunk(actor, SERVER_SETTINGS[key].chunk)) {
+			return { error: `${key} is in a chunk you may not change`, status: 403 };
+		}
+		if (isLocked(key, global, current)) {
+			return { error: `${key} is locked by a web admin`, status: 403 };
+		}
+	}
+	for (const key of unset) {
+		if (key in values) return { error: `${key} is both set and unset`, status: 400 };
+		delete next[key as ServerSettingKey];
+	}
+	for (const [key, raw] of Object.entries(values)) {
+		const value = parseServerValue(key as ServerSettingKey, raw);
+		if (value === undefined) return { error: `${key} has a value it cannot take`, status: 400 };
+		(next as Record<string, unknown>)[key] = value;
+	}
+
+	if (patch.roles !== undefined) {
+		if (scope === "global") return { error: "Roles belong to one server", status: 400 };
+		if (!managesRoles(actor)) {
+			return { error: "You may not change which roles manage this server", status: 403 };
+		}
+		const roles = parseRoles(patch.roles);
+		if (!roles) {
+			return { error: `roles must map up to ${MAX_ROLES} role ids to lists of flags`, status: 400 };
+		}
+		// Someone managing roles through a flag gives or takes only flags they hold
+		if (!actor.webAdmin && !actor.admin) {
+			const before = current.roles ?? {};
+			for (const id of new Set([...Object.keys(before), ...Object.keys(roles)])) {
+				const was = new Set(before[id] ?? []);
+				const now = new Set(roles[id] ?? []);
+				for (const flag of ROLE_FLAGS) {
+					if (was.has(flag) !== now.has(flag) && !actor.flags.has(flag)) {
+						return { error: `You may not give or take ${flag}`, status: 403 };
+					}
+				}
+			}
+		}
+		if (Object.keys(roles).length) next.roles = roles;
+		else delete next.roles;
+	}
+
+	if (patch.locked !== undefined) {
+		if (!actor.webAdmin) return { error: "Only a web admin locks settings", status: 403 };
+		if (!patch.locked.every(isServerSettingKey)) {
+			return { error: "locked must be a list of server settings", status: 400 };
+		}
+		const locked = [...new Set(patch.locked)];
+		if (locked.length) next.locked = locked;
+		else delete next.locked;
+	}
+	return { next };
+}
+
+export const MAX_ROLES = 25;
+
+/** Reads a table of roles and flags; null when it is not one. A role with no flags is left out. */
+export function parseRoles(raw: unknown): Record<string, RoleFlag[]> | null {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+	const roles: Record<string, RoleFlag[]> = {};
+	for (const [id, flags] of Object.entries(raw)) {
+		if (!SNOWFLAKE.test(id) || !Array.isArray(flags) || !flags.every(isRoleFlag)) return null;
+		// Kept in the order the flags are declared, so a save is stable.
+		const held = ROLE_FLAGS.filter((flag) => flags.includes(flag));
+		if (held.length) roles[id] = held;
+	}
+	return Object.keys(roles).length > MAX_ROLES ? null : roles;
+}
+
+/** The flags someone's roles add up to in a server. */
+export function flagsFor(
+	memberRoles: Iterable<string>,
+	roles: Record<string, RoleFlag[]> = {},
+): Set<RoleFlag> {
+	const flags = new Set<RoleFlag>();
+	for (const role of memberRoles) for (const flag of roles[role] ?? []) flags.add(flag);
+	return flags;
+}

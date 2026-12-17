@@ -1,3 +1,4 @@
+import { serverValue } from "../serverSetting";
 import {
 	escapeMarkdown,
 	Events,
@@ -85,6 +86,8 @@ export function bindMentionCommands(client: CustomClient, lookup: Lookup) {
 async function onMessage(client: CustomClient, lookup: Lookup, message: Message) {
 	const me = client.user;
 	if (!me || message.author.bot || message.webhookId || message.system || !message.inGuild()) return;
+	// The server's own switch, under the bot-wide one that bound this at all.
+	if (serverValue(message.guildId, "mentionCommands") === false) return;
 	// @everyone and role pings are not for the bot; a reply to it is.
 	const tagged = message.mentions.users.has(me.id) || message.mentions.repliedUser?.id === me.id;
 	// Named without a tag: only with the model, which decides if it was for the bot.

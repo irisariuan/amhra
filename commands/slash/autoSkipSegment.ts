@@ -1,5 +1,6 @@
+import { serverLocked } from "../../lib/serverSetting";
 import { type Command } from "../../lib/interaction";
-import { SlashCommandBuilder } from "discord.js";
+import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import {
 	getBotVoiceChannel,
 	getConnection,
@@ -29,6 +30,12 @@ export default {
 		if (!interaction.guild)
 			return await interaction.reply({
 				content: languageText("server_only_command", language),
+			});
+		// A web admin's lock holds the server's starting choice in place.
+		if (serverLocked(interaction.guild.id, "autoSkip"))
+			return await interaction.reply({
+				content: languageText("setting_locked", language),
+				flags: MessageFlags.Ephemeral,
 			});
 		if (
 			!interaction.member ||

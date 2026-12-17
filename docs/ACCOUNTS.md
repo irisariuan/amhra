@@ -11,6 +11,75 @@ Permissions are a bitfield on the account: `User = 1`, `Admin = 2`, `HasSettings
 The old shared admin password is gone — admin is now a per-account flag, granted with
 `bun tools/grantAdmin.ts <accountId>`.
 
+## Who may change what
+
+Three kinds of people, from the most power to the least:
+
+| Who | How they are known | What they may change |
+| --- | --- | --- |
+| **Web admin** | flags on the dashboard account | the bot itself, and every server's settings, joined or not |
+| **Server admin** | Discord's Administrator permission in the server (the owner included) | their server's settings, and which roles hold which flags |
+| **Role with flags** | a role the server admin gave flags to | the chunks of settings its flags name |
+| Everyone else | — | their own choices, as before |
+
+### Web admin flags
+
+`Admin` (2) is the whole of web admin. It is also split into pieces, for someone trusted
+with part of the bot; `Admin` holds all of them, so accounts from before the pieces existed
+keep exactly what they had and nothing is migrated.
+
+| Flag | Bit | Opens |
+| --- | --- | --- |
+| `GlobalSettings` | 8 | `/api/admin/settings` (the bot's `setting.json`) |
+| `Servers` | 16 | every server's settings, the every-server level, and locks |
+| `Logs` | 32 | `/api/log` |
+| `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/restart`, `/maintenance` |
+| `ManageAdmins` | 128 | `/api/admin/accounts`: give and take these flags on other accounts |
+
+Any one of them opens `/api/admin/status`. `GET /api/admin/accounts` lists web accounts with
+their flags; `POST /api/admin/accounts/:id/flags` with `{ "flags": ["logs", "operate"] }` sets
+them (all five are stored as `Admin`). Nobody changes their own flags, so whoever manages
+admins stays one. `tools/grantAdmin.ts` still makes the first admin.
+
+### Server settings
+
+What a server can set for itself comes in four chunks (`lib/serverSettingPlan.ts`):
+
+| Chunk | Settings |
+| --- | --- |
+| `voice` | voice commands, auto-join, leave when idle, leave when alone |
+| `chat` | @mention commands, language |
+| `playback` | volume modifier, crossfade, skip fade, schedule premieres |
+| `starting` | loop, auto-skip non-music, radio: what a session starts with |
+
+Each can be set at two levels, and the most specific wins:
+
+```
+server's own value  →  value for every server  →  setting.json / built-in
+```
+
+A member's own command (`/loop`, `/radio`, the player's fades) changes the running session
+on top of that. A web admin can **lock** a setting, for every server or for one. A lock for
+every server makes all of them run the every-server value; either lock stops everyone below
+a web admin from changing it, members' commands included.
+
+A server admin gives roles flags: one per chunk, plus `roles`, which lets the role change
+the role table itself. `/managers set|remove|list` does this in Discord, and `/autojoin` and
+`/voicecommands` follow the same rule (the `voice` chunk).
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/api/servers` | GET | Servers the account may change settings in. A web admin gets every joined server, and any server id with saved settings |
+| `/api/servers/:id/settings` | GET | The settings page for one server: each setting's value here, the value it inherits, whether it is locked and whether the caller may change it; the role table and the server's roles |
+| `/api/servers/:id/settings` | POST | `{ values?, $unset?, roles?, locked? }`. `$unset` hands a setting back to the level above. `roles` and `locked` replace the whole table or list |
+
+`:id` is a Discord server id, or `global` for the every-server level (web admins only). A
+web admin can save settings for a server the bot has not joined; they apply when it does.
+
+Everything is kept in `data/guildSetting.json`, in the shape it always had
+(`{ serverId: { voiceCommands, autoJoin, … } }`), with the every-server level under `"*"`.
+Files from before are read as they are.
+
 ## Security properties
 
 - **Passkeys (WebAuthn):** public-key credentials only; no passwords stored. Uses
@@ -54,7 +123,7 @@ The old shared admin password is gone — admin is now a per-account flag, grant
 show a playlist before queueing it. To queue it, POST `/api/song/edit` with
 `{ action: "addPlaylist", guildId, detail: { url, next?, force? } }` — every video is
 added, and playback starts if the guild was idle.
-Admin-only (`Session`, admin bit): `/api/log`, `/api/action`, `/api/admin/settings` (GET/POST), `/api/guildIds/all`.
+Web admin only (`Session`, by flag, see above): `/api/log`, `/api/action`, `/api/admin/settings` (GET/POST), `/api/guildIds/all`.
 
 `/api/admin/settings` exposes and updates the non-secret global `data/setting.json` configuration. Bot, OAuth, and API tokens remain server-only and are preserved when other settings are updated.
 

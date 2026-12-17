@@ -47,7 +47,7 @@ export default {
 		if (!account) {
 			return interaction.reply({ content: languageText("restart_not_linked", language), ephemeral: true });
 		}
-		if (!hasPermission(account, Permission.Admin)) {
+		if (!hasPermission(account, Permission.Operate)) {
 			return interaction.reply({ content: languageText("restart_not_admin", language), ephemeral: true });
 		}
 

@@ -1,3 +1,4 @@
+import { memberLanguage } from "./serverSetting";
 import chalk from "chalk";
 import {
 	type ContextMenuCommandBuilder,
@@ -43,7 +44,7 @@ client.on(Events.ClientReady, () => {
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
-	const language = parseLocale(interaction.locale);
+	const language = memberLanguage(interaction.locale, interaction.guildId);
 	if (interaction.isAutocomplete()) {
 		const command = commands.get(interaction.commandName);
 		try {

@@ -2,7 +2,7 @@ import type { Account } from "@prisma/client";
 import chalk from "chalk";
 import { type NextFunction, type Request, type Response } from "express";
 import type { CustomClient } from "../custom";
-import { getAnonymousAccount, hasPermission } from "../db/account";
+import { getAnonymousAccount, hasAnyAdminFlag, hasPermission } from "../db/account";
 import { getLinkedUserGuilds } from "../auth/discord";
 import { validateSession } from "../db/session";
 import { Permission } from "../db/account";
@@ -61,6 +61,20 @@ export function auth(permission: number = Permission.User, visitorAllowed = true
 			);
 			return res.sendStatus(403);
 		}
+		res.locals.account = account;
+		next();
+	};
+}
+
+/**
+ * Middleware for what every kind of web admin may see, whichever pieces they
+ * hold: the Overview's status. Web accounts only.
+ */
+export function authAnyAdmin() {
+	return async (req: Request, res: Response, next: NextFunction) => {
+		const account = await authenticate(req);
+		if (!account) return res.sendStatus(401);
+		if (account.type !== "web" || !hasAnyAdminFlag(account)) return res.sendStatus(403);
 		res.locals.account = account;
 		next();
 	};

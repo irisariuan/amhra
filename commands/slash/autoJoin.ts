@@ -1,12 +1,10 @@
-import {
-	InteractionContextType,
-	PermissionFlagsBits,
-	SlashCommandBuilder,
-} from "discord.js";
+import { InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { type Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { dcb } from "../../lib/misc";
-import { guildSetting, setGuildSetting } from "../../lib/guildSetting";
+import { setGuildSetting } from "../../lib/guildSetting";
+import { refusal } from "../../lib/serverAccess";
+import { serverValue } from "../../lib/serverSetting";
 
 export default {
 	data: new SlashCommandBuilder()
@@ -18,8 +16,9 @@ export default {
 				.setDescription("Follow members into voice channels")
 				.setRequired(true),
 		)
-		// Where the bot turns up is the server's call, not any one member's.
-		.setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+		// Shown to everyone, and checked when run: the server's administrators
+		// may, and so may roles they gave the Voice chunk, which Discord's own
+		// default permissions could not express.
 		.setContexts(InteractionContextType.Guild),
 	async execute({ interaction, language }) {
 		if (!interaction.guild)
@@ -27,8 +26,19 @@ export default {
 				content: languageText("server_only_command", language),
 			});
 
+		const member = await interaction.guild.members.fetch(interaction.user.id);
+		const refused = await refusal(member, "autoJoin");
+		if (refused)
+			return await interaction.reply({
+				content: languageText(
+					refused === "locked" ? "setting_locked" : "settings_no_permission",
+					language,
+				),
+				flags: MessageFlags.Ephemeral,
+			});
+
 		const enabled = interaction.options.getBoolean("enabled", true);
-		if ((guildSetting(interaction.guild.id).autoJoin ?? false) === enabled) {
+		if ((serverValue(interaction.guild.id, "autoJoin") ?? false) === enabled) {
 			return await interaction.reply({
 				content: languageText(
 					enabled ? "auto_join_already_on" : "auto_join_already_off",

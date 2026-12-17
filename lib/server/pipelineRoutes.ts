@@ -13,7 +13,7 @@ import { auth, getRequestAccount } from "./auth";
 const flags = () => ({ supervised: supervised(), autoUpgrade: autoUpgradeEnabled() });
 
 export function registerPipelineRoutes(app: Express) {
-	app.get("/api/admin/pipeline", auth(Permission.Admin, false), async (_req, res) => {
+	app.get("/api/admin/pipeline", auth(Permission.Operate, false), async (_req, res) => {
 		try {
 			return res.json(await collectPipeline(false, flags()));
 		} catch (error) {
@@ -25,7 +25,7 @@ export function registerPipelineRoutes(app: Express) {
 	// Asks the supervisor to look for a new release now, and reads GitHub
 	// again. Staging never touches the running bot, so this is always safe;
 	// applying stays with the Update card and /restart.
-	app.post("/api/admin/pipeline/check", auth(Permission.Admin, false), async (_req, res) => {
+	app.post("/api/admin/pipeline/check", auth(Permission.Operate, false), async (_req, res) => {
 		if (!supervised()) return res.status(409).json({ error: "not-supervised" });
 		requestCheck();
 		const account = getRequestAccount(res);

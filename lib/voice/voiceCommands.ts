@@ -1,3 +1,4 @@
+import { serverValue } from "../serverSetting";
 import {
 	escapeMarkdown,
 	type Guild,
@@ -586,6 +587,9 @@ function newcomer(before: VoiceState, after: VoiceState) {
 
 /** Notices go to everyone, so they are in the guild's language. */
 export function guildLanguage(guild: Guild) {
+	// What the server chose beats what Discord has for it.
+	const chosen = serverValue(guild.id, "language");
+	if (chosen) return chosen as Language;
 	const language = parseLocale(guild.preferredLocale);
 	return language === Language.Unsupported ? Language.English : language;
 }
