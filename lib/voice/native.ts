@@ -306,6 +306,8 @@ export function joinHelperVoice(channel: VoiceBasedChannel): Promise<NativeConne
 		if (!fleet) throw new JoinRefused("notRunning");
 		const seat = await fleet.join(channel.guild.id, channel.id);
 		const guildId = channel.guild.id;
+		// A `left` that came with the `joined` has already run: don't save a dead seat
+		if (!fleet.isSeated(seat.botId, guildId)) throw new JoinRefused("botLost");
 		const connection = new NativeConnection(
 			guildId,
 			channel.id,
