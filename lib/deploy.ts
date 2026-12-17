@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
  * that restarts itself mid-song is worse than one that is a few commits behind.
  *
  * Applying is two steps that meet in this file. The bot sets `applyRequested`
- * and exits, either because an admin ran /restart or because lib/autoUpgrade.ts
+ * and exits, either because an admin applied it from the dashboard or because lib/autoUpgrade.ts
  * saw that no server was listening to anything. The supervisor, which restarts
  * the bot on every exit, sees the flag while the process is down, fast-forwards
  * the checkout, moves the staged build in, and starts the new version. The swap
@@ -48,7 +48,7 @@ export interface PendingRelease {
 	/**
 	 * Set when the release must not be applied without a person: a changed
 	 * database schema needs `prisma db push`, which nothing here runs. The bot
-	 * leaves such a release for /restart.
+	 * leaves such a release for an admin to apply from the dashboard.
 	 */
 	manualReason?: string;
 }
@@ -85,7 +85,7 @@ export interface DeployState {
 		/** Releases dropped because the checkout already had them. */
 		skipped?: string[];
 	};
-	/** Built, tested, and ready — the thing /restart applies. */
+	/** Built, tested, and ready — the thing the dashboard's Apply applies. */
 	pending?: PendingRelease;
 	/**
 	 * A commit whose staging build failed. Kept so the agent stops retrying a
@@ -110,7 +110,7 @@ export interface DeployState {
 	 * supervisor updates and keeps it off until then (ISO time).
 	 */
 	maintenanceUntil?: string;
-	/** A one-off maintenance window an admin scheduled with /maintenance. */
+	/** A one-off maintenance window an admin scheduled from the dashboard. */
 	maintenance?: OneOffWindow;
 	/**
 	 * A release being built in staging right now (`pending` is cleared while

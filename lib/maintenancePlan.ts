@@ -7,7 +7,7 @@ import type { OneOffWindow } from "./deploy";
  * where the bot is in use are told; at the start, the bot goes offline, the
  * supervisor puts in the newest release, and the bot comes back when the
  * window ends. Windows come from two places: a repeating one in the settings
- * (`MAINTENANCE_*`), and one-off windows an admin schedules with /maintenance.
+ * (`MAINTENANCE_*`), and one-off windows an admin schedules from the dashboard.
  *
  * Kept apart from Discord so the times can be tested as plain numbers.
  */

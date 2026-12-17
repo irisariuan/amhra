@@ -48,9 +48,9 @@ export enum ActionType {
 	Exit = "exit",
 	ReloadCommands = "reload",
 	ReloadSetting = "reloadSetting",
-	/** Put the staged release in now, as /restart does. */
+	/** Put the staged release in now. */
 	ApplyUpdate = "applyUpdate",
-	/** Restart on the same version, as /restart force does. */
+	/** Restart on the same version. */
 	Restart = "restart",
 }
 

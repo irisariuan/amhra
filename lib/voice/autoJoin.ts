@@ -3,12 +3,13 @@ import type { CustomClient } from "../custom";
 import { serverValue } from "../serverSetting";
 import { dcb } from "../misc";
 import { getAudioPlayer, getConnection, joinVoice } from "./core";
+import { helperConnectionIn } from "./native";
 import { guildLanguage } from "./voiceCommands";
 
 let boundClient: CustomClient | null = null;
 
 /**
- * Follow members into voice, in guilds that turned on `/autojoin`.
+ * Follow members into voice, in guilds that turned on auto-join (dashboard Server settings).
  *
  * Only an idle bot follows: one already in a channel of the guild stays put,
  * so someone opening a second call never pulls it away from the first. Call
@@ -30,6 +31,8 @@ function follow(client: CustomClient, before: VoiceState, after: VoiceState) {
 	// The connection is registered the moment a join starts, so two members
 	// arriving together still make one join between them.
 	if (getConnection(guild.id) || guild.members.me?.voice.channelId) return;
+	// A helper already plays there.
+	if (helperConnectionIn(guild.id, channel.id)) return;
 
 	dcb.log(`(Guild ID: ${guild.id}) Auto-joining ${channel.id}`);
 	const connection = joinVoice(channel, guild);

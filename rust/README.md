@@ -897,8 +897,8 @@ starts:
 | `VOICE_SPEECH` | off | say aloud what a voice command does, with the models in models/voice (see Speaking) |
 | `VOICE_SPEECH_THREADS` | `1` | CPU threads for making speech |
 
-- **Per-server opt-in.** `/voicecommands enabled:true`, by default for members
-  with Manage Server, kept in `data/guildSetting.json` (gitignored). It takes
+- **Per-server opt-in.** Turned on in the dashboard's Server settings (Voice),
+  by the server's admins or roles they allow, kept in `data/guildSetting.json` (gitignored). It takes
   effect in a call already under way, through `setListen`.
 - **Telling people.** When the bot joins a call in a server that opted in,
   and when the server turns it on, the voice channel's chat says the bot
@@ -1029,6 +1029,9 @@ before where the name ended plus what had been heard by the time it fired
 `EMHARA`. The bot saves them to `data/recordings/wake-clips` (gitignored).
 False wakes land there too, so listen before training on them:
 `training/wake/README.md` has the steps.
+Each helper's sidecar saves to the same folder with its own
+`--wake-clips-max`, counted per process, so with helpers the folder can hold up
+to that many times one more than the number of helpers.
 
 **Not measured:**
 
@@ -1072,6 +1075,13 @@ accounts that play in other channels of the same server at the same time.
   `separate`; defaults separate and pooled) choose which of those models the
   helpers share through one `amhra-sidecar --model-server` that the fleet
   runs, instead of each sidecar loading its own (`voice_commands/pool.rs`).
+- **Memory per helper.** With `HELPER_RECOGNISER_MODEL` separate, each
+  helper's sidecar loads its own recogniser (about 1–2 GB for Qwen3 or
+  Whisper) while its call listens; pooled, one is shared by them all. Each
+  still loads its own speech model while it makes a new phrase. Separate,
+  plan RAM for the main bot plus one recogniser per helper listening at once. A helper lets its recogniser go after the idle time
+  (`VOICE_RECOGNISER_IDLE_MINUTES`, at least 1 minute for helpers even when the
+  main bot uses 0), and one in a server with voice commands off never loads it.
 - **Tokens** are added on the dashboard's admin Overview and kept in the
   database encrypted (AES-256-GCM) with `HELPER_TOKEN_KEY` from `.env`. They
   never leave the bot again. Without the key, adding one is refused.

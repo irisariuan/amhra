@@ -158,9 +158,9 @@ impl Runtime {
 					self.stop_sidecar(&bot);
 					eprintln!("[{bot}] logged out");
 				}
-				Effect::VoiceState { bot, guild_id, channel_id } => {
+				Effect::VoiceState { bot, guild_id, channel_id, deaf } => {
 					if let Some((_, handle)) = self.gateways.get(&bot) {
-						handle.voice_state(&guild_id, channel_id.as_deref());
+						handle.voice_state(&guild_id, channel_id.as_deref(), deaf);
 					}
 				}
 				Effect::Sidecar { bot, command } => self.send_to_sidecar(bot, command),
