@@ -1,4 +1,4 @@
-import { SlashCommandBuilder, type SlashCommandIntegerOption } from "discord.js";
+import { MessageFlags, SlashCommandBuilder, type SlashCommandIntegerOption } from "discord.js";
 import { type Command, type Language } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { dcb, misc } from "../../lib/misc";
@@ -338,7 +338,11 @@ export default {
 			}
 			case "loop": {
 				const loop = interaction.options.getBoolean("enabled") ?? !track.customSetting.looping;
-				setTrackLoop(track, loop);
+				if (!setTrackLoop(track, loop))
+					return interaction.reply({
+						content: languageText("setting_locked", language),
+						flags: MessageFlags.Ephemeral,
+					});
 				return interaction.reply(
 					languageText(loop ? "mix_loop_on" : "mix_loop_off", language, { track: index }),
 				);
