@@ -693,5 +693,6 @@
 	"HELPER_LABEL": "도우미 {n} 추가",
 	"HELPER_MAIN_ONLY": "이 명령어는 메인 봇에서만 쓸 수 있어요. 메인 봇이 있는 음성 채널에서 사용해 주세요.",
 	"MANAGERS_ROLE_NOT_ALLOWED": "그 역할에는 플래그를 줄 수 없어요. @everyone과 앱이 관리하는 역할은 제외됩니다.",
-	"MANAGERS_FLAG_NOT_HELD": "자신이 가진 플래그만 주거나 뺄 수 있어요."
+	"MANAGERS_FLAG_NOT_HELD": "자신이 가진 플래그만 주거나 뺄 수 있어요.",
+	"VOICE_TRANSCRIPT_GAVE_UP": "-# 이 요청에는 더 이상 응답이 오지 않아요. 다시 제 이름을 불러 주세요."
 }

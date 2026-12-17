@@ -205,6 +205,27 @@ describe("TranscriptStatus", () => {
 		for (const content of contents.slice(edits)) expect(content).not.toContain("loading1");
 	});
 
+	test("once it stops rotating, it says no answer is coming, and keeps saying it", async () => {
+		const { clock, advance } = fakeClock();
+		const { message, contents } = fakeMessage();
+		const status = new TranscriptStatus(
+			Promise.resolve(message),
+			"listening",
+			(stage) => WORDINGS[stage],
+			clock,
+			"gave up",
+		);
+		status.heard("said");
+		await settle();
+		expect(contents.at(-1)).toBe("listening\nsaid");
+		advance(ROTATE_FOR_MS + ROTATE_MS);
+		await settle();
+		expect(contents.at(-1)).toEndWith("\nsaid\ngave up");
+		status.heard("more");
+		await settle();
+		expect(contents.at(-1)).toEndWith("\nmore\ngave up");
+	});
+
 	test("a status that could not be posted edits nothing", async () => {
 		const { clock, advance } = fakeClock();
 		const status = new TranscriptStatus<EditableMessage>(

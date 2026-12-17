@@ -721,5 +721,6 @@
 	"HELPER_LABEL": "ヘルパー {n} を追加",
 	"HELPER_MAIN_ONLY": "このコマンドはメインのボットでのみ使えます。メインのボットがいるボイスチャンネルから使ってください。",
 	"MANAGERS_ROLE_NOT_ALLOWED": "そのロールにはフラグを付けられません。@everyone とアプリが管理するロールは対象外です。",
-	"MANAGERS_FLAG_NOT_HELD": "付けたり外したりできるのは、自分が持っているフラグだけです。"
+	"MANAGERS_FLAG_NOT_HELD": "付けたり外したりできるのは、自分が持っているフラグだけです。",
+	"VOICE_TRANSCRIPT_GAVE_UP": "-# これへの応答はもう来ません。もう一度名前を呼んでください。"
 }

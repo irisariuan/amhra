@@ -235,7 +235,8 @@ async function onWoke(
 			.send({ content: wordings("listening")[0] ?? "", allowedMentions: { parse: [] } })
 			.catch(postFailed(guildId, "transcript", channel));
 	})();
-	listening.set(key, new TranscriptStatus(post, "listening", wordings));
+	const gaveUp = languageText("voice_transcript_gave_up", guildLanguage(guild));
+	listening.set(key, new TranscriptStatus(post, "listening", wordings, undefined, gaveUp));
 }
 
 /**

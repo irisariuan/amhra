@@ -60,12 +60,15 @@ export class TranscriptStatus<M extends EditableMessage> {
 	 * `stage`, or null if it could not be; it may still be on its way.
 	 * `wordings` gives a stage's wordings, at least one; `settled` asks for
 	 * them as they read once nothing more is coming (no loading emoji).
+	 * `gaveUp` goes under the line once it stops rotating, to say no answer
+	 * is coming.
 	 */
 	constructor(
 		readonly message: Promise<M | null>,
 		stage: TranscriptStage,
 		private readonly wordings: (stage: TranscriptStage, settled?: boolean) => string[],
 		private readonly clock: Clock = realClock,
+		private readonly gaveUp: string | null = null,
 	) {
 		this.stage = stage;
 		this.started = clock.now();
@@ -132,10 +135,10 @@ export class TranscriptStatus<M extends EditableMessage> {
 				this.stopTimer?.();
 				this.stopTimer = null;
 				if (this.frozen) return;
-				// It stays as it is from here: show it settled.
-				const changed = this.current(true) !== this.current();
+				// It stays as it is from here: show it settled, and that no answer is coming.
+				const before = this.current();
 				this.frozen = true;
-				if (changed) this.show(true);
+				if (this.current() !== before) this.show(true);
 				return;
 			}
 			this.variant += 1;
@@ -154,7 +157,9 @@ export class TranscriptStatus<M extends EditableMessage> {
 	private current(settled = false) {
 		const wordings = this.wordings(this.stage, settled || this.frozen);
 		const wording = wordings[this.variant % wordings.length];
-		return wording !== undefined && this.said ? `${wording}\n${this.said}` : wording;
+		if (wording === undefined) return undefined;
+		const lines = [wording, this.said, this.frozen ? this.gaveUp : null];
+		return lines.filter((line) => line).join("\n");
 	}
 
 	private queue(content: () => string | undefined) {
