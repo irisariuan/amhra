@@ -719,5 +719,7 @@
 	"NO_HELPERS": "ヘルパーボットはまだ設定されていません。管理者がダッシュボードで追加できます。",
 	"HELPERS_ALL_HERE": "すべてのヘルパーボットがすでにこのサーバーにいます。",
 	"HELPER_LABEL": "ヘルパー {n} を追加",
+	"HELPER_ADDED_LABEL": "{name} 追加済み",
+	"ADD_BOTS_PAGE": "{page}/{pages} ページ",
 	"HELPER_MAIN_ONLY": "このコマンドはメインのボットでのみ使えます。メインのボットがいるボイスチャンネルから使ってください。"
 }

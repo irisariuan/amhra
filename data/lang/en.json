@@ -703,5 +703,7 @@
 	"NO_HELPERS": "No helper bots are set up yet. An admin can add them on the dashboard.",
 	"HELPERS_ALL_HERE": "Every helper bot is already in this server.",
 	"HELPER_LABEL": "Add helper {n}",
+	"HELPER_ADDED_LABEL": "Added {name}",
+	"ADD_BOTS_PAGE": "Page {page}/{pages}",
 	"HELPER_MAIN_ONLY": "This command works only with the main bot. Use it from the main bot's voice channel."
 }
