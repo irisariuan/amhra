@@ -30,7 +30,7 @@ import type {
 export const FLEET_PROTOCOL_VERSION = 1;
 const MIN_BACKOFF_MS = 1_000;
 /** How long the fleet must stay up before a crash restarts it at the shortest delay again. */
-const STABLE_UPTIME_MS = 60_000;
+const STABLE_UPTIME_MS = 10 * 60_000;
 const MAX_BACKOFF_MS = 60_000;
 /** Longer than the fleet's own join timeout, so its answer always lands first. */
 const JOIN_WAIT_MS = 20_000;
