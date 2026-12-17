@@ -186,6 +186,36 @@ describe("TranscriptStatus", () => {
 		expect(contents.length).toBe(edits);
 	});
 
+	test("settling before the freeze's settled edit lands still settles the line", async () => {
+		const wordings = (stage: TranscriptStage, settled?: boolean) =>
+			WORDINGS[stage].map((wording) => (settled ? wording : `${wording} <a:loading1:1>`));
+		const { clock, advance } = fakeClock();
+		const contents: string[] = [];
+		let slow = false;
+		let release = () => {};
+		const message: EditableMessage = {
+			edit: ({ content }) => {
+				contents.push(content);
+				if (!slow) return Promise.resolve();
+				return new Promise<void>((resolve) => {
+					release = resolve;
+				});
+			},
+		};
+		const status = new TranscriptStatus(Promise.resolve(message), "listening", wordings, clock);
+		advance(ROTATE_FOR_MS - ROTATE_MS);
+		await settle();
+		// The freeze queues its settled edit, and settle() comes before its turn,
+		// so that edit never lands
+		slow = true;
+		advance(ROTATE_MS);
+		const settling = status.settle();
+		slow = false;
+		release();
+		await settling;
+		expect(contents.at(-1)).not.toContain("loading1");
+	});
+
 	test("once it stopped rotating, later words and stages show without the emoji", async () => {
 		const wordings = (stage: TranscriptStage, settled?: boolean) =>
 			WORDINGS[stage].map((wording) => (settled ? wording : `${wording} <a:loading1:1>`));
@@ -205,7 +235,7 @@ describe("TranscriptStatus", () => {
 		for (const content of contents.slice(edits)) expect(content).not.toContain("loading1");
 	});
 
-	test("once it stops rotating, it says no answer is coming, and keeps saying it", async () => {
+	test("once it stops rotating, it says no answer is coming, until something shows one still may", async () => {
 		const { clock, advance } = fakeClock();
 		const { message, contents } = fakeMessage();
 		const status = new TranscriptStatus(
@@ -221,9 +251,32 @@ describe("TranscriptStatus", () => {
 		advance(ROTATE_FOR_MS + ROTATE_MS);
 		await settle();
 		expect(contents.at(-1)).toEndWith("\nsaid\ngave up");
+		advance(ROTATE_MS * 3);
+		await settle();
+		expect(contents.at(-1)).toEndWith("\nsaid\ngave up");
+		// Words still coming in: the wake is alive, so the gave-up line goes
 		status.heard("more");
 		await settle();
-		expect(contents.at(-1)).toEndWith("\nmore\ngave up");
+		expect(contents.at(-1)).toEndWith("\nmore");
+		expect(contents.at(-1)).not.toContain("gave up");
+	});
+
+	test("a stage reached after it stopped rotating takes the gave-up line away", async () => {
+		const { clock, advance } = fakeClock();
+		const { message, contents } = fakeMessage();
+		const status = new TranscriptStatus(
+			Promise.resolve(message),
+			"listening",
+			(stage) => WORDINGS[stage],
+			clock,
+			"gave up",
+		);
+		advance(ROTATE_FOR_MS + ROTATE_MS);
+		await settle();
+		expect(contents.at(-1)).toEndWith("\ngave up");
+		status.set("generating");
+		await settle();
+		expect(contents.at(-1)).toBe("model generating");
 	});
 
 	test("a status that could not be posted edits nothing", async () => {

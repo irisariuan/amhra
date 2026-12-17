@@ -4,6 +4,7 @@ import { getAccountByDiscordId, getLinkedDiscordId } from "./auth/discord";
 import type { CustomClient } from "./custom";
 import { hasPermission, Permission } from "./db/account";
 import { GLOBAL_SERVER_ID, guildSetting } from "./guildSetting";
+import { globalApp } from "./misc";
 import {
 	flagsFor,
 	holdsChunk,
@@ -75,10 +76,20 @@ export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | nul
  * are simply not one.
  */
 export async function discordActor(member: GuildMember): Promise<ServerActor> {
-	const account = await withTimeout(
-		getAccountByDiscordId(member.id).catch(() => null),
+	const lookup = await withTimeout(
+		getAccountByDiscordId(member.id).then(
+			(account) => ({ account }),
+			() => ({ account: null }),
+		),
 		ACCOUNT_LOOKUP_MS,
 	);
+	// A slow database refuses a real web admin: say so, so it can be seen
+	if (!lookup) {
+		globalApp.warn(
+			`Account lookup for ${member.id} took over ${ACCOUNT_LOOKUP_MS} ms; not treated as a web admin`,
+		);
+	}
+	const account = lookup?.account;
 	return {
 		...memberActor(member),
 		webAdmin: !!account && hasPermission(account, Permission.Servers),

@@ -99,23 +99,24 @@ export default {
 			return reply("managers_role_not_allowed");
 		}
 		const mention = `<@&${role.id}>`;
-		const next = { ...roles };
+		// Read again after the awaits above, and send only this role, so an edit
+		// saved meanwhile (dashboard or another /managers) is kept
+		const latest = guildSetting(guildId);
+		const fresh = latest.roles ?? {};
 		let flags: RoleFlag[] = [];
 		if (subcommand === "remove") {
-			if (!roles[role.id]) return reply("managers_not_listed", { role: mention });
-			delete next[role.id];
+			if (!fresh[role.id]) return reply("managers_not_listed", { role: mention });
 		} else {
 			flags = ROLE_FLAGS.filter((flag) => interaction.options.getBoolean(flag) === true);
 			if (!flags.length) return reply("managers_no_flags");
-			if (!roles[role.id] && Object.keys(roles).length >= MAX_ROLES) {
+			if (!fresh[role.id] && Object.keys(fresh).length >= MAX_ROLES) {
 				return reply("managers_too_many");
 			}
-			next[role.id] = flags;
 		}
 
 		const patched = applyServerPatch(
-			current,
-			{ roles: next },
+			latest,
+			{ rolePatch: { [role.id]: flags } },
 			actor,
 			"server",
 			guildSetting(GLOBAL_SERVER_ID),
