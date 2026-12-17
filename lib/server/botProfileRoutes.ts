@@ -124,7 +124,8 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 		}
 	});
 
-	app.post("/api/admin/botProfile/profile", imageParser, auth(Permission.BotProfile, false), async (req, res) => {
+	// Login is checked before the body is read, so no one without a session can make it parse 15 MB
+	app.post("/api/admin/botProfile/profile", auth(Permission.BotProfile, false), imageParser, async (req, res) => {
 		const parsed = ProfileBody.safeParse(req.body);
 		if (!parsed.success) return res.status(400).json({ error: "bad-request", issues: parsed.error.issues });
 		const { target, ...change } = parsed.data as ProfileChange & { target: string };
