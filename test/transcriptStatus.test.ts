@@ -156,6 +156,23 @@ describe("TranscriptStatus", () => {
 		expect(contents.length).toBe(edits);
 	});
 
+	test("settles, without the loading emoji, when it stops rotating or is dropped", async () => {
+		const wordings = (stage: TranscriptStage, settled?: boolean) =>
+			WORDINGS[stage].map((wording) => (settled ? wording : `${wording} <a:loading1:1>`));
+		const { clock, advance } = fakeClock();
+		const timedOut = fakeMessage();
+		new TranscriptStatus(Promise.resolve(timedOut.message), "listening", wordings, clock);
+		advance(ROTATE_FOR_MS + ROTATE_MS);
+		await settle();
+		expect(timedOut.contents.at(-1)).not.toContain("loading1");
+
+		const dropped = fakeMessage();
+		const status = new TranscriptStatus(Promise.resolve(dropped.message), "generating", wordings, clock);
+		status.heard("said");
+		await status.settle();
+		expect(dropped.contents.at(-1)).toBe("model generating\nsaid");
+	});
+
 	test("a status that could not be posted edits nothing", async () => {
 		const { clock, advance } = fakeClock();
 		const status = new TranscriptStatus<EditableMessage>(
