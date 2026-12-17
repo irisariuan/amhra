@@ -41,6 +41,11 @@ their flags; `POST /api/admin/accounts/:id/flags` with `{ "flags": ["logs", "ope
 them (all five are stored as `Admin`). Nobody changes their own flags, so whoever manages
 admins stays one. `tools/grantAdmin.ts` still makes the first admin.
 
+Opening the player of a server you are not a member of (`accountCanAccessGuild` in
+`lib/server/auth.ts`, and `/api/playingGuildIds`) still needs the full `Admin`, that is all
+five flags. A web admin with only some of them, `Servers` included, sees the players of the
+servers their linked Discord account is in, like any other member.
+
 ### Server settings
 
 What a server can set for itself comes in four chunks (`lib/serverSettingPlan.ts`):
