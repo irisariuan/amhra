@@ -285,6 +285,16 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 			try {
 				const account = await prisma.account.findUnique({ where: { id } });
 				if (!account || account.type !== "web") return res.sendStatus(404);
+				// Only flags you hold are yours to give or take, and an account
+				// holding a flag you lack is not yours to edit.
+				const mine = adminFlagsOf(getRequestAccount(res)!.permission);
+				const theirs = adminFlagsOf(account.permission);
+				const changed = (Object.keys(ADMIN_FLAGS) as AdminFlag[]).filter(
+					(flag) => theirs.includes(flag) !== flags.includes(flag),
+				);
+				if (changed.some((flag) => !mine.includes(flag)) || theirs.some((flag) => !mine.includes(flag))) {
+					return res.status(403).json({ error: "beyond-own-flags" });
+				}
 				const permission = withAdminFlags(account.permission, flags);
 				await prisma.account.update({ where: { id }, data: { permission } });
 				exp.log(
