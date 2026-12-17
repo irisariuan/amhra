@@ -111,13 +111,13 @@ impl Runtime {
 		for effect in effects {
 			match effect {
 				Effect::Emit(event) => self.emit(event),
-				Effect::Login { bot, token } => {
+				Effect::Login { bot, token, presence } => {
 					if let Some((_, old)) = self.gateways.remove(&bot) {
 						old.close();
 					}
 					let generation = self.next_generation();
 					let (tx, mut rx) = mpsc::unbounded_channel::<((String, u64), GatewayEvent)>();
-					let handle = gateway::connect(token, (bot.clone(), generation), tx);
+					let handle = gateway::connect(token, presence, (bot.clone(), generation), tx);
 					let inputs = self.inputs.clone();
 					tokio::spawn(async move {
 						while let Some(((bot, generation), event)) = rx.recv().await {
@@ -128,6 +128,11 @@ impl Runtime {
 					});
 					eprintln!("[{bot}] logging in");
 					self.gateways.insert(bot, (generation, handle));
+				}
+				Effect::Presence { bot, presence } => {
+					if let Some((_, handle)) = self.gateways.get(&bot) {
+						handle.presence(presence);
+					}
 				}
 				Effect::Logout { bot } => {
 					if let Some((_, handle)) = self.gateways.remove(&bot) {

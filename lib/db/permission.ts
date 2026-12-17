@@ -20,6 +20,8 @@ export const Permission = {
 	Operate: 1 << 6,
 	/** Give and take these flags on other accounts */
 	ManageAdmins: 1 << 7,
+	/** Change how the bot and its helpers look in Discord: status, activity, name, avatar */
+	BotProfile: 1 << 8,
 } as const;
 
 /** The pieces of web admin, which `Admin` holds all of. */
@@ -29,6 +31,7 @@ export const ADMIN_FLAGS = {
 	logs: Permission.Logs,
 	operate: Permission.Operate,
 	manageAdmins: Permission.ManageAdmins,
+	botProfile: Permission.BotProfile,
 } as const;
 export type AdminFlag = keyof typeof ADMIN_FLAGS;
 

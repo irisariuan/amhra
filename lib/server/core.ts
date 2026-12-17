@@ -84,6 +84,7 @@ import { collectStatus } from "./status";
 import { registerPipelineRoutes } from "./pipelineRoutes";
 import { registerServerRoutes } from "./serverRoutes";
 import { helpersIn, registerHelperRoutes } from "./helperRoutes";
+import { registerBotProfileRoutes } from "./botProfileRoutes";
 
 const setting = readSetting(`${process.cwd()}/data/setting.json`);
 /**
@@ -494,6 +495,7 @@ export async function initServer(client: CustomClient) {
 	registerPipelineRoutes(app);
 	registerServerRoutes(app, client);
 	registerHelperRoutes(app, client);
+	registerBotProfileRoutes(app, client);
 
 	// One-off maintenance windows, scheduled from the Overview. Only under
 	// the supervisor: nothing else would start the bot again afterwards.

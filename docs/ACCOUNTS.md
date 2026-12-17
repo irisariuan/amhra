@@ -35,10 +35,11 @@ keep exactly what they had and nothing is migrated.
 | `Logs` | 32 | `/api/log` |
 | `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/api/admin/helpers` (helper bots), `/restart`, `/maintenance` |
 | `ManageAdmins` | 128 | `/api/admin/accounts`: give and take these flags on other accounts |
+| `BotProfile` | 256 | `/api/admin/botProfile`: the main bot's and helpers' status, activity, name, avatar and banner |
 
 Any one of them opens `/api/admin/status`. `GET /api/admin/accounts` lists web accounts with
 their flags; `POST /api/admin/accounts/:id/flags` with `{ "flags": ["logs", "operate"] }` sets
-them (all five are stored as `Admin`). Nobody changes their own flags, so whoever manages
+them (all six are stored as `Admin`). Nobody changes their own flags, so whoever manages
 admins stays one. `tools/grantAdmin.ts` still makes the first admin.
 
 Opening the player of a server you are not a member of (`accountCanAccessGuild` in

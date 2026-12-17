@@ -16,6 +16,8 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
+use crate::protocol::Presence;
+
 /// `GUILDS | GUILD_VOICE_STATES`.
 pub const INTENTS: u64 = (1 << 0) | (1 << 7);
 const DEFAULT_URL: &str = "wss://gateway.discord.gg";
@@ -38,6 +40,8 @@ pub enum GatewayEvent {
 	Ready { user: BotUser },
 	/// Back after a drop, with nothing missed.
 	Resumed,
+	/// The helper's own name or avatar changed.
+	UserUpdate { user: BotUser },
 	/// In a server, with where the helper is sitting there now, if anywhere.
 	GuildAvailable { guild_id: String, own_channel: Option<String> },
 	/// Out of a server.
@@ -65,6 +69,7 @@ pub enum GatewayEvent {
 
 enum Outbound {
 	VoiceState { guild_id: String, channel_id: Option<String> },
+	Presence(Option<Presence>),
 	Close,
 }
 
@@ -78,6 +83,7 @@ impl std::fmt::Debug for Outbound {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
 			Self::VoiceState { guild_id, channel_id } => write!(f, "VoiceState({guild_id}, {channel_id:?})"),
+			Self::Presence(presence) => write!(f, "Presence({presence:?})"),
 			Self::Close => write!(f, "Close"),
 		}
 	}
@@ -93,6 +99,11 @@ impl GatewayHandle {
 		});
 	}
 
+	/// Op 3: show this status and activity now, and on every later login.
+	pub fn presence(&self, presence: Option<Presence>) {
+		let _ = self.outbound.send(Outbound::Presence(presence));
+	}
+
 	pub fn close(&self) {
 		let _ = self.outbound.send(Outbound::Close);
 	}
@@ -101,12 +112,13 @@ impl GatewayHandle {
 /// Start a helper's gateway. Events arrive on `events` tagged with `tag`.
 pub fn connect<T: Clone + Send + Sync + 'static>(
 	token: String,
+	presence: Option<Presence>,
 	tag: T,
 	events: mpsc::UnboundedSender<(T, GatewayEvent)>,
 ) -> GatewayHandle {
 	amhra_voice::gateway::install_default_crypto_provider();
 	let (outbound, rx) = mpsc::unbounded_channel();
-	tokio::spawn(run(token, rx, move |event| {
+	tokio::spawn(run(token, presence, rx, move |event| {
 		let _ = events.send((tag.clone(), event));
 	}));
 	GatewayHandle { outbound }
@@ -135,13 +147,18 @@ enum End {
 	Fatal(String),
 }
 
-async fn run(token: String, mut outbound: mpsc::UnboundedReceiver<Outbound>, emit: impl Fn(GatewayEvent) + Send + Sync) {
+async fn run(
+	token: String,
+	mut presence: Option<Presence>,
+	mut outbound: mpsc::UnboundedReceiver<Outbound>,
+	emit: impl Fn(GatewayEvent) + Send + Sync,
+) {
 	let mut resume = Resume::default();
 	let mut backoff = Duration::from_secs(1);
 	// Op 4s waiting for a session that has identified or resumed.
 	let mut held: Vec<(String, Option<String>)> = Vec::new();
 	loop {
-		let end = session(&token, &mut outbound, &emit, &mut resume, &mut backoff, &mut held).await;
+		let end = session(&token, &mut presence, &mut outbound, &emit, &mut resume, &mut backoff, &mut held).await;
 		match end {
 			End::Closed => return,
 			End::Fatal(reason) => {
@@ -168,6 +185,8 @@ async fn run(token: String, mut outbound: mpsc::UnboundedReceiver<Outbound>, emi
 			match message {
 				Outbound::Close => return,
 				Outbound::VoiceState { guild_id, channel_id } => held.push((guild_id, channel_id)),
+				// Sent with the next identify, or after the resume.
+				Outbound::Presence(next) => presence = next,
 			}
 		}
 		held = keep_leaves(std::mem::take(&mut held));
@@ -189,6 +208,7 @@ struct Frame {
 
 async fn session(
 	token: &str,
+	presence: &mut Option<Presence>,
 	outbound: &mut mpsc::UnboundedReceiver<Outbound>,
 	emit: &(impl Fn(GatewayEvent) + Sync),
 	resume: &mut Resume,
@@ -250,6 +270,12 @@ async fn session(
 						held.push((guild_id, channel_id));
 					}
 				}
+				Some(Outbound::Presence(next)) => {
+					*presence = next;
+					if identified {
+						send!(json!({ "op": 3, "d": presence_payload(presence) }));
+					}
+				}
 				Some(Outbound::Close) | None => {
 					let _ = socket.close(None).await;
 					return End::Closed;
@@ -289,6 +315,7 @@ async fn session(
 									"token": token,
 									"intents": INTENTS,
 									"properties": { "os": std::env::consts::OS, "browser": "amhra-fleet", "device": "amhra-fleet" },
+									"presence": presence_payload(presence),
 								}
 							})),
 						}
@@ -322,6 +349,11 @@ async fn session(
 							emit(event);
 						}
 						if kind == "READY" || kind == "RESUMED" {
+							// A change made while the connection was down, a cleared one
+							// too, or one that came between identify and READY.
+							send!(json!({ "op": 3, "d": presence_payload(presence) }));
+						}
+						if kind == "READY" || kind == "RESUMED" {
 							identified = true;
 							while let Some((guild_id, channel_id)) = held.first().cloned() {
 								voice_state!(guild_id, channel_id);
@@ -333,6 +365,14 @@ async fn session(
 				}
 			}
 		}
+	}
+}
+
+/// An op 3's `d`: the chosen presence, or plain online with no activity.
+fn presence_payload(presence: &Option<Presence>) -> Value {
+	match presence {
+		Some(presence) => presence.gateway_payload(),
+		None => json!({ "since": null, "activities": [], "status": "online", "afk": false }),
 	}
 }
 
@@ -357,6 +397,14 @@ pub(crate) fn dispatch(kind: &str, data: &Value, own_id: Option<&str>) -> Option
 			Some(GatewayEvent::Ready { user })
 		}
 		"RESUMED" => Some(GatewayEvent::Resumed),
+		"USER_UPDATE" => {
+			let user = serde_json::from_value::<BotUser>(data.clone()).ok()?;
+			// Only the helper's own user is ever sent, but check anyway.
+			if own_id.is_some_and(|own| own != user.id) {
+				return None;
+			}
+			Some(GatewayEvent::UserUpdate { user })
+		}
 		"GUILD_CREATE" => {
 			if data.get("unavailable").and_then(Value::as_bool) == Some(true) {
 				return None;
@@ -460,6 +508,18 @@ mod tests {
 		);
 		let outage = json!({ "id": "g", "unavailable": true });
 		assert_eq!(dispatch("GUILD_CREATE", &outage, Some("me")), None);
+	}
+
+	#[test]
+	fn a_new_name_or_avatar_is_reported() {
+		let user = json!({ "id": "me", "username": "Amhra Helper", "avatar": "abc" });
+		assert_eq!(
+			dispatch("USER_UPDATE", &user, Some("me")),
+			Some(GatewayEvent::UserUpdate {
+				user: BotUser { id: "me".into(), username: "Amhra Helper".into(), avatar: Some("abc".into()) }
+			})
+		);
+		assert_eq!(dispatch("USER_UPDATE", &user, Some("someone else")), None);
 	}
 
 	#[test]
