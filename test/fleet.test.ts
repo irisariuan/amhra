@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { Fleet, JoinRefused, fleetBin, helperInvite, parseFleetEvent } from "../lib/fleet/fleet";
+import { Fleet, JoinRefused, fleetBin, helperInvite, helperModelArgs, parseFleetEvent } from "../lib/fleet/fleet";
 import { looksLikeBotToken, openToken, sealToken, tokenUserId } from "../lib/fleet/helpers";
 import { scopeOf, scopedChannel, withVoiceScope } from "../lib/fleet/scope";
 import { guildOfKey, helperKey, helperOfKey } from "../lib/voice/native";
@@ -192,5 +192,21 @@ describeBuilt("the fleet process", () => {
 		expect((error as JoinRefused).reason).toBe("noFreeBot");
 		expect(fleet.busy()).toBe(false);
 		expect(fleet.hasFreeHelper("g")).toBe(false);
+	});
+});
+
+describe("helperModelArgs", () => {
+	test("shares the recogniser and not the wake word by default", () => {
+		expect(helperModelArgs({} as never)).toEqual(["--pool-recogniser"]);
+	});
+	test("each model can be pooled or separate on its own", () => {
+		expect(helperModelArgs({ HELPER_WAKE_MODEL: "pooled", HELPER_RECOGNISER_MODEL: "pooled" } as never)).toEqual([
+			"--pool-wake",
+			"--pool-recogniser",
+		]);
+		expect(helperModelArgs({ HELPER_WAKE_MODEL: "pooled", HELPER_RECOGNISER_MODEL: "separate" } as never)).toEqual([
+			"--pool-wake",
+		]);
+		expect(helperModelArgs({ HELPER_WAKE_MODEL: "separate", HELPER_RECOGNISER_MODEL: "separate" } as never)).toEqual([]);
 	});
 });

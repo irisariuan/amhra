@@ -53,6 +53,9 @@ pub struct SherpaConfig {
 	pub models: PathBuf,
 	/// The wake words, as phrases (see `keywords.rs`).
 	pub keywords: String,
+	/// Another process hears the name (`pool.rs`): no wake model is loaded
+	/// here, only the VAD.
+	pub wake_elsewhere: bool,
 	/// How strongly the spotter is pulled towards a keyword, where its line
 	/// does not say.
 	pub keyword_boost: f32,
@@ -119,6 +122,7 @@ impl SherpaConfig {
 			recogniser_language: "auto".to_owned(),
 			spotter: None,
 			classifier: None,
+			wake_elsewhere: false,
 		}
 	}
 }
@@ -408,7 +412,7 @@ pub fn load(config: &SherpaConfig) -> Result<(Arc<SherpaModels>, Box<dyn Transcr
 /// that is missing is named at startup as before.
 pub fn load_lazily(config: &SherpaConfig) -> Result<(Arc<SherpaModels>, LoadTranscriber), ModelError> {
 	let paths = ModelPaths::of(config);
-	paths.check(config.classifier.is_none(), config.recogniser)?;
+	paths.check(config.classifier.is_none() && !config.wake_elsewhere, config.recogniser)?;
 	check_language(config.recogniser.name(), &config.recogniser_language)?;
 	if config.recogniser.is_gemma() {
 		let (url, model) = gemma_server(config)?;
@@ -472,11 +476,14 @@ pub struct SherpaModels {
 enum Wake {
 	Spotter(Arc<KeywordSpotter>),
 	Classifier(Arc<Classifier>),
+	/// Heard by the model server; see [`SherpaConfig::wake_elsewhere`].
+	Elsewhere,
 }
 
 impl SherpaModels {
 	fn load(paths: &ModelPaths, config: &SherpaConfig) -> Result<Self, ModelError> {
 		let wake = match &config.classifier {
+			_ if config.wake_elsewhere => Wake::Elsewhere,
 			Some(dir) => Wake::Classifier(Classifier::load(dir)?),
 			None => Wake::Spotter(Arc::new(load_spotter(paths, config)?)),
 		};
@@ -550,6 +557,9 @@ impl Models for SherpaModels {
 				Box::new(SherpaSpotter { stream: spotter.create_stream(), spotter: Arc::clone(spotter), fed: 0 })
 			}
 			Wake::Classifier(classifier) => Box::new(classifier.spotter()),
+			Wake::Elsewhere => {
+				return Err(ModelError::Load { what: "the wake word", reason: "the shared model hears it".to_owned() });
+			}
 		})
 	}
 

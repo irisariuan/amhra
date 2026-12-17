@@ -252,6 +252,12 @@ impl Streamer {
 
 #[tokio::main]
 async fn main() {
+	// The fleet's shared models, for its helpers' sidecars (`pool.rs`): a
+	// process of its own that speaks no voice protocol.
+	if let Some(path) = option("--model-server") {
+		run_model_server(path);
+		return;
+	}
 	let cache_dir =
 		std::path::PathBuf::from(option("--cache-dir").unwrap_or_else(|| "cache".to_owned()));
 	let profiles = option("--profiles").map(std::path::PathBuf::from);
@@ -1036,64 +1042,20 @@ fn start_voice_commands(events: &Sender<Event>, workers: &Workers) -> Option<Arc
 	use amhra_sidecar::voice_commands::engine::Notice;
 	use amhra_sidecar::voice_commands::gate::GateConfig;
 	use amhra_sidecar::voice_commands::lazy::LazyTranscriber;
-	use amhra_sidecar::voice_commands::sherpa::{self, SherpaConfig};
+	use amhra_sidecar::voice_commands::pool::{PooledWake, RemoteTranscriber};
 	use amhra_sidecar::voice_commands::Transcriber as _;
 	use std::time::Duration;
 
-	let models = option("--voice-models").unwrap_or_else(|| "models/voice".to_owned());
-	let keywords = option("--wake-keywords").unwrap_or_else(|| "data/wake-keywords.txt".to_owned());
-	let classifier = option("--wake-classifier");
 	let started = std::time::Instant::now();
-	// The classifier hears only the name it was trained on.
-	let keywords = match classifier {
-		Some(_) => Ok(String::new()),
-		None => std::fs::read_to_string(&keywords).map_err(|error| format!("cannot read {keywords}: {error}")),
-	};
-	let loaded = keywords
-		.and_then(|keywords| {
-			let mut config = SherpaConfig::new(models.into(), keywords);
-			if let Some(threads) =
-				option("--recogniser-threads").and_then(|threads| threads.parse().ok()).filter(|threads| *threads >= 1)
-			{
-				config.recogniser_threads = threads;
-			}
-			if let Some(name) = option("--recogniser") {
-				config.recogniser = sherpa::Recogniser::parse(&name).ok_or_else(|| {
-					format!("unknown --recogniser {name:?}; use qwen3-0.6B, qwen3-1.7B, sensevoice, whisper-v3-turbo, gemma-4-E2B or gemma-4-E4B")
-				})?;
-			}
-			config.recogniser_url = option("--recogniser-url");
-			config.recogniser_model = option("--recogniser-model");
-			if let Some(name) = option("--recogniser-fallback") {
-				let second = sherpa::Recogniser::parse(&name).filter(|second| !second.is_gemma()).ok_or_else(|| {
-					format!("unknown --recogniser-fallback {name:?}; use qwen3-0.6B, qwen3-1.7B, sensevoice or whisper-v3-turbo")
-				})?;
-				if config.recogniser.is_gemma() {
-					eprintln!("voice commands: {} hears each command as well", second.name());
-					config.recogniser_fallback = Some(second);
-				}
-			}
-			eprintln!("voice commands: speech recognition by {}", config.recogniser.name());
-			config.spotter = option("--wake-model").map(Into::into);
-			config.classifier = classifier.clone().map(Into::into);
-			config.recogniser_provider = provider(events, "--recogniser-provider", "speech recognition");
-			config.spotter_provider = match (&config.classifier, option("--wake-provider")) {
-				(Some(_), Some(name)) if name != "cpu" => {
-					let message = format!("voice commands: the wake classifier only runs on the cpu, not {name}");
-					eprintln!("{message}");
-					let _ = events.send(Event::Error { guild_id: None, message });
-					sherpa::Provider::Cpu
-				}
-				(Some(_), _) => sherpa::Provider::Cpu,
-				(None, _) => provider(events, "--wake-provider", "the wake word"),
-			};
-			if let Some(language) = option("--recogniser-language") {
-				config.recogniser_language = language;
-			}
-			let name = config.recogniser.name();
-			sherpa::load_lazily(&config).map(|(models, load)| (models, name, load)).map_err(|error| error.to_string())
-		});
+	let classifier = option("--wake-classifier");
+	let loaded = load_voice_models(events);
 	let recogniser = match loaded {
+		// The fleet's model server has the recogniser: this one loads none.
+		Ok((models, name, _)) if option("--pooled-recogniser").is_some() => {
+			let path = option("--pooled-recogniser").unwrap_or_default();
+			eprintln!("voice commands: {name} is the shared one at {path}");
+			Ok((models, Box::new(RemoteTranscriber::new(path.into())) as Box<dyn amhra_sidecar::voice_commands::Transcriber>))
+		}
 		Ok((models, name, load)) => {
 			// The recogniser is the big model: loaded when a call starts listening and
 			// let go after this long unused. 0 loads it now and keeps it.
@@ -1241,6 +1203,14 @@ fn start_voice_commands(events: &Sender<Event>, workers: &Workers) -> Option<Arc
 		}
 		Notice::Failed { guild_id, message } => fail(&events, &guild_id, format!("voice commands: {message}")),
 	});
+	// The fleet's model server hears the name: this one keeps only the VAD.
+	let models: Arc<dyn amhra_sidecar::voice_commands::Models> = match option("--pooled-wake") {
+		Some(path) => {
+			eprintln!("voice commands: the wake word is heard by the shared model at {path}");
+			Arc::new(PooledWake { path: path.into(), local: models })
+		}
+		None => models,
+	};
 	match Engine::start(models, recogniser, gate, report) {
 		Ok(engine) => {
 			match &classifier {
@@ -1298,6 +1268,129 @@ fn provider(events: &Sender<Event>, flag: &str, what: &str) -> amhra_sidecar::vo
 		)),
 		None => fallback(format!("voice commands: unknown {flag} {name:?}; {what} on the cpu")),
 	}
+}
+
+/// The wake word model and VAD, the recogniser's name, and a way to load the
+/// recogniser, as the command line asks for them.
+#[cfg(feature = "voice-commands")]
+fn load_voice_models(
+	events: &Sender<Event>,
+) -> Result<
+	(
+		Arc<amhra_sidecar::voice_commands::sherpa::SherpaModels>,
+		&'static str,
+		amhra_sidecar::voice_commands::LoadTranscriber,
+	),
+	String,
+> {
+	use amhra_sidecar::voice_commands::sherpa::{self, SherpaConfig};
+
+	let models = option("--voice-models").unwrap_or_else(|| "models/voice".to_owned());
+	let keywords = option("--wake-keywords").unwrap_or_else(|| "data/wake-keywords.txt".to_owned());
+	let classifier = option("--wake-classifier");
+	// The classifier hears only the name it was trained on.
+	let keywords = match classifier {
+		Some(_) => Ok(String::new()),
+		None => std::fs::read_to_string(&keywords).map_err(|error| format!("cannot read {keywords}: {error}")),
+	};
+	keywords
+		.and_then(|keywords| {
+			let mut config = SherpaConfig::new(models.into(), keywords);
+			if let Some(threads) =
+				option("--recogniser-threads").and_then(|threads| threads.parse().ok()).filter(|threads| *threads >= 1)
+			{
+				config.recogniser_threads = threads;
+			}
+			if let Some(name) = option("--recogniser") {
+				config.recogniser = sherpa::Recogniser::parse(&name).ok_or_else(|| {
+					format!("unknown --recogniser {name:?}; use qwen3-0.6B, qwen3-1.7B, sensevoice, whisper-v3-turbo, gemma-4-E2B or gemma-4-E4B")
+				})?;
+			}
+			config.recogniser_url = option("--recogniser-url");
+			config.recogniser_model = option("--recogniser-model");
+			if let Some(name) = option("--recogniser-fallback") {
+				let second = sherpa::Recogniser::parse(&name).filter(|second| !second.is_gemma()).ok_or_else(|| {
+					format!("unknown --recogniser-fallback {name:?}; use qwen3-0.6B, qwen3-1.7B, sensevoice or whisper-v3-turbo")
+				})?;
+				if config.recogniser.is_gemma() {
+					eprintln!("voice commands: {} hears each command as well", second.name());
+					config.recogniser_fallback = Some(second);
+				}
+			}
+			eprintln!("voice commands: speech recognition by {}", config.recogniser.name());
+			config.spotter = option("--wake-model").map(Into::into);
+			config.classifier = classifier.clone().map(Into::into);
+			// Heard by the model server, or this is one that only shares the recogniser.
+			config.wake_elsewhere = option("--pooled-wake").is_some()
+				|| (option("--model-server").is_some() && !flag("--serve-wake"));
+			config.recogniser_provider = provider(events, "--recogniser-provider", "speech recognition");
+			config.spotter_provider = match (&config.classifier, option("--wake-provider")) {
+				(Some(_), Some(name)) if name != "cpu" => {
+					let message = format!("voice commands: the wake classifier only runs on the cpu, not {name}");
+					eprintln!("{message}");
+					let _ = events.send(Event::Error { guild_id: None, message });
+					sherpa::Provider::Cpu
+				}
+				(Some(_), _) => sherpa::Provider::Cpu,
+				(None, _) => provider(events, "--wake-provider", "the wake word"),
+			};
+			if let Some(language) = option("--recogniser-language") {
+				config.recogniser_language = language;
+			}
+			let name = config.recogniser.name();
+			sherpa::load_lazily(&config).map(|(models, load)| (models, name, load)).map_err(|error| error.to_string())
+		})
+}
+
+/// Load the models the fleet shares and serve them on `path` until stdin
+/// closes, which is how the fleet says it is done.
+#[cfg(feature = "voice-commands")]
+fn run_model_server(path: String) {
+	use amhra_sidecar::voice_commands::lazy::LazyTranscriber;
+	use amhra_sidecar::voice_commands::pool::{serve, Shared};
+	use amhra_sidecar::voice_commands::{Models, Transcriber};
+	use std::time::Duration;
+
+	std::thread::spawn(|| {
+		let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+		eprintln!("model server: stdin closed, shutting down");
+		std::process::exit(0);
+	});
+	// Errors are said on stderr as they happen; nobody reads events here.
+	let (events, outbox) = std::sync::mpsc::channel::<Event>();
+	std::thread::spawn(move || while outbox.recv().is_ok() {});
+	let (models, name, load) = match load_voice_models(&events) {
+		Ok(loaded) => loaded,
+		Err(message) => {
+			eprintln!("model server: cannot load the models: {message}");
+			std::process::exit(1);
+		}
+	};
+	let serve_wake = flag("--serve-wake");
+	let serve_recogniser = flag("--serve-recogniser");
+	let idle = option("--recogniser-idle-minutes").and_then(|minutes| minutes.parse::<u64>().ok()).unwrap_or(10).min(1440);
+	let shared = Shared {
+		models: serve_wake.then_some(models as Arc<dyn Models>),
+		recogniser: serve_recogniser.then(|| {
+			let lazy = LazyTranscriber::new(name, load, (idle > 0).then(|| Duration::from_secs(idle * 60)));
+			Mutex::new(Box::new(lazy) as Box<dyn Transcriber>)
+		}),
+	};
+	eprintln!(
+		"model server: sharing{}{} at {path}",
+		if serve_wake { " the wake word" } else { "" },
+		if serve_recogniser { format!(" {name}") } else { String::new() },
+	);
+	if let Err(error) = serve(std::path::Path::new(&path), shared) {
+		eprintln!("model server: cannot serve at {path}: {error}");
+		std::process::exit(1);
+	}
+}
+
+#[cfg(not(feature = "voice-commands"))]
+fn run_model_server(_path: String) {
+	eprintln!("model server: this sidecar was built without the voice-commands feature");
+	std::process::exit(1);
 }
 
 #[cfg(not(feature = "voice-commands"))]

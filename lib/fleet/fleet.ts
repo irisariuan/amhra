@@ -7,7 +7,20 @@ import { dcb, globalApp } from "../misc";
 import { cacheDir } from "../voice/cache";
 import { nativeBinary } from "../voice/nativeBinary";
 import { parseEvent, sidecarBin, type SidecarCommand, type SidecarEvent } from "../voice/sidecar";
+import { readSetting, type Setting } from "../setting";
 import { voiceCommandArgs } from "../voice/voiceSetting";
+
+/**
+ * Which voice command models the helpers share through one model server
+ * (pooled) instead of each loading its own: by default the recogniser, the
+ * big one, and not the wake word, which is small and hears everyone.
+ */
+export function helperModelArgs(setting: Setting = readSetting()): string[] {
+	const args: string[] = [];
+	if (setting.HELPER_WAKE_MODEL === "pooled") args.push("--pool-wake");
+	if (setting.HELPER_RECOGNISER_MODEL !== "separate") args.push("--pool-recogniser");
+	return args;
+}
 import type {
 	BotConfig,
 	BotStatus,
@@ -180,7 +193,7 @@ export class Fleet extends EventEmitter {
 		const binary = fleetBin.path();
 		// Each helper's sidecar hears voice commands for itself, with the same
 		// wake word and recogniser as the main bot's.
-		const args = ["--sidecar", sidecarBin.path(), "--", "--cache-dir", cacheDir(), ...voiceCommandArgs()];
+		const args = ["--sidecar", sidecarBin.path(), ...helperModelArgs(), "--", "--cache-dir", cacheDir(), ...voiceCommandArgs()];
 		const clients = `${process.cwd()}/data/youtube-clients.json`;
 		if (existsSync(clients)) args.push("--profiles", clients);
 		dcb.log(`Starting the helper fleet: ${binary}`);

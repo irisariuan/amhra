@@ -35,6 +35,8 @@ pub mod engine;
 pub mod gate;
 pub mod keywords;
 pub mod lazy;
+#[cfg(unix)]
+pub mod pool;
 #[cfg(feature = "voice-commands")]
 pub mod gemma;
 #[cfg(feature = "voice-commands")]

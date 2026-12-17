@@ -1068,6 +1068,10 @@ accounts that play in other channels of the same server at the same time.
   (`lib/fleet/scope.ts`). Helpers play queue 1 only; extra queues mix into the
   main bot. Radio stays with the main bot. Each helper hears voice commands said in its
   own channel, through its own sidecar (same wake word and recogniser).
+  `HELPER_WAKE_MODEL` and `HELPER_RECOGNISER_MODEL` (each `pooled` or
+  `separate`; defaults separate and pooled) choose which of those models the
+  helpers share through one `amhra-sidecar --model-server` that the fleet
+  runs, instead of each sidecar loading its own (`voice_commands/pool.rs`).
 - **Tokens** are added on the dashboard's admin Overview and kept in the
   database encrypted (AES-256-GCM) with `HELPER_TOKEN_KEY` from `.env`. They
   never leave the bot again. Without the key, adding one is refused.

@@ -337,6 +337,24 @@
    "default": 2,
    "description": "Threads for speech recognition; more makes each command faster (4 roughly halves it). Restart to apply"
   },
+  "HELPER_WAKE_MODEL": {
+   "type": "string",
+   "enum": [
+    "pooled",
+    "separate"
+   ],
+   "default": "separate",
+   "description": "Helper bots that listen for voice commands: separate gives each its own wake word model (small, about 20MB each); pooled has one shared process hear the name for all of them, which streams everyone's audio to it. Restart to apply"
+  },
+  "HELPER_RECOGNISER_MODEL": {
+   "type": "string",
+   "enum": [
+    "pooled",
+    "separate"
+   ],
+   "default": "pooled",
+   "description": "Helper bots that listen for voice commands: pooled has them share one speech recognition model (about 1GB with Qwen3), recognising one command at a time; separate gives each its own, so commands to different helpers are recognised at once but each costs the memory. Restart to apply"
+  },
   "VOICE_RECOGNISER_IDLE_MINUTES": {
    "type": "integer",
    "minimum": 0,
