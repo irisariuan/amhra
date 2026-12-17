@@ -59,7 +59,7 @@ pub enum WorkerCommand {
 	/// One queue, or the whole guild when `None`.
 	Pause(Option<String>),
 	Resume(Option<String>),
-	Seek { queue: String, position_ms: u32 },
+	Seek { queue: String, position_ms: u32, track_id: Option<String> },
 	/// The overall gain.
 	SetVolume(f32),
 	/// One queue's own gain.
@@ -590,9 +590,11 @@ fn apply(
 				queue.paused = false;
 			}
 		}
-		WorkerCommand::Seek { queue, position_ms } => {
-			let sought = queues.get(&queue).and_then(|queue| queue.player.seek(position_ms));
-			if sought.is_none() {
+		WorkerCommand::Seek { queue, position_ms, track_id } => {
+			let sought = queues
+				.get(&queue)
+				.is_some_and(|queue| seek_player(&mut queue.player, track_id.as_deref(), position_ms));
+			if !sought {
 				report(events, guild_id, format!("nothing is playing on queue {queue} to seek"));
 			}
 		}
@@ -664,6 +666,18 @@ fn apply(
 	}
 }
 
+/// Seek `player`, returning false when nothing is playing to seek. A seek
+/// meant for another track than the one playing (sent for the old song just as
+/// a crossfade handed over to the next) is dropped.
+fn seek_player(player: &mut Player, track_id: Option<&str>, position_ms: u32) -> bool {
+	if let (Some(wanted), Some(current)) = (track_id, player.current_id())
+		&& wanted != current
+	{
+		return true;
+	}
+	player.seek(position_ms).is_some()
+}
+
 fn report(events: &Sender<Event>, guild_id: &str, message: String) {
 	let _ = events.send(Event::Error {
 		guild_id: Some(guild_id.to_owned()),
@@ -694,7 +708,7 @@ mod tests {
 		worker.send(WorkerCommand::SetVolume(0.5));
 		worker.send(WorkerCommand::Pause(None));
 		worker.send(WorkerCommand::Resume(None));
-		worker.send(WorkerCommand::Seek { queue: "1".to_owned(), position_ms: 1000 });
+		worker.send(WorkerCommand::Seek { queue: "1".to_owned(), position_ms: 1000, track_id: None });
 		worker.send(WorkerCommand::Skip("1".to_owned()));
 		worker.send(WorkerCommand::RemoveQueue("2".to_owned()));
 		std::thread::sleep(Duration::from_millis(80));
@@ -706,6 +720,20 @@ mod tests {
 			"expected a seek complaint, got {errors:?}"
 		);
 		worker.shutdown();
+	}
+
+	#[test]
+	fn a_seek_for_another_track_is_ignored() {
+		let (_writer, feed) = amhra_audio::stream::channel();
+		let mut player = Player::new();
+		player.play("b", CacheReader::streaming(feed));
+		assert!(seek_player(&mut player, Some("a"), 5_000), "a stale seek is not an error");
+		assert_eq!(player.position_ms(), 0, "and does not move the track now playing");
+		assert!(seek_player(&mut player, Some("b"), 5_000));
+		assert_eq!(player.position_ms(), 5_000);
+		assert!(seek_player(&mut player, None, 1_000), "a seek naming no track still applies");
+		assert_eq!(player.position_ms(), 1_000);
+		assert!(!seek_player(&mut Player::new(), Some("a"), 1_000), "nothing playing");
 	}
 
 	#[test]

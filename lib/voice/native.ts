@@ -438,12 +438,14 @@ export function nativeResume(key: string, queueId: QueueName | null) {
 	send(key, { type: "resume", guildId: guildOfKey(key), queueId });
 }
 
-export function nativeSeek(key: string, queueId: QueueName, positionMs: number) {
+/** `trackId` is the track the seek is for: the sidecar ignores it if another is playing by then. */
+export function nativeSeek(key: string, queueId: QueueName, positionMs: number, trackId: string | null) {
 	send(key, {
 		type: "seek",
 		guildId: guildOfKey(key),
 		queueId,
 		positionMs: Math.max(0, Math.round(positionMs)),
+		trackId,
 	});
 }
 

@@ -529,10 +529,10 @@ async fn dispatch(
 			}
 			session.worker.send(WorkerCommand::Resume(queue_id));
 		}),
-		Command::Seek { guild_id, queue_id, position_ms } => {
+		Command::Seek { guild_id, queue_id, position_ms, track_id } => {
 			with_guild(guilds, events, &guild_id, |session| {
 				session.queue(&queue_id).position_ms = position_ms;
-				session.worker.send(WorkerCommand::Seek { queue: queue_id, position_ms });
+				session.worker.send(WorkerCommand::Seek { queue: queue_id, position_ms, track_id });
 			})
 		}
 		Command::SetVolume { guild_id, gain } => {

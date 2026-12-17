@@ -112,6 +112,10 @@ pub enum Command {
 		#[serde(default = "first_queue")]
 		queue_id: String,
 		position_ms: u32,
+		/// The track the seek is meant for. When another one is playing (a
+		/// crossfade handed over as the seek was sent), it is ignored.
+		#[serde(default)]
+		track_id: Option<String>,
 	},
 	/// The overall linear gain, applied on top of every queue's own. 1.0 with
 	/// one queue sounding keeps the passthrough path, where no codec runs.

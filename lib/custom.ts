@@ -789,7 +789,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			// The sidecar plays from an indexed cache file, or from a stream it
 			// keeps whole while the track is loaded, so every track it can play
 			// at all, it can seek in — ahead of the download too, by waiting.
-			nativeSeek(this.voiceKey, this.sidecarQueue, seconds * 1000);
+			nativeSeek(this.voiceKey, this.sidecarQueue, seconds * 1000, this.nowPlaying.videoId ?? null);
 			this.nativePlayback.anchorAt(seconds * 1000, Date.now());
 		} else {
 			const stream = this.nowPlaying.volume;
