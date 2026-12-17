@@ -355,6 +355,9 @@ impl Fleet {
 							seat.token = Some(token);
 							if endpoint.is_some() {
 								seat.endpoint = endpoint;
+								// A socket closed for this switch is not a removal:
+								// end the grace, and a later failure starts another.
+								seat.deadline = None;
 								connect_command(bot, &guild_id, &mut effects);
 							}
 						}
@@ -749,6 +752,26 @@ mod tests {
 		);
 		assert!(matches!(emitted(&effects)[..], [FleetEvent::Left { reason: LeaveReason::Moved, .. }]));
 		assert!(fleet.tick(now + MOVE_GRACE).is_empty());
+	}
+
+	#[test]
+	fn a_voice_server_change_during_the_grace_keeps_the_seat() {
+		let now = Instant::now();
+		let mut fleet = two_bots(now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		seat(&mut fleet, "a", "g", "c1", now);
+		fleet.on_sidecar(
+			"a",
+			VoiceEvent::Disconnected { guild_id: "g".into(), reason: "disconnected from the channel".into() },
+			now,
+		);
+		let later = now + Duration::from_millis(300);
+		fleet.on_gateway(
+			"a",
+			GatewayEvent::VoiceServer { guild_id: "g".into(), token: "t2".into(), endpoint: Some("e2".into()) },
+			later,
+		);
+		assert!(fleet.tick(now + MOVE_GRACE).is_empty(), "the reconnected seat stays");
 	}
 
 	#[test]
