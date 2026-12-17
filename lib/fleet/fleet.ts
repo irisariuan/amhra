@@ -29,6 +29,19 @@ import type {
  */
 
 export const FLEET_PROTOCOL_VERSION = 1;
+
+/**
+ * The main bot's voice command flags, for a helper's sidecar. Each helper
+ * loads its own recogniser, so a helper never keeps one loaded from start
+ * (`--recogniser-idle-minutes 0`): it loads it when its call starts listening
+ * and lets it go a minute after, and one in a server that does not listen
+ * never loads it.
+ */
+export function helperVoiceArgs(args = voiceCommandArgs()): string[] {
+	const at = args.indexOf("--recogniser-idle-minutes");
+	if (at >= 0 && args[at + 1] === "0") args[at + 1] = "1";
+	return args;
+}
 const MIN_BACKOFF_MS = 1_000;
 /** How long the fleet must stay up before a crash restarts it at the shortest delay again. */
 const STABLE_UPTIME_MS = 10 * 60_000;
@@ -180,7 +193,7 @@ export class Fleet extends EventEmitter {
 		const binary = fleetBin.path();
 		// Each helper's sidecar hears voice commands for itself, with the same
 		// wake word and recogniser as the main bot's.
-		const args = ["--sidecar", sidecarBin.path(), "--", "--cache-dir", cacheDir(), ...voiceCommandArgs()];
+		const args = ["--sidecar", sidecarBin.path(), "--", "--cache-dir", cacheDir(), ...helperVoiceArgs()];
 		const clients = `${process.cwd()}/data/youtube-clients.json`;
 		if (existsSync(clients)) args.push("--profiles", clients);
 		dcb.log(`Starting the helper fleet: ${binary}`);

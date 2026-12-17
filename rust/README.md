@@ -1068,6 +1068,12 @@ accounts that play in other channels of the same server at the same time.
   (`lib/fleet/scope.ts`). Helpers play queue 1 only; extra queues mix into the
   main bot. Radio stays with the main bot. Each helper hears voice commands said in its
   own channel, through its own sidecar (same wake word and recogniser).
+- **Memory per helper.** Each helper's sidecar loads its own recogniser (about
+  1–2 GB for Qwen3 or Whisper) while its call listens, and its own speech
+  model while it makes a new phrase, so plan RAM for the main bot plus one more per helper listening at
+  once. A helper lets its recogniser go after the idle time
+  (`VOICE_RECOGNISER_IDLE_MINUTES`, at least 1 minute for helpers even when the
+  main bot uses 0), and one in a server with voice commands off never loads it.
 - **Tokens** are added on the dashboard's admin Overview and kept in the
   database encrypted (AES-256-GCM) with `HELPER_TOKEN_KEY` from `.env`. They
   never leave the bot again. Without the key, adding one is refused.
