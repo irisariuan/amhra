@@ -1029,6 +1029,9 @@ before where the name ended plus what had been heard by the time it fired
 `EMHARA`. The bot saves them to `data/recordings/wake-clips` (gitignored).
 False wakes land there too, so listen before training on them:
 `training/wake/README.md` has the steps.
+Each helper's sidecar saves to the same folder with its own
+`--wake-clips-max`, counted per process, so with helpers the folder can hold up
+to that many times one more than the number of helpers.
 
 **Not measured:**
 
