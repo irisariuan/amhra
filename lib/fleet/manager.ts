@@ -3,6 +3,7 @@ import { languageText } from "../language";
 import { dcb, globalApp } from "../misc";
 import { withTimeout } from "../serverAccess";
 import { bindHelperVoice, nativeVoiceActive } from "../voice/native";
+import { bindHelperVoiceCommands } from "../voice/voiceCommands";
 import { fleet, runningFleet, stopFleet, type Fleet } from "./fleet";
 import { helperConfigs } from "./helpers";
 
@@ -71,6 +72,7 @@ async function applyHelpers(): Promise<void> {
 	if (boundFleet !== running) {
 		boundFleet = running;
 		bindHelperVoice(running, onHelperLeft);
+		bindHelperVoiceCommands(running);
 	}
 	running.setBots(configs);
 	dcb.log(`${configs.length} helper bot${configs.length === 1 ? "" : "s"} configured`);

@@ -15,9 +15,12 @@
 //!                                         └──▶ amhra-sidecar (helper 2)
 //! ```
 //!
-//! Usage: `amhra-fleet --sidecar <path> [-- <sidecar args>...]`. The sidecar
-//! args (the cache directory, the client ladder) are passed to every helper's
-//! sidecar. Frames on stdin and stdout are length-prefixed JSON, as with the
+//! Usage: `amhra-fleet --sidecar <path> [--pool-wake] [--pool-recogniser]
+//! [-- <sidecar args>...]`. The sidecar args (the cache directory, the client
+//! ladder, the voice command models) are passed to every helper's sidecar.
+//! With voice commands on, `--pool-wake` and `--pool-recogniser` have one
+//! `amhra-sidecar --model-server` hold that model for every helper, instead
+//! of each helper's sidecar loading its own (see the sidecar's `pool.rs`). Frames on stdin and stdout are length-prefixed JSON, as with the
 //! sidecar (see `protocol.rs`); logs go to stderr. Losing stdin means the bot
 //! is gone: every helper leaves and the process exits.
 
@@ -57,22 +60,39 @@ enum Input {
 struct Args {
 	sidecar: String,
 	sidecar_args: Vec<String>,
+	pool_wake: bool,
+	pool_recogniser: bool,
+}
+
+impl Args {
+	/// Voice commands are on: the helpers' sidecars load models at all.
+	fn hears(&self) -> bool {
+		self.sidecar_args.iter().any(|arg| arg == "--voice-commands")
+	}
+
+	fn pools(&self) -> bool {
+		self.hears() && (self.pool_wake || self.pool_recogniser)
+	}
 }
 
 fn parse_args() -> Result<Args, String> {
 	let mut args = std::env::args().skip(1);
 	let mut sidecar = None;
 	let mut sidecar_args = Vec::new();
+	let mut pool_wake = false;
+	let mut pool_recogniser = false;
 	while let Some(arg) = args.next() {
 		match arg.as_str() {
 			"--sidecar" => sidecar = args.next(),
+			"--pool-wake" => pool_wake = true,
+			"--pool-recogniser" => pool_recogniser = true,
 			"--" => {
 				sidecar_args.extend(args.by_ref());
 			}
 			other => return Err(format!("unknown argument {other}")),
 		}
 	}
-	Ok(Args { sidecar: sidecar.ok_or("--sidecar <path> is required")?, sidecar_args })
+	Ok(Args { sidecar: sidecar.ok_or("--sidecar <path> is required")?, sidecar_args, pool_wake, pool_recogniser })
 }
 
 /// A helper's running sidecar.
@@ -92,6 +112,8 @@ struct Runtime {
 	/// Threads seeing stopped sidecars out (or killing them), which shutdown
 	/// waits for so none is left orphaned.
 	stopping: Vec<std::thread::JoinHandle<()>>,
+	/// The shared models' socket, when any are pooled.
+	model_socket: Option<std::path::PathBuf>,
 	/// Shutting down: stopped sidecars get SHUTDOWN_STOP_GRACE.
 	shutting_down: bool,
 	generation: u64,
@@ -141,9 +163,9 @@ impl Runtime {
 					self.stop_sidecar(&bot);
 					eprintln!("[{bot}] logged out");
 				}
-				Effect::VoiceState { bot, guild_id, channel_id } => {
+				Effect::VoiceState { bot, guild_id, channel_id, deaf } => {
 					if let Some((_, handle)) = self.gateways.get(&bot) {
-						handle.voice_state(&guild_id, channel_id.as_deref());
+						handle.voice_state(&guild_id, channel_id.as_deref(), deaf);
 					}
 				}
 				Effect::Sidecar { bot, command } => self.send_to_sidecar(bot, command),
@@ -176,8 +198,19 @@ impl Runtime {
 
 	fn start_sidecar(&mut self, bot: &str) -> std::io::Result<()> {
 		let generation = self.next_generation();
+		let mut pooled = Vec::new();
+		if let Some(socket) = &self.model_socket {
+			let socket = socket.to_string_lossy().into_owned();
+			if self.args.pool_wake {
+				pooled.extend(["--pooled-wake".to_owned(), socket.clone()]);
+			}
+			if self.args.pool_recogniser {
+				pooled.extend(["--pooled-recogniser".to_owned(), socket]);
+			}
+		}
 		let mut child = Command::new(&self.args.sidecar)
 			.args(&self.args.sidecar_args)
+			.args(&pooled)
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped())
@@ -252,8 +285,8 @@ impl Runtime {
 					let effects = self.fleet.set_bots(bots);
 					self.apply(effects);
 				}
-				FleetCommand::Join { request_id, guild_id, channel_id } => {
-					let effects = self.fleet.join(request_id, guild_id, channel_id, Instant::now());
+				FleetCommand::Join { request_id, guild_id, channel_id, listen } => {
+					let effects = self.fleet.join(request_id, guild_id, channel_id, listen, Instant::now());
 					self.apply(effects);
 				}
 				FleetCommand::Leave { bot_id, guild_id } => {
@@ -366,7 +399,9 @@ async fn run(args: Args) {
 		let _ = stdin_inputs.send(Input::StdinClosed);
 	});
 
+	let models = args.pools().then(|| ModelServer::start(&args));
 	let mut state = Runtime {
+		model_socket: models.as_ref().map(|server| server.socket.clone()),
 		args,
 		fleet: Fleet::new(),
 		inputs,
@@ -418,5 +453,95 @@ async fn run(args: Args) {
 	})
 	.await;
 	drop(state);
+	if let Some(models) = models {
+		models.stop();
+	}
 	let _ = writer.join();
+}
+
+/// The one `amhra-sidecar --model-server` that holds the pooled models,
+/// started again if it dies. It exits when its stdin closes, so it goes with
+/// this process however this process ends.
+struct ModelServer {
+	socket: std::path::PathBuf,
+	stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+	thread: std::thread::JoinHandle<()>,
+}
+
+impl ModelServer {
+	fn start(args: &Args) -> Self {
+		use std::sync::atomic::Ordering;
+		let socket = std::env::temp_dir().join(format!("amhra-models-{}.sock", std::process::id()));
+		let mut command = vec!["--model-server".to_owned(), socket.to_string_lossy().into_owned()];
+		if args.pool_wake {
+			command.push("--serve-wake".to_owned());
+		}
+		if args.pool_recogniser {
+			command.push("--serve-recogniser".to_owned());
+		}
+		command.extend(args.sidecar_args.iter().cloned());
+		let binary = args.sidecar.clone();
+		let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+		let stopping = std::sync::Arc::clone(&stop);
+		let thread = std::thread::spawn(move || {
+			let mut backoff = Duration::from_secs(1);
+			while !stopping.load(Ordering::Relaxed) {
+				let started = Instant::now();
+				let spawned = Command::new(&binary)
+					.args(&command)
+					.stdin(Stdio::piped())
+					.stdout(Stdio::null())
+					.stderr(Stdio::piped())
+					.spawn();
+				let mut child = match spawned {
+					Ok(child) => child,
+					Err(error) => {
+						eprintln!("amhra-fleet: the model server would not start: {error}");
+						std::thread::sleep(backoff);
+						backoff = (backoff * 2).min(Duration::from_secs(60));
+						continue;
+					}
+				};
+				eprintln!("amhra-fleet: model server started (pid {})", child.id());
+				if let Some(stderr) = child.stderr.take() {
+					std::thread::spawn(move || {
+						for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+							eprintln!("[models] {line}");
+						}
+					});
+				}
+				// Held, not written: closing it is the signal to exit.
+				let stdin = child.stdin.take();
+				loop {
+					if stopping.load(Ordering::Relaxed) {
+						drop(stdin);
+						let deadline = Instant::now() + SHUTDOWN_STOP_GRACE;
+						while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+							std::thread::sleep(Duration::from_millis(100));
+						}
+						let _ = child.kill();
+						let _ = child.wait();
+						return;
+					}
+					if !matches!(child.try_wait(), Ok(None)) {
+						break;
+					}
+					std::thread::sleep(Duration::from_millis(200));
+				}
+				eprintln!("amhra-fleet: the model server exited; starting it again in {backoff:?}");
+				if started.elapsed() > Duration::from_secs(120) {
+					backoff = Duration::from_secs(1);
+				}
+				std::thread::sleep(backoff);
+				backoff = (backoff * 2).min(Duration::from_secs(60));
+			}
+		});
+		Self { socket, stop, thread }
+	}
+
+	fn stop(self) {
+		self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+		let _ = self.thread.join();
+		let _ = std::fs::remove_file(&self.socket);
+	}
 }

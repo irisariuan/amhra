@@ -2,7 +2,7 @@ import type { Command } from "../../lib/interaction";
 
 import { SlashCommandBuilder } from "discord.js";
 import { joinVoice, getAudioPlayer, getConnection, needsHelper } from "../../lib/voice/core";
-import { helperJoinPending, joinHelperVoice } from "../../lib/voice/native";
+import { helperConnectionIn, helperJoinPending, joinHelperVoice } from "../../lib/voice/native";
 import { runningFleet } from "../../lib/fleet/fleet";
 import { dcb } from "../../lib/misc";
 import { misc } from "../../lib/misc";
@@ -58,6 +58,17 @@ export default {
 		) {
 			return interaction.reply({
 				content: languageText("already_connected", language),
+			});
+		} else if (
+			helperConnectionIn(
+				interaction.guild.id,
+				interaction.member.voice.channel.id,
+			)
+		) {
+			// An idle helper already sits here: keep it.
+			getAudioPlayer(client, interaction.guildId, interaction.channel, language);
+			return interaction.reply({
+				content: languageText("joined_voice", language),
 			});
 		} else if (existingPlayer) {
 			existingConnection?.destroy();

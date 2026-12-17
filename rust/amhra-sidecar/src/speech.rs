@@ -632,11 +632,18 @@ mod tests {
 		speech.say("g".into(), "Playing bad guy.".into(), Voice::English);
 		speech.say("g".into(), "Playing bad guy.".into(), Voice::English);
 		settle(&heard, 4);
+		// What is to be said goes first, so the prepared phrases may still be
+		// in the making once all four are heard: wait until both are saved,
+		// rather than for a fixed time a busy machine can overrun.
+		let saved = |text: &str| store.join("m").join(file_name(text, Voice::English)).is_file();
+		let deadline = Instant::now() + Duration::from_secs(5);
+		while !(saved("Paused.") && saved("Skipping.")) && Instant::now() < deadline {
+			std::thread::sleep(Duration::from_millis(5));
+		}
 		assert_eq!(counts.spoken.load(Ordering::SeqCst), 3, "each phrase once");
 		// 9 characters, 2160 samples at 24 kHz, are 4320 at 48 kHz, twice over.
 		assert_eq!(heard.lock().unwrap()[0], ("g".to_owned(), 8640));
 		assert_eq!(heard.lock().unwrap().len(), 4);
-		std::thread::sleep(Duration::from_millis(50));
 		assert_eq!(std::fs::read_dir(store.join("m")).unwrap().count(), 2, "only the prepared phrases are saved");
 		drop(speech);
 

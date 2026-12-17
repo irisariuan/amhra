@@ -49,8 +49,9 @@ pub enum Effect {
 	Presence { bot: String, presence: Option<Presence> },
 	/// Close a helper's gateway and stop its sidecar.
 	Logout { bot: String },
-	/// Op 4 on a helper's gateway.
-	VoiceState { bot: String, guild_id: String, channel_id: Option<String> },
+	/// Op 4 on a helper's gateway. Deafened where its sidecar does not
+	/// listen, so Discord sends it nobody's audio there.
+	VoiceState { bot: String, guild_id: String, channel_id: Option<String>, deaf: bool },
 	/// A command for a helper's sidecar, starting it first if need be.
 	Sidecar { bot: String, command: VoiceCommand },
 	Emit(FleetEvent),
@@ -79,6 +80,10 @@ struct Seat {
 	ready: bool,
 	/// Playback commands that arrived before the sidecar heard of the server.
 	pending: Vec<VoiceCommand>,
+	/// Voice commands are on in this server: the helper's sidecar listens
+	/// for the wake word. Kept from `Join` and every `SetListen`, so a
+	/// reconnect hands the sidecar the latest.
+	listen: bool,
 }
 
 #[derive(Debug)]
@@ -216,7 +221,7 @@ impl Fleet {
 	}
 
 	/// Seat the first free helper in `channel_id`.
-	pub fn join(&mut self, request_id: String, guild_id: String, channel_id: String, now: Instant) -> Vec<Effect> {
+	pub fn join(&mut self, request_id: String, guild_id: String, channel_id: String, listen: bool, now: Instant) -> Vec<Effect> {
 		let Some(bot) = self.bots.iter_mut().find(|bot| bot.free_in(&guild_id)) else {
 			return vec![Effect::Emit(FleetEvent::JoinFailed { request_id, guild_id, reason: JoinFailure::NoFreeBot })];
 		};
@@ -229,7 +234,7 @@ impl Fleet {
 		} else {
 			(Phase::Joining, now + JOIN_TIMEOUT, Some(channel_id.clone()))
 		};
-		effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id: guild_id.clone(), channel_id: target });
+		effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id: guild_id.clone(), channel_id: target, deaf: !listen });
 		bot.seats.insert(
 			guild_id,
 			Seat {
@@ -242,6 +247,7 @@ impl Fleet {
 				endpoint: None,
 				ready: false,
 				pending: Vec::new(),
+				listen,
 			},
 		);
 		self.dirty = true;
@@ -260,7 +266,7 @@ impl Fleet {
 			// still stand down anything left in the channel.
 			_ => {
 				if self.bot_mut(bot_id).is_some() {
-					effects.push(Effect::VoiceState { bot: bot_id.to_owned(), guild_id: guild_id.to_owned(), channel_id: None });
+					effects.push(Effect::VoiceState { bot: bot_id.to_owned(), guild_id: guild_id.to_owned(), channel_id: None, deaf: false });
 				}
 				effects.push(Effect::Emit(FleetEvent::Left {
 					bot_id: bot_id.to_owned(),
@@ -284,13 +290,31 @@ impl Fleet {
 		let Some(guild_id) = command.guild_id().map(str::to_owned) else {
 			return vec![Effect::Sidecar { bot: bot_id.to_owned(), command }];
 		};
+		let mut effects = Vec::new();
+		if let (VoiceCommand::SetListen { listen, .. }, Some(seat)) = (&command, bot.seats.get_mut(&guild_id))
+			&& seat.listen != *listen
+		{
+			seat.listen = *listen;
+			// Deafened or not to match, once its op 4 has gone.
+			if seat.phase != Phase::Clearing {
+				effects.push(Effect::VoiceState {
+					bot: bot_id.to_owned(),
+					guild_id: guild_id.clone(),
+					channel_id: Some(seat.channel_id.clone()),
+					deaf: !*listen,
+				});
+			}
+		}
 		match bot.seats.get_mut(&guild_id) {
-			Some(seat) if seat.phase == Phase::Connected => vec![Effect::Sidecar { bot: bot_id.to_owned(), command }],
+			Some(seat) if seat.phase == Phase::Connected => {
+				effects.push(Effect::Sidecar { bot: bot_id.to_owned(), command });
+				effects
+			}
 			Some(seat) => {
 				if seat.pending.len() < MAX_PENDING {
 					seat.pending.push(command);
 				}
-				Vec::new()
+				effects
 			}
 			// A stop for a server the fleet has no seat in still goes through:
 			// if the two sides disagree, dropping the one command that ends
@@ -352,7 +376,7 @@ impl Fleet {
 					&& !bot.seats.contains_key(&guild_id)
 				{
 					bot.strays.insert(guild_id.clone(), channel);
-					effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id, channel_id: None });
+					effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id, channel_id: None, deaf: false });
 				}
 			}
 			GatewayEvent::GuildUnavailable { guild_id } => {
@@ -485,7 +509,7 @@ fn voice_state(
 		match channel_id {
 			Some(channel) => {
 				bot.strays.insert(guild_id.clone(), channel);
-				effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id, channel_id: None });
+				effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id, channel_id: None, deaf: false });
 			}
 			None => {
 				bot.strays.remove(&guild_id);
@@ -533,6 +557,7 @@ fn start_join(bot: &mut Bot, guild_id: &str, now: Instant, effects: &mut Vec<Eff
 		bot: bot.id.clone(),
 		guild_id: guild_id.to_owned(),
 		channel_id: Some(seat.channel_id.clone()),
+		deaf: !seat.listen,
 	});
 }
 
@@ -577,8 +602,7 @@ fn connect_command(bot: &Bot, guild_id: &str, effects: &mut Vec<Effect>) {
 			session_id,
 			endpoint,
 			token,
-			// Helpers only play: voice commands stay with the main bot.
-			listen: false,
+			listen: seat.listen,
 		},
 	});
 }
@@ -595,7 +619,7 @@ fn end_seat(bot: &mut Bot, guild_id: &str, reason: LeaveReason, leave_voice: boo
 		});
 	}
 	if leave_voice {
-		effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id: guild_id.to_owned(), channel_id: None });
+		effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id: guild_id.to_owned(), channel_id: None, deaf: false });
 	}
 	effects.push(Effect::Emit(if seat.phase == Phase::Connected {
 		FleetEvent::Left { bot_id: bot.id.clone(), guild_id: guild_id.to_owned(), reason }
@@ -668,7 +692,7 @@ mod tests {
 	fn the_first_free_helper_is_sent_and_reported_once_seated() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		let effects = fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		let effects = fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		assert!(matches!(&effects[..], [Effect::VoiceState { bot, channel_id: Some(c), .. }] if bot == "a" && c == "c1"));
 
 		let effects = seat(&mut fleet, "a", "g", "c1", now);
@@ -676,12 +700,12 @@ mod tests {
 		assert!(matches!(emitted(&effects)[..], [FleetEvent::Joined { bot_id, user_id, .. }] if bot_id == "a" && user_id == "user-a"));
 
 		// A second channel in the same server gets the next helper.
-		let effects = fleet.join("r2".into(), "g".into(), "c2".into(), now);
+		let effects = fleet.join("r2".into(), "g".into(), "c2".into(), false, now);
 		assert!(matches!(&effects[..], [Effect::VoiceState { bot, .. }] if bot == "b"));
 		seat(&mut fleet, "b", "g", "c2", now);
 
 		// A third has nobody left.
-		let effects = fleet.join("r3".into(), "g".into(), "c3".into(), now);
+		let effects = fleet.join("r3".into(), "g".into(), "c3".into(), false, now);
 		assert!(matches!(emitted(&effects)[..], [FleetEvent::JoinFailed { reason: JoinFailure::NoFreeBot, .. }]));
 	}
 
@@ -690,11 +714,11 @@ mod tests {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
 		fleet.on_gateway("a", GatewayEvent::GuildUnavailable { guild_id: "g".into() }, now);
-		let effects = fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		let effects = fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		assert!(matches!(&effects[..], [Effect::VoiceState { bot, .. }] if bot == "b"));
 		// Back again, it can be chosen
 		fleet.on_gateway("a", GatewayEvent::GuildAvailable { guild_id: "g".into(), own_channel: None }, now);
-		let effects = fleet.join("r2".into(), "g".into(), "c2".into(), now);
+		let effects = fleet.join("r2".into(), "g".into(), "c2".into(), false, now);
 		assert!(matches!(&effects[..], [Effect::VoiceState { bot, .. }] if bot == "a"));
 	}
 
@@ -702,12 +726,12 @@ mod tests {
 	fn a_helper_busy_in_one_server_is_free_in_another() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		seat(&mut fleet, "a", "g", "c1", now);
-		fleet.join("r2".into(), "g".into(), "c2".into(), now);
+		fleet.join("r2".into(), "g".into(), "c2".into(), false, now);
 		seat(&mut fleet, "b", "g", "c2", now);
 		// b is busy in g, but h is another server.
-		let effects = fleet.join("r3".into(), "h".into(), "x".into(), now);
+		let effects = fleet.join("r3".into(), "h".into(), "x".into(), false, now);
 		assert!(matches!(&effects[..], [Effect::VoiceState { bot, .. }] if bot == "b"));
 	}
 
@@ -715,7 +739,7 @@ mod tests {
 	fn a_moved_helper_stops_and_leaves() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		seat(&mut fleet, "a", "g", "c1", now);
 		let effects = fleet.on_gateway(
 			"a",
@@ -726,7 +750,7 @@ mod tests {
 		assert!(effects.iter().any(|e| matches!(e, Effect::VoiceState { channel_id: None, .. })));
 		assert!(matches!(emitted(&effects)[..], [FleetEvent::Left { reason: LeaveReason::Moved, .. }]));
 		// And it is free again.
-		let effects = fleet.join("r2".into(), "g".into(), "c9".into(), now);
+		let effects = fleet.join("r2".into(), "g".into(), "c9".into(), false, now);
 		assert!(matches!(&effects[..], [Effect::VoiceState { bot, .. }] if bot == "a"));
 	}
 
@@ -734,7 +758,7 @@ mod tests {
 	fn a_disconnected_helper_is_freed_without_another_leave() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		seat(&mut fleet, "a", "g", "c1", now);
 		let effects = fleet.on_gateway(
 			"a",
@@ -749,7 +773,7 @@ mod tests {
 	fn the_sidecar_answering_our_own_disconnect_is_quiet() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		seat(&mut fleet, "a", "g", "c1", now);
 		fleet.leave("a", "g");
 		let effects =
@@ -761,7 +785,7 @@ mod tests {
 	fn a_lost_voice_connection_frees_the_helper() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		seat(&mut fleet, "a", "g", "c1", now);
 		let effects = fleet.on_sidecar(
 			"a",
@@ -780,7 +804,7 @@ mod tests {
 	fn a_move_reported_after_the_voice_socket_closed_is_still_a_move() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		seat(&mut fleet, "a", "g", "c1", now);
 		let effects = fleet.on_sidecar(
 			"a",
@@ -802,7 +826,7 @@ mod tests {
 	fn a_voice_server_change_during_the_grace_keeps_the_seat() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		seat(&mut fleet, "a", "g", "c1", now);
 		fleet.on_sidecar(
 			"a",
@@ -822,7 +846,7 @@ mod tests {
 	fn a_removal_reported_after_the_voice_socket_closed_is_a_removal() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		seat(&mut fleet, "a", "g", "c1", now);
 		fleet.on_sidecar(
 			"a",
@@ -842,7 +866,7 @@ mod tests {
 	fn an_unanswered_join_times_out() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		assert!(fleet.tick(now + Duration::from_secs(1)).is_empty());
 		let effects = fleet.tick(now + JOIN_TIMEOUT);
 		assert!(effects.iter().any(|e| matches!(e, Effect::VoiceState { channel_id: None, .. })));
@@ -853,7 +877,7 @@ mod tests {
 	fn commands_sent_while_joining_are_held_until_seated() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		let play: VoiceCommand = serde_json::from_str(r#"{"type":"play","guildId":"g","trackId":"x"}"#).unwrap();
 		assert!(fleet.voice("a", play).is_empty());
 		let effects = seat(&mut fleet, "a", "g", "c1", now);
@@ -887,7 +911,7 @@ mod tests {
 			fleet.on_gateway("a", GatewayEvent::GuildAvailable { guild_id: "g".into(), own_channel: Some("old".into()) }, now);
 		assert!(matches!(&effects[..], [Effect::VoiceState { channel_id: None, .. }]));
 		// Asked to join before the leave lands: it waits for the leave.
-		let effects = fleet.join("r".into(), "g".into(), "new".into(), now);
+		let effects = fleet.join("r".into(), "g".into(), "new".into(), false, now);
 		assert!(matches!(&effects[..], [Effect::VoiceState { channel_id: None, .. }]));
 		let effects = fleet.on_gateway(
 			"a",
@@ -901,7 +925,7 @@ mod tests {
 	fn dropping_a_helper_frees_its_seats_and_logs_it_out() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		seat(&mut fleet, "a", "g", "c1", now);
 		let effects = fleet.set_bots(vec![config("b")]);
 		assert!(effects.iter().any(|e| matches!(e, Effect::Logout { bot } if bot == "a")));
@@ -925,7 +949,7 @@ mod tests {
 		let mut fleet = Fleet::new();
 		fleet.set_bots(vec![config("a")]);
 		online(&mut fleet, "a", &["g"], now);
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		seat(&mut fleet, "a", "g", "c1", now);
 		let presence = Presence {
 			status: PresenceStatus::Idle,
@@ -952,7 +976,7 @@ mod tests {
 	fn a_sidecar_exit_frees_every_seat_it_held() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
-		fleet.join("r1".into(), "h".into(), "x".into(), now);
+		fleet.join("r1".into(), "h".into(), "x".into(), false, now);
 		seat(&mut fleet, "b", "h", "x", now);
 		let effects = fleet.on_sidecar_exited("b");
 		assert!(!effects.iter().any(|e| matches!(e, Effect::Sidecar { .. })));
@@ -965,7 +989,7 @@ mod tests {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
 		fleet.take_dirty();
-		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
 		assert!(fleet.take_dirty());
 		assert_eq!(fleet.status()[0].seats, vec![SeatStatus { guild_id: "g".into(), channel_id: "c1".into(), ready: false }]);
 		seat(&mut fleet, "a", "g", "c1", now);
@@ -973,5 +997,27 @@ mod tests {
 		let status = &fleet.status()[0];
 		assert_eq!(status.seats, vec![SeatStatus { guild_id: "g".into(), channel_id: "c1".into(), ready: true }]);
 		assert_eq!(status.user_id.as_deref(), Some("user-a"));
+	}
+
+	#[test]
+	fn a_helper_listens_where_voice_commands_are_on_and_keeps_it_across_a_reconnect() {
+		let now = Instant::now();
+		let mut fleet = two_bots(now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), true, now);
+		let effects = seat(&mut fleet, "a", "g", "c1", now);
+		assert!(effects.iter().any(|e| matches!(e, Effect::Sidecar { command: VoiceCommand::Connect { listen: true, .. }, .. })));
+
+		// Turned off from the dashboard while seated: passed on, and kept.
+		let effects = fleet.voice("a", VoiceCommand::SetListen { guild_id: "g".into(), listen: false });
+		assert!(matches!(
+			&effects[..],
+			[Effect::VoiceState { channel_id: Some(_), deaf: true, .. }, Effect::Sidecar { command: VoiceCommand::SetListen { listen: false, .. }, .. }]
+		));
+		let effects = fleet.on_gateway(
+			"a",
+			GatewayEvent::VoiceServer { guild_id: "g".into(), token: "t2".into(), endpoint: Some("e2".into()) },
+			now,
+		);
+		assert!(effects.iter().any(|e| matches!(e, Effect::Sidecar { command: VoiceCommand::Connect { listen: false, .. }, .. })));
 	}
 }

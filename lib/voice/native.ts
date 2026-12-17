@@ -10,6 +10,7 @@ import { gapBefore } from "./queuePlan";
 import { dropExtraQueues, findQueue } from "./queues";
 import { JoinRefused, runningFleet, type HelperSeat } from "../fleet/fleet";
 import { helperPlayers } from "../fleet/players";
+import { guildListens } from "./voiceSetting";
 import {
 	joinVoiceViaSidecar,
 	LeftVoiceError,
@@ -304,10 +305,15 @@ export function joinHelperVoice(channel: VoiceBasedChannel): Promise<NativeConne
 	const join = (async () => {
 		const fleet = runningFleet();
 		if (!fleet) throw new JoinRefused("notRunning");
-		const seat = await fleet.join(channel.guild.id, channel.id);
+		const listen = guildListens(channel.guild.id);
+		const seat = await fleet.join(channel.guild.id, channel.id, listen);
 		const guildId = channel.guild.id;
 		// A `left` that came with the `joined` has already run: don't save a dead seat
 		if (!fleet.isSeated(seat.botId, guildId)) throw new JoinRefused("botLost");
+		// Listening was turned on or off while it joined, before its seat was known.
+		if (guildListens(guildId) !== listen) {
+			fleet.voice(seat.botId, { type: "setListen", guildId, listen: !listen });
+		}
 		const connection = new NativeConnection(
 			guildId,
 			channel.id,

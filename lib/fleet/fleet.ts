@@ -7,6 +7,20 @@ import { dcb, globalApp } from "../misc";
 import { cacheDir } from "../voice/cache";
 import { nativeBinary } from "../voice/nativeBinary";
 import { parseEvent, sidecarBin, type SidecarCommand, type SidecarEvent } from "../voice/sidecar";
+import { readSetting, type Setting } from "../setting";
+import { voiceCommandArgs } from "../voice/voiceSetting";
+
+/**
+ * Which voice command models the helpers share through one model server
+ * (pooled) instead of each loading its own: by default the recogniser, the
+ * big one, and not the wake word, which is small and hears everyone.
+ */
+export function helperModelArgs(setting: Setting = readSetting()): string[] {
+	const args: string[] = [];
+	if (setting.HELPER_WAKE_MODEL === "pooled") args.push("--pool-wake");
+	if (setting.HELPER_RECOGNISER_MODEL !== "separate") args.push("--pool-recogniser");
+	return args;
+}
 import type {
 	BotConfig,
 	BotStatus,
@@ -28,6 +42,19 @@ import type {
  */
 
 export const FLEET_PROTOCOL_VERSION = 1;
+
+/**
+ * The main bot's voice command flags, for a helper's sidecar. Each helper
+ * loads its own recogniser, so a helper never keeps one loaded from start
+ * (`--recogniser-idle-minutes 0`): it loads it when its call starts listening
+ * and lets it go a minute after, and one in a server that does not listen
+ * never loads it.
+ */
+export function helperVoiceArgs(args = voiceCommandArgs()): string[] {
+	const at = args.indexOf("--recogniser-idle-minutes");
+	if (at >= 0 && args[at + 1] === "0") args[at + 1] = "1";
+	return args;
+}
 const MIN_BACKOFF_MS = 1_000;
 /** How long the fleet must stay up before a crash restarts it at the shortest delay again. */
 const STABLE_UPTIME_MS = 10 * 60_000;
@@ -177,7 +204,9 @@ export class Fleet extends EventEmitter {
 		if (this.child) return;
 		this.stopping = false;
 		const binary = fleetBin.path();
-		const args = ["--sidecar", sidecarBin.path(), "--", "--cache-dir", cacheDir()];
+		// Each helper's sidecar hears voice commands for itself, with the same
+		// wake word and recogniser as the main bot's.
+		const args = ["--sidecar", sidecarBin.path(), ...helperModelArgs(), "--", "--cache-dir", cacheDir(), ...helperVoiceArgs()];
 		const clients = `${process.cwd()}/data/youtube-clients.json`;
 		if (existsSync(clients)) args.push("--profiles", clients);
 		dcb.log(`Starting the helper fleet: ${binary}`);
@@ -264,8 +293,20 @@ export class Fleet extends EventEmitter {
 		return this.send({ type: "voice", botId, command });
 	}
 
-	/** Seat a free helper in this channel. Rejects with {@link JoinRefused}. */
-	join(guildId: string, channelId: string): Promise<HelperSeat> {
+	/**
+	 * A command for every helper's sidecar that is running, such as a
+	 * setting. One whose sidecar is not running drops it, and is told again
+	 * on its next `hello`.
+	 */
+	broadcast(command: SidecarCommand) {
+		for (const bot of this.bots) this.voice(bot.id, command);
+	}
+
+	/**
+	 * Seat a free helper in this channel, listening for voice commands if
+	 * `listen`. Rejects with {@link JoinRefused}.
+	 */
+	join(guildId: string, channelId: string, listen = false): Promise<HelperSeat> {
 		if (!this.child) return Promise.reject(new JoinRefused("notRunning"));
 		const requestId = randomUUID();
 		return new Promise((resolve, reject) => {
@@ -274,7 +315,7 @@ export class Fleet extends EventEmitter {
 				reject(new JoinRefused("timedOut"));
 			}, JOIN_WAIT_MS);
 			this.joins.set(requestId, { resolve, reject, timer });
-			this.send({ type: "join", requestId, guildId, channelId });
+			this.send({ type: "join", requestId, guildId, channelId, listen });
 		});
 	}
 

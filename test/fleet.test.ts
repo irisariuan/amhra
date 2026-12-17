@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { Fleet, JoinRefused, fleetBin, helperInvite, parseFleetEvent } from "../lib/fleet/fleet";
+import { Fleet, JoinRefused, fleetBin, helperInvite, helperModelArgs, helperVoiceArgs, parseFleetEvent } from "../lib/fleet/fleet";
 import { looksLikeBotToken, openToken, sealToken, tokenUserId } from "../lib/fleet/helpers";
 import { scopeOf, scopedChannel, withVoiceScope } from "../lib/fleet/scope";
 import { guildOfKey, helperKey, helperOfKey } from "../lib/voice/native";
@@ -55,6 +55,17 @@ describe("invites", () => {
 		expect(url.searchParams.get("guild_id")).toBe("222");
 		expect(url.searchParams.get("disable_guild_select")).toBe("true");
 		expect(new URL(helperInvite("111")).searchParams.has("guild_id")).toBe(false);
+	});
+});
+
+describe("helper voice flags", () => {
+	test("a helper never keeps its recogniser loaded from start", () => {
+		expect(helperVoiceArgs(["--voice-commands", "--recogniser-idle-minutes", "0"])).toEqual([
+			"--voice-commands",
+			"--recogniser-idle-minutes",
+			"1",
+		]);
+		expect(helperVoiceArgs(["--recogniser-idle-minutes", "5"])).toEqual(["--recogniser-idle-minutes", "5"]);
 	});
 });
 
@@ -192,5 +203,21 @@ describeBuilt("the fleet process", () => {
 		expect((error as JoinRefused).reason).toBe("noFreeBot");
 		expect(fleet.busy()).toBe(false);
 		expect(fleet.hasFreeHelper("g")).toBe(false);
+	});
+});
+
+describe("helperModelArgs", () => {
+	test("shares the recogniser and not the wake word by default", () => {
+		expect(helperModelArgs({} as never)).toEqual(["--pool-recogniser"]);
+	});
+	test("each model can be pooled or separate on its own", () => {
+		expect(helperModelArgs({ HELPER_WAKE_MODEL: "pooled", HELPER_RECOGNISER_MODEL: "pooled" } as never)).toEqual([
+			"--pool-wake",
+			"--pool-recogniser",
+		]);
+		expect(helperModelArgs({ HELPER_WAKE_MODEL: "pooled", HELPER_RECOGNISER_MODEL: "separate" } as never)).toEqual([
+			"--pool-wake",
+		]);
+		expect(helperModelArgs({ HELPER_WAKE_MODEL: "separate", HELPER_RECOGNISER_MODEL: "separate" } as never)).toEqual([]);
 	});
 });

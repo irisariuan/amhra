@@ -298,6 +298,16 @@ export interface Setting {
 	/** Threads for speech recognition. Defaults to 2. */
 	VOICE_RECOGNISER_THREADS?: number;
 	/**
+	 * Whether the helper bots share one wake word model ("pooled") or each
+	 * load their own ("separate", the default).
+	 */
+	HELPER_WAKE_MODEL?: "pooled" | "separate";
+	/**
+	 * Whether the helper bots share one speech recognition model ("pooled",
+	 * the default) or each load their own ("separate").
+	 */
+	HELPER_RECOGNISER_MODEL?: "pooled" | "separate";
+	/**
 	 * Minutes the speech recogniser's model (about 1GB for Qwen3-ASR) stays
 	 * in memory with nothing to recognise. It loads on the first wake word,
 	 * while the command is still being said. 0 loads it at startup and keeps

@@ -1034,6 +1034,9 @@ before where the name ended plus what had been heard by the time it fired
 `EMHARA`. The bot saves them to `data/recordings/wake-clips` (gitignored).
 False wakes land there too, so listen before training on them:
 `training/wake/README.md` has the steps.
+Each helper's sidecar saves to the same folder with its own
+`--wake-clips-max`, counted per process, so with helpers the folder can hold up
+to that many times one more than the number of helpers.
 
 **Not measured:**
 
@@ -1071,7 +1074,19 @@ accounts that play in other channels of the same server at the same time.
 - **Which bot a command means.** A command acts on the bot in the caller's
   voice channel: a helper if one sits there, otherwise the main bot
   (`lib/fleet/scope.ts`). Helpers play queue 1 only; extra queues mix into the
-  main bot. Radio and voice commands stay with the main bot.
+  main bot. Radio stays with the main bot. Each helper hears voice commands said in its
+  own channel, through its own sidecar (same wake word and recogniser).
+  `HELPER_WAKE_MODEL` and `HELPER_RECOGNISER_MODEL` (each `pooled` or
+  `separate`; defaults separate and pooled) choose which of those models the
+  helpers share through one `amhra-sidecar --model-server` that the fleet
+  runs, instead of each sidecar loading its own (`voice_commands/pool.rs`).
+- **Memory per helper.** With `HELPER_RECOGNISER_MODEL` separate, each
+  helper's sidecar loads its own recogniser (about 1–2 GB for Qwen3 or
+  Whisper) while its call listens; pooled, one is shared by them all. Each
+  still loads its own speech model while it makes a new phrase. Separate,
+  plan RAM for the main bot plus one recogniser per helper listening at once. A helper lets its recogniser go after the idle time
+  (`VOICE_RECOGNISER_IDLE_MINUTES`, at least 1 minute for helpers even when the
+  main bot uses 0), and one in a server with voice commands off never loads it.
 - **Tokens** are added on the dashboard's admin Overview and kept in the
   database encrypted (AES-256-GCM) with `HELPER_TOKEN_KEY` from `.env`. They
   never leave the bot again. Without the key, adding one is refused.
