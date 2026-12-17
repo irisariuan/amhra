@@ -1,14 +1,42 @@
 import { describe, expect, test } from "bun:test";
 import { ApplicationCommandOptionType, ApplicationCommandType } from "discord.js";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { commandKey, localeProblems, localizeCommand, type CommandJson, type CommandLocale } from "../lib/commandLocale";
 
-// The commands reach the database module, which only wants a URL to exist;
-// nothing here connects.
-process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
-const { loadCommandsJson } = await import("../lib/core");
-const commands: CommandJson[] = [...(await loadCommandsJson("slash")), ...(await loadCommandsJson("context"))];
+/**
+ * The commands as Discord is sent them. Loaded in a process of their own:
+ * other test files replace modules the commands import (mock.module lasts
+ * for the whole run), which would break or change them here. They reach the
+ * database module, which only wants a URL to exist; nothing connects.
+ */
+function loadCommands(): CommandJson[] {
+	const out = join(mkdtempSync(join(tmpdir(), "amhra-commands-")), "commands.json");
+	const script = `
+		await import("./test/preload.ts");
+		const { loadCommandsJson } = await import("./lib/core.ts");
+		const all = [...(await loadCommandsJson("slash")), ...(await loadCommandsJson("context"))];
+		await Bun.write(process.env.COMMANDS_OUT, JSON.stringify(all));
+		process.exit(0);
+	`;
+	const run = Bun.spawnSync([process.execPath, "-e", script], {
+		cwd: process.cwd(),
+		env: {
+			...process.env,
+			COMMANDS_OUT: out,
+			DATABASE_URL: process.env.DATABASE_URL ?? "postgresql://test:test@localhost:5432/test",
+		},
+	});
+	try {
+		return JSON.parse(readFileSync(out, "utf8"));
+	} catch {
+		throw new Error(`Could not load the commands:\n${run.stderr.toString()}`);
+	} finally {
+		rmSync(dirname(out), { recursive: true, force: true });
+	}
+}
+const commands = loadCommands();
 
 const TRANSLATED = ["ja", "ko", "zhTw"] as const;
 const locales = (lang: string): Record<string, CommandLocale> =>
