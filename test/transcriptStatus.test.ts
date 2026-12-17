@@ -173,6 +173,19 @@ describe("TranscriptStatus", () => {
 		expect(dropped.contents.at(-1)).toBe("model generating\nsaid");
 	});
 
+	test("settling a line the timer already settled edits nothing more", async () => {
+		const wordings = (stage: TranscriptStage, settled?: boolean) =>
+			WORDINGS[stage].map((wording) => (settled ? wording : `${wording} <a:loading1:1>`));
+		const { clock, advance } = fakeClock();
+		const { message, contents } = fakeMessage();
+		const status = new TranscriptStatus(Promise.resolve(message), "listening", wordings, clock);
+		advance(ROTATE_FOR_MS + ROTATE_MS);
+		await settle();
+		const edits = contents.length;
+		await status.settle();
+		expect(contents.length).toBe(edits);
+	});
+
 	test("a status that could not be posted edits nothing", async () => {
 		const { clock, advance } = fakeClock();
 		const status = new TranscriptStatus<EditableMessage>(
