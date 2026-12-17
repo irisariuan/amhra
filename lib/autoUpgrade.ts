@@ -12,6 +12,8 @@ import {
 import { listenersIn } from "./voice/leave";
 import { extraQueues } from "./voice/queues";
 import { hasSchedule } from "./voice/schedule";
+import { helperPlayers } from "./fleet/players";
+import { sweepFleetUpgrade } from "./fleet/fleet";
 
 /**
  * The bot restarting itself into a new release once nobody would notice.
@@ -44,7 +46,9 @@ export function guildActivity(client: CustomClient): GuildActivity[] {
 	const activity: GuildActivity[] = [];
 	for (const guildId of client.guilds.cache.keys()) {
 		const player = client.player.get(guildId);
-		const queues = [...(player ? [player] : []), ...extraQueues(guildId)];
+		// Helpers' players too: a full upgrade restarts them along with the bot.
+		const helpers = [...helperPlayers.values()].filter((helper) => helper.guildId === guildId);
+		const queues = [...(player ? [player] : []), ...extraQueues(guildId), ...helpers];
 		activity.push({
 			guildId,
 			busy: queues.some(
@@ -90,7 +94,11 @@ export function startAutoUpgrade(
 	const sweep = () => {
 		if (leaving) return;
 		// The Rust binary moves on per server, without waiting for quiet.
-		if (supervised()) void sweepNativeUpgrade();
+		if (supervised()) {
+			void sweepNativeUpgrade();
+			// The helpers' process moves on once none of them is playing.
+			sweepFleetUpgrade();
+		}
 		let plan: UpgradePlan;
 		try {
 			plan = planUpgrade({

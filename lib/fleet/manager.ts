@@ -1,0 +1,64 @@
+import type { CustomAudioPlayer, CustomClient } from "../custom";
+import { languageText } from "../language";
+import { dcb, globalApp } from "../misc";
+import { bindHelperVoice, nativeVoiceActive } from "../voice/native";
+import { fleet, runningFleet, stopFleet, type Fleet } from "./fleet";
+import { helperConfigs } from "./helpers";
+
+/**
+ * Starting the helper fleet and keeping its list of helpers in step with the
+ * database.
+ *
+ * Helpers play through the Rust voice path only, so nothing starts unless that
+ * path is on (`USE_RUST_VOICE`) and at least one helper is added. Adding or
+ * removing one from the dashboard calls {@link refreshHelpers}, which logs the
+ * new list in without a restart.
+ */
+
+let boundClient: CustomClient | null = null;
+let boundFleet: Fleet | null = null;
+
+/** Tell a helper's channel why its music stopped, when it was not asked to. */
+function onHelperLeft(player: CustomAudioPlayer, reason: string) {
+	if (reason !== "moved") return;
+	const channel = player.channel;
+	if (!channel?.isSendable()) return;
+	channel
+		.send(languageText("helper_moved", player.currentLanguage))
+		.catch((error) => dcb.log(`Could not say why a helper stopped: ${error}`));
+}
+
+/** Load the helpers and start the fleet when there are any. Safe to call often. */
+export async function refreshHelpers(client: CustomClient | null = boundClient): Promise<void> {
+	if (client) boundClient = client;
+	if (!nativeVoiceActive()) return;
+	let configs: { id: string; token: string }[];
+	try {
+		configs = await helperConfigs();
+	} catch (error) {
+		globalApp.err("Could not read the helper bots:", error);
+		return;
+	}
+	if (!configs.length) {
+		// Nothing to log in. A running fleet logs everyone out but stays up,
+		// so adding one again is instant.
+		runningFleet()?.setBots([]);
+		return;
+	}
+	const running = fleet();
+	if (!running) {
+		globalApp.warn("Helper bots are added but the amhra-fleet binary is missing. Build it with: bun run build:native");
+		return;
+	}
+	if (boundFleet !== running) {
+		boundFleet = running;
+		bindHelperVoice(running, onHelperLeft);
+	}
+	running.setBots(configs);
+	dcb.log(`${configs.length} helper bot${configs.length === 1 ? "" : "s"} configured`);
+}
+
+export function stopHelpers() {
+	stopFleet();
+	boundFleet = null;
+}

@@ -694,5 +694,13 @@
 	"MANAGERS_NOT_LISTED": "{role} was not allowed to change anything.",
 	"MANAGERS_NONE": "No roles can change my settings here. Administrators always can.",
 	"MANAGERS_LIST": "Roles that can change my settings here (administrators always can):\n{list}",
-	"MANAGERS_TOO_MANY": "That is too many roles. Remove one first."
+	"MANAGERS_TOO_MANY": "That is too many roles. Remove one first.",
+	"NO_FREE_HELPER": "I'm already playing in another channel, and no helper bot is free to come to yours. Use /addbots to invite more helpers.",
+	"HELPER_ONE_QUEUE": "Helper bots play one queue. Leave the queue option empty here.",
+	"HELPER_MOVED": "I was moved to another channel, so I stopped playing. Use /play to start again.",
+	"ADD_BOTS": "Press each button and choose Authorize to add {count} helper bot(s). Helpers play music in other voice channels while I'm busy in one.",
+	"ADD_BOTS_NO_PERMISSION": "Only members with Manage Server can add the helper bots.",
+	"NO_HELPERS": "No helper bots are set up yet. An admin can add them on the dashboard.",
+	"HELPERS_ALL_HERE": "Every helper bot is already in this server.",
+	"HELPER_LABEL": "Add helper {n}"
 }

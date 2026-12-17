@@ -725,5 +725,13 @@
 	"MANAGERS_NOT_LISTED": "{role} 本來就沒有變更權限。",
 	"MANAGERS_NONE": "這個伺服器沒有可以變更我設定的身分組。管理員一律可以變更。",
 	"MANAGERS_LIST": "這個伺服器中可以變更我設定的身分組（管理員一律可以）：\n{list}",
-	"MANAGERS_TOO_MANY": "身分組太多了，請先移除一個。"
+	"MANAGERS_TOO_MANY": "身分組太多了，請先移除一個。",
+	"NO_FREE_HELPER": "我已經在另一個頻道播放，而且沒有空閒的小幫手機器人可以過來。用 /addbots 邀請更多小幫手。",
+	"HELPER_ONE_QUEUE": "小幫手機器人只播放一個佇列，這裡請留空佇列選項。",
+	"HELPER_MOVED": "我被移到其他頻道，所以停止播放了。用 /play 重新開始。",
+	"ADD_BOTS": "逐一按下按鈕並選「授權」，加入 {count} 個小幫手機器人。我在一個頻道忙時，小幫手會在其他語音頻道播放音樂。",
+	"ADD_BOTS_NO_PERMISSION": "只有擁有「管理伺服器」權限的成員可以加入小幫手機器人。",
+	"NO_HELPERS": "還沒有設定任何小幫手機器人。管理員可以在控制台加入。",
+	"HELPERS_ALL_HERE": "所有小幫手機器人都已經在這個伺服器了。",
+	"HELPER_LABEL": "加入小幫手 {n}"
 }

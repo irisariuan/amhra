@@ -115,3 +115,17 @@ model AccountSetting {
   loop             Boolean  @default(false)
   autoSuggest      Boolean  @default(false)
 }
+
+// A helper bot: an extra Discord bot account that plays in a second (third...)
+// voice channel of a server while the main bot plays in another. Added from
+// the dashboard. The token is a bearer credential, so it is stored encrypted
+// with HELPER_TOKEN_KEY from .env (lib/fleet/helpers.ts) and never sent back
+// out. `position` is the order helpers are picked in.
+model HelperBot {
+  id        String   @id @default(cuid())
+  label     String?
+  token     String // "v1:<iv>:<tag>:<ciphertext>", base64 parts, AES-256-GCM
+  position  Int      @default(0)
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
