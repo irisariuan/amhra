@@ -540,6 +540,9 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 */
 	private startingChoices(): Partial<AudioPlayerSetting> {
 		const choices: Partial<AudioPlayerSetting> = {};
+		// Starting choices are for the session, which is queue 1; extra queues start plain.
+		this.loopFromStart = false;
+		if (this.queueId !== 1) return choices;
 		if (serverValue(this.guildId, "autoSkip")) choices.autoSkipSegment = true;
 		if (serverValue(this.guildId, "radio")) choices.autoSuggest = true;
 		// Loop repeats a song, and there is none yet: it goes on with the first.
@@ -570,6 +573,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 	}
 	disableLoop() {
 		this.customSetting.looping = false;
+		// An early "loop off" wins over the server's starting loop.
+		this.loopFromStart = false;
 		for (let i = 0; i < this.queue.length; i++) {
 			if (this.queue[i].repeating) {
 				this.queue.splice(i, 1);
