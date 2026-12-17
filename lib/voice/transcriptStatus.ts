@@ -54,6 +54,8 @@ export class TranscriptStatus<M extends EditableMessage> {
 	private settledShown = false;
 	/** It stopped rotating for good: whatever shows from here shows settled. */
 	private frozen = false;
+	/** Something happened after the freeze, so an answer may still come: no gave-up line. */
+	private gaveUpCleared = false;
 
 	/**
 	 * `message` is the status already posted, at its first wording of
@@ -78,6 +80,7 @@ export class TranscriptStatus<M extends EditableMessage> {
 	/** Move on to a stage, showing its first wording at once. */
 	set(stage: TranscriptStage) {
 		if (this.finished || stage === this.stage) return;
+		if (this.frozen) this.gaveUpCleared = true;
 		this.stage = stage;
 		this.variant = 0;
 		this.show();
@@ -91,6 +94,7 @@ export class TranscriptStatus<M extends EditableMessage> {
 	 */
 	heard(line: string) {
 		if (this.finished) return;
+		if (this.frozen) this.gaveUpCleared = true;
 		this.said = line;
 		this.settledShown = this.frozen;
 		// Behind a slow edit only the latest counts: a queue of them would only
@@ -158,7 +162,7 @@ export class TranscriptStatus<M extends EditableMessage> {
 		const wordings = this.wordings(this.stage, settled || this.frozen);
 		const wording = wordings[this.variant % wordings.length];
 		if (wording === undefined) return undefined;
-		const lines = [wording, this.said, this.frozen ? this.gaveUp : null];
+		const lines = [wording, this.said, this.frozen && !this.gaveUpCleared ? this.gaveUp : null];
 		return lines.filter((line) => line).join("\n");
 	}
 
