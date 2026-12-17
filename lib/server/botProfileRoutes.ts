@@ -8,7 +8,6 @@ import {
 	presenceSchema,
 	ProfileRefused,
 	profileSchema,
-	refusal,
 	savePresence,
 	storedPresence,
 	type ProfileChange,
@@ -133,14 +132,10 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 		try {
 			if (target === "main") {
 				if (!client.user) return res.status(503).json({ error: "not-logged-in" });
-				try {
-					await client.user.edit(change);
-				} catch (error) {
-					const status = (error as { status?: number }).status ?? 500;
-					if (status >= 500) throw error;
-					const raw = (error as { rawError?: Record<string, unknown> }).rawError ?? {};
-					return sendRefusal(res, refusal(status, { message: (error as Error).message, ...raw }));
-				}
+				// Sent directly, as for a helper: discord.js would wait out a 429
+				// (minutes for profile edits) instead of saying so.
+				await editHelperProfile(client.token ?? "", change);
+				await client.user.fetch().catch(() => undefined);
 			} else {
 				const token = await helperToken(target);
 				if (!token) return res.sendStatus(404);
