@@ -44,5 +44,17 @@ export function settingStore<T extends object>(defaultFile: string) {
 			renameSync(`${file}.tmp`, file);
 			return next;
 		},
+		/**
+		 * Put `value` in place of everything `id` chose, so a choice can be
+		 * taken back out, which a merge cannot do. Nothing left removes `id`.
+		 */
+		replace(id: string, value: Partial<T>, file = defaultFile): Partial<T> {
+			const all = entries(file);
+			if (Object.keys(value).length) all[id] = value as T;
+			else delete all[id];
+			writeFileSync(`${file}.tmp`, JSON.stringify(all, null, 4));
+			renameSync(`${file}.tmp`, file);
+			return value;
+		},
 	};
 }

@@ -18,7 +18,7 @@ import {
 	resolveDiscordLogin,
 	unlinkDiscord,
 } from "../auth/discord";
-import { Permission, hasPermission } from "../db/account";
+import { Permission, adminFlagsOf, hasPermission } from "../db/account";
 import {
 	beginAddCredential,
 	beginAuthentication,
@@ -51,6 +51,7 @@ import {
 	authenticate,
 	basicCheckBuilder,
 	checkGuildMiddleware,
+	authAnyAdmin,
 	getRequestAccount,
 	parseAuthScheme,
 } from "./auth";
@@ -81,6 +82,7 @@ import { requestApply, requestRestart } from "../deploy";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
 import { registerPipelineRoutes } from "./pipelineRoutes";
+import { registerServerRoutes } from "./serverRoutes";
 
 const setting = readSetting(`${process.cwd()}/data/setting.json`);
 /**
@@ -167,6 +169,8 @@ function publicAccount(account: {
 		displayName: account.displayName,
 		permission: account.permission,
 		isAdmin: (account.permission & Permission.Admin) === Permission.Admin,
+		// The pieces of web admin held; all of them for a full admin
+		adminFlags: adminFlagsOf(account.permission),
 	};
 }
 
@@ -362,7 +366,7 @@ export async function initServer(client: CustomClient) {
 
 	// ---- Logs (admin) ----
 
-	app.get("/api/log", auth(Permission.Admin, false), (_req, res) => {
+	app.get("/api/log", auth(Permission.Logs, false), (_req, res) => {
 		res.send(JSON.stringify({ content: logQueue }));
 	});
 
@@ -477,7 +481,7 @@ export async function initServer(client: CustomClient) {
 
 	// ---- Overview for the admin dashboard ----
 
-	app.get("/api/admin/status", auth(Permission.Admin, false), async (_req, res) => {
+	app.get("/api/admin/status", authAnyAdmin(), async (_req, res) => {
 		try {
 			return res.json(await collectStatus(client, logQueue));
 		} catch (error) {
@@ -487,10 +491,11 @@ export async function initServer(client: CustomClient) {
 	});
 
 	registerPipelineRoutes(app);
+	registerServerRoutes(app, client);
 
 	// One-off maintenance windows, as /maintenance schedules them. Only under
 	// the supervisor: nothing else would start the bot again afterwards.
-	app.post("/api/admin/maintenance", jsonParser, auth(Permission.Admin, false), (req, res) => {
+	app.post("/api/admin/maintenance", jsonParser, auth(Permission.Operate, false), (req, res) => {
 		if (!supervised()) return res.status(409).json({ error: "not-supervised" });
 		const parsed = MaintenanceScheduleSchema.safeParse(req.body);
 		if (!parsed.success) return res.sendStatus(400);
@@ -502,14 +507,14 @@ export async function initServer(client: CustomClient) {
 		return res.json({ start, minutes });
 	});
 
-	app.delete("/api/admin/maintenance", auth(Permission.Admin, false), (_req, res) => {
+	app.delete("/api/admin/maintenance", auth(Permission.Operate, false), (_req, res) => {
 		const cancelled = cancelMaintenance();
 		return res.sendStatus(cancelled ? 200 : 404);
 	});
 
 	// ---- Global bot configuration (admin-only) ----
 
-	app.get("/api/admin/settings", auth(Permission.Admin, false), (_req, res) =>
+	app.get("/api/admin/settings", auth(Permission.GlobalSettings, false), (_req, res) =>
 		res.json(publicGlobalSettings(readSetting())),
 	);
 
@@ -517,14 +522,14 @@ export async function initServer(client: CustomClient) {
 	// hardcoding a field per setting, so a new setting shows up on its own
 	app.get(
 		"/api/admin/settings/schema",
-		auth(Permission.Admin, false),
+		auth(Permission.GlobalSettings, false),
 		(_req, res) => res.json(publicSettingSchema()),
 	);
 
 	app.post(
 		"/api/admin/settings",
 		jsonParser,
-		auth(Permission.Admin, false),
+		auth(Permission.GlobalSettings, false),
 		(req, res) => {
 			const patchResult = GlobalSettingSchema.partial().safeParse(
 				req.body,
@@ -579,7 +584,7 @@ export async function initServer(client: CustomClient) {
 	app.post(
 		"/api/action",
 		jsonParser,
-		auth(Permission.Admin, false),
+		auth(Permission.Operate, false),
 		basicCheckBuilder(["action"]),
 		(req, res) => {
 			const formatter = misc.prefixFormatter(
@@ -880,7 +885,7 @@ export async function initServer(client: CustomClient) {
 
 	app.get(
 		"/api/guildIds/all",
-		auth(Permission.Admin, false),
+		auth(Permission.Servers, false),
 		async (_req, res) => {
 			const content = (await client.guilds.fetch()).map((v) => ({
 				id: v.id,

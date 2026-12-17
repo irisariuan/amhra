@@ -1,0 +1,211 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	GLOBAL_SERVER_ID,
+	guildSetting,
+	replaceGuildSetting,
+	setGuildSetting,
+	useGuildSettingFile,
+} from "../lib/guildSetting";
+import { serverLocked, serverValue } from "../lib/serverSetting";
+import {
+	applyServerPatch,
+	flagsFor,
+	mayChange,
+	NO_FLAGS,
+	parseRoles,
+	resolveServerValue,
+	SERVER_CHUNK_KEYS,
+	SERVER_SETTING_KEYS,
+	SERVER_SETTINGS,
+	type RoleFlag,
+	type ServerActor,
+} from "../lib/serverSettingPlan";
+
+/**
+ * Three levels can set a server's settings (global, server, member), and
+ * three kinds of people can change them (web admin, server admin, roles with
+ * flags). These are the rules of who wins and who may.
+ */
+
+const webAdmin: ServerActor = { webAdmin: true, admin: false, flags: NO_FLAGS };
+const admin: ServerActor = { webAdmin: false, admin: true, flags: NO_FLAGS };
+const withFlags = (...flags: RoleFlag[]): ServerActor => ({
+	webAdmin: false,
+	admin: false,
+	flags: new Set(flags),
+});
+const ROLE = "111111111111111111";
+
+describe("which value a server runs with", () => {
+	test("the server's choice beats the global one, which beats setting.json and the built-in", () => {
+		expect(resolveServerValue("autoLeaveMs", {}, {}, {})).toBe(15 * 60 * 1000);
+		expect(resolveServerValue("autoLeaveMs", {}, {}, { AUTO_LEAVE: 5000 })).toBe(5000);
+		expect(resolveServerValue("autoLeaveMs", { autoLeaveMs: 4000 }, {}, { AUTO_LEAVE: 5000 })).toBe(4000);
+		expect(
+			resolveServerValue("autoLeaveMs", { autoLeaveMs: 4000 }, { autoLeaveMs: 3000 }, { AUTO_LEAVE: 5000 }),
+		).toBe(3000);
+	});
+
+	test("a choice of false or 0 is a choice, not a gap to fall through", () => {
+		expect(resolveServerValue("mentionCommands", {}, { mentionCommands: false })).toBe(false);
+		expect(resolveServerValue("crossfadeMs", { crossfadeMs: 2000 }, { crossfadeMs: 0 })).toBe(0);
+	});
+
+	test("a global lock makes every server run the global value", () => {
+		const global = { autoJoin: false, locked: ["autoJoin"] };
+		expect(resolveServerValue("autoJoin", global, { autoJoin: true })).toBe(false);
+	});
+
+	test("a lock on one server keeps that server's value", () => {
+		expect(resolveServerValue("autoJoin", {}, { autoJoin: true, locked: ["autoJoin"] })).toBe(true);
+	});
+
+	test("language has no default: unset means each member's own", () => {
+		expect(resolveServerValue("language", {}, {})).toBeUndefined();
+	});
+
+	test("every setting belongs to a chunk that exists", () => {
+		for (const key of SERVER_SETTING_KEYS) {
+			expect(SERVER_CHUNK_KEYS).toContain(SERVER_SETTINGS[key].chunk);
+		}
+	});
+});
+
+describe("who may change a server's settings", () => {
+	test("an admin changes any chunk; a role only the chunks it was given", () => {
+		expect(mayChange(admin, "autoJoin", {})).toBe(true);
+		expect(mayChange(withFlags("voice"), "autoJoin", {})).toBe(true);
+		expect(mayChange(withFlags("voice"), "crossfadeMs", {})).toBe(false);
+		expect(mayChange(withFlags(), "autoJoin", {})).toBe(false);
+	});
+
+	test("a lock stops everyone but a web admin", () => {
+		const global = { locked: ["autoJoin"] };
+		expect(mayChange(admin, "autoJoin", global)).toBe(false);
+		expect(mayChange(admin, "loop", {}, { locked: ["loop"] })).toBe(false);
+		expect(mayChange(webAdmin, "autoJoin", global)).toBe(true);
+	});
+
+	test("a patch outside the actor's chunks is refused whole", () => {
+		const result = applyServerPatch(
+			{},
+			{ values: { autoJoin: true, crossfadeMs: 500 } },
+			withFlags("voice"),
+			"server",
+			{},
+		);
+		expect(result).toMatchObject({ status: 403 });
+	});
+
+	test("values are set, unset and checked", () => {
+		const current = { autoJoin: true, crossfadeMs: 500 };
+		expect(
+			applyServerPatch(current, { values: { loop: true }, unset: ["crossfadeMs"] }, admin, "server", {}),
+		).toEqual({ next: { autoJoin: true, loop: true } });
+		for (const values of [
+			{ crossfadeMs: -1 },
+			{ crossfadeMs: 1.5 },
+			{ crossfadeMs: "500" },
+			{ language: "fr" },
+			{ autoJoin: "yes" },
+			{ PORT: 1 },
+		]) {
+			expect(applyServerPatch(current, { values }, admin, "server", {})).toMatchObject({ status: 400 });
+		}
+	});
+
+	test("unsetting a locked setting is refused too", () => {
+		const server = { autoJoin: true, locked: ["autoJoin"] };
+		expect(applyServerPatch(server, { unset: ["autoJoin"] }, admin, "server", {})).toMatchObject({
+			status: 403,
+		});
+		expect(applyServerPatch(server, { unset: ["autoJoin"] }, webAdmin, "server", {})).toEqual({
+			next: { locked: ["autoJoin"] },
+		});
+	});
+
+	test("only a web admin locks, or touches the every-server level", () => {
+		expect(applyServerPatch({}, { locked: ["loop"] }, admin, "server", {})).toMatchObject({ status: 403 });
+		expect(applyServerPatch({}, { values: { loop: true } }, admin, "global", {})).toMatchObject({
+			status: 403,
+		});
+		expect(applyServerPatch({}, { locked: ["loop"], values: { loop: true } }, webAdmin, "global", {})).toEqual({
+			next: { loop: true, locked: ["loop"] },
+		});
+		expect(applyServerPatch({}, { locked: ["PORT"] }, webAdmin, "global", {})).toMatchObject({ status: 400 });
+	});
+
+	test("roles are changed by admins and by the roles flag, not by other flags", () => {
+		const roles = { [ROLE]: ["voice", "chat"] };
+		expect(applyServerPatch({}, { roles }, admin, "server", {})).toEqual({
+			next: { roles: { [ROLE]: ["voice", "chat"] } },
+		});
+		expect(applyServerPatch({}, { roles }, withFlags("roles"), "server", {})).toHaveProperty("next");
+		expect(applyServerPatch({}, { roles }, withFlags("voice", "chat"), "server", {})).toMatchObject({
+			status: 403,
+		});
+		expect(applyServerPatch({}, { roles }, webAdmin, "global", {})).toMatchObject({ status: 400 });
+	});
+
+	test("a role table is checked, and a role with no flags is dropped", () => {
+		expect(parseRoles({ [ROLE]: ["roles", "voice"], "222222222222222222": [] })).toEqual({
+			[ROLE]: ["voice", "roles"],
+		});
+		expect(parseRoles({ [ROLE]: ["admin"] })).toBeNull();
+		expect(parseRoles({ "not-an-id": ["voice"] })).toBeNull();
+		expect(parseRoles([ROLE])).toBeNull();
+	});
+
+	test("a member's flags are those of all their roles together", () => {
+		const roles: Record<string, RoleFlag[]> = { a: ["voice"], b: ["chat", "voice"] };
+		expect([...flagsFor(["a", "b", "c"], roles)].sort()).toEqual(["chat", "voice"]);
+		expect(flagsFor(["c"], roles).size).toBe(0);
+	});
+});
+
+/**
+ * data/guildSetting.json was written before any of this, as
+ * `{ guildId: { voiceCommands, autoJoin } }`. It is read as it is: nothing is
+ * converted on upgrade, and nothing a server chose is lost.
+ */
+describe("guildSetting.json from before the rework", () => {
+	const dir = mkdtempSync(join(tmpdir(), "amhra-guild-"));
+	const file = join(dir, "guildSetting.json");
+	afterAll(() => {
+		useGuildSettingFile(`${process.cwd()}/data/guildSetting.json`);
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("old choices are still the server's choices", () => {
+		writeFileSync(file, JSON.stringify({ "100": { voiceCommands: true }, "200": { autoJoin: true, voiceCommands: false } }));
+		useGuildSettingFile(file);
+		expect(serverValue("100", "voiceCommands", {} as never)).toBe(true);
+		expect(serverValue("100", "autoJoin", {} as never)).toBe(false);
+		expect(serverValue("200", "autoJoin", {} as never)).toBe(true);
+		expect(serverValue("200", "voiceCommands", {} as never)).toBe(false);
+		// A server that never chose anything acts as it always did
+		expect(serverValue("300", "voiceCommands", {} as never)).toBe(false);
+		expect(serverValue("300", "mentionCommands", {} as never)).toBe(true);
+		expect(serverValue("300", "autoLeaveMs", { AUTO_LEAVE: 1234 } as never)).toBe(1234);
+		expect(serverLocked("100", "voiceCommands")).toBe(false);
+	});
+
+	test("a save keeps the other servers' old entries as they were", () => {
+		setGuildSetting("100", { autoJoin: true });
+		replaceGuildSetting(GLOBAL_SERVER_ID, { loop: true, locked: ["loop"] });
+		const saved = JSON.parse(readFileSync(file, "utf8"));
+		expect(saved["200"]).toEqual({ autoJoin: true, voiceCommands: false });
+		expect(saved["100"]).toEqual({ voiceCommands: true, autoJoin: true });
+		expect(serverValue("200", "loop", {} as never)).toBe(true);
+		expect(serverLocked("200", "loop")).toBe(true);
+	});
+
+	test("taking every choice back removes the entry", () => {
+		replaceGuildSetting("100", {});
+		expect(guildSetting("100")).toEqual({});
+		expect(JSON.parse(readFileSync(file, "utf8"))["100"]).toBeUndefined();
+	});
+});

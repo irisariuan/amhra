@@ -1,3 +1,4 @@
+import { serverValue } from "../../lib/serverSetting";
 import { type Command } from "../../lib/interaction";
 
 import { SlashCommandBuilder } from "discord.js";
@@ -172,7 +173,7 @@ export default {
 			// A premiere cannot be played before it starts, so rather than
 			// queueing something that will fail, it is set to cut in when it does
 			const upcoming =
-				setting.AUTO_SCHEDULE_PREMIERES !== false
+				serverValue(interaction.guild.id, "autoSchedulePremieres") !== false
 					? await findUpcoming(input)
 					: null;
 			if (upcoming) {

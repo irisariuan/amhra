@@ -7,6 +7,7 @@ import { dcb, globalApp } from "../misc";
 import { readSetting } from "../setting";
 import { cacheDir } from "./cache";
 import { fadesFrom } from "./fades";
+import { serverValue } from "../serverSetting";
 import { nativeBinary } from "./nativeBinary";
 import { SidecarPool } from "./sidecarPool";
 import {
@@ -361,13 +362,17 @@ export class Sidecar extends EventEmitter {
 }
 
 /**
- * The fade lengths a fresh guild starts with, from the global config.
+ * The fade lengths a fresh guild starts with: the server's own, else the ones
+ * for every server, else the global config's (lib/serverSetting.ts).
  *
  * A guild can then be adjusted away from this from the dashboard's player
  * controls; this is only the default it begins at.
  */
-export function fadeSettings() {
-	return fadesFrom(readSetting());
+export function fadeSettings(guildId: string) {
+	return fadesFrom({
+		CROSSFADE_IN_MS: serverValue(guildId, "crossfadeMs"),
+		SKIP_FADE_IN_MS: serverValue(guildId, "skipFadeMs"),
+	});
 }
 
 let shared: SidecarPool | null = null;
@@ -583,7 +588,7 @@ export function joinVoiceViaSidecar(
 			// Sent straight after connect rather than waiting for a ready
 			// event: the sidecar queues commands per guild, so this is applied
 			// before the first frame either way.
-			client.send({ type: "setFades", guildId: guild.id, queueId: null, ...fadeSettings() });
+			client.send({ type: "setFades", guildId: guild.id, queueId: null, ...fadeSettings(guild.id) });
 			hooks.onReconnect?.();
 		}
 

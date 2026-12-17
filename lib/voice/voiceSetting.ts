@@ -1,4 +1,4 @@
-import { guildSetting } from "../guildSetting";
+import { serverValue } from "../serverSetting";
 import { readSetting, type Setting } from "../setting";
 import { modelEndpoint } from "./intentServer";
 
@@ -91,7 +91,7 @@ export function speaksAnswers(setting: Setting = readSetting()) {
 
 /** The guild has opted in, and the bot allows it. */
 export function guildListens(guildId: string, setting: Setting = readSetting()) {
-	return voiceCommandsAllowed(setting) && guildSetting(guildId).voiceCommands === true;
+	return voiceCommandsAllowed(setting) && serverValue(guildId, "voiceCommands", setting) === true;
 }
 
 /**

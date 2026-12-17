@@ -700,5 +700,15 @@
 	"MAINTENANCE_NEXT": "次のメンテナンス：{start}（{minutes}分間）",
 	"MAINTENANCE_WAITING": "適用待ち：{version}（{subject}）",
 	"MAINTENANCE_UP_TO_DATE": "待機中の新しいバージョンはありません。",
-	"MAINTENANCE_WILL_SKIP": "新しいものがない間、定期メンテナンスはスキップされます。"
+	"MAINTENANCE_WILL_SKIP": "新しいものがない間、定期メンテナンスはスキップされます。",
+	"SETTING_LOCKED": "この設定はウェブ管理者によってこのサーバーでロックされています。",
+	"SETTINGS_NO_PERMISSION": "管理者権限、またはこの設定の変更を許可されたロールが必要です。",
+	"MANAGERS_FORBIDDEN": "設定を管理できるロールを変更できるのは、管理者またはロール管理を許可されたロールだけです。",
+	"MANAGERS_SET": "{role} は次を変更できるようになりました：{flags}。",
+	"MANAGERS_NO_FLAGS": "ロールが変更できる項目を1つ以上選ぶか、`/managers remove` を使ってください。",
+	"MANAGERS_REMOVED": "{role} は設定を変更できなくなりました。",
+	"MANAGERS_NOT_LISTED": "{role} にはもともと変更の許可がありません。",
+	"MANAGERS_NONE": "このサーバーには設定を変更できるロールがありません。管理者はいつでも変更できます。",
+	"MANAGERS_LIST": "このサーバーで設定を変更できるロール（管理者は常に可能）：\n{list}",
+	"MANAGERS_TOO_MANY": "ロールが多すぎます。先に1つ削除してください。"
 }

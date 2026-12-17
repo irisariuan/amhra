@@ -715,5 +715,15 @@
 	"MAINTENANCE_NEXT": "下次維護：{start}，共 {minutes} 分鐘。",
 	"MAINTENANCE_WAITING": "等待套用：{version}（{subject}）",
 	"MAINTENANCE_UP_TO_DATE": "沒有等待中的新版本。",
-	"MAINTENANCE_WILL_SKIP": "沒有新版本時，定期維護會跳過。"
+	"MAINTENANCE_WILL_SKIP": "沒有新版本時，定期維護會跳過。",
+	"SETTING_LOCKED": "網站管理員已鎖定此伺服器的這項設定。",
+	"SETTINGS_NO_PERMISSION": "你需要管理員權限，或是獲准變更這些設定的身分組。",
+	"MANAGERS_FORBIDDEN": "只有管理員或獲准管理身分組的身分組，才能變更哪些身分組可以管理我的設定。",
+	"MANAGERS_SET": "{role} 現在可以變更：{flags}。",
+	"MANAGERS_NO_FLAGS": "請至少選擇一項該身分組可以變更的項目，或使用 `/managers remove`。",
+	"MANAGERS_REMOVED": "{role} 已無法再變更我的設定。",
+	"MANAGERS_NOT_LISTED": "{role} 本來就沒有變更權限。",
+	"MANAGERS_NONE": "這個伺服器沒有可以變更我設定的身分組。管理員一律可以變更。",
+	"MANAGERS_LIST": "這個伺服器中可以變更我設定的身分組（管理員一律可以）：\n{list}",
+	"MANAGERS_TOO_MANY": "身分組太多了，請先移除一個。"
 }

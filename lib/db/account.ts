@@ -3,15 +3,10 @@ import crypto from "node:crypto";
 import { misc } from "../misc";
 import { prisma } from "./core";
 
-export const Permission = {
-	User: 1 << 0,
-	Admin: 1 << 1,
-	HasSettings: 1 << 2,
-} as const;
-
-export function hasPermission(account: Account, permission: number): boolean {
-	return (account.permission & permission) === permission;
-}
+// The permission bits and what they imply live in ./permission, which
+// needs no database, so they can be reasoned about and tested without one.
+export * from "./permission";
+import { Permission } from "./permission";
 
 /** Hashes a raw token for storage/lookup. Raw tokens are never persisted. */
 export function hashToken(token: string): string {
