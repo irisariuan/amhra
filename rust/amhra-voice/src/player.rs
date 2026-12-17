@@ -64,6 +64,20 @@ struct Slot {
 	id: String,
 	reader: CacheReader,
 	started: bool,
+	/// Frames sent since the track started or last jumped, so a fade warms
+	/// its codecs only on audio the listener actually heard.
+	heard: usize,
+}
+
+impl Slot {
+	fn new(id: String, reader: CacheReader) -> Self {
+		Self { id, reader, started: false, heard: 0 }
+	}
+
+	/// Up to `PRIME_FRAMES` of the frames just heard, oldest first.
+	fn primes(&self) -> Vec<&[u8]> {
+		(1..=PRIME_FRAMES.min(self.heard)).rev().filter_map(|back| self.reader.previous_frame(back)).collect()
+	}
 }
 
 impl std::fmt::Debug for Slot {
@@ -255,7 +269,7 @@ impl Player {
 	pub fn play(&mut self, id: impl Into<String>, reader: CacheReader) {
 		// A direct play is a cut: whatever was still fading out goes with it.
 		self.drop_outgoing();
-		self.active = Some(Slot { id: id.into(), reader, started: false });
+		self.active = Some(Slot::new(id.into(), reader));
 		self.starving = false;
 		self.reset_stretch();
 	}
@@ -265,7 +279,7 @@ impl Player {
 	/// Safe to call repeatedly — the queue head changing is exactly when it
 	/// should be called — because nothing is consumed until the switch.
 	pub fn set_next(&mut self, id: impl Into<String>, reader: CacheReader) {
-		self.standby = Some(Slot { id: id.into(), reader, started: false });
+		self.standby = Some(Slot::new(id.into(), reader));
 	}
 
 	pub fn clear_next(&mut self) {
@@ -306,6 +320,7 @@ impl Player {
 		};
 		self.starving = false;
 		let landed = slot.reader.seek(timestamp_ms);
+		slot.heard = 0;
 		// Mid-fade only the track coming in jumps: the one going out keeps
 		// fading, and the mix re-primes at the new spot on the next frame. A
 		// seek still waiting for its audio has nothing to mix, so it ends the
@@ -386,6 +401,7 @@ impl Player {
 					self.events.push(Event::Started(slot.id.clone()));
 				}
 				self.starving = false;
+				slot.heard += 1;
 				let (bytes, _) = slot.reader.next_frame().expect("step checked a frame is ready");
 				let samples = packet_info(bytes).map_or(960, |info| info.samples());
 				Tick::Frame { bytes, samples }
@@ -429,6 +445,7 @@ impl Player {
 						events.push(Event::Started(slot.id.clone()));
 					}
 					*starving = false;
+					slot.heard += 1;
 					let (bytes, _) = slot.reader.next_frame().expect("step checked a frame is ready");
 					stretch.as_mut().expect("built above").feed(bytes);
 				}
@@ -523,13 +540,10 @@ impl Player {
 
 		let mixed = (|| {
 			if !fade.primed {
-				// Oldest first, stopping at the start of the track.
-				let heard: Vec<&[u8]> = (1..=PRIME_FRAMES)
-					.rev()
-					.filter_map(|back| going.reader.previous_frame(back))
-					.collect();
+				// Oldest first, stopping at the start of the track or at the
+				// last seek: frames before a seek were never heard.
 				fader.begin(
-					&heard,
+					&going.primes(),
 					going.reader.peek_frame(0).expect("checked ready"),
 					coming.reader.peek_frame(0).expect("checked ready"),
 				)?;
@@ -551,6 +565,8 @@ impl Player {
 		// Both sides move on by the frame just sent.
 		going.reader.next_frame();
 		coming.reader.next_frame();
+		going.heard += 1;
+		coming.heard += 1;
 		// The incoming track is audible from here, so it counts as started.
 		if !coming.started {
 			coming.started = true;
@@ -1078,6 +1094,28 @@ mod tests {
 		assert!(player.drain_events().is_empty());
 		std::fs::remove_file(&first_path).ok();
 		std::fs::remove_file(&second_path).ok();
+	}
+
+	#[test]
+	fn a_fade_warms_up_only_on_frames_heard_since_the_last_seek() {
+		let (source, path) = timed("primes", 50, 0x78);
+		let mut player = Player::new();
+		player.play("a", source);
+		let primes = |player: &Player| player.active.as_ref().unwrap().primes().len();
+		assert_eq!(primes(&player), 0);
+		for _ in 0..2 {
+			player.tick();
+		}
+		assert_eq!(primes(&player), 2);
+		for _ in 0..10 {
+			player.tick();
+		}
+		assert_eq!(primes(&player), PRIME_FRAMES);
+		player.seek(800);
+		assert_eq!(primes(&player), 0, "frames before a seek were never heard");
+		player.tick();
+		assert_eq!(primes(&player), 1);
+		std::fs::remove_file(&path).ok();
 	}
 
 	#[test]
