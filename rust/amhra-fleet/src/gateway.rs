@@ -135,8 +135,10 @@ enum End {
 async fn run(token: String, mut outbound: mpsc::UnboundedReceiver<Outbound>, emit: impl Fn(GatewayEvent) + Send + Sync) {
 	let mut resume = Resume::default();
 	let mut backoff = Duration::from_secs(1);
+	// Op 4s waiting for a session that has identified or resumed.
+	let mut held: Vec<(String, Option<String>)> = Vec::new();
 	loop {
-		let end = session(&token, &mut outbound, &emit, &mut resume, &mut backoff).await;
+		let end = session(&token, &mut outbound, &emit, &mut resume, &mut backoff, &mut held).await;
 		match end {
 			End::Closed => return,
 			End::Fatal(reason) => {
@@ -156,13 +158,16 @@ async fn run(token: String, mut outbound: mpsc::UnboundedReceiver<Outbound>, emi
 				emit(GatewayEvent::Reconnecting { reason });
 			}
 		}
-		// Ops queued while down are stale: a join would be answered by a
-		// session that no longer expects it. The fleet times them out.
+		// Joins queued while down are stale: one would be answered by a
+		// session that no longer expects it, and the fleet times them out.
+		// Leaves are kept, so a helper told to go does not stay sitting.
 		while let Ok(message) = outbound.try_recv() {
-			if matches!(message, Outbound::Close) {
-				return;
+			match message {
+				Outbound::Close => return,
+				Outbound::VoiceState { guild_id, channel_id } => held.push((guild_id, channel_id)),
 			}
 		}
+		held = keep_leaves(std::mem::take(&mut held));
 		tokio::time::sleep(backoff).await;
 		backoff = (backoff * 2).min(MAX_BACKOFF);
 	}
@@ -185,6 +190,7 @@ async fn session(
 	emit: &(impl Fn(GatewayEvent) + Sync),
 	resume: &mut Resume,
 	backoff: &mut Duration,
+	held: &mut Vec<(String, Option<String>)>,
 ) -> End {
 	let base = resume.url.clone().unwrap_or_else(|| DEFAULT_URL.to_owned());
 	let url = format!("{}{QUERY}", base.trim_end_matches('/'));
@@ -197,12 +203,27 @@ async fn session(
 	heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 	let mut started = false;
 	let mut acked = true;
+	// Op 4 before identify or resume is refused with close code 4003.
+	let mut identified = false;
 
 	macro_rules! send {
 		($value:expr) => {
 			if let Err(error) = socket.send(Message::Text($value.to_string().into())).await {
 				return End::Resume(format!("send: {error}"));
 			}
+		};
+	}
+	macro_rules! voice_state {
+		($guild_id:expr, $channel_id:expr) => {
+			send!(json!({
+				"op": 4,
+				"d": {
+					"guild_id": $guild_id,
+					"channel_id": $channel_id,
+					"self_mute": false,
+					"self_deaf": true,
+				}
+			}))
 		};
 	}
 
@@ -220,15 +241,11 @@ async fn session(
 			}
 			message = outbound.recv() => match message {
 				Some(Outbound::VoiceState { guild_id, channel_id }) => {
-					send!(json!({
-						"op": 4,
-						"d": {
-							"guild_id": guild_id,
-							"channel_id": channel_id,
-							"self_mute": false,
-							"self_deaf": true,
-						}
-					}));
+					if identified {
+						voice_state!(guild_id, channel_id);
+					} else {
+						held.push((guild_id, channel_id));
+					}
 				}
 				Some(Outbound::Close) | None => {
 					let _ = socket.close(None).await;
@@ -301,12 +318,30 @@ async fn session(
 						if let Some(event) = dispatch(kind, &frame.d, resume.user_id.as_deref()) {
 							emit(event);
 						}
+						if kind == "READY" || kind == "RESUMED" {
+							identified = true;
+							while let Some((guild_id, channel_id)) = held.first().cloned() {
+								voice_state!(guild_id, channel_id);
+								held.remove(0);
+							}
+						}
 					}
 					_ => {}
 				}
 			}
 		}
 	}
+}
+
+/// The leaves among ops held over a dropped connection, one per server.
+fn keep_leaves(held: Vec<(String, Option<String>)>) -> Vec<(String, Option<String>)> {
+	let mut leaves: Vec<(String, Option<String>)> = Vec::new();
+	for (guild_id, channel_id) in held {
+		if channel_id.is_none() && !leaves.iter().any(|(seen, _)| *seen == guild_id) {
+			leaves.push((guild_id, None));
+		}
+	}
+	leaves
 }
 
 /// Turn one dispatch into the event the fleet wants, if it wants one.
@@ -415,6 +450,18 @@ mod tests {
 		);
 		let outage = json!({ "id": "g", "unavailable": true });
 		assert_eq!(dispatch("GUILD_CREATE", &outage, Some("me")), None);
+	}
+
+	#[test]
+	fn only_leaves_survive_a_dropped_connection() {
+		let held = vec![
+			("g".to_owned(), Some("c".to_owned())),
+			("g".to_owned(), None),
+			("h".to_owned(), None),
+			("g".to_owned(), None),
+			("i".to_owned(), Some("c".to_owned())),
+		];
+		assert_eq!(keep_leaves(held), vec![("g".to_owned(), None), ("h".to_owned(), None)]);
 	}
 
 	#[test]
