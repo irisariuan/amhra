@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	type DeployState,
+	handPulled,
 	pendingRelease,
 	readDeployState,
 	requestApply,
@@ -335,12 +336,15 @@ describe("swapping a release in and out", () => {
 		expect(git(live, "rev-parse", "HEAD")).toBe(third);
 		expect(read(join(live, "dist/index.js"))).toBe("old");
 		const state = readDeployState();
-		expect(state?.applied?.sha).toBe(third);
+		// Only the source moved: the built code is still the last apply's.
+		expect(state?.applied?.sha).toBe(first);
+		expect(state?.previous).toEqual({ sha: first });
+		expect(state?.liveHead).toMatchObject({ sha: third, skipped: [second] });
+		expect(handPulled(state)).toMatchObject({ sha: third, builtFrom: first });
 		expect(state?.failed).toBeUndefined();
 		expect(state?.pending).toBeUndefined();
 		expect(state?.applyRequested).toBeUndefined();
-		expect(state?.previous).toBeUndefined();
-		expect(readDeployHistory()).toEqual([]);
+		expect(readDeployHistory().map((e) => [e.kind, e.sha])).toEqual([["skipped", second]]);
 	});
 
 	test("refuses to move a live checkout that has commits of its own", async () => {

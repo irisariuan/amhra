@@ -73,6 +73,18 @@ export interface NativeBuild {
 export interface DeployState {
 	/** The commit currently running, as of the last apply. */
 	applied?: { sha: string; appliedAt: string };
+	/**
+	 * Where the live checkout's source is when someone moved it by hand (a
+	 * `git pull`) past `applied`. Only the source moved: the built code (dist,
+	 * node_modules, the Rust binaries) is still from `applied`. Cleared by the
+	 * next apply or rollback.
+	 */
+	liveHead?: {
+		sha: string;
+		seenAt: string;
+		/** Releases dropped because the checkout already had them. */
+		skipped?: string[];
+	};
 	/** Built, tested, and ready — the thing /restart applies. */
 	pending?: PendingRelease;
 	/**
@@ -383,6 +395,21 @@ export function requestRestart(): void {
  */
 export function requestCheck(): void {
 	updateDeployState((state) => ({ ...state, checkRequested: new Date().toISOString() }));
+}
+
+/**
+ * When the live checkout was pulled by hand past the last apply: what to tell
+ * a person, as the built code still comes from that apply.
+ */
+export function handPulled(state = readDeployState()) {
+	const head = state?.liveHead?.sha;
+	const built = state?.applied?.sha;
+	if (!head || head === built) return null;
+	return {
+		sha: head,
+		builtFrom: built ?? null,
+		note: `source pulled by hand to ${head.slice(0, 7)}; built code is from ${built ? built.slice(0, 7) : "an unknown commit"}`,
+	};
 }
 
 /**

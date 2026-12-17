@@ -1,7 +1,7 @@
 import { checkoutSha } from "../checkoutSha";
 import { autoUpgradeEnabled, guildActivity, supervised } from "../autoUpgrade";
 import type { CustomClient } from "../custom";
-import { readDeployState } from "../deploy";
+import { handPulled, readDeployState } from "../deploy";
 import type { Log } from "../log/load";
 import { type ServerStatus, summariseStatus } from "./statusSummary";
 import { currentWindow, hasUpdate, repeatingWindow } from "../maintenance";
@@ -104,6 +104,8 @@ export async function collectStatus(client: CustomClient, recentLogs: readonly L
 				appliedAt: deploy?.applied?.appliedAt ?? null,
 				previous: deploy?.previous?.sha ?? null,
 				nativeSha: deploy?.native?.sha ?? null,
+				/** Set when the source was pulled by hand past `sha`, whose built code still runs. */
+				handPulled: handPulled(deploy),
 			},
 			runtime: typeof Bun !== "undefined" ? `Bun ${Bun.version}` : `Node ${process.version}`,
 			platform: `${process.platform}-${process.arch}`,
