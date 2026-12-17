@@ -64,11 +64,14 @@ import {
 	ScheduleAddSchema,
 	ScheduleRespondSchema,
 	SongEditRequestSchema,
-	UserSettingUploadSchema,
+	PersonalSettingUploadSchema,
 } from "./schema";
 import { handleSongInterruption } from "./songEdit";
 import { Language } from "../interaction";
-import editAccountSetting, { getAccountSetting } from "../db/accountSetting";
+import { getAccountSetting } from "../db/accountSetting";
+import { applyPersonalPatch, fromAccountSetting, type PersonalPatch, personalReport } from "../personalSettings";
+import { replaceUserSetting, setUserSetting, userSetting } from "../userSetting";
+import { pinnedLanguage } from "../voice/voiceSetting";
 import { languageText } from "../language";
 import { getConnection } from "../voice/core";
 import {
@@ -76,7 +79,7 @@ import {
 	requestSchedule,
 	respondToSchedule,
 } from "../voice/schedule";
-import { syncVoiceTimings } from "../voice/sidecar";
+import { runningSidecar, syncVoiceTimings } from "../voice/sidecar";
 import { exitCleanly, supervised } from "../autoUpgrade";
 import { requestApply, requestRestart } from "../deploy";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
@@ -956,7 +959,8 @@ export async function initServer(client: CustomClient) {
 			if (!parsed.success) return res.sendStatus(400);
 			const userId = await privacyUser(res);
 			if (!userId) return;
-			const { deleted } = setPrivacy(userId, parsed.data);
+			const { $unset, ...change } = parsed.data;
+			const { deleted } = setPrivacy(userId, change, $unset);
 			res.json({ ...privacyReport(userId), deleted });
 		},
 	);
@@ -986,7 +990,27 @@ export async function initServer(client: CustomClient) {
 		},
 	);
 
-	// ---- Per-account settings ----
+	// ---- Personal settings ----
+	// One store with what members set in Discord (/transcript, /voicefeedback,
+	// /voicelanguage): data/userSetting.json under their linked Discord id
+	// (lib/personalSettings.ts). Without a linked Discord account nothing
+	// can be saved, as the bot would never know whose it is.
+
+	/** Their settings, after copying in what the old per-account table held, once. */
+	const personalOf = async (accountId: string, discordId: string) => {
+		const setting = userSetting(discordId);
+		if (!setting.importedAccountSetting) {
+			// Tried again next time if the database can't be read now
+			const row = await getAccountSetting(accountId).catch(() => undefined);
+			// Another request may have finished the import while this one waited
+			if (row !== undefined && !userSetting(discordId).importedAccountSetting) {
+				const imported = row ? fromAccountSetting(row) : {};
+				// What they already chose here wins over the old table
+				setUserSetting(discordId, { ...imported, ...userSetting(discordId), importedAccountSetting: true });
+			}
+		}
+		return personalReport(userSetting(discordId));
+	};
 
 	app.get(
 		"/api/setting",
@@ -994,18 +1018,20 @@ export async function initServer(client: CustomClient) {
 		async (_req, res) => {
 			const account = getRequestAccount(res);
 			if (!account) return res.sendStatus(401);
-			const s = (await getAccountSetting(account.id)) ?? {
-				autoSkipNonMusic: false,
-				loop: false,
-				autoSuggest: false,
-				language: "en" as const,
-			};
+			const discordId = await getLinkedDiscordId(account.id);
+			const report = discordId
+				? await personalOf(account.id, discordId)
+				: personalReport({});
+			const { values } = report;
 			return res.json({
 				accountId: account.id,
-				autoSkip: s.autoSkipNonMusic,
-				loop: s.loop,
-				autoSuggest: s.autoSuggest,
-				language: s.language,
+				linked: !!discordId,
+				...report,
+				// The names dashboards before personal settings read
+				autoSkip: values.startAutoSkip === true,
+				loop: values.startLoop === true,
+				autoSuggest: values.startRadio === true,
+				language: values.language ?? "en",
 			});
 		},
 	);
@@ -1015,22 +1041,29 @@ export async function initServer(client: CustomClient) {
 		jsonParser,
 		auth(Permission.HasSettings, false),
 		async (req, res) => {
-			const { success, data } = UserSettingUploadSchema.safeParse(
-				req.body,
-			);
+			const parsed = PersonalSettingUploadSchema.safeParse(req.body);
 			const account = getRequestAccount(res);
-			if (!success || !account) return res.sendStatus(400);
-			await editAccountSetting(account.id, {
-				autoSkipSegment: data.autoSkip,
-				language: data.language,
-				looping: data.loop,
-				autoSuggest: data.autoSuggest,
-			})
-				.then(() => res.sendStatus(200))
-				.catch((err) => {
-					exp.error(`Failed to edit account setting: ${err}`);
-					res.sendStatus(500);
-				});
+			if (!account) return res.sendStatus(401);
+			if (!parsed.success) return res.sendStatus(400);
+			const discordId = await getLinkedDiscordId(account.id);
+			if (!discordId) return res.status(409).json({ error: "discord-not-linked" });
+			await personalOf(account.id, discordId);
+			const { autoSuggest, loop, autoSkip, ...patch } = parsed.data;
+			const before = userSetting(discordId);
+			const next = applyPersonalPatch(before, {
+				...(autoSuggest !== undefined && { startRadio: autoSuggest }),
+				...(loop !== undefined && { startLoop: loop }),
+				...(autoSkip !== undefined && { startAutoSkip: autoSkip }),
+				...patch,
+			} as PersonalPatch);
+			replaceUserSetting(discordId, next);
+			// The recogniser hears them in their one language from their next word
+			if (pinnedLanguage(next.voiceLanguages) !== pinnedLanguage(before.voiceLanguages)) {
+				const running = runningSidecar();
+				running?.send({ type: "setMemberLanguage", userId: discordId, language: pinnedLanguage(next.voiceLanguages) });
+			}
+			const report = personalReport(next);
+			return res.json({ accountId: account.id, linked: true, ...report });
 		},
 	);
 

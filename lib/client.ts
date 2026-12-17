@@ -60,7 +60,7 @@ client.on(Events.ShardReady, restorePresence);
 client.on(Events.ShardResume, restorePresence);
 
 client.on(Events.InteractionCreate, async (interaction) => {
-	const language = memberLanguage(interaction.locale, interaction.guildId);
+	const language = memberLanguage(interaction.locale, interaction.guildId, interaction.user.id);
 	if (interaction.isAutocomplete()) {
 		const command = commands.get(interaction.commandName);
 		try {

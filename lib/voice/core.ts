@@ -115,7 +115,7 @@ async function advance(player: CustomAudioPlayer) {
 	const after = player.skipping ? "skip" : "song";
 	player.skipping = false;
 	// An early skip tells the radio this one was not liked
-	if (after === "skip" && player.queueId === 1) recordSkip(player.guildId);
+	if (after === "skip" && player.queueId === 1) recordSkip(player.guildId, Date.now(), player.voiceKey);
 	// Radio mode: normally a song is queued as the last one starts (below);
 	// this catches the radio being switched on with nothing queued.
 	if (player.queue.length === 0 && player.nowPlaying) await topUpRadio(player);

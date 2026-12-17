@@ -47,8 +47,9 @@ export const PRIVACY_DEFAULTS: PrivacyChoices = {
 	 */
 	transcriptLogs: false,
 	/**
-	 * What they asked by voice in the last minute, so "a bit louder" follows
-	 * "set the volume to 40". In memory only. On.
+	 * What they asked by voice, or typed when tagging the bot, in the last
+	 * minute, so "a bit louder" follows "set the volume to 40". In memory
+	 * only. On.
 	 */
 	voiceMemory: true,
 	/**
