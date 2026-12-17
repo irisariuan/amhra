@@ -384,6 +384,16 @@ impl Player {
 		// A fade needs a frame from each track at once, which no borrow of a
 		// single slot can give, so it is mixed into the fader's own buffer and
 		// only borrowed from there once every slot borrow has ended.
+		// Inside the window, a next track that is not ready yet (a stream
+		// queued late) is checked every tick rather than once a second, so the
+		// fade does not start late.
+		if self.fade.is_none()
+			&& self.in_crossfade_window()
+			&& let Some(next) = self.standby.as_mut()
+			&& next.reader.peek_frame(1).is_none()
+		{
+			let _ = next.reader.refresh();
+		}
 		if self.fade.is_none() && self.should_start_crossfade() {
 			self.hand_over(self.fades.crossfade_ms);
 		}
@@ -469,12 +479,14 @@ impl Player {
 	/// coming, and a fade that starts too late is worse than none. A track
 	/// whose length the container never declared simply hard-cuts.
 	fn should_start_crossfade(&self) -> bool {
-		if self.fades.crossfade_ms == 0 {
-			return false;
-		}
 		// The mix reads one frame ahead on the incoming side; wait a tick
 		// rather than start a fade that would fail on its first frame.
-		if !self.standby.as_ref().is_some_and(|next| next.reader.peek_frame(1).is_some()) {
+		self.standby.as_ref().is_some_and(|next| next.reader.peek_frame(1).is_some()) && self.in_crossfade_window()
+	}
+
+	/// Whether the active track has reached the point a crossfade starts at.
+	fn in_crossfade_window(&self) -> bool {
+		if self.fades.crossfade_ms == 0 {
 			return false;
 		}
 		let Some(slot) = self.active.as_ref() else { return false };
@@ -1164,6 +1176,25 @@ mod tests {
 		}
 		std::fs::remove_file(&first_path).ok();
 		std::fs::remove_file(&second_path).ok();
+	}
+
+	#[test]
+	fn a_stream_queued_inside_the_window_starts_the_fade_once_it_has_audio() {
+		let (first, first_path) = timed("lateq-a", 20, 0x79);
+		let mut player = faded_player(100);
+		player.play("a", first);
+		for _ in 0..14 {
+			player.tick();
+		}
+		let (mut writer, feed) = amhra_audio::stream::channel();
+		player.set_next("b", CacheReader::streaming(feed));
+		player.tick();
+		assert!(!player.is_fading(), "nothing to fade into yet");
+		writer.push(&webm(20, 0x7a));
+		player.tick();
+		assert!(player.is_fading(), "the fade should start on the next tick, not the next refresh");
+		assert_eq!(player.current_id(), Some("b"));
+		std::fs::remove_file(&first_path).ok();
 	}
 
 	#[test]
