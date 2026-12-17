@@ -8,6 +8,7 @@ import {
 	getAudioPlayer,
 	getBotVoiceChannel,
 	getConnection,
+	scopedHelper,
 	isPlaylist,
 	isVideo,
 	timeFormat,
@@ -200,6 +201,8 @@ export default {
 				content: languageText("not_same_voice", language),
 			});
 		}
+		if (scopedHelper(interaction.guild.id))
+			return await interaction.reply({ content: languageText("helper_main_only", language) });
 
 		if (subcommand === "add") {
 			const input = interaction.options.getString("search", true);
