@@ -544,7 +544,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.loopFromStart = false;
 		if (this.queueId !== 1) return choices;
 		if (serverValue(this.guildId, "autoSkip")) choices.autoSkipSegment = true;
-		if (serverValue(this.guildId, "radio")) choices.autoSuggest = true;
+		// Radio stays with the main bot; a helper's player is reset with this too
+		if (serverValue(this.guildId, "radio") && !this.helper) choices.autoSuggest = true;
 		// Loop repeats a song, and there is none yet: it goes on with the first.
 		this.loopFromStart = serverValue(this.guildId, "loop") === true;
 		return choices;

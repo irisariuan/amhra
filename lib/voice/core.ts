@@ -282,6 +282,8 @@ export function getAudioPlayer(
 		if (!player && option.createPlayer) {
 			player = createAudioPlayer(guildId, channel, {});
 			player.helper = helper.helper;
+			// Radio stays with the main bot, so a helper never shows it on
+			player.customSetting.autoSuggest = false;
 			helperPlayers.set(key, player);
 		}
 		if (channel) player?.setChannel(channel);
