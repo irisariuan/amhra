@@ -38,6 +38,17 @@ export function reportFound(interaction: object, found: Found) {
 	finders.get(interaction)?.(found);
 }
 
+const abandoners = new WeakMap<object, () => Promise<boolean>>();
+
+/**
+ * A voice command failed: a deferred reply still showing only the loading
+ * emoji shows "…" instead, as nothing will replace it. True if the message
+ * it was given was never used, and so is as it was.
+ */
+export async function abandonReply(interaction: object) {
+	return (await abandoners.get(interaction)?.()) ?? false;
+}
+
 /**
  * Enough of a slash command interaction for the command handlers, answering
  * in `channel`. Each answer carries a line saying who asked, by voice, for
@@ -91,6 +102,8 @@ export function voiceInteraction(
 	let waiting = message ?? null;
 	/** Set as soon as an answer starts, before the edit or send finishes. */
 	let answered = false;
+	/** The loading emoji a deferred reply shows, until something replaces it. */
+	let loading: string | null = null;
 	/** The first answer while it is still being posted. */
 	let sending: Promise<Message> | null = null;
 
@@ -148,14 +161,19 @@ export function voiceInteraction(
 		get deferred() {
 			return reply !== null;
 		},
-		reply: send,
+		reply: (payload: ReplyPayload) => {
+			loading = null;
+			return send(payload);
+		},
 		// There is no "thinking…" for a message, so the heading stands in for
 		// it until the answer replaces it.
 		deferReply: async () => {
-			const message = await send({ content: loadingEmoji() });
+			loading = loadingEmoji();
+			const message = await send({ content: loading });
 			return { resource: { message } };
 		},
 		editReply: async (payload: ReplyPayload) => {
+			loading = null;
 			// Wait for a first answer still being posted, so this edits it.
 			if (sending) await sending.catch(() => {});
 			return reply ? reply.edit(options(payload, true) as MessageEditOptions) : send(payload);
@@ -172,5 +190,13 @@ export function voiceInteraction(
 		},
 	};
 	if (onFound) finders.set(interaction, onFound);
+	abandoners.set(interaction, async () => {
+		if (sending) await sending.catch(() => {});
+		if (loading !== null && loading !== "…" && reply) {
+			loading = null;
+			await reply.edit(options({ content: "…" }, true) as MessageEditOptions).catch(() => {});
+		}
+		return waiting !== null;
+	});
 	return interaction as unknown as ChatInputCommandInteraction;
 }

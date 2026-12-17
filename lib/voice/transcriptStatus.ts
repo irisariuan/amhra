@@ -54,12 +54,13 @@ export class TranscriptStatus<M extends EditableMessage> {
 	/**
 	 * `message` is the status already posted, at its first wording of
 	 * `stage`, or null if it could not be; it may still be on its way.
-	 * `wordings` gives a stage's wordings, at least one.
+	 * `wordings` gives a stage's wordings, at least one; `settled` asks for
+	 * them as they read once nothing more is coming (no loading emoji).
 	 */
 	constructor(
 		readonly message: Promise<M | null>,
 		stage: TranscriptStage,
-		private readonly wordings: (stage: TranscriptStage) => string[],
+		private readonly wordings: (stage: TranscriptStage, settled?: boolean) => string[],
 		private readonly clock: Clock = realClock,
 	) {
 		this.stage = stage;
@@ -108,12 +109,25 @@ export class TranscriptStatus<M extends EditableMessage> {
 		return this.message;
 	}
 
+	/**
+	 * Nothing is coming to replace the line: finish, and show it as it reads
+	 * once settled, if that is any different.
+	 */
+	async settle() {
+		const message = await this.finish();
+		const settled = this.current(true);
+		if (!message || settled === undefined || settled === this.current()) return;
+		await message.edit({ content: settled, allowedMentions: { parse: [] } }).catch(() => {});
+	}
+
 	private rotate() {
 		this.stopTimer?.();
 		this.stopTimer = this.clock.every(() => {
 			if (this.clock.now() - this.started >= ROTATE_FOR_MS) {
 				this.stopTimer?.();
 				this.stopTimer = null;
+				// It stays as it is from here: show it settled.
+				if (this.current(true) !== this.current()) this.show(true);
 				return;
 			}
 			this.variant += 1;
@@ -121,14 +135,14 @@ export class TranscriptStatus<M extends EditableMessage> {
 		}, ROTATE_MS);
 	}
 
-	private show() {
-		const content = this.current();
+	private show(settled = false) {
+		const content = this.current(settled);
 		if (content !== undefined) this.queue(() => content);
 	}
 
 	/** The line as it stands: the wording, and what they have said under it. */
-	private current() {
-		const wordings = this.wordings(this.stage);
+	private current(settled = false) {
+		const wordings = this.wordings(this.stage, settled);
 		const wording = wordings[this.variant % wordings.length];
 		return wording !== undefined && this.said ? `${wording}\n${this.said}` : wording;
 	}
