@@ -60,6 +60,8 @@ export function setPrivacy(userId: string, change: Partial<PrivacyChoices>, unse
 	const { privacy: _old, ...rest } = userSetting(userId);
 	replaceUserSetting(userId, Object.keys(saved).length ? { ...rest, privacy: saved } : rest);
 	const after = privacyChoices(userId);
+	// A key both set and unset ends at the default, not at the value sent
+	for (const option of unset) delete clean[option];
 	// Back to a default that is off counts as turning it off.
 	for (const option of unset) {
 		if (!(option in clean) && !after[option]) clean[option] = false;
