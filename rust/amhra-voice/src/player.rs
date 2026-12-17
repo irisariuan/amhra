@@ -449,7 +449,12 @@ impl Player {
 	/// coming, and a fade that starts too late is worse than none. A track
 	/// whose length the container never declared simply hard-cuts.
 	fn should_start_crossfade(&self) -> bool {
-		if self.fades.crossfade_ms == 0 || self.standby.is_none() {
+		if self.fades.crossfade_ms == 0 {
+			return false;
+		}
+		// The mix reads one frame ahead on the incoming side; wait a tick
+		// rather than start a fade that would fail on its first frame.
+		if !self.standby.as_ref().is_some_and(|next| next.reader.peek_frame(1).is_some()) {
 			return false;
 		}
 		let Some(slot) = self.active.as_ref() else { return false };
