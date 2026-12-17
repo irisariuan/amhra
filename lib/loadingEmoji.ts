@@ -2,13 +2,14 @@
  * Amhra's animated loading emoji (loading1, loading2 and loading3), shown
  * while the bot works on something: one picked at random each time.
  *
- * They are looked up by name once the bot has logged in: first among the
- * application's own emoji, which work in every server, then among the
- * emoji of the servers it is in. Until then, or if none are found, the
- * plain "…" stands in for them.
+ * They are looked up by name once the bot has logged in, among the
+ * application's own emoji only, which work in every server. Emoji of the
+ * servers it is in are never used, since any server could add one with the
+ * same name. Until then, or if none are found, the plain "…" stands in for
+ * them.
  */
 import type { Client } from "discord.js";
-import { dcb } from "./misc";
+import { dcb, globalApp } from "./misc";
 
 export const LOADING_EMOJI_NAMES = ["loading1", "loading2", "loading3"] as const;
 
@@ -45,9 +46,11 @@ export function loadingEmoji(fallback = "…"): string {
 
 /** Look the emoji up; call once the client is ready. */
 export async function findLoadingEmojis(client: Client<true>) {
-	const own = await client.application.emojis.fetch().catch(() => null);
+	const own = await client.application.emojis.fetch().catch((error) => {
+		globalApp.warn(`Could not fetch the application's emoji: ${error}`);
+		return null;
+	});
 	found = loadingEmojiText(own?.values() ?? []);
-	if (!found.length) found = loadingEmojiText(client.emojis.cache.values());
 	dcb.log(
 		found.length
 			? `Loading emoji: ${found.join(" ")}`
