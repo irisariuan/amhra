@@ -6,6 +6,13 @@
 //! That single property is what makes the seam inaudible, because the RTP clock
 //! and the listener's jitter buffer never see a gap.
 //!
+//! A crossfade hands over at the *start* of the blend, not the end: the next
+//! track becomes ACTIVE at once, and the one ending moves to an OUTGOING slot
+//! that is only ever mixed under it. So from the first blended frame on, the
+//! caller hears `Finished` for the old track and `Started` for the new one, and
+//! the position, the current track, a skip or a seek are all about the track
+//! the listener is now hearing come in.
+//!
 //! Three things are deliberately not done here:
 //!
 //! - The queue is not modelled. The caller decides what plays next and hands it
@@ -23,6 +30,11 @@ use crate::stretch::{HOP, MAX_SPEED, Stretcher};
 /// How often a track still downloading is refreshed, in ticks. Once a second
 /// is enough to keep its buffer warm without stat-ing on every frame.
 const STANDBY_REFRESH_TICKS: u32 = 50;
+
+/// Frames of what was just heard that a fade warms its codecs on. Measured
+/// with a steady tone: primed on one frame, the first frames of a fade came
+/// out up to 28% too quiet; on three or more they are within about 12%.
+const PRIME_FRAMES: usize = 4;
 
 /// What the caller should do with this tick.
 #[derive(Debug)]
@@ -81,12 +93,22 @@ impl Default for FadeSettings {
 struct Fade {
 	elapsed_ms: u32,
 	total_ms: u32,
+	/// Whether the fader has been set up for this seam yet.
+	primed: bool,
+}
+
+impl Fade {
+	fn over(total_ms: u16) -> Self {
+		Self { elapsed_ms: 0, total_ms: total_ms as u32, primed: false }
+	}
 }
 
 #[derive(Debug, Default)]
 pub struct Player {
 	active: Option<Slot>,
 	standby: Option<Slot>,
+	/// The track fading out under ACTIVE, while a fade runs.
+	outgoing: Option<Slot>,
 	events: Vec<Event>,
 	ticks: u32,
 	/// True once the current track reported starving, so the event is not
@@ -97,9 +119,6 @@ pub struct Player {
 	/// Built on the first fade and kept afterwards, since a queue that fades
 	/// once will fade again.
 	fader: Option<Crossfader>,
-	/// Frames copied out of the two readers so the mixer can borrow neither.
-	scratch_a: Vec<u8>,
-	scratch_b: Vec<u8>,
 	/// Playback speed, 0 to 10. At 1 frames pass through untouched.
 	speed: Speed,
 	/// Built the first time the speed leaves 1, dropped when it returns.
@@ -203,7 +222,7 @@ impl Player {
 		}
 		// A seam already mixing is finished at once rather than left half done.
 		if self.fade.is_some() {
-			self.finish_fade();
+			self.drop_outgoing();
 		}
 		if speed > 0.0
 			&& let Some(codec) = self.stretch.as_mut()
@@ -234,6 +253,8 @@ impl Player {
 
 	/// Start a track now, replacing whatever was playing.
 	pub fn play(&mut self, id: impl Into<String>, reader: CacheReader) {
+		// A direct play is a cut: whatever was still fading out goes with it.
+		self.drop_outgoing();
 		self.active = Some(Slot { id: id.into(), reader, started: false });
 		self.starving = false;
 		self.reset_stretch();
@@ -253,10 +274,13 @@ impl Player {
 
 	/// Drop the current track and move to the standby one immediately.
 	pub fn skip(&mut self) {
+		// Skipping mid-fade skips the track coming in; the one going out was
+		// already on its way and simply ends here.
+		self.drop_outgoing();
 		// A skip with a fade keeps both tracks for a moment; without one it is
 		// the old behaviour of dropping straight to the next.
 		if self.fades.skip_fade_ms > 0 && self.is_unity_speed() && self.standby.is_some() && self.active.is_some() {
-			self.fade = Some(Fade { elapsed_ms: 0, total_ms: self.fades.skip_fade_ms as u32 });
+			self.hand_over(self.fades.skip_fade_ms);
 			return;
 		}
 		if let Some(finished) = self.active.take() {
@@ -267,6 +291,7 @@ impl Player {
 	}
 
 	pub fn stop(&mut self) {
+		self.drop_outgoing();
 		if let Some(finished) = self.active.take() {
 			self.events.push(Event::Finished(finished.id));
 		}
@@ -275,6 +300,8 @@ impl Player {
 	}
 
 	pub fn seek(&mut self, timestamp_ms: u32) -> Option<u32> {
+		// The blend was lined up with where the track was; a jump ends it.
+		self.drop_outgoing();
 		let slot = self.active.as_mut()?;
 		self.starving = false;
 		let landed = slot.reader.seek(timestamp_ms);
@@ -330,7 +357,7 @@ impl Player {
 		// single slot can give, so it is mixed into the fader's own buffer and
 		// only borrowed from there once every slot borrow has ended.
 		if self.fade.is_none() && self.should_start_crossfade() {
-			self.fade = Some(Fade { elapsed_ms: 0, total_ms: self.fades.crossfade_ms as u32 });
+			self.hand_over(self.fades.crossfade_ms);
 		}
 		if self.fade.is_some()
 			&& let Some(samples) = self.mix_fade_frame()
@@ -425,89 +452,104 @@ impl Player {
 		duration.saturating_sub(slot.reader.position_ms()) <= self.fades.crossfade_ms as u32
 	}
 
+	/// Start a fade: the standby track becomes the one playing, and the one
+	/// that was playing moves out to be mixed under it.
+	fn hand_over(&mut self, total_ms: u16) {
+		let Some(standby) = self.standby.take() else { return };
+		if let Some(finished) = self.active.as_ref() {
+			self.events.push(Event::Finished(finished.id.clone()));
+		}
+		self.outgoing = self.active.replace(standby);
+		self.starving = false;
+		self.fade = Some(Fade::over(total_ms));
+	}
+
 	/// Mix one frame into the fader's buffer, returning its sample count.
 	///
 	/// `None` means the fade is over — either it ran its length or a side ran
-	/// dry — and the caller should fall through to normal playback.
+	/// dry — and the caller should fall through to normal playback, which
+	/// carries on with the incoming track from exactly where the mix left it.
 	fn mix_fade_frame(&mut self) -> Option<u32> {
 		let fade = self.fade?;
-
-		// Both frames are copied out before mixing: the mixer lives on `self`,
-		// and it cannot borrow it while two readers on `self` are also
-		// borrowed. This is the only place in playback that copies, and it
-		// happens for the length of a seam.
-		let outgoing = {
-			let slot = self.active.as_mut()?;
-			match slot.reader.next_frame() {
-				Some((bytes, _)) => {
-					self.scratch_a.clear();
-					self.scratch_a.extend_from_slice(bytes);
-					true
-				}
-				None => false,
-			}
-		};
-		let incoming = {
-			let slot = self.standby.as_mut()?;
-			match slot.reader.next_frame() {
-				Some((bytes, _)) => {
-					self.scratch_b.clear();
-					self.scratch_b.extend_from_slice(bytes);
-					true
-				}
-				None => false,
-			}
-		};
-
-		// Either side running dry ends the fade early rather than stalling it:
-		// the listener hears a shorter blend, not a gap.
-		if !outgoing || !incoming || fade.elapsed_ms >= fade.total_ms {
-			self.finish_fade();
+		if fade.elapsed_ms >= fade.total_ms {
+			self.drop_outgoing();
 			return None;
 		}
-
 		if self.fader.is_none() {
 			match Crossfader::new() {
 				Ok(fader) => self.fader = Some(fader),
 				// Without a mixer the honest outcome is a hard cut.
 				Err(_) => {
-					self.finish_fade();
+					self.drop_outgoing();
 					return None;
 				}
 			}
 		}
 
-		let progress = fade.elapsed_ms as f32 / fade.total_ms.max(1) as f32;
-		self.fade = Some(Fade { elapsed_ms: fade.elapsed_ms + 20, ..fade });
-
-		// The incoming track is audible from here, so it counts as started.
-		if let Some(slot) = self.standby.as_mut()
-			&& !slot.started
-		{
-			slot.started = true;
-			let id = slot.id.clone();
-			self.events.push(Event::Started(id));
+		let Self { active, outgoing, fader, events, .. } = self;
+		let (Some(going), Some(coming)) = (outgoing.as_mut(), active.as_mut()) else {
+			self.drop_outgoing();
+			return None;
+		};
+		// The mix reads one frame ahead of the one it sends, on both sides.
+		// The incoming track may not have pulled its audio in yet.
+		let ready = |slot: &Slot| slot.reader.peek_frame(1).is_some();
+		if !ready(coming) {
+			let _ = coming.reader.refresh();
 		}
-
-		let Self { fader, scratch_a, scratch_b, .. } = self;
+		// Either side running dry ends the fade early rather than stalling it:
+		// the listener hears a shorter blend, not a gap. Nothing has been taken
+		// from the incoming track for this frame, so it carries straight on.
+		if !ready(going) || !ready(coming) {
+			self.drop_outgoing();
+			return None;
+		}
 		let fader = fader.as_mut().expect("built above");
-		match fader.mix(scratch_a, scratch_b, progress) {
-			Ok(bytes) => Some(packet_info(bytes).map_or(960, |info| info.samples())),
-			Err(_) => {
-				self.finish_fade();
-				None
+
+		let mixed = (|| {
+			if !fade.primed {
+				// Oldest first, stopping at the start of the track.
+				let heard: Vec<&[u8]> = (1..=PRIME_FRAMES)
+					.rev()
+					.filter_map(|back| going.reader.previous_frame(back))
+					.collect();
+				fader.begin(
+					&heard,
+					going.reader.peek_frame(0).expect("checked ready"),
+					coming.reader.peek_frame(0).expect("checked ready"),
+				)?;
 			}
+			let progress = fade.elapsed_ms as f32 / fade.total_ms.max(1) as f32;
+			let bytes = fader.mix(
+				going.reader.peek_frame(1).expect("checked ready"),
+				coming.reader.peek_frame(1).expect("checked ready"),
+				progress,
+			)?;
+			Ok::<_, DspError>(packet_info(bytes).map_or(960, |info| info.samples()))
+		})();
+		let Ok(samples) = mixed else {
+			self.drop_outgoing();
+			return None;
+		};
+
+		// Both sides move on by the frame just sent.
+		going.reader.next_frame();
+		coming.reader.next_frame();
+		// The incoming track is audible from here, so it counts as started.
+		if !coming.started {
+			coming.started = true;
+			events.push(Event::Started(coming.id.clone()));
 		}
+		self.fade = Some(Fade { elapsed_ms: fade.elapsed_ms + 20, primed: true, ..fade });
+		Some(samples)
 	}
 
-	/// End a fade: the outgoing track is done and the incoming one takes over
-	/// from wherever the mix left it.
-	fn finish_fade(&mut self) {
+	/// End a fade, if one is running: the track going out is dropped, and the
+	/// one coming in plays on by itself. It was reported finished when the
+	/// fade began, so nothing more is said about it.
+	fn drop_outgoing(&mut self) {
 		self.fade = None;
-		if let Some(finished) = self.active.take() {
-			self.events.push(Event::Finished(finished.id));
-		}
-		self.promote();
+		self.outgoing = None;
 	}
 
 	/// Decide what this tick can do, moving between slots as needed.
@@ -910,6 +952,89 @@ mod tests {
 		assert!(!player.is_fading());
 		std::fs::remove_file(&first_path).ok();
 		std::fs::remove_file(&second_path).ok();
+	}
+
+	/// A reader over a finished file of known length.
+	fn timed(name: &str, frames: usize, marker: u8) -> (CacheReader, PathBuf) {
+		test_support::timed_reader(
+			&format!("player-{name}"),
+			&vec![test_support::marker_packet(marker); frames],
+		)
+	}
+
+	#[test]
+	fn a_crossfade_hands_over_when_it_starts() {
+		// 20 frames each, with a 100ms fade starting five frames from the end.
+		let (first, first_path) = timed("handover-a", 20, 0x71);
+		let (second, second_path) = timed("handover-b", 20, 0x72);
+		let mut player = faded_player(100);
+		player.play("a", first);
+		player.set_next("b", second);
+
+		let mut sent = Vec::new();
+		let mut handover = None;
+		for tick in 0..60 {
+			let frame = match player.tick() {
+				Tick::Frame { bytes, .. } => Some(bytes.to_vec()),
+				Tick::Idle => break,
+				_ => None,
+			};
+			let fading = player.is_fading();
+			let events = player.drain_events();
+			if events.contains(&Event::Started("b".into())) {
+				// The old track is over as far as the caller is concerned, the
+				// new one is what is playing, and it is at its start.
+				assert_eq!(
+					events,
+					vec![Event::Finished("a".into()), Event::Started("b".into())],
+				);
+				assert_eq!(player.current_id(), Some("b"));
+				assert!(fading, "the blend should still be running");
+				handover = Some(tick);
+			}
+			sent.extend(frame);
+		}
+
+		// Fifteen untouched frames of the first track before the blend.
+		let (a, b) = (test_support::marker_packet(0x71), test_support::marker_packet(0x72));
+		assert_eq!(handover, Some(15));
+		assert!(sent[..15].iter().all(|packet| *packet == a));
+		// The blend runs until the old track has no frame after the one being
+		// mixed — the last frame of a track is not worth holding the mix for.
+		let mixed = sent[15..].iter().take_while(|packet| **packet != b).count();
+		assert_eq!(mixed, 4);
+		assert!(sent[15..19].iter().all(|packet| *packet != a), "the blend is mixed");
+		// Then the new track carries on from its fifth frame: every one of its
+		// frames is heard once, mixed or not, and none is repeated or skipped.
+		assert!(sent[19..].iter().all(|packet| *packet == b));
+		assert_eq!(sent.len() - 19 + mixed, 20);
+		std::fs::remove_file(&first_path).ok();
+		std::fs::remove_file(&second_path).ok();
+	}
+
+	#[test]
+	fn a_skip_mid_crossfade_skips_the_track_coming_in() {
+		let (first, first_path) = timed("midskip-a", 20, 0x73);
+		let (second, second_path) = timed("midskip-b", 20, 0x74);
+		let (third, third_path) = timed("midskip-c", 20, 0x75);
+		let mut player = Player::with_fades(FadeSettings { crossfade_ms: 100, skip_fade_ms: 0 });
+		player.play("a", first);
+		player.set_next("b", second);
+		for _ in 0..17 {
+			player.tick();
+		}
+		assert!(player.is_fading());
+		player.set_next("c", third);
+		player.drain_events();
+
+		player.skip();
+		assert!(!player.is_fading());
+		assert_eq!(player.drain_events(), vec![Event::Finished("b".into())]);
+		let Tick::Frame { bytes, .. } = player.tick() else { panic!("expected a frame") };
+		assert_eq!(bytes[1], 0x75);
+		std::fs::remove_file(&first_path).ok();
+		std::fs::remove_file(&second_path).ok();
+		std::fs::remove_file(&third_path).ok();
 	}
 
 	#[test]

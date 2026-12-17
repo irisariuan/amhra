@@ -648,7 +648,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * Hand a track to the sidecar, unless it is already the one playing.
 	 *
 	 * When a track was armed as "next", the sidecar promoted it the moment the
-	 * previous one ended — that is what makes the seam gapless. The queue then
+	 * previous one ended, or the moment a crossfade into it began — that is
+	 * what makes the seam gapless. The queue then
 	 * advances here as it always does, and sending a `play` for the track
 	 * already playing would restart it and undo the crossfade that just ran.
 	 */

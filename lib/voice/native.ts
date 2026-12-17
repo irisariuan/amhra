@@ -615,7 +615,8 @@ function onFinished(player: CustomAudioPlayer | null, trackId: string) {
 		return;
 	}
 	// An armed track is playing already: the sidecar promoted it on the
-	// same tick the last one ended, which is what makes the seam seamless.
+	// same tick the last one ended (or, with a crossfade, as the blend into it
+	// began), which is what makes the seam seamless.
 	// Captured here, before the advance below runs, because that advance
 	// is asynchronous and a position report landing part-way through it
 	// re-arms the new queue head over the top of this.

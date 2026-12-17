@@ -96,3 +96,21 @@ pub fn reader(name: &str, packets: &[Vec<u8>]) -> (CacheReader, PathBuf) {
 	reader.mark_complete();
 	(reader, path)
 }
+
+/// A reader over a finished file of `packets` whose length is known, the way
+/// a cache file's index declares it: crossfading needs to see the end coming.
+pub fn timed_reader(name: &str, packets: &[Vec<u8>]) -> (CacheReader, PathBuf) {
+	let path = temp_path(name);
+	std::fs::write(&path, webm(packets)).unwrap();
+	let header = amhra_audio::index::Header {
+		complete: true,
+		channels: CHANNELS,
+		sample_rate: SAMPLE_RATE,
+		pre_skip: 312,
+		interval_ms: 20,
+		duration_ms: packets.len() as u32 * 20,
+		entry_count: 0,
+	};
+	let reader = CacheReader::open_path(&path, Some(header)).unwrap();
+	(reader, path)
+}
