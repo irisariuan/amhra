@@ -650,6 +650,7 @@
 	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}:「{text}」→ {command}",
 	"MENTION_WORKING": "-# 💬 {command}…",
 	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "音楽のことだけお手伝いできます。例:{bot} lofiを流して、{bot} スキップ",
 	"MENTION_NOT_ALLOWED": "ここでは {command} を使えません",
 	"MENTION_TOO_LONG": "長すぎて読めません。一、二文でお願いします",
@@ -826,5 +827,7 @@
 	"HELPERS_ALL_HERE": "すべてのヘルパーボットがすでにこのサーバーにいます。",
 	"HELPER_LABEL": "ヘルパー {n} を追加",
 	"HELPER_MAIN_ONLY": "このコマンドはメインのボットでのみ使えます。メインのボットがいるボイスチャンネルから使ってください。",
-	"VOICE_TRANSCRIPT_GAVE_UP": "-# これへの応答はもう来ません。もう一度名前を呼んでください。"
+	"VOICE_TRANSCRIPT_GAVE_UP": "-# これへの応答はもう来ません。もう一度名前を呼んでください。",
+	"HELPER_ADDED_LABEL": "{name} 追加済み",
+	"ADD_BOTS_PAGE": "{page}/{pages} ページ"
 }

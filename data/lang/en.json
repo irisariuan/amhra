@@ -439,6 +439,7 @@
 	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}: “{text}” → {command}",
 	"MENTION_WORKING": "-# 💬 {command}…",
 	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "I only do music. Try {bot} play some lofi, or {bot} skip",
 	"MENTION_NOT_ALLOWED": "You can't use {command} here",
 	"MENTION_TOO_LONG": "That's too long for me to read. Keep it to a sentence or two",
@@ -666,5 +667,7 @@
 	"HELPERS_ALL_HERE": "Every helper bot is already in this server.",
 	"HELPER_LABEL": "Add helper {n}",
 	"HELPER_MAIN_ONLY": "This command works only with the main bot. Use it from the main bot's voice channel.",
-	"VOICE_TRANSCRIPT_GAVE_UP": "-# No answer is coming for this one. Say my name to try again."
+	"VOICE_TRANSCRIPT_GAVE_UP": "-# No answer is coming for this one. Say my name to try again.",
+	"HELPER_ADDED_LABEL": "Added {name}",
+	"ADD_BOTS_PAGE": "Page {page}/{pages}"
 }

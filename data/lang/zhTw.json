@@ -650,6 +650,7 @@
 	"MENTION_HEARD_TRANSCRIPT": "-# 💬 {user}:「{text}」→ {command}",
 	"MENTION_WORKING": "-# 💬 {command}…",
 	"MENTION_ANSWER": "-# 💬 {user}\n{answer}",
+	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "我只負責音樂。試試 {bot} 播放 lofi,或 {bot} 跳過",
 	"MENTION_NOT_ALLOWED": "你不能在這裡使用 {command}",
 	"MENTION_TOO_LONG": "太長了,我讀不了。請用一兩句話",
@@ -841,5 +842,7 @@
 	"HELPERS_ALL_HERE": "所有小幫手機器人都已經在這個伺服器了。",
 	"HELPER_LABEL": "加入小幫手 {n}",
 	"HELPER_MAIN_ONLY": "這個指令只能用在主機器人上。請在主機器人所在的語音頻道使用。",
-	"VOICE_TRANSCRIPT_GAVE_UP": "-# 這次不會有回應了。請再叫一次我的名字。"
+	"VOICE_TRANSCRIPT_GAVE_UP": "-# 這次不會有回應了。請再叫一次我的名字。",
+	"HELPER_ADDED_LABEL": "已加入 {name}",
+	"ADD_BOTS_PAGE": "第 {page}/{pages} 頁"
 }

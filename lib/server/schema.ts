@@ -445,6 +445,7 @@ export const GlobalSettingSchema = z
 		VOICE_COMMANDS: z.boolean().optional(),
 		MENTION_COMMANDS: z.boolean().optional(),
 		MENTION_CHAT_CONTEXT: z.boolean().optional(),
+		MENTION_NATURAL_REPLIES: z.boolean().optional(),
 		MENTION_BY_NAME: z.boolean().optional(),
 		VOICE_WAKE_MODEL: z.string().optional(),
 		VOICE_WAKE_KEYWORDS: z.string().optional(),

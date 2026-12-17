@@ -2,6 +2,7 @@ import {
 	ActionRowBuilder,
 	ButtonBuilder,
 	ButtonStyle,
+	ComponentType,
 	MessageFlags,
 	PermissionFlagsBits,
 	SlashCommandBuilder,
@@ -12,9 +13,20 @@ import { globalApp } from "../../lib/misc";
 import { helperInvite, runningFleet } from "../../lib/fleet/fleet";
 import { helperConfigs, tokenUserId } from "../../lib/fleet/helpers";
 
-/** Discord allows five link buttons a row and five rows a message. */
+/**
+ * Discord allows five buttons a row and five rows a message. Four rows hold
+ * bots and the last holds the page buttons, when there is more than a page.
+ */
 const PER_ROW = 5;
-const MAX_BUTTONS = 25;
+const PER_PAGE = 20;
+/** How long the page buttons answer */
+const PAGES_MS = 10 * 60_000;
+
+interface HelperEntry {
+	userId: string;
+	name: string | null;
+	here: boolean;
+}
 
 /**
  * /addbots: an invite button for every helper bot not in this server yet.
@@ -51,30 +63,82 @@ export default {
 			return interaction.reply({ content: languageText("no_helpers", language), flags: MessageFlags.Ephemeral });
 		}
 		const status = new Map((runningFleet()?.status() ?? []).map((bot) => [bot.id, bot]));
-		const missing = configs
-			.map((config) => {
+		const guildId = interaction.guildId;
+		const helpers = configs
+			.map((config): HelperEntry | null => {
 				const bot = status.get(config.id);
 				const userId = bot?.userId ?? tokenUserId(config.token);
-				return userId ? { userId, name: bot?.username ?? null, here: bot?.guildIds.includes(interaction.guildId) ?? false } : null;
+				return userId ? { userId, name: bot?.username ?? null, here: bot?.guildIds.includes(guildId) ?? false } : null;
 			})
-			.filter((helper): helper is { userId: string; name: string | null; here: boolean } => !!helper && !helper.here);
-		if (!missing.length) {
-			return interaction.reply({ content: languageText("helpers_all_here", language), flags: MessageFlags.Ephemeral });
-		}
-		const buttons = missing.slice(0, MAX_BUTTONS).map((helper, index) =>
-			new ButtonBuilder()
-				.setStyle(ButtonStyle.Link)
-				.setURL(helperInvite(helper.userId, interaction.guildId))
-				.setLabel(helper.name ?? languageText("helper_label", language, { n: index + 1 })),
-		);
-		const rows: ActionRowBuilder<ButtonBuilder>[] = [];
-		for (let i = 0; i < buttons.length; i += PER_ROW) {
-			rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.slice(i, i + PER_ROW)));
-		}
-		await interaction.reply({
-			content: languageText("add_bots", language, { count: missing.length }),
-			components: rows,
+			.filter((helper): helper is HelperEntry => !!helper);
+		const missing = helpers.filter((helper) => !helper.here).length;
+		const pages = Math.max(1, Math.ceil(helpers.length / PER_PAGE));
+		const content = missing
+			? languageText("add_bots", language, { count: missing })
+			: languageText("helpers_all_here", language);
+
+		// Every helper, so the ones already here show as added rather than vanish.
+		const render = (page: number) => {
+			const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+			const onPage = helpers.slice(page * PER_PAGE, (page + 1) * PER_PAGE);
+			const buttons = onPage.map((helper, i) => {
+				const n = page * PER_PAGE + i + 1;
+				const name = helper.name ?? languageText("helper_label", language, { n });
+				return helper.here
+					? new ButtonBuilder()
+							.setStyle(ButtonStyle.Secondary)
+							.setCustomId(`addbots-added-${n}`)
+							.setLabel(languageText("helper_added_label", language, { name }))
+							.setDisabled(true)
+					: new ButtonBuilder()
+							.setStyle(ButtonStyle.Link)
+							.setURL(helperInvite(helper.userId, guildId))
+							.setLabel(name);
+			});
+			for (let i = 0; i < buttons.length; i += PER_ROW) {
+				rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.slice(i, i + PER_ROW)));
+			}
+			if (pages > 1) {
+				rows.push(
+					new ActionRowBuilder<ButtonBuilder>().addComponents(
+						new ButtonBuilder()
+							.setCustomId("addbots-prev")
+							.setLabel(languageText("previous_page_label", language))
+							.setStyle(ButtonStyle.Primary)
+							.setDisabled(page <= 0),
+						new ButtonBuilder()
+							.setCustomId("addbots-page")
+							.setLabel(languageText("add_bots_page", language, { page: page + 1, pages }))
+							.setStyle(ButtonStyle.Secondary)
+							.setDisabled(true),
+						new ButtonBuilder()
+							.setCustomId("addbots-next")
+							.setLabel(languageText("next_page_label", language))
+							.setStyle(ButtonStyle.Primary)
+							.setDisabled(page >= pages - 1),
+					),
+				);
+			}
+			return rows;
+		};
+
+		let page = 0;
+		const reply = await interaction.reply({
+			content,
+			components: render(page),
 			flags: MessageFlags.Ephemeral,
+			withResponse: true,
+		});
+		const message = reply.resource?.message;
+		if (pages <= 1 || !message) return;
+		const collector = message.createMessageComponentCollector({
+			componentType: ComponentType.Button,
+			time: PAGES_MS,
+			filter: (press) => press.user.id === interaction.user.id,
+		});
+		collector.on("collect", async (press) => {
+			page = Math.max(0, Math.min(pages - 1, page + (press.customId === "addbots-next" ? 1 : -1)));
+			await press.update({ content, components: render(page) }).catch(() => {});
 		});
 	},
 } as Command<SlashCommandBuilder>;
