@@ -495,8 +495,14 @@ impl Player {
 		if !slot.reader.is_complete() {
 			return false;
 		}
-		let Some(duration) = slot.reader.duration_ms() else { return false };
-		duration.saturating_sub(slot.reader.position_ms()) <= self.fades.crossfade_ms as u32
+		let Some(declared) = slot.reader.duration_ms() else { return false };
+		// Complete means every frame is demuxed, so where the audio really
+		// ends is known, and beats a declared length that can be longer.
+		let end = match slot.reader.buffered_ms() {
+			0 => declared,
+			real => real,
+		};
+		end.saturating_sub(slot.reader.position_ms()) <= self.fades.crossfade_ms as u32
 	}
 
 	/// Start a fade: the standby track becomes the one playing, and the one
@@ -548,6 +554,14 @@ impl Player {
 		// the listener hears a shorter blend, not a gap. Nothing has been taken
 		// from the incoming track for this frame, so it carries straight on.
 		if !ready(going) || !ready(coming) {
+			self.drop_outgoing();
+			return None;
+		}
+		// The mix moves both tracks on by one packet a frame, so packets of
+		// different lengths would play one side too fast. A single YouTube
+		// stream never mixes them; a pair that does gets a hard cut instead.
+		let length = |slot: &Slot| packet_info(slot.reader.peek_frame(1).expect("checked ready")).map(|info| info.samples());
+		if length(going) != length(coming) {
 			self.drop_outgoing();
 			return None;
 		}
@@ -1195,6 +1209,57 @@ mod tests {
 		assert!(player.is_fading(), "the fade should start on the next tick, not the next refresh");
 		assert_eq!(player.current_id(), Some("b"));
 		std::fs::remove_file(&first_path).ok();
+	}
+
+	#[test]
+	fn a_crossfade_starts_from_where_the_audio_really_ends() {
+		// The container claims a second, but only 400ms of audio is there.
+		let path = temp_path("shortreal-a");
+		std::fs::write(&path, webm(20, 0x7b)).unwrap();
+		let header = amhra_audio::index::Header {
+			complete: true,
+			channels: amhra_audio::opus::CHANNELS,
+			sample_rate: amhra_audio::opus::SAMPLE_RATE,
+			pre_skip: 312,
+			interval_ms: 20,
+			duration_ms: 1_000,
+			entry_count: 0,
+		};
+		let first = CacheReader::open_path(&path, Some(header)).unwrap();
+		let (second, second_path) = timed("shortreal-b", 20, 0x7c);
+		let mut player = faded_player(100);
+		player.play("a", first);
+		player.set_next("b", second);
+		for _ in 0..15 {
+			player.tick();
+		}
+		assert!(!player.is_fading());
+		player.tick();
+		assert!(player.is_fading(), "the fade should start 100ms before the real end");
+		std::fs::remove_file(&path).ok();
+		std::fs::remove_file(&second_path).ok();
+	}
+
+	#[test]
+	fn packets_of_different_lengths_cut_instead_of_blending() {
+		let (first, first_path) = tone_reader("mixedlen-a", 50);
+		// Real 40ms packets against the first track's 20ms ones.
+		let mut encoder = crate::dsp::encoder().unwrap();
+		let mut long = vec![0u8; 4000];
+		let written = encoder.encode(&vec![1000i16; 1920 * 2], &mut long).unwrap();
+		long.truncate(written);
+		let (second, second_path) = test_support::reader("player-mixedlen-b", &vec![long.clone(); 10]);
+		let mut player = faded_player(0);
+		player.play("a", first);
+		player.set_next("b", second);
+		player.tick();
+		player.skip();
+		let Tick::Frame { bytes, samples } = player.tick() else { panic!("expected a frame") };
+		assert_eq!(bytes, long.as_slice(), "the next track plays as it is, unmixed");
+		assert_eq!(samples, 1920);
+		assert!(!player.is_fading());
+		std::fs::remove_file(&first_path).ok();
+		std::fs::remove_file(&second_path).ok();
 	}
 
 	#[test]
