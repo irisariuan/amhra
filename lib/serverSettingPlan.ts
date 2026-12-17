@@ -378,6 +378,19 @@ export function applyServerPatch(
 		if (!roles) {
 			return { error: `roles must map up to ${MAX_ROLES} role ids to lists of flags`, status: 400 };
 		}
+		// Someone managing roles through a flag gives or takes only flags they hold
+		if (!actor.webAdmin && !actor.admin) {
+			const before = current.roles ?? {};
+			for (const id of new Set([...Object.keys(before), ...Object.keys(roles)])) {
+				const was = new Set(before[id] ?? []);
+				const now = new Set(roles[id] ?? []);
+				for (const flag of ROLE_FLAGS) {
+					if (was.has(flag) !== now.has(flag) && !actor.flags.has(flag)) {
+						return { error: `You may not give or take ${flag}`, status: 403 };
+					}
+				}
+			}
+		}
 		if (Object.keys(roles).length) next.roles = roles;
 		else delete next.roles;
 	}
