@@ -63,8 +63,11 @@ pub enum GatewayEvent {
 	Failed { reason: String },
 }
 
+/// An op 4: the server, the channel (`None` to leave) and whether deafened.
+type VoiceOp = (String, Option<String>, bool);
+
 enum Outbound {
-	VoiceState { guild_id: String, channel_id: Option<String> },
+	VoiceState { guild_id: String, channel_id: Option<String>, deaf: bool },
 	Close,
 }
 
@@ -77,7 +80,7 @@ pub struct GatewayHandle {
 impl std::fmt::Debug for Outbound {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
-			Self::VoiceState { guild_id, channel_id } => write!(f, "VoiceState({guild_id}, {channel_id:?})"),
+			Self::VoiceState { guild_id, channel_id, deaf } => write!(f, "VoiceState({guild_id}, {channel_id:?}, deaf {deaf})"),
 			Self::Close => write!(f, "Close"),
 		}
 	}
@@ -85,11 +88,13 @@ impl std::fmt::Debug for Outbound {
 
 impl GatewayHandle {
 	/// Op 4: sit in `channel_id`, or leave the server's voice with `None`.
-	/// Not deafened: a helper hears its name where voice commands are on.
-	pub fn voice_state(&self, guild_id: &str, channel_id: Option<&str>) {
+	/// Deafened where voice commands are off: a helper hears its name only
+	/// where they are on.
+	pub fn voice_state(&self, guild_id: &str, channel_id: Option<&str>, deaf: bool) {
 		let _ = self.outbound.send(Outbound::VoiceState {
 			guild_id: guild_id.to_owned(),
 			channel_id: channel_id.map(str::to_owned),
+			deaf,
 		});
 	}
 
@@ -139,7 +144,7 @@ async fn run(token: String, mut outbound: mpsc::UnboundedReceiver<Outbound>, emi
 	let mut resume = Resume::default();
 	let mut backoff = Duration::from_secs(1);
 	// Op 4s waiting for a session that has identified or resumed.
-	let mut held: Vec<(String, Option<String>)> = Vec::new();
+	let mut held: Vec<VoiceOp> = Vec::new();
 	loop {
 		let end = session(&token, &mut outbound, &emit, &mut resume, &mut backoff, &mut held).await;
 		match end {
@@ -167,7 +172,7 @@ async fn run(token: String, mut outbound: mpsc::UnboundedReceiver<Outbound>, emi
 		while let Ok(message) = outbound.try_recv() {
 			match message {
 				Outbound::Close => return,
-				Outbound::VoiceState { guild_id, channel_id } => held.push((guild_id, channel_id)),
+				Outbound::VoiceState { guild_id, channel_id, deaf } => held.push((guild_id, channel_id, deaf)),
 			}
 		}
 		held = keep_leaves(std::mem::take(&mut held));
@@ -193,7 +198,7 @@ async fn session(
 	emit: &(impl Fn(GatewayEvent) + Sync),
 	resume: &mut Resume,
 	backoff: &mut Duration,
-	held: &mut Vec<(String, Option<String>)>,
+	held: &mut Vec<VoiceOp>,
 ) -> End {
 	let base = resume.url.clone().unwrap_or_else(|| DEFAULT_URL.to_owned());
 	let url = format!("{}{QUERY}", base.trim_end_matches('/'));
@@ -217,17 +222,16 @@ async fn session(
 		};
 	}
 	macro_rules! voice_state {
-		($guild_id:expr, $channel_id:expr) => {
+		($guild_id:expr, $channel_id:expr, $deaf:expr) => {
 			send!(json!({
 				"op": 4,
 				"d": {
 					"guild_id": $guild_id,
 					"channel_id": $channel_id,
 					"self_mute": false,
-					// Not deafened, as the main bot is not: a deafened bot is
-					// sent nobody's audio, so it could not hear its name.
-					// Where voice commands are off its sidecar ignores it.
-					"self_deaf": false,
+					// Deafened only where voice commands are off: a deafened
+					// bot is sent nobody's audio, so it could not hear its name.
+					"self_deaf": $deaf,
 				}
 			}))
 		};
@@ -246,11 +250,11 @@ async fn session(
 				send!(json!({ "op": 1, "d": resume.seq }));
 			}
 			message = outbound.recv() => match message {
-				Some(Outbound::VoiceState { guild_id, channel_id }) => {
+				Some(Outbound::VoiceState { guild_id, channel_id, deaf }) => {
 					if identified {
-						voice_state!(guild_id, channel_id);
+						voice_state!(guild_id, channel_id, deaf);
 					} else {
-						held.push((guild_id, channel_id));
+						held.push((guild_id, channel_id, deaf));
 					}
 				}
 				Some(Outbound::Close) | None => {
@@ -326,8 +330,8 @@ async fn session(
 						}
 						if kind == "READY" || kind == "RESUMED" {
 							identified = true;
-							while let Some((guild_id, channel_id)) = held.first().cloned() {
-								voice_state!(guild_id, channel_id);
+							while let Some((guild_id, channel_id, deaf)) = held.first().cloned() {
+								voice_state!(guild_id, channel_id, deaf);
 								held.remove(0);
 							}
 						}
@@ -340,11 +344,11 @@ async fn session(
 }
 
 /// The leaves among ops held over a dropped connection, one per server.
-fn keep_leaves(held: Vec<(String, Option<String>)>) -> Vec<(String, Option<String>)> {
-	let mut leaves: Vec<(String, Option<String>)> = Vec::new();
-	for (guild_id, channel_id) in held {
-		if channel_id.is_none() && !leaves.iter().any(|(seen, _)| *seen == guild_id) {
-			leaves.push((guild_id, None));
+fn keep_leaves(held: Vec<VoiceOp>) -> Vec<VoiceOp> {
+	let mut leaves: Vec<VoiceOp> = Vec::new();
+	for (guild_id, channel_id, _) in held {
+		if channel_id.is_none() && !leaves.iter().any(|(seen, _, _)| *seen == guild_id) {
+			leaves.push((guild_id, None, false));
 		}
 	}
 	leaves
@@ -481,13 +485,13 @@ mod tests {
 	#[test]
 	fn only_leaves_survive_a_dropped_connection() {
 		let held = vec![
-			("g".to_owned(), Some("c".to_owned())),
-			("g".to_owned(), None),
-			("h".to_owned(), None),
-			("g".to_owned(), None),
-			("i".to_owned(), Some("c".to_owned())),
+			("g".to_owned(), Some("c".to_owned()), false),
+			("g".to_owned(), None, false),
+			("h".to_owned(), None, false),
+			("g".to_owned(), None, false),
+			("i".to_owned(), Some("c".to_owned()), true),
 		];
-		assert_eq!(keep_leaves(held), vec![("g".to_owned(), None), ("h".to_owned(), None)]);
+		assert_eq!(keep_leaves(held), vec![("g".to_owned(), None, false), ("h".to_owned(), None, false)]);
 	}
 
 	#[test]

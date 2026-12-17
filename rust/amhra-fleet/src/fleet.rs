@@ -46,8 +46,9 @@ pub enum Effect {
 	Login { bot: String, token: String },
 	/// Close a helper's gateway and stop its sidecar.
 	Logout { bot: String },
-	/// Op 4 on a helper's gateway.
-	VoiceState { bot: String, guild_id: String, channel_id: Option<String> },
+	/// Op 4 on a helper's gateway. Deafened where its sidecar does not
+	/// listen, so Discord sends it nobody's audio there.
+	VoiceState { bot: String, guild_id: String, channel_id: Option<String>, deaf: bool },
 	/// A command for a helper's sidecar, starting it first if need be.
 	Sidecar { bot: String, command: VoiceCommand },
 	Emit(FleetEvent),
@@ -217,7 +218,7 @@ impl Fleet {
 		} else {
 			(Phase::Joining, now + JOIN_TIMEOUT, Some(channel_id.clone()))
 		};
-		effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id: guild_id.clone(), channel_id: target });
+		effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id: guild_id.clone(), channel_id: target, deaf: !listen });
 		bot.seats.insert(
 			guild_id,
 			Seat {
@@ -249,7 +250,7 @@ impl Fleet {
 			// still stand down anything left in the channel.
 			_ => {
 				if self.bot_mut(bot_id).is_some() {
-					effects.push(Effect::VoiceState { bot: bot_id.to_owned(), guild_id: guild_id.to_owned(), channel_id: None });
+					effects.push(Effect::VoiceState { bot: bot_id.to_owned(), guild_id: guild_id.to_owned(), channel_id: None, deaf: false });
 				}
 				effects.push(Effect::Emit(FleetEvent::Left {
 					bot_id: bot_id.to_owned(),
@@ -273,16 +274,31 @@ impl Fleet {
 		let Some(guild_id) = command.guild_id().map(str::to_owned) else {
 			return vec![Effect::Sidecar { bot: bot_id.to_owned(), command }];
 		};
-		if let (VoiceCommand::SetListen { listen, .. }, Some(seat)) = (&command, bot.seats.get_mut(&guild_id)) {
+		let mut effects = Vec::new();
+		if let (VoiceCommand::SetListen { listen, .. }, Some(seat)) = (&command, bot.seats.get_mut(&guild_id))
+			&& seat.listen != *listen
+		{
 			seat.listen = *listen;
+			// Deafened or not to match, once its op 4 has gone.
+			if seat.phase != Phase::Clearing {
+				effects.push(Effect::VoiceState {
+					bot: bot_id.to_owned(),
+					guild_id: guild_id.clone(),
+					channel_id: Some(seat.channel_id.clone()),
+					deaf: !*listen,
+				});
+			}
 		}
 		match bot.seats.get_mut(&guild_id) {
-			Some(seat) if seat.phase == Phase::Connected => vec![Effect::Sidecar { bot: bot_id.to_owned(), command }],
+			Some(seat) if seat.phase == Phase::Connected => {
+				effects.push(Effect::Sidecar { bot: bot_id.to_owned(), command });
+				effects
+			}
 			Some(seat) => {
 				if seat.pending.len() < MAX_PENDING {
 					seat.pending.push(command);
 				}
-				Vec::new()
+				effects
 			}
 			// A stop for a server the fleet has no seat in still goes through:
 			// if the two sides disagree, dropping the one command that ends
@@ -340,7 +356,7 @@ impl Fleet {
 					&& !bot.seats.contains_key(&guild_id)
 				{
 					bot.strays.insert(guild_id.clone(), channel);
-					effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id, channel_id: None });
+					effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id, channel_id: None, deaf: false });
 				}
 			}
 			GatewayEvent::GuildUnavailable { guild_id } => {
@@ -473,7 +489,7 @@ fn voice_state(
 		match channel_id {
 			Some(channel) => {
 				bot.strays.insert(guild_id.clone(), channel);
-				effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id, channel_id: None });
+				effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id, channel_id: None, deaf: false });
 			}
 			None => {
 				bot.strays.remove(&guild_id);
@@ -521,6 +537,7 @@ fn start_join(bot: &mut Bot, guild_id: &str, now: Instant, effects: &mut Vec<Eff
 		bot: bot.id.clone(),
 		guild_id: guild_id.to_owned(),
 		channel_id: Some(seat.channel_id.clone()),
+		deaf: !seat.listen,
 	});
 }
 
@@ -582,7 +599,7 @@ fn end_seat(bot: &mut Bot, guild_id: &str, reason: LeaveReason, leave_voice: boo
 		});
 	}
 	if leave_voice {
-		effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id: guild_id.to_owned(), channel_id: None });
+		effects.push(Effect::VoiceState { bot: bot.id.clone(), guild_id: guild_id.to_owned(), channel_id: None, deaf: false });
 	}
 	effects.push(Effect::Emit(if seat.phase == Phase::Connected {
 		FleetEvent::Left { bot_id: bot.id.clone(), guild_id: guild_id.to_owned(), reason }
@@ -942,7 +959,10 @@ mod tests {
 
 		// Turned off from the dashboard while seated: passed on, and kept.
 		let effects = fleet.voice("a", VoiceCommand::SetListen { guild_id: "g".into(), listen: false });
-		assert!(matches!(&effects[..], [Effect::Sidecar { command: VoiceCommand::SetListen { listen: false, .. }, .. }]));
+		assert!(matches!(
+			&effects[..],
+			[Effect::VoiceState { channel_id: Some(_), deaf: true, .. }, Effect::Sidecar { command: VoiceCommand::SetListen { listen: false, .. }, .. }]
+		));
 		let effects = fleet.on_gateway(
 			"a",
 			GatewayEvent::VoiceServer { guild_id: "g".into(), token: "t2".into(), endpoint: Some("e2".into()) },
