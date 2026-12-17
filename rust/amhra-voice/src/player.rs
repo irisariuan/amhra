@@ -534,7 +534,8 @@ impl Player {
 					coming.reader.peek_frame(0).expect("checked ready"),
 				)?;
 			}
-			let progress = fade.elapsed_ms as f32 / fade.total_ms.max(1) as f32;
+			// Counted at the end of this frame, so the last one lands on 1.
+			let progress = (fade.elapsed_ms + 20) as f32 / fade.total_ms.max(1) as f32;
 			let bytes = fader.mix(
 				going.reader.peek_frame(1).expect("checked ready"),
 				coming.reader.peek_frame(1).expect("checked ready"),
