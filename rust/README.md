@@ -193,6 +193,17 @@ three second fade is 150 frames of work. `crossfade_ms = 0` keeps the hard cut
 and stays entirely on the passthrough path. Skips use their own, much shorter
 fade, because a skip should feel immediate rather than mixed.
 
+The handover happens when the blend *starts*: the incoming track becomes the
+current one at once, and the outgoing one is only mixed underneath it until it
+fades out. So `Finished(first)` and `Started(second)` arrive together on the
+first blended frame, and positions, skips and seeks from then on are about the
+track coming in. The two ends of a blend are where the stream changes from the
+source's own packets to re-encoded ones and back, so the codecs are warmed on
+the last few frames the listener heard, and the mix is fed ahead by the
+encoder's lookahead so every packet lines up with the source packets either
+side. Measured on a steady tone, both ends stay within about 12% of the
+source's level, where a cold encoder had dropped to under half for 40ms.
+
 `Mixer` plays several tracks at once. The queue's track stays the *main*
 source, and anything else (a second song, an ambience bed) is a *layer*, added
 with `addLayer` under an id the bot picks. Each source has its own gain
@@ -217,7 +228,7 @@ cargo run --release -p amhra-voice --example play_file -- \
 ```
 
 which seeks near the end of the first track, blends into the second, and
-reports `Started(second)` before `Finished(first)` — the overlap, in the log.
+reports `Finished(first)` and `Started(second)` as the blend begins.
 
 ## Streaming without the cache
 

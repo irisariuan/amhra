@@ -208,12 +208,34 @@ impl Volume {
 /// Equal-power rather than linear: two uncorrelated signals summed at 0.5 each
 /// are audibly quieter in the middle, which is heard as a dip rather than a
 /// blend.
+///
+/// The seam has to be invisible at both ends, where the stream switches from
+/// the source's own packets to these and back. Two things would show there:
+///
+/// - Cold codecs. A decoder that has seen nothing fades its first frame in,
+///   and a fresh encoder takes a few frames to settle. So
+///   [`Crossfader::begin`] resets all three and warms them on the frames the
+///   listener has just heard.
+/// - The encoder's lookahead. Its output runs a few milliseconds behind its
+///   input, so a mix encoded as it comes would repeat that much at the start
+///   and skip it at the end. The PCM is fed that far ahead instead, which is
+///   why `mix` takes the frame *after* the one it sends: each packet out lines
+///   up exactly with the source packets either side of the fade.
 pub struct Crossfader {
 	decoder_a: opus::Decoder,
 	decoder_b: opus::Decoder,
 	encoder: opus::Encoder,
-	pcm_a: Vec<i16>,
-	pcm_b: Vec<i16>,
+	/// Samples per channel the encoder's output lags its input by.
+	lookahead: usize,
+	/// One decoded packet, before it joins a queue below.
+	pcm: Vec<i16>,
+	/// Decoded audio of each side not yet sent, interleaved stereo.
+	queued_a: Vec<i16>,
+	queued_b: Vec<i16>,
+	/// Samples per channel of each outgoing frame whose audio is queued, oldest
+	/// first: every packet out is the length of the packet it replaces.
+	lengths: std::collections::VecDeque<usize>,
+	mixed: Vec<i16>,
 	out: Vec<u8>,
 	written: usize,
 }
@@ -224,21 +246,81 @@ impl std::fmt::Debug for Crossfader {
 	}
 }
 
+/// Which track a packet belongs to.
+#[derive(Clone, Copy)]
+enum Side {
+	Outgoing,
+	Incoming,
+}
+
 impl Crossfader {
 	pub fn new() -> Result<Self, DspError> {
+		let mut encoder = encoder()?;
+		let lookahead = (encoder.get_lookahead()?.max(0) as usize).min(FRAME_SIZE as usize);
 		Ok(Self {
 			decoder_a: opus::Decoder::new(SAMPLE_RATE, opus::Channels::Stereo)?,
 			decoder_b: opus::Decoder::new(SAMPLE_RATE, opus::Channels::Stereo)?,
-			encoder: encoder()?,
-			pcm_a: vec![0; MAX_SAMPLES],
-			pcm_b: vec![0; MAX_SAMPLES],
+			encoder,
+			lookahead,
+			pcm: vec![0; MAX_SAMPLES],
+			queued_a: Vec::with_capacity(MAX_SAMPLES * 2),
+			queued_b: Vec::with_capacity(MAX_SAMPLES * 2),
+			lengths: std::collections::VecDeque::new(),
+			mixed: Vec::with_capacity(MAX_SAMPLES),
 			out: vec![0; 4000],
 			written: 0,
 		})
 	}
 
-	/// Mix one frame of each track. `progress` runs 0.0 (all outgoing) to 1.0
-	/// (all incoming).
+	/// Get ready for a seam.
+	///
+	/// `heard` is the outgoing track's last few packets sent as they were,
+	/// oldest first, empty when there were none; `outgoing` and `incoming` are
+	/// the first packet of each track the fade will cover. Nothing is sent
+	/// from here.
+	pub fn begin(
+		&mut self,
+		heard: &[&[u8]],
+		outgoing: &[u8],
+		incoming: &[u8],
+	) -> Result<(), DspError> {
+		self.decoder_a.reset_state()?;
+		self.decoder_b.reset_state()?;
+		self.encoder.reset_state()?;
+		self.queued_a.clear();
+		self.queued_b.clear();
+		self.lengths.clear();
+
+		// What the listener has just heard, so the decoder and the encoder
+		// both start from where the stream is rather than from silence. An
+		// encoder takes a few frames to settle after a reset; fed only the
+		// fade, its first frames come out audibly quiet. The incoming track
+		// had not started yet, so its side of all this is silence.
+		let mut primes = Vec::with_capacity(heard.len().max(1));
+		for packet in heard {
+			primes.push(self.decode(Side::Outgoing, packet)?);
+		}
+		if primes.is_empty() {
+			self.queued_a.resize(FRAME_SIZE as usize * CHANNELS as usize, 0);
+			primes.push(FRAME_SIZE as usize);
+		}
+		self.queued_b.resize(self.queued_a.len(), 0);
+		let first = self.decode(Side::Outgoing, outgoing)?;
+		self.decode(Side::Incoming, incoming)?;
+		self.lengths.push_back(first);
+
+		// Fed ahead by the lookahead, so what comes out lines up with what
+		// went in. The packets this primes the encoder with are not sent: the
+		// listener already has that audio from the source itself.
+		let skip = self.lookahead * CHANNELS as usize;
+		self.queued_a.drain(..skip.min(self.queued_a.len()));
+		self.queued_b.drain(..skip.min(self.queued_b.len()));
+		for samples in primes {
+			self.encode(samples, 0.0)?;
+		}
+		Ok(())
+	}
+
 	/// The bytes produced by the last `mix`.
 	///
 	/// Separate from `mix` so a caller holding other borrows can finish with
@@ -247,30 +329,65 @@ impl Crossfader {
 		&self.out[..self.written]
 	}
 
+	/// Mix one frame of each track. `progress` runs 0.0 (all outgoing) to 1.0
+	/// (all incoming).
+	///
+	/// The packets given are the ones *after* the frame this sends: the frame
+	/// itself was taken in by the previous call, or by `begin`.
 	pub fn mix(
 		&mut self,
 		outgoing: &[u8],
 		incoming: &[u8],
 		progress: f32,
 	) -> Result<&[u8], DspError> {
-		let progress = progress.clamp(0.0, 1.0);
-		let samples_a = self.decoder_a.decode(outgoing, &mut self.pcm_a, false)?;
-		let samples_b = self.decoder_b.decode(incoming, &mut self.pcm_b, false)?;
-		let filled = (samples_a.min(samples_b)) * CHANNELS as usize;
+		let length = self.decode(Side::Outgoing, outgoing)?;
+		self.decode(Side::Incoming, incoming)?;
+		self.lengths.push_back(length);
+		let sending = self.lengths.pop_front().unwrap_or(FRAME_SIZE as usize);
+		self.encode(sending, progress)?;
+		Ok(&self.out[..self.written])
+	}
 
+	/// Decode a packet onto the end of its side's queue, returning its length
+	/// in samples per channel.
+	fn decode(&mut self, side: Side, packet: &[u8]) -> Result<usize, DspError> {
+		let (decoder, queue) = match side {
+			Side::Outgoing => (&mut self.decoder_a, &mut self.queued_a),
+			Side::Incoming => (&mut self.decoder_b, &mut self.queued_b),
+		};
+		let samples = decoder.decode(packet, &mut self.pcm, false)?;
+		queue.extend_from_slice(&self.pcm[..samples * CHANNELS as usize]);
+		Ok(samples)
+	}
+
+	/// Mix the oldest `samples` per channel of both queues and encode them.
+	fn encode(&mut self, samples: usize, progress: f32) -> Result<(), DspError> {
+		let progress = progress.clamp(0.0, 1.0);
 		let angle = progress * std::f32::consts::FRAC_PI_2;
 		let (gain_a, gain_b) = (angle.cos(), angle.sin());
+		let wanted = samples * CHANNELS as usize;
 
-		// Zipped rather than indexed: the pair of slices carries its own length,
-		// so the mix is one bounds check instead of two per sample and the
-		// compiler is free to vectorise it.
-		for (a, b) in self.pcm_a[..filled].iter_mut().zip(&self.pcm_b[..filled]) {
-			let mixed = *a as f32 * gain_a + *b as f32 * gain_b;
-			*a = mixed.clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+		// A side shorter than the frame — packets of different lengths, which
+		// a single YouTube stream does not mix — is padded with silence rather
+		// than holding the other back.
+		for queue in [&mut self.queued_a, &mut self.queued_b] {
+			if queue.len() < wanted {
+				queue.resize(wanted, 0);
+			}
 		}
 
-		self.written = self.encoder.encode(&self.pcm_a[..filled], &mut self.out)?;
-		Ok(&self.out[..self.written])
+		self.mixed.clear();
+		self.mixed.extend(self.queued_a[..wanted].iter().zip(&self.queued_b[..wanted]).map(
+			|(a, b)| {
+				let mixed = *a as f32 * gain_a + *b as f32 * gain_b;
+				mixed.clamp(i16::MIN as f32, i16::MAX as f32) as i16
+			},
+		));
+		self.queued_a.drain(..wanted);
+		self.queued_b.drain(..wanted);
+
+		self.written = self.encoder.encode(&self.mixed, &mut self.out)?;
+		Ok(())
 	}
 }
 
@@ -475,6 +592,7 @@ mod tests {
 		let quiet = tone_packet(4_000);
 		let loud = tone_packet(24_000);
 		let mut fader = Crossfader::new().unwrap();
+		fader.begin(&[], &loud, &quiet).unwrap();
 
 		// At the start the outgoing track dominates, at the end the incoming
 		// one does. Peaks are compared rather than exact values because the
@@ -493,6 +611,7 @@ mod tests {
 		// middle. Both halves of a fade should stay within reach of the source.
 		let tone = tone_packet(16_000);
 		let mut fader = Crossfader::new().unwrap();
+		fader.begin(&[&tone], &tone, &tone).unwrap();
 		let mut peaks = Vec::new();
 		for step in 0..=4 {
 			let mut peak = 0;
@@ -507,6 +626,62 @@ mod tests {
 			lowest as f32 > highest as f32 * 0.5,
 			"the fade dipped: {peaks:?}"
 		);
+	}
+
+	#[test]
+	fn a_fade_comes_in_at_the_level_of_the_stream_it_joins() {
+		// What a listener hears: the source's own packets, then the fade's.
+		// Primed on what was just sent, the first mixed frames should be about
+		// as loud as the frames before them, not fading in from a cold codec.
+		// One continuous tone across packets, as a real track is.
+		let mut source_encoder = encoder().unwrap();
+		let mut phase = 0usize;
+		let mut next_packet = || {
+			let mut pcm = vec![0i16; FRAME_SIZE as usize * CHANNELS as usize];
+			for frame in pcm.chunks_mut(CHANNELS as usize) {
+				let t = phase as f32 / SAMPLE_RATE as f32;
+				frame.fill(((t * 440.0 * std::f32::consts::TAU).sin() * 16_000.0) as i16);
+				phase += 1;
+			}
+			let mut out = vec![0u8; 4000];
+			let written = source_encoder.encode(&pcm, &mut out).unwrap();
+			out.truncate(written);
+			out
+		};
+		let packets: Vec<Vec<u8>> = (0..20).map(|_| next_packet()).collect();
+		let mut listener = opus::Decoder::new(SAMPLE_RATE, opus::Channels::Stereo).unwrap();
+		let mut pcm = vec![0i16; MAX_SAMPLES];
+		let mut level = |packet: &[u8]| {
+			let samples = listener.decode(packet, &mut pcm, false).unwrap();
+			let pcm = &pcm[..samples * CHANNELS as usize];
+			(pcm.iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / pcm.len() as f64).sqrt()
+		};
+		let mut source = 0.0;
+		for packet in &packets[..10] {
+			source = level(packet);
+		}
+
+		// The incoming side is silent, so the mix at progress 0 is the
+		// outgoing track alone.
+		let silence = encoder()
+			.and_then(|mut silent| {
+				let mut out = vec![0u8; 4000];
+				let written = silent.encode(&vec![0i16; FRAME_SIZE as usize * CHANNELS as usize], &mut out)?;
+				out.truncate(written);
+				Ok(out)
+			})
+			.unwrap();
+		let mut fader = Crossfader::new().unwrap();
+		let heard: Vec<&[u8]> = packets[6..10].iter().map(Vec::as_slice).collect();
+		fader.begin(&heard, &packets[10], &silence).unwrap();
+		for frame in 0..4 {
+			let mixed = level(fader.mix(&packets[11 + frame], &silence, 0.0).unwrap());
+			let ratio = mixed / source;
+			assert!(
+				(0.8..1.25).contains(&ratio),
+				"frame {frame} of the fade came out at {ratio:.2} of the source",
+			);
+		}
 	}
 
 	#[test]

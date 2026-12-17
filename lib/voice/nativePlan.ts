@@ -49,7 +49,7 @@ export const PROMOTION_GRACE_MS = 5_000;
  * Whether starting this track means sending a `play`.
  *
  * When the track was armed, the sidecar promoted it the instant the previous
- * one ended — that promotion is the crossfade. The queue then advances on this
+ * one ended, or as a crossfade into it began — that promotion is the seam. The queue then advances on this
  * side as it always does, and a `play` for the track already playing would
  * restart it from zero and cut off the fade that just ran.
  *

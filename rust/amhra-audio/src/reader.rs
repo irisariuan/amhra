@@ -204,6 +204,30 @@ impl CacheReader {
 	pub fn next_frame(&mut self) -> Option<(&[u8], Frame)> {
 		let frame = *self.frames.get(self.cursor)?;
 		self.cursor += 1;
+		let bytes = self.bytes_of(frame)?;
+		Some((bytes, frame))
+	}
+
+	/// The packet `ahead` frames past the next one, without taking anything.
+	///
+	/// A crossfade reads one frame ahead of what it sends, so the mix can be
+	/// lined up with the frames either side of it.
+	pub fn peek_frame(&self, ahead: usize) -> Option<&[u8]> {
+		if self.pending_seek.is_some() {
+			return None;
+		}
+		self.bytes_of(*self.frames.get(self.cursor.checked_add(ahead)?)?)
+	}
+
+	/// A packet already handed out, `back` frames ago: 1 is the last one.
+	pub fn previous_frame(&self, back: usize) -> Option<&[u8]> {
+		if self.pending_seek.is_some() || back == 0 {
+			return None;
+		}
+		self.bytes_of(*self.frames.get(self.cursor.checked_sub(back)?)?)
+	}
+
+	fn bytes_of(&self, frame: Frame) -> Option<&[u8]> {
 		let source: &[u8] = match &self.backing {
 			Backing::File { map, .. } => map,
 			Backing::Stream { bytes, .. } => bytes,
@@ -211,8 +235,7 @@ impl CacheReader {
 		let start = frame.offset as usize;
 		// A frame the demuxer found must lie inside the bytes it was found in;
 		// fewer here would mean the file was replaced underneath.
-		let bytes = source.get(start..start + frame.len as usize)?;
-		Some((bytes, frame))
+		source.get(start..start + frame.len as usize)
 	}
 
 	/// Move playback to `timestamp_ms`, landing on the last frame at or before
