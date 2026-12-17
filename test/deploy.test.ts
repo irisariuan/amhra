@@ -31,6 +31,7 @@ import {
 	latestRelease,
 	nativeAssetName,
 } from "../scripts/deploy/releases";
+import { catchUpToLiveHead } from "../scripts/deploy/stage";
 
 /**
  * The deploy loop's moving parts: the state file the bot and the supervisor
@@ -345,6 +346,46 @@ describe("swapping a release in and out", () => {
 		expect(state?.pending).toBeUndefined();
 		expect(state?.applyRequested).toBeUndefined();
 		expect(readDeployHistory().map((e) => [e.kind, e.sha])).toEqual([["skipped", second]]);
+	});
+
+	test("staging notes a hand pull past the release once, and leaves the built code's state", async () => {
+		const third = commit(origin, "code.ts", "three");
+		git(live, "pull", "-q", "--ff-only");
+		const native = { sha: second, dir: "/n", basedOn: first };
+		writeDeployState({
+			applied: { sha: first, appliedAt: "" },
+			previous: { sha: first },
+			nativeStaged: native,
+		});
+		const release = manifest({ sha: second, tag: "build-164" });
+		expect(await catchUpToLiveHead(live, release)).toEqual({ head: third, outcome: "running" });
+		expect(await catchUpToLiveHead(live, release)).toEqual({ head: third, outcome: "running" });
+		const state = readDeployState();
+		expect(state).toMatchObject({
+			applied: { sha: first },
+			previous: { sha: first },
+			nativeStaged: native,
+			liveHead: { sha: third, skipped: [second] },
+		});
+		const history = readDeployHistory();
+		expect(history).toHaveLength(1);
+		expect(history[0]).toMatchObject({ kind: "skipped", sha: second, tag: "build-164" });
+	});
+
+	test("staging goes ahead with a release the live checkout does not have yet", async () => {
+		writeDeployState({ applied: { sha: first, appliedAt: "" } });
+		expect(await catchUpToLiveHead(live, manifest({ sha: second }))).toEqual({ head: first });
+		expect(readDeployState()?.liveHead).toBeUndefined();
+		expect(readDeployHistory()).toEqual([]);
+	});
+
+	test("staging forgets a hand pull once the checkout is back at the last apply", async () => {
+		writeDeployState({
+			applied: { sha: first, appliedAt: "" },
+			liveHead: { sha: second, seenAt: "" },
+		});
+		expect(await catchUpToLiveHead(live, manifest({ sha: second }))).toEqual({ head: first });
+		expect(readDeployState()?.liveHead).toBeUndefined();
 	});
 
 	test("refuses to move a live checkout that has commits of its own", async () => {

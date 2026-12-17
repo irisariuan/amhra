@@ -157,6 +157,29 @@ export type StageResult =
 	| { outcome: "built"; sha: string }
 	| { outcome: "unreachable"; error: string };
 
+/**
+ * What the live checkout really holds: someone may have moved it by hand (a
+ * `git pull`) since the last apply. Only its source moved, so that is noted
+ * apart from `applied` (`movedByHand`), and a release it already has is not
+ * staged, as it could only fail to apply. Returns the live HEAD (null when it
+ * cannot be read), and why the release is not staged, if it is not.
+ */
+export async function catchUpToLiveHead(
+	live: string,
+	manifest: ReleaseManifest,
+): Promise<{ head: string | null; outcome?: "running" | "staged" | "failed" }> {
+	const head = await git(live, "rev-parse", "HEAD").catch(() => null);
+	const known = readDeployState();
+	if (head && head !== (known?.liveHead?.sha ?? known?.applied?.sha)) movedByHand(head);
+	const decision = decideStage(readDeployState(), manifest);
+	if (!decision.stage) return { head, outcome: decision.reason };
+	if (head && (await gitOk(live, "merge-base", "--is-ancestor", manifest.sha, "HEAD"))) {
+		movedByHand(head, manifest);
+		return { head, outcome: "running" };
+	}
+	return { head };
+}
+
 /** Checks for a new release and builds it. Never throws: failures are recorded. */
 export async function stageLatest(live = process.cwd()): Promise<StageResult> {
 	let release: GithubRelease | null;
@@ -171,20 +194,9 @@ export async function stageLatest(live = process.cwd()): Promise<StageResult> {
 		return { outcome: "unreachable", error: (error as Error).message };
 	}
 
-	// What the live checkout really holds: someone may have moved it by hand
-	// (a `git pull`) since the last apply. Only its source moved, so that is
-	// noted apart from `applied`, and a release it already has is not staged,
-	// as it could only fail to apply.
-	const head = await git(live, "rev-parse", "HEAD").catch(() => null);
-	const known = readDeployState();
-	if (head && head !== (known?.liveHead?.sha ?? known?.applied?.sha)) movedByHand(head);
+	const { head, outcome } = await catchUpToLiveHead(live, manifest);
+	if (outcome) return { outcome, sha: manifest.sha };
 	const state = readDeployState();
-	const decision = decideStage(state, manifest);
-	if (!decision.stage) return { outcome: decision.reason, sha: manifest.sha };
-	if (head && (await gitOk(live, "merge-base", "--is-ancestor", manifest.sha, "HEAD"))) {
-		movedByHand(head, manifest);
-		return { outcome: "running", sha: manifest.sha };
-	}
 
 	const dir = stagingDir();
 	// Where the source is, so the release is newer than it and can be applied.
