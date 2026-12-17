@@ -2,7 +2,7 @@ import type { Command } from "../../lib/interaction";
 
 import { SlashCommandBuilder } from "discord.js";
 import { joinVoice, getAudioPlayer, getConnection, needsHelper } from "../../lib/voice/core";
-import { joinHelperVoice } from "../../lib/voice/native";
+import { helperJoinPending, joinHelperVoice } from "../../lib/voice/native";
 import { runningFleet } from "../../lib/fleet/fleet";
 import { dcb } from "../../lib/misc";
 import { misc } from "../../lib/misc";
@@ -30,7 +30,8 @@ export default {
 		// The main bot is busy in another channel: send a helper bot here.
 		if (
 			needsHelper(interaction.guild, interaction.member.voice.channel.id) &&
-			runningFleet()?.hasFreeHelper(interaction.guild.id)
+			(runningFleet()?.hasFreeHelper(interaction.guild.id) ||
+				helperJoinPending(interaction.guild.id, interaction.member.voice.channel.id))
 		) {
 			await interaction.deferReply();
 			try {
