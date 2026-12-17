@@ -411,8 +411,22 @@ export function runningSidecar(): SidecarPool | null {
  * not listening for voice commands: it starts with them as they are.
  */
 export function syncVoiceTimings(setting = readSetting()) {
-	if (!shared?.running || !voiceCommandsAllowed(setting)) return;
-	shared.send({ type: "setTimings", ...voiceTimings(setting) });
+	if (!voiceCommandsAllowed(setting)) return;
+	const command: SidecarCommand = { type: "setTimings", ...voiceTimings(setting) };
+	alsoSettings?.(command);
+	if (shared?.running) shared.send(command);
+}
+
+/** Where else a setting for the sidecar goes: the helpers' sidecars. */
+let alsoSettings: ((command: SidecarCommand) => void) | null = null;
+
+/**
+ * Send the settings that {@link syncVoiceTimings} and
+ * {@link sendWakeClipUsers} hand the sidecar to `send` as well. The helpers'
+ * sidecars are the same build as the bot, so no older protocol needs minding.
+ */
+export function alsoSendSettingsTo(send: (command: SidecarCommand) => void) {
+	alsoSettings = send;
 }
 
 /**
@@ -420,6 +434,7 @@ export function syncVoiceTimings(setting = readSetting()) {
  * not running: it is told again on its `hello`.
  */
 export function sendWakeClipUsers(userIds: string[], allExcept: boolean) {
+	alsoSettings?.({ type: "setWakeClipUsers", userIds, allExcept });
 	if (!shared?.running) return;
 	// A sidecar older than protocol 3 ignores allExcept and would keep the
 	// clips of exactly those named, so it is told to keep nobody's.

@@ -43,6 +43,10 @@ pub enum FleetCommand {
 		request_id: String,
 		guild_id: String,
 		channel_id: String,
+		/// Voice commands are on in this server: the helper listens for the
+		/// wake word, as the main bot does. Absent means no.
+		#[serde(default)]
+		listen: bool,
 	},
 	/// Take a helper out of a server's voice. Answered with `Left`.
 	#[serde(rename_all = "camelCase")]

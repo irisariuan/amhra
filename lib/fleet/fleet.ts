@@ -7,6 +7,7 @@ import { dcb, globalApp } from "../misc";
 import { cacheDir } from "../voice/cache";
 import { nativeBinary } from "../voice/nativeBinary";
 import { parseEvent, sidecarBin, type SidecarCommand, type SidecarEvent } from "../voice/sidecar";
+import { voiceCommandArgs } from "../voice/voiceSetting";
 import type {
 	BotConfig,
 	BotStatus,
@@ -177,7 +178,9 @@ export class Fleet extends EventEmitter {
 		if (this.child) return;
 		this.stopping = false;
 		const binary = fleetBin.path();
-		const args = ["--sidecar", sidecarBin.path(), "--", "--cache-dir", cacheDir()];
+		// Each helper's sidecar hears voice commands for itself, with the same
+		// wake word and recogniser as the main bot's.
+		const args = ["--sidecar", sidecarBin.path(), "--", "--cache-dir", cacheDir(), ...voiceCommandArgs()];
 		const clients = `${process.cwd()}/data/youtube-clients.json`;
 		if (existsSync(clients)) args.push("--profiles", clients);
 		dcb.log(`Starting the helper fleet: ${binary}`);
@@ -264,8 +267,20 @@ export class Fleet extends EventEmitter {
 		return this.send({ type: "voice", botId, command });
 	}
 
-	/** Seat a free helper in this channel. Rejects with {@link JoinRefused}. */
-	join(guildId: string, channelId: string): Promise<HelperSeat> {
+	/**
+	 * A command for every helper's sidecar that is running, such as a
+	 * setting. One whose sidecar is not running drops it, and is told again
+	 * on its next `hello`.
+	 */
+	broadcast(command: SidecarCommand) {
+		for (const bot of this.bots) this.voice(bot.id, command);
+	}
+
+	/**
+	 * Seat a free helper in this channel, listening for voice commands if
+	 * `listen`. Rejects with {@link JoinRefused}.
+	 */
+	join(guildId: string, channelId: string, listen = false): Promise<HelperSeat> {
 		if (!this.child) return Promise.reject(new JoinRefused("notRunning"));
 		const requestId = randomUUID();
 		return new Promise((resolve, reject) => {
@@ -274,7 +289,7 @@ export class Fleet extends EventEmitter {
 				reject(new JoinRefused("timedOut"));
 			}, JOIN_WAIT_MS);
 			this.joins.set(requestId, { resolve, reject, timer });
-			this.send({ type: "join", requestId, guildId, channelId });
+			this.send({ type: "join", requestId, guildId, channelId, listen });
 		});
 	}
 

@@ -20,8 +20,12 @@ import { userSetting } from "../userSetting";
 import { announcement, foundAnnouncement, prepared, spokenReply } from "./announce";
 import { type Heard, isSpoken, quickIntent, readIntent, REQUEST_INPUT, type SpokenReply } from "./intentModel";
 import { startIntentServer } from "./intentServer";
-import { getNativeConnection } from "./native";
-import { type SidecarEvent, sidecar } from "./sidecar";
+import type { CustomAudioPlayer } from "../custom";
+import { type Fleet, runningFleet } from "../fleet/fleet";
+import { helperPlayers } from "../fleet/players";
+import { withVoiceScope } from "../fleet/scope";
+import { getNativeConnection, helperConnectionIn, helperKey } from "./native";
+import { alsoSendSettingsTo, type SidecarCommand, type SidecarEvent, sidecar, syncVoiceTimings } from "./sidecar";
 import { type TranscriptStage, TranscriptStatus } from "./transcriptStatus";
 import { describePlayback, playbackState } from "./voiceContext";
 import { abandonReply, voiceInteraction } from "./voiceInteraction";
@@ -74,40 +78,11 @@ export function bindVoiceCommands(client: CustomClient, lookup: Lookup) {
 	const bus = sidecar();
 	startIntentServer();
 
-	bus.on("utterance", (payload: Extract<SidecarEvent, { type: "utterance" }>) => {
-		onUtterance(client, lookup, payload).catch((error) =>
-			globalApp.err("Voice command failed", error),
-		);
-	});
-	bus.on("woke", (payload: Extract<SidecarEvent, { type: "woke" }>) => {
-		onWoke(client, payload).catch((error) =>
-			globalApp.err("Voice transcript failed", error),
-		);
-	});
-	bus.on("captured", ({ guildId, userId }: Extract<SidecarEvent, { type: "captured" }>) => {
-		listening.get(listeningKey(guildId, userId))?.set("transcribing");
-	});
-	bus.on("partial", ({ guildId, userId, text }: Extract<SidecarEvent, { type: "partial" }>) => {
-		listening.get(listeningKey(guildId, userId))?.heard(saidLine(text));
-	});
-	bus.on("retranscribed", ({ guildId, userId, text, lang }: Extract<SidecarEvent, { type: "retranscribed" }>) => {
-		hearingAgain.get(listeningKey(guildId, userId))?.(text === null ? null : { text, lang });
-	});
-	bus.on("nothingHeard", (payload: Extract<SidecarEvent, { type: "nothingHeard" }>) => {
-		onNothingHeard(client, payload).catch((error) =>
-			globalApp.err("Voice transcript failed", error),
-		);
-	});
-
-	// Every new voice session in a guild that listens says so in the channel.
-	bus.on("ready", (payload: { guildId: string }) => {
-		if (!guildListens(payload.guildId)) return;
-		const channelId = getNativeConnection(payload.guildId)?.channelId;
-		const channel = channelId ? client.channels.cache.get(channelId) : null;
-		if (channel?.isVoiceBased()) {
-			announceListening(channel.guild, channel.id).catch(() => {});
-		}
-	});
+	const handle = handlers(client, lookup);
+	for (const type of Object.keys(handle) as (keyof typeof handle)[]) {
+		const on = handle[type] as (payload: SidecarEvent, ear: Ear) => void;
+		bus.on(type, (payload: SidecarEvent) => on(payload, mainEar));
+	}
 
 	// The phrases always said the same are made ready once per sidecar, so
 	// saying them never waits on the speech model.
@@ -123,6 +98,112 @@ export function bindVoiceCommands(client: CustomClient, lookup: Lookup) {
 	if (bus.running) syncClipConsent();
 
 	client.on("voiceStateUpdate", (before, after) => newcomer(before, after));
+	boundLookup = lookup;
+	// The helpers' sidecars hear too, so they get the same settings.
+	alsoSendSettingsTo((command) => runningFleet()?.broadcast(command));
+	const fleet = runningFleet();
+	if (fleet) bindHelperVoiceCommands(fleet);
+}
+
+let boundLookup: Lookup | null = null;
+const boundFleets = new WeakSet<Fleet>();
+
+/**
+ * Hear voice commands through the helpers too: each helper's sidecar listens
+ * in its own channel, and what it hears is answered through it, as the main
+ * bot's is through its own. Idempotent per fleet; the fleet's manager calls it
+ * when it starts one, and {@link bindVoiceCommands} for one already running.
+ */
+export function bindHelperVoiceCommands(fleet: Fleet) {
+	const client = bound;
+	if (!client || !boundLookup || boundFleets.has(fleet)) return;
+	boundFleets.add(fleet);
+	const handle = handlers(client, boundLookup);
+	fleet.on("voice", ({ botId, event }: { botId: string; event: SidecarEvent }) => {
+		const ear = helperEar(botId);
+		if (event.type === "hello") {
+			// A new sidecar for this helper: it knows none of the settings yet.
+			if (speaksAnswers()) ear.send({ type: "prepareSpeech", phrases: prepared() });
+			syncClipConsent();
+			syncVoiceTimings();
+			return;
+		}
+		const on = handle[event.type as keyof typeof handle] as ((payload: SidecarEvent, ear: Ear) => void) | undefined;
+		on?.(event, ear);
+	});
+}
+
+/**
+ * A sidecar that hears people and answers them: the main bot's, or one
+ * helper's (`botId`). An answer goes back through the one that heard.
+ */
+interface Ear {
+	botId: string | null;
+	send(command: SidecarCommand): void;
+}
+
+const mainEar: Ear = { botId: null, send: (command) => void sidecar().send(command) };
+
+function helperEar(botId: string): Ear {
+	return { botId, send: (command) => void runningFleet()?.voice(botId, command) };
+}
+
+/** Which sidecar last heard each person, by guild and user. */
+const ears = new Map<string, Ear>();
+
+function earOf(guildId: string, userId: string): Ear {
+	return ears.get(listeningKey(guildId, userId)) ?? mainEar;
+}
+
+/** The channel a helper sits in, in a server. */
+function helperChannel(botId: string, guildId: string): string | null {
+	const bot = runningFleet()
+		?.status()
+		.find((helper) => helper.id === botId);
+	return bot?.seats.find((seat) => seat.guildId === guildId)?.channelId ?? null;
+}
+
+/** The player an ear plays for in a server. */
+function playerOf(client: CustomClient, ear: Ear, guildId: string): CustomAudioPlayer | undefined {
+	return ear.botId ? helperPlayers.get(helperKey(guildId, ear.botId)) : client.player.get(guildId);
+}
+
+/** What each sidecar event does, given the ear it came through. */
+function handlers(client: CustomClient, lookup: Lookup) {
+	const heard = (guildId: string, userId: string, ear: Ear) => ears.set(listeningKey(guildId, userId), ear);
+	return {
+		utterance: (payload: Extract<SidecarEvent, { type: "utterance" }>, ear: Ear) => {
+			heard(payload.guildId, payload.userId, ear);
+			onUtterance(client, lookup, payload, ear).catch((error) => globalApp.err("Voice command failed", error));
+		},
+		woke: (payload: Extract<SidecarEvent, { type: "woke" }>, ear: Ear) => {
+			heard(payload.guildId, payload.userId, ear);
+			onWoke(client, payload, ear).catch((error) => globalApp.err("Voice transcript failed", error));
+		},
+		captured: ({ guildId, userId }: Extract<SidecarEvent, { type: "captured" }>) => {
+			listening.get(listeningKey(guildId, userId))?.set("transcribing");
+		},
+		partial: ({ guildId, userId, text }: Extract<SidecarEvent, { type: "partial" }>) => {
+			listening.get(listeningKey(guildId, userId))?.heard(saidLine(text));
+		},
+		retranscribed: ({ guildId, userId, text, lang }: Extract<SidecarEvent, { type: "retranscribed" }>) => {
+			hearingAgain.get(listeningKey(guildId, userId))?.(text === null ? null : { text, lang });
+		},
+		nothingHeard: (payload: Extract<SidecarEvent, { type: "nothingHeard" }>) => {
+			onNothingHeard(client, payload).catch((error) => globalApp.err("Voice transcript failed", error));
+		},
+		// Every new voice session in a guild that listens says so in the channel.
+		ready: (payload: { guildId: string }, ear: Ear) => {
+			if (!guildListens(payload.guildId)) return;
+			const channelId = ear.botId
+				? helperChannel(ear.botId, payload.guildId)
+				: getNativeConnection(payload.guildId)?.channelId;
+			const channel = channelId ? client.channels.cache.get(channelId) : null;
+			if (channel?.isVoiceBased()) {
+				announceListening(channel.guild, channel.id).catch(() => {});
+			}
+		},
+	};
 }
 
 /**
@@ -171,7 +252,7 @@ function hearAgain(guildId: string, userId: string, language: VoiceLanguage) {
 		};
 		const timer = setTimeout(() => done(null), HEAR_AGAIN_WITHIN_MS);
 		hearingAgain.set(key, done);
-		sidecar().send({ type: "retranscribe", guildId, userId, language });
+		earOf(guildId, userId).send({ type: "retranscribe", guildId, userId, language });
 	});
 }
 
@@ -207,10 +288,11 @@ function postFailed(guildId: string, what: string, channel: { id: string } | nul
 async function onWoke(
 	client: CustomClient,
 	{ guildId, userId }: Extract<SidecarEvent, { type: "woke" }>,
+	ear: Ear,
 ) {
 	// Each time, as a sidecar that restarted has forgotten: it is in time, since
 	// what they say cannot end for half a second yet.
-	sidecar().send({ type: "setMemberLanguage", userId, language: pinnedLanguage(userSetting(userId).voiceLanguages) });
+	ear.send({ type: "setMemberLanguage", userId, language: pinnedLanguage(userSetting(userId).voiceLanguages) });
 	if (!userSetting(userId).showTranscript) {
 		dcb.log(`(Guild ID: ${guildId}) No transcript for ${userId}: /transcript is off for them`);
 		return;
@@ -224,13 +306,13 @@ async function onWoke(
 	const post = (async () => {
 		const found = await speaker(client, guildId, userId);
 		if (!found) return null;
-		const channel = replyChannel(client, found.guild, found.member);
+		const channel = replyChannel(playerOf(client, ear, guildId), found.member);
 		if (!channel) {
 			globalApp.warn(`(Guild ID: ${guildId}) Nowhere to post a voice transcript`);
 			return null;
 		}
 		// Only theirs, and only now: nobody else's words are taken down early.
-		sidecar().send({ type: "streamTranscript", guildId, userId });
+		ear.send({ type: "streamTranscript", guildId, userId });
 		return channel
 			.send({ content: wordings("listening")[0] ?? "", allowedMentions: { parse: [] } })
 			.catch(postFailed(guildId, "transcript", channel));
@@ -268,7 +350,7 @@ export function forgetVoiceMemory(userId: string) {
 
 /** Stop the waiting sound for them: the bot has done what it will. */
 function settle(guildId: string, userId: string) {
-	sidecar().send({ type: "settle", guildId, userId });
+	earOf(guildId, userId).send({ type: "settle", guildId, userId });
 }
 
 async function onNothingHeard(
@@ -295,12 +377,18 @@ async function onUtterance(
 	client: CustomClient,
 	lookup: Lookup,
 	{ guildId, userId, text, lang }: Extract<SidecarEvent, { type: "utterance" }>,
+	ear: Ear,
 ) {
 	// The sidecar plays the waiting sound until it is answered for them; any
 	// way this ends without having said something to them has to say so.
 	let answered = false;
+	// Said to a helper, it is a command from that helper's channel: it acts on
+	// that helper, as a typed one from there would (lib/fleet/scope.ts).
+	const channelId = ear.botId ? helperChannel(ear.botId, guildId) : null;
 	try {
-		answered = await handleUtterance(client, lookup, { guildId, userId, text, lang });
+		answered = await withVoiceScope(channelId ? { guildId, channelId } : null, () =>
+			handleUtterance(client, lookup, { guildId, userId, text, lang }, ear),
+		);
 	} finally {
 		if (!answered) settle(guildId, userId);
 	}
@@ -311,6 +399,7 @@ async function handleUtterance(
 	client: CustomClient,
 	lookup: Lookup,
 	{ guildId, userId, ...said }: Pick<Extract<SidecarEvent, { type: "utterance" }>, "guildId" | "userId" | "text" | "lang">,
+	ear: Ear,
 ): Promise<boolean> {
 	const key = listeningKey(guildId, userId);
 	let { text } = said;
@@ -332,7 +421,9 @@ async function handleUtterance(
 		status?.heard(saidLine(text));
 		status?.set("generating");
 		try {
-			const context = describePlayback(await playbackState(client, guildId));
+			const context = describePlayback(
+				await playbackState(client, guildId, { playerOf: (id) => playerOf(client, ear, id) }),
+			);
 			read = await readIntent(text, lang, lookup, readSetting(), {
 				context,
 				history: allows(userId, "voiceMemory") ? memory.recall(key) : [],
@@ -371,7 +462,7 @@ async function handleUtterance(
 	}
 	// Labels the wake clip this followed, if the sidecar saved one: a name
 	// followed by a command is very likely the name.
-	sidecar().send({ type: "understood", guildId, userId, command: intents.length > 0 });
+	ear.send({ type: "understood", guildId, userId, command: intents.length > 0 });
 	const waitingStatus = listening.get(key);
 	const waiting = await takeListening(guildId, userId);
 	// Not the fallback's: it has no answer to carry on from.
@@ -385,7 +476,7 @@ async function handleUtterance(
 	const heard = readSetting().VOICE_LOG_TRANSCRIPTS && allows(userId, "transcriptLogs")
 		? `: [${lang ?? "?"}] ${JSON.stringify(text)} (read by the ${by})`
 		: "";
-	const channel = replyChannel(client, guild, member);
+	const channel = replyChannel(playerOf(client, ear, guildId), member);
 	// Which of Mandarin and Cantonese to answer in comes from this.
 	const answerLang = answerIn ?? lang;
 
@@ -414,7 +505,7 @@ async function handleUtterance(
 	let answered = false;
 	const say = (phrase: { text: string; language: string | null }) => {
 		answered = true;
-		sidecar().send({ type: "speak", guildId, ...phrase, userId, listen: false });
+		ear.send({ type: "speak", guildId, ...phrase, userId, listen: false });
 	};
 	// The "listening…" posted on the wake, and their words, go with the first
 	// answer written; the rest answer under their own headings.
@@ -428,7 +519,7 @@ async function handleUtterance(
 		if (isSpoken(intent)) {
 			// Only a question at the end is listened back to: the bot has more
 			// to do after one in the middle.
-			const spoken = await speakBack(guildId, userId, intent, {
+			const spoken = await speakBack(guildId, userId, intent, ear, {
 				channel,
 				waiting: message,
 				transcript,
@@ -491,6 +582,7 @@ async function speakBack(
 	guildId: string,
 	userId: string,
 	reply: SpokenReply,
+	ear: Ear,
 	{
 		channel,
 		waiting,
@@ -522,7 +614,7 @@ async function speakBack(
 
 	// Without speech nothing is said, so nothing is listened for after it.
 	if (!speaksAnswers()) return false;
-	sidecar().send({
+	ear.send({
 		type: "speak",
 		guildId,
 		...spokenReply(reply.text, reply.language, lang),
@@ -536,8 +628,8 @@ async function speakBack(
  * Where a heard command answers: wherever the player already talks, or else
  * the voice channel's own chat, which everyone in the call can see.
  */
-function replyChannel(client: CustomClient, guild: Guild, member: GuildMember) {
-	const playerChannel = client.player.get(guild.id)?.channel;
+function replyChannel(player: CustomAudioPlayer | undefined, member: GuildMember) {
+	const playerChannel = player?.channel;
 	if (playerChannel?.isSendable()) return playerChannel;
 	const voice = member.voice.channel;
 	return voice?.isSendable() ? voice : null;
@@ -551,7 +643,9 @@ const announced = new Map<string, { channelId: string; at: number }>();
  * has just turned it on.
  */
 export async function announceListening(guild: Guild, channelId: string, force = false) {
-	const last = announced.get(guild.id);
+	// Per channel: a helper in another channel of the server tells its own.
+	const key = `${guild.id}:${channelId}`;
+	const last = announced.get(key);
 	if (
 		!force &&
 		last?.channelId === channelId &&
@@ -561,7 +655,7 @@ export async function announceListening(guild: Guild, channelId: string, force =
 	}
 	const channel = guild.channels.cache.get(channelId);
 	if (!channel?.isSendable()) return;
-	announced.set(guild.id, { channelId, at: Date.now() });
+	announced.set(key, { channelId, at: Date.now() });
 	await channel.send({
 		content: languageText(
 			collectsWakeClips() ? "voice_listening_notice_clips" : "voice_listening_notice",
@@ -579,11 +673,15 @@ function newcomer(before: VoiceState, after: VoiceState) {
 	const guildId = after.guild.id;
 	if (!after.channelId || before.channelId === after.channelId) return;
 	if (after.member?.user.bot) return;
-	if (getNativeConnection(guildId)?.channelId !== after.channelId) return;
+	// The main bot's channel, or one a helper listens in.
+	if (getNativeConnection(guildId)?.channelId !== after.channelId && !helperConnectionIn(guildId, after.channelId)) {
+		return;
+	}
 	if (!guildListens(guildId)) return;
-	if (Date.now() - (toldNewcomers.get(guildId) ?? 0) < NEWCOMER_EVERY_MS) return;
+	const key = `${guildId}:${after.channelId}`;
+	if (Date.now() - (toldNewcomers.get(key) ?? 0) < NEWCOMER_EVERY_MS) return;
 
-	const pending = newcomers.get(guildId);
+	const pending = newcomers.get(key);
 	if (pending) {
 		pending.members.add(after.id);
 		return;
@@ -591,10 +689,10 @@ function newcomer(before: VoiceState, after: VoiceState) {
 	const members = new Set([after.id]);
 	const channelId = after.channelId;
 	const timer = setTimeout(() => {
-		newcomers.delete(guildId);
+		newcomers.delete(key);
 		const channel = after.guild.channels.cache.get(channelId);
 		if (!channel?.isSendable()) return;
-		toldNewcomers.set(guildId, Date.now());
+		toldNewcomers.set(key, Date.now());
 		channel
 			.send({
 				content: languageText(
@@ -610,7 +708,7 @@ function newcomer(before: VoiceState, after: VoiceState) {
 			.catch(() => {});
 	}, NEWCOMER_BATCH_MS);
 	timer.unref?.();
-	newcomers.set(guildId, { members, timer });
+	newcomers.set(key, { members, timer });
 }
 
 /** Notices go to everyone, so they are in the guild's language. */
@@ -627,6 +725,13 @@ export function guildLanguage(guild: Guild) {
  * The sidecar applies it to the live call at once.
  */
 export function applyGuildListening(guild: Guild, listen: boolean) {
+	const fleet = runningFleet();
+	for (const bot of fleet?.status() ?? []) {
+		const seat = bot.seats.find((seat) => seat.guildId === guild.id);
+		if (!seat) continue;
+		fleet?.voice(bot.id, { type: "setListen", guildId: guild.id, listen });
+		if (listen) announceListening(guild, seat.channelId, true).catch(() => {});
+	}
 	const connection = getNativeConnection(guild.id);
 	if (!connection) return;
 	sidecar().send({ type: "setListen", guildId: guild.id, listen });

@@ -247,8 +247,8 @@ impl Runtime {
 					let effects = self.fleet.set_bots(bots);
 					self.apply(effects);
 				}
-				FleetCommand::Join { request_id, guild_id, channel_id } => {
-					let effects = self.fleet.join(request_id, guild_id, channel_id, Instant::now());
+				FleetCommand::Join { request_id, guild_id, channel_id, listen } => {
+					let effects = self.fleet.join(request_id, guild_id, channel_id, listen, Instant::now());
 					self.apply(effects);
 				}
 				FleetCommand::Leave { bot_id, guild_id } => {

@@ -1066,7 +1066,8 @@ accounts that play in other channels of the same server at the same time.
 - **Which bot a command means.** A command acts on the bot in the caller's
   voice channel: a helper if one sits there, otherwise the main bot
   (`lib/fleet/scope.ts`). Helpers play queue 1 only; extra queues mix into the
-  main bot. Radio and voice commands stay with the main bot.
+  main bot. Radio stays with the main bot. Each helper hears voice commands said in its
+  own channel, through its own sidecar (same wake word and recogniser).
 - **Tokens** are added on the dashboard's admin Overview and kept in the
   database encrypted (AES-256-GCM) with `HELPER_TOKEN_KEY` from `.env`. They
   never leave the bot again. Without the key, adding one is refused.

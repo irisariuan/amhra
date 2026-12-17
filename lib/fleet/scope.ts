@@ -11,8 +11,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * lib/voice/core.ts consult it: a helper sitting in the caller's channel
  * answers, and otherwise the main bot does, exactly as before helpers.
  *
- * Anything outside a command (the dashboard, voice commands, the sweeps)
- * runs with no scope and means the main bot.
+ * Anything outside a command (the dashboard, the sweeps) runs with no scope
+ * and means the main bot. A voice command said to a helper runs in its scope.
  */
 export interface VoiceScope {
 	guildId: string;

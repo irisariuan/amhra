@@ -146,13 +146,16 @@ export async function playbackState(
 		within = RESOLVE_WITHIN_MS,
 		lookup = lookUp,
 		mixOf = async (guildId: string) => (await import("./queues.js")).extraQueues(guildId),
+		playerOf = (guildId: string) => client.player.get(guildId),
 	}: {
 		within?: number;
 		lookup?: Lookup;
 		mixOf?: (guildId: string) => Promise<readonly CustomAudioPlayer[] | undefined>;
+		/** Whose player it is: a helper's, when the command was said to one. */
+		playerOf?: (guildId: string) => CustomAudioPlayer | undefined;
 	} = {},
 ): Promise<PlaybackState | null> {
-	const player: CustomAudioPlayer | undefined = client.player.get(guildId);
+	const player: CustomAudioPlayer | undefined = playerOf(guildId);
 	if (!player) return null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<null>((done) => {

@@ -85,7 +85,7 @@ impl std::fmt::Debug for Outbound {
 
 impl GatewayHandle {
 	/// Op 4: sit in `channel_id`, or leave the server's voice with `None`.
-	/// Helpers are deafened: they only play.
+	/// Not deafened: a helper hears its name where voice commands are on.
 	pub fn voice_state(&self, guild_id: &str, channel_id: Option<&str>) {
 		let _ = self.outbound.send(Outbound::VoiceState {
 			guild_id: guild_id.to_owned(),
@@ -224,7 +224,10 @@ async fn session(
 					"guild_id": $guild_id,
 					"channel_id": $channel_id,
 					"self_mute": false,
-					"self_deaf": true,
+					// Not deafened, as the main bot is not: a deafened bot is
+					// sent nobody's audio, so it could not hear its name.
+					// Where voice commands are off its sidecar ignores it.
+					"self_deaf": false,
 				}
 			}))
 		};

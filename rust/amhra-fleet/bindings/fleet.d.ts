@@ -40,7 +40,12 @@ guildIds: Array<string>, seats: Array<SeatStatus>, };
 /**
  * What the bot asks the fleet to do.
  */
-export type FleetCommand = { "type": "setBots", bots: Array<BotConfig>, } | { "type": "join", requestId: string, guildId: string, channelId: string, } | { "type": "leave", botId: string, guildId: string, } | { "type": "voice", botId: string, command: Command, } | { "type": "listBots" } | { "type": "shutdown" };
+export type FleetCommand = { "type": "setBots", bots: Array<BotConfig>, } | { "type": "join", requestId: string, guildId: string, channelId: string, 
+/**
+ * Voice commands are on in this server: the helper listens for the
+ * wake word, as the main bot does. Absent means no.
+ */
+listen: boolean, } | { "type": "leave", botId: string, guildId: string, } | { "type": "voice", botId: string, command: Command, } | { "type": "listBots" } | { "type": "shutdown" };
 
 /**
  * What the fleet reports back.
