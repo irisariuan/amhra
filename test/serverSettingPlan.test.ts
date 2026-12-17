@@ -22,6 +22,7 @@ import {
 	SERVER_SETTINGS,
 	type RoleFlag,
 	type ServerActor,
+	type StoredLevel,
 } from "../lib/serverSettingPlan";
 
 /**
@@ -153,6 +154,34 @@ describe("who may change a server's settings", () => {
 			status: 403,
 		});
 		expect(applyServerPatch({}, { roles }, webAdmin, "global", {})).toMatchObject({ status: 400 });
+	});
+
+	test("a per-role patch keeps the roles it does not name", () => {
+		const other = "333333333333333333";
+		const current = { roles: { [ROLE]: ["voice"], [other]: ["chat"] } } as StoredLevel;
+		// Another manager changed `other` since this page loaded; only ROLE is sent
+		expect(applyServerPatch(current, { rolePatch: { [ROLE]: ["voice", "chat"] } }, admin, "server", {})).toEqual({
+			next: { roles: { [ROLE]: ["voice", "chat"], [other]: ["chat"] } },
+		});
+		// An empty list takes the role out; the last one out drops the table
+		expect(applyServerPatch(current, { rolePatch: { [ROLE]: [] } }, admin, "server", {})).toEqual({
+			next: { roles: { [other]: ["chat"] } },
+		});
+		expect(
+			applyServerPatch({ roles: { [ROLE]: ["voice"] } }, { rolePatch: { [ROLE]: [] } }, admin, "server", {}),
+		).toEqual({ next: {} });
+		// The same rules as a whole table: only flags you hold, and not both at once
+		expect(
+			applyServerPatch(current, { rolePatch: { [other]: [] } }, withFlags("roles", "voice"), "server", {}),
+		).toMatchObject({ status: 403 });
+		expect(applyServerPatch(current, { rolePatch: { [ROLE]: ["nope"] } }, admin, "server", {})).toMatchObject({
+			status: 400,
+		});
+		expect(applyServerPatch(current, { rolePatch: [] as never }, admin, "server", {})).toMatchObject({ status: 400 });
+		expect(applyServerPatch(current, { roles: {}, rolePatch: {} }, admin, "server", {})).toMatchObject({
+			status: 400,
+		});
+		expect(applyServerPatch({}, { rolePatch: {} }, webAdmin, "global", {})).toMatchObject({ status: 400 });
 	});
 
 	test("a role table is checked, and a role with no flags is dropped", () => {
