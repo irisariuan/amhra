@@ -300,11 +300,21 @@ impl Player {
 	}
 
 	pub fn seek(&mut self, timestamp_ms: u32) -> Option<u32> {
-		// The blend was lined up with where the track was; a jump ends it.
-		self.drop_outgoing();
-		let slot = self.active.as_mut()?;
+		let Some(slot) = self.active.as_mut() else {
+			self.drop_outgoing();
+			return None;
+		};
 		self.starving = false;
 		let landed = slot.reader.seek(timestamp_ms);
+		// Mid-fade only the track coming in jumps: the one going out keeps
+		// fading, and the mix re-primes at the new spot on the next frame. A
+		// seek still waiting for its audio has nothing to mix, so it ends the
+		// fade as before.
+		let pending = slot.reader.peek_frame(0).is_none();
+		match self.fade.as_mut() {
+			Some(fade) if !pending => fade.primed = false,
+			_ => self.drop_outgoing(),
+		}
 		self.reset_stretch();
 		Some(landed)
 	}
@@ -1035,6 +1045,33 @@ mod tests {
 		std::fs::remove_file(&first_path).ok();
 		std::fs::remove_file(&second_path).ok();
 		std::fs::remove_file(&third_path).ok();
+	}
+
+	#[test]
+	fn a_seek_mid_crossfade_moves_the_track_coming_in_and_keeps_the_blend() {
+		let (first, first_path) = timed("midseek-a", 20, 0x76);
+		let (second, second_path) = timed("midseek-b", 20, 0x77);
+		let mut player = faded_player(100);
+		player.play("a", first);
+		player.set_next("b", second);
+		for _ in 0..17 {
+			player.tick();
+		}
+		assert!(player.is_fading());
+		player.drain_events();
+
+		assert_eq!(player.seek(200), Some(200));
+		assert!(player.is_fading(), "a seek should not cut the track going out");
+		assert_eq!(player.current_id(), Some("b"));
+		assert_eq!(player.position_ms(), 200);
+		// The next frame is still a blend of both tracks, from the new spot.
+		let (a, b) = (test_support::marker_packet(0x76), test_support::marker_packet(0x77));
+		let Tick::Frame { bytes, .. } = player.tick() else { panic!("expected a frame") };
+		assert!(bytes != a.as_slice() && bytes != b.as_slice(), "the outgoing track should still be mixed");
+		assert_eq!(player.position_ms(), 220);
+		assert!(player.drain_events().is_empty());
+		std::fs::remove_file(&first_path).ok();
+		std::fs::remove_file(&second_path).ok();
 	}
 
 	#[test]
