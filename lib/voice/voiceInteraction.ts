@@ -1,3 +1,4 @@
+import { loadingEmoji } from "../loadingEmoji";
 import {
 	type ChatInputCommandInteraction,
 	escapeMarkdown,
@@ -151,7 +152,7 @@ export function voiceInteraction(
 		// There is no "thinking…" for a message, so the heading stands in for
 		// it until the answer replaces it.
 		deferReply: async () => {
-			const message = await send({ content: "…" });
+			const message = await send({ content: loadingEmoji() });
 			return { resource: { message } };
 		},
 		editReply: async (payload: ReplyPayload) => {

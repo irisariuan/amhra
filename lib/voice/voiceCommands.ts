@@ -1,3 +1,4 @@
+import { loadingEmoji } from "../loadingEmoji";
 import {
 	escapeMarkdown,
 	type Guild,
@@ -138,8 +139,12 @@ function stageWordings(guild: Guild, userId: string) {
 		transcribing: "voice_transcript_transcribing",
 		generating: "voice_transcript_generating",
 	};
+	// One loading emoji for the whole wait, after each wording
+	const working = loadingEmoji("");
 	return (stage: TranscriptStage) =>
-		languageVariants(keys[stage], guildLanguage(guild), { user: `<@${userId}>` });
+		languageVariants(keys[stage], guildLanguage(guild), { user: `<@${userId}>` }).map((wording) =>
+			working ? `${wording} ${working}` : wording,
+		);
 }
 
 function listeningKey(guildId: string, userId: string) {

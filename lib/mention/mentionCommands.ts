@@ -1,3 +1,4 @@
+import { loadingEmoji } from "../loadingEmoji";
 import {
 	escapeMarkdown,
 	Events,
@@ -146,7 +147,9 @@ async function handle(
 		edit: (sent, content) => sent.edit({ content, ...QUIET }),
 		remove: (sent) => sent.delete(),
 	});
-	const onSpoken = (said: string) => stream.update(answerText(member, `${said} …`, shownIn));
+	// Shown after the words while more are coming
+	const working = loadingEmoji();
+	const onSpoken = (said: string) => stream.update(answerText(member, `${said} ${working}`, shownIn));
 	try {
 		await answer(client, lookup, message, member, channel, text, named, stream, onSpoken);
 	} finally {
