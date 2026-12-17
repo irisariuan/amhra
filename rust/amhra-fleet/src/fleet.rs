@@ -22,7 +22,7 @@ use amhra_sidecar::protocol::{Command as VoiceCommand, Event as VoiceEvent};
 
 use crate::gateway::{BotUser, GatewayEvent};
 use crate::protocol::{
-	BotConfig, BotState, BotStatus, FleetEvent, JoinFailure, LeaveReason, SeatStatus,
+	BotConfig, BotState, BotStatus, FleetEvent, JoinFailure, LeaveReason, Presence, SeatStatus,
 };
 
 /// How long Discord gets to answer a join with both halves of the voice
@@ -42,8 +42,11 @@ const MAX_PENDING: usize = 64;
 /// Something for `main.rs` to do.
 #[derive(Debug, Clone)]
 pub enum Effect {
-	/// Start (or restart) a helper's gateway with this token.
-	Login { bot: String, token: String },
+	/// Start (or restart) a helper's gateway with this token, showing this
+	/// presence from the start.
+	Login { bot: String, token: String, presence: Option<Presence> },
+	/// Op 3 on a helper's gateway: a new status or activity, live.
+	Presence { bot: String, presence: Option<Presence> },
 	/// Close a helper's gateway and stop its sidecar.
 	Logout { bot: String },
 	/// Op 4 on a helper's gateway.
@@ -82,6 +85,7 @@ struct Seat {
 struct Bot {
 	id: String,
 	token: String,
+	presence: Option<Presence>,
 	state: BotState,
 	error: Option<String>,
 	user: Option<BotUser>,
@@ -99,6 +103,7 @@ impl Bot {
 		Self {
 			id: config.id.clone(),
 			token: config.token.clone(),
+			presence: config.presence.clone(),
 			state: BotState::Connecting,
 			error: None,
 			user: None,
@@ -179,14 +184,25 @@ impl Fleet {
 				continue;
 			}
 			match old.iter().position(|bot| bot.id == config.id) {
-				Some(index) if old[index].token == config.token => self.bots.push(old.remove(index)),
+				Some(index) if old[index].token == config.token => {
+					let mut bot = old.remove(index);
+					if bot.presence != config.presence {
+						bot.presence = config.presence.clone();
+						effects.push(Effect::Presence { bot: bot.id.clone(), presence: config.presence.clone() });
+					}
+					self.bots.push(bot);
+				}
 				found => {
 					if let Some(index) = found {
 						let mut previous = old.remove(index);
 						end_all(&mut previous, LeaveReason::BotGone, &mut effects);
 						effects.push(Effect::Logout { bot: previous.id });
 					}
-					effects.push(Effect::Login { bot: config.id.clone(), token: config.token.clone() });
+					effects.push(Effect::Login {
+						bot: config.id.clone(),
+						token: config.token.clone(),
+						presence: config.presence.clone(),
+					});
 					self.bots.push(Bot::new(&config));
 				}
 			}
@@ -315,6 +331,10 @@ impl Fleet {
 			GatewayEvent::Resumed => {
 				bot.state = BotState::Online;
 				bot.error = None;
+			}
+			GatewayEvent::UserUpdate { user } => {
+				// A new name or avatar, set from the dashboard.
+				bot.user = Some(user);
 			}
 			GatewayEvent::Reconnecting { reason } => {
 				bot.state = BotState::Connecting;
@@ -603,7 +623,7 @@ mod tests {
 	use super::*;
 
 	fn config(id: &str) -> BotConfig {
-		BotConfig { id: id.into(), token: format!("token-{id}") }
+		BotConfig { id: id.into(), token: format!("token-{id}"), presence: None }
 	}
 
 	fn online(fleet: &mut Fleet, id: &str, guilds: &[&str], now: Instant) {
@@ -894,8 +914,38 @@ mod tests {
 	fn a_new_token_logs_in_again() {
 		let mut fleet = Fleet::new();
 		fleet.set_bots(vec![config("a")]);
-		let effects = fleet.set_bots(vec![BotConfig { id: "a".into(), token: "new".into() }]);
+		let effects = fleet.set_bots(vec![BotConfig { id: "a".into(), token: "new".into(), presence: None }]);
 		assert!(matches!(&effects[..], [Effect::Logout { .. }, Effect::Login { token, .. }] if token == "new"));
+	}
+
+	#[test]
+	fn a_new_presence_is_sent_live_without_logging_in_again() {
+		use crate::protocol::{Activity, ActivityKind, PresenceStatus};
+		let now = Instant::now();
+		let mut fleet = Fleet::new();
+		fleet.set_bots(vec![config("a")]);
+		online(&mut fleet, "a", &["g"], now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), now);
+		seat(&mut fleet, "a", "g", "c1", now);
+		let presence = Presence {
+			status: PresenceStatus::Idle,
+			activity: Some(Activity { kind: ActivityKind::Listening, text: "music".into(), url: None }),
+		};
+		let mut changed = config("a");
+		changed.presence = Some(presence.clone());
+		let effects = fleet.set_bots(vec![changed.clone()]);
+		assert!(!effects.iter().any(|e| matches!(e, Effect::Emit(_))));
+		assert!(matches!(&effects[..], [Effect::Presence { bot, presence: Some(p) }] if bot == "a" && *p == presence));
+		// Still seated: a presence change does not touch voice.
+		assert_eq!(fleet.status()[0].seats.len(), 1);
+		// The same again sends nothing.
+		assert!(fleet.set_bots(vec![changed]).iter().all(|e| !matches!(e, Effect::Presence { .. })));
+		// A new token logs in with the presence it has.
+		let mut relogin = config("a");
+		relogin.token = "new".into();
+		relogin.presence = Some(presence.clone());
+		let effects = fleet.set_bots(vec![relogin]);
+		assert!(effects.iter().any(|e| matches!(e, Effect::Login { presence: Some(p), .. } if *p == presence)));
 	}
 
 	#[test]

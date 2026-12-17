@@ -1,0 +1,183 @@
+import { ActivityType, type ActivityOptions, type PresenceData } from "discord.js";
+import { z } from "zod";
+import type { Presence } from "../rust/amhra-fleet/bindings/fleet";
+import { settingStore } from "./settingStore";
+
+/**
+ * How the main bot and its helpers show in Discord: the dot by the name
+ * (online, idle, do not disturb, invisible) and the line under it ("Listening
+ * to …", a custom status). Set from the dashboard by web admins with the
+ * BotProfile flag, applied live, and kept in data/botPresence.json so a
+ * restart shows the same.
+ *
+ * Three kinds of entry: `main` for the main bot, `helpers` for every helper,
+ * and a helper's own id for one that should look different from the rest.
+ * Nothing stored means online with no activity, as before this existed.
+ */
+
+export const PRESENCE_STATUSES = ["online", "idle", "dnd", "invisible"] as const;
+export const ACTIVITY_KINDS = ["playing", "streaming", "listening", "watching", "custom", "competing"] as const;
+
+/** Discord cuts an activity's name and a custom status at 128 characters. */
+const MAX_TEXT = 128;
+/** Discord shows "Streaming" only for these; anything else reads as Playing. */
+const STREAM_URL = /^https:\/\/(www\.)?(twitch\.tv|youtube\.com|youtu\.be)\//i;
+
+export const presenceSchema = z
+	.object({
+		status: z.enum(PRESENCE_STATUSES),
+		activity: z
+			.object({
+				kind: z.enum(ACTIVITY_KINDS),
+				text: z.string().trim().min(1).max(MAX_TEXT),
+				url: z.string().trim().max(512).optional(),
+			})
+			.nullable(),
+	})
+	.superRefine((value, ctx) => {
+		const activity = value.activity;
+		if (!activity?.url) return;
+		if (activity.kind !== "streaming") {
+			ctx.addIssue({ code: "custom", path: ["activity", "url"], message: "only-streaming-has-a-url" });
+		} else if (!STREAM_URL.test(activity.url)) {
+			ctx.addIssue({ code: "custom", path: ["activity", "url"], message: "not-a-stream-url" });
+		}
+	});
+
+/** Checked here and by the fleet's own type, so the two cannot drift apart. */
+type SameShape<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const sameShape: SameShape<z.infer<typeof presenceSchema>, Presence> = true;
+void sameShape;
+
+export type { Presence };
+
+/** Who an entry is for: the main bot, every helper, or one helper by id. */
+export type PresenceTarget = "main" | "helpers" | (string & {});
+
+const store = settingStore<{ presence: Presence }>("data/botPresence.json");
+export const useBotPresenceFile = store.use;
+
+/** What is stored for exactly this target, without falling back. */
+export function storedPresence(target: PresenceTarget): Presence | null {
+	return store.get(target).presence ?? null;
+}
+
+/** Store a presence, or take it back out with null. */
+export function savePresence(target: PresenceTarget, presence: Presence | null) {
+	store.replace(target, presence ? { presence } : {});
+}
+
+/** Every helper's own entry, by helper id. */
+export function helperOverrides(): Record<string, Presence> {
+	const overrides: Record<string, Presence> = {};
+	for (const [id, entry] of Object.entries(store.all())) {
+		if (id !== "main" && id !== "helpers" && entry.presence) overrides[id] = entry.presence;
+	}
+	return overrides;
+}
+
+/** What one helper shows: its own entry, else the one for every helper. */
+export function helperPresence(helperId: string): Presence | null {
+	return storedPresence(helperId) ?? storedPresence("helpers");
+}
+
+const ACTIVITY_TYPE: Record<(typeof ACTIVITY_KINDS)[number], ActivityType> = {
+	playing: ActivityType.Playing,
+	streaming: ActivityType.Streaming,
+	listening: ActivityType.Listening,
+	watching: ActivityType.Watching,
+	custom: ActivityType.Custom,
+	competing: ActivityType.Competing,
+};
+
+/** A presence as discord.js takes it. Null is plain online, no activity. */
+export function discordPresence(presence: Presence | null): PresenceData {
+	if (!presence) return { status: "online", activities: [] };
+	const activity = presence.activity;
+	const activities: ActivityOptions[] = [];
+	if (activity?.text.trim()) {
+		if (activity.kind === "custom") {
+			// Discord shows a custom status's `state`; its name must be this.
+			activities.push({ type: ActivityType.Custom, name: "Custom Status", state: activity.text });
+		} else {
+			activities.push({
+				type: ACTIVITY_TYPE[activity.kind],
+				name: activity.text,
+				...(activity.kind === "streaming" && activity.url ? { url: activity.url } : {}),
+			});
+		}
+	}
+	return { status: presence.status, activities };
+}
+
+/** Show the main bot's stored presence. Called on every fresh login and on change. */
+export function applyMainPresence(client: { user: { setPresence(data: PresenceData): unknown } | null }) {
+	client.user?.setPresence(discordPresence(storedPresence("main")));
+}
+
+/**
+ * A picture for a bot's avatar or banner, as the dashboard sends it: a data
+ * URL of a PNG, JPEG, GIF or WebP. Discord takes the same form.
+ */
+export const IMAGE_DATA_URL = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/;
+/** Discord refuses avatars over 10 MiB; base64 is a third larger. */
+export const MAX_IMAGE_CHARS = Math.ceil((10 * 1024 * 1024 * 4) / 3) + 64;
+
+export const profileSchema = z
+	.object({
+		/** Discord: 2 to 32 characters, and only twice an hour. */
+		username: z.string().trim().min(2).max(32).optional(),
+		/** A data URL, or null to go back to Discord's default. */
+		avatar: z.string().max(MAX_IMAGE_CHARS).regex(IMAGE_DATA_URL).nullable().optional(),
+		banner: z.string().max(MAX_IMAGE_CHARS).regex(IMAGE_DATA_URL).nullable().optional(),
+	})
+	.refine((value) => value.username !== undefined || value.avatar !== undefined || value.banner !== undefined, {
+		message: "nothing-to-change",
+	});
+export type ProfileChange = z.infer<typeof profileSchema>;
+
+/** Why Discord refused a profile change, for the dashboard to show. */
+export class ProfileRefused extends Error {
+	constructor(
+		readonly status: number,
+		readonly discordMessage: string,
+		readonly retryAfter: number | null,
+	) {
+		super(`Discord refused the profile change (${status}): ${discordMessage}`);
+	}
+}
+
+/**
+ * Change a helper's name, avatar or banner over Discord's REST API with its
+ * own token. The fleet hears the result as USER_UPDATE and shows it.
+ */
+export async function editHelperProfile(
+	token: string,
+	change: ProfileChange,
+	fetcher: typeof fetch = fetch,
+): Promise<{ username: string; avatar: string | null }> {
+	const response = await fetcher("https://discord.com/api/v10/users/@me", {
+		method: "PATCH",
+		headers: { Authorization: `Bot ${token}`, "Content-Type": "application/json" },
+		body: JSON.stringify(change),
+	});
+	const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+	if (!response.ok) throw refusal(response.status, body);
+	return { username: String(body.username ?? ""), avatar: (body.avatar as string | null) ?? null };
+}
+
+/** Turn Discord's error body into one line a person can read. */
+export function refusal(status: number, body: Record<string, unknown>): ProfileRefused {
+	const retryAfter = typeof body.retry_after === "number" ? body.retry_after : null;
+	// Field errors sit under errors.<field>._errors[].message
+	const errors = body.errors as Record<string, { _errors?: { message?: string }[] }> | undefined;
+	const fieldMessage = errors
+		? Object.values(errors)
+				.flatMap((field) => field?._errors ?? [])
+				.map((error) => error.message)
+				.filter(Boolean)
+				.join(" ")
+		: "";
+	const message = fieldMessage || (typeof body.message === "string" ? body.message : `HTTP ${status}`);
+	return new ProfileRefused(status, message, retryAfter);
+}

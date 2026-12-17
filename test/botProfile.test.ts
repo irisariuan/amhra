@@ -1,0 +1,129 @@
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { ActivityType } from "discord.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	discordPresence,
+	editHelperProfile,
+	helperOverrides,
+	helperPresence,
+	presenceSchema,
+	ProfileRefused,
+	profileSchema,
+	refusal,
+	savePresence,
+	storedPresence,
+	useBotPresenceFile,
+	type Presence,
+} from "../lib/botProfile";
+
+const dir = mkdtempSync(join(tmpdir(), "amhra-presence-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const idle: Presence = { status: "idle", activity: { kind: "listening", text: "/play" } };
+const busy: Presence = { status: "dnd", activity: { kind: "custom", text: "Fixing things" } };
+
+describe("bot presence", () => {
+	let n = 0;
+	beforeEach(() => useBotPresenceFile(join(dir, `presence-${n++}.json`)));
+
+	test("nothing stored is plain online with no activity", () => {
+		expect(storedPresence("main")).toBeNull();
+		expect(discordPresence(null)).toEqual({ status: "online", activities: [] });
+	});
+
+	test("a helper shows its own entry, else the shared one", () => {
+		savePresence("helpers", idle);
+		savePresence("h2", busy);
+		expect(helperPresence("h1")).toEqual(idle);
+		expect(helperPresence("h2")).toEqual(busy);
+		expect(helperOverrides()).toEqual({ h2: busy });
+		// Taking the override out falls back to the shared one
+		savePresence("h2", null);
+		expect(helperPresence("h2")).toEqual(idle);
+		expect(helperOverrides()).toEqual({});
+	});
+
+	test("the main bot's entry is not a helper override", () => {
+		savePresence("main", busy);
+		expect(helperOverrides()).toEqual({});
+		expect(helperPresence("h1")).toBeNull();
+	});
+
+	test("a custom status is sent as Discord wants it", () => {
+		expect(discordPresence(busy)).toEqual({
+			status: "dnd",
+			activities: [{ type: ActivityType.Custom, name: "Custom Status", state: "Fixing things" }],
+		});
+		expect(discordPresence(idle)).toEqual({
+			status: "idle",
+			activities: [{ type: ActivityType.Listening, name: "/play" }],
+		});
+	});
+
+	test("streaming keeps its link; other kinds may not have one", () => {
+		const streaming = { status: "online", activity: { kind: "streaming", text: "Live", url: "https://twitch.tv/someone" } };
+		expect(presenceSchema.safeParse(streaming).success).toBe(true);
+		expect(discordPresence(presenceSchema.parse(streaming)).activities?.[0]).toEqual({
+			type: ActivityType.Streaming,
+			name: "Live",
+			url: "https://twitch.tv/someone",
+		});
+		expect(
+			presenceSchema.safeParse({ ...streaming, activity: { ...streaming.activity, url: "https://example.com/x" } }).success,
+		).toBe(false);
+		expect(
+			presenceSchema.safeParse({ status: "online", activity: { kind: "playing", text: "x", url: "https://twitch.tv/a" } })
+				.success,
+		).toBe(false);
+	});
+
+	test("text Discord would refuse is refused here", () => {
+		expect(presenceSchema.safeParse({ status: "away", activity: null }).success).toBe(false);
+		expect(presenceSchema.safeParse({ status: "online", activity: { kind: "playing", text: "   " } }).success).toBe(false);
+		expect(
+			presenceSchema.safeParse({ status: "online", activity: { kind: "playing", text: "x".repeat(129) } }).success,
+		).toBe(false);
+	});
+});
+
+describe("bot profile", () => {
+	test("a change needs something in it, and pictures must be images", () => {
+		expect(profileSchema.safeParse({}).success).toBe(false);
+		expect(profileSchema.safeParse({ username: "A" }).success).toBe(false);
+		expect(profileSchema.safeParse({ avatar: null }).success).toBe(true);
+		expect(profileSchema.safeParse({ avatar: "data:image/png;base64,iVBORw0KGgo=" }).success).toBe(true);
+		expect(profileSchema.safeParse({ avatar: "data:text/html;base64,PGI+" }).success).toBe(false);
+		expect(profileSchema.safeParse({ avatar: "https://example.com/a.png" }).success).toBe(false);
+	});
+
+	test("a helper's profile is changed with its own token", async () => {
+		let seen: { url: string; init: RequestInit } | null = null;
+		const fake = (async (url: string, init: RequestInit) => {
+			seen = { url, init };
+			return new Response(JSON.stringify({ id: "1", username: "Helper", avatar: "abc" }), { status: 200 });
+		}) as unknown as typeof fetch;
+		const result = await editHelperProfile("tok", { username: "Helper" }, fake);
+		expect(result).toEqual({ username: "Helper", avatar: "abc" });
+		expect(seen!.url).toBe("https://discord.com/api/v10/users/@me");
+		expect(seen!.init.method).toBe("PATCH");
+		expect((seen!.init.headers as Record<string, string>).Authorization).toBe("Bot tok");
+	});
+
+	test("Discord's refusal comes back readable", async () => {
+		const fake = (async () =>
+			new Response(
+				JSON.stringify({
+					code: 50035,
+					message: "Invalid Form Body",
+					errors: { username: { _errors: [{ code: "USERNAME_RATE_LIMIT", message: "You are changing your username too fast." }] } },
+				}),
+				{ status: 400 },
+			)) as unknown as typeof fetch;
+		const error = await editHelperProfile("tok", { username: "Again" }, fake).catch((e) => e);
+		expect(error).toBeInstanceOf(ProfileRefused);
+		expect(error.discordMessage).toBe("You are changing your username too fast.");
+		expect(refusal(429, { message: "You are being rate limited.", retry_after: 12.5 }).retryAfter).toBe(12.5);
+	});
+});

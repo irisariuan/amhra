@@ -1,0 +1,164 @@
+import type { Express } from "express";
+import bodyParser from "body-parser";
+import { z } from "zod";
+import {
+	applyMainPresence,
+	editHelperProfile,
+	helperOverrides,
+	presenceSchema,
+	ProfileRefused,
+	profileSchema,
+	refusal,
+	savePresence,
+	storedPresence,
+	type ProfileChange,
+} from "../botProfile";
+import type { CustomClient } from "../custom";
+import { Permission } from "../db/account";
+import { runningFleet } from "../fleet/fleet";
+import { helperToken, listHelpers } from "../fleet/helpers";
+import { refreshHelpers } from "../fleet/manager";
+import { exp, globalApp } from "../misc";
+import { auth, getRequestAccount } from "./auth";
+
+/**
+ * The dashboard's Bot profile page: how the main bot and each helper show in
+ * Discord. Status and activity apply live and are kept across restarts; name,
+ * avatar and banner go straight to Discord, which keeps them itself.
+ * Web admins with the BotProfile flag only.
+ */
+
+const PresenceBody = z.object({
+	/** "main", "helpers" (every helper), or one helper's id. */
+	target: z.string().min(1).max(64),
+	/** Null takes the entry back out: online with no activity, or the shared one for a helper. */
+	presence: presenceSchema.nullable(),
+});
+
+const ProfileBody = z.object({ target: z.string().min(1).max(64) }).and(profileSchema);
+
+function avatarUrl(userId: string | null, hash: string | null | undefined, size = 128) {
+	if (!userId || !hash) return null;
+	const ext = hash.startsWith("a_") ? "gif" : "png";
+	return `https://cdn.discordapp.com/avatars/${userId}/${hash}.${ext}?size=${size}`;
+}
+
+function bannerUrl(userId: string | null, hash: string | null | undefined) {
+	if (!userId || !hash) return null;
+	const ext = hash.startsWith("a_") ? "gif" : "png";
+	return `https://cdn.discordapp.com/banners/${userId}/${hash}.${ext}?size=600`;
+}
+
+function sendRefusal(res: import("express").Response, error: ProfileRefused) {
+	return res.status(error.status === 429 ? 429 : 400).json({
+		error: error.status === 429 ? "rate-limited" : "discord-refused",
+		message: error.discordMessage,
+		retryAfter: error.retryAfter,
+	});
+}
+
+export function registerBotProfileRoutes(app: Express, client: CustomClient) {
+	const jsonParser = bodyParser.json();
+	// Avatars and banners come as data URLs of up to 10 MiB
+	const imageParser = bodyParser.json({ limit: "15mb" });
+
+	app.get("/api/admin/botProfile", auth(Permission.BotProfile, false), async (_req, res) => {
+		try {
+			// Banners are only sent on a fetched user
+			const me = client.user ? await client.user.fetch().catch(() => client.user) : null;
+			const status = new Map((runningFleet()?.status() ?? []).map((bot) => [bot.id, bot]));
+			const overrides = helperOverrides();
+			const records = await listHelpers().catch((error) => {
+				exp.error(`Could not list helpers for the bot profile page: ${error}`);
+				return [];
+			});
+			return res.json({
+				main: {
+					userId: me?.id ?? null,
+					username: me?.username ?? null,
+					avatarUrl: avatarUrl(me?.id ?? null, me?.avatar),
+					bannerUrl: bannerUrl(me?.id ?? null, me?.banner),
+					presence: storedPresence("main"),
+				},
+				helpersPresence: storedPresence("helpers"),
+				helpers: records.map((record) => {
+					const bot = status.get(record.id);
+					const userId = bot?.userId ?? null;
+					return {
+						id: record.id,
+						label: record.label,
+						enabled: record.enabled,
+						state: bot?.state ?? "offline",
+						userId,
+						username: bot?.username ?? null,
+						avatarUrl: avatarUrl(userId, bot?.avatar),
+						/** Its own entry; null means it shows the shared one. */
+						presence: overrides[record.id] ?? null,
+					};
+				}),
+			});
+		} catch (error) {
+			exp.error(`Failed to read the bot profile: ${error}`);
+			return res.sendStatus(500);
+		}
+	});
+
+	app.post("/api/admin/botProfile/presence", jsonParser, auth(Permission.BotProfile, false), async (req, res) => {
+		const parsed = PresenceBody.safeParse(req.body);
+		if (!parsed.success) return res.status(400).json({ error: "bad-request", issues: parsed.error.issues });
+		const { target, presence } = parsed.data;
+		try {
+			if (target !== "main" && target !== "helpers") {
+				const helpers = await listHelpers();
+				if (!helpers.some((helper) => helper.id === target)) return res.sendStatus(404);
+			}
+			savePresence(target, presence);
+			const account = getRequestAccount(res);
+			globalApp.important(`Presence of ${target} changed from the dashboard by account ${account?.id}`);
+			if (target === "main") applyMainPresence(client);
+			// The fleet gets every helper's presence with the helper list
+			else await refreshHelpers();
+			return res.sendStatus(200);
+		} catch (error) {
+			exp.error(`Failed to change a presence: ${error}`);
+			return res.sendStatus(500);
+		}
+	});
+
+	app.post("/api/admin/botProfile/profile", imageParser, auth(Permission.BotProfile, false), async (req, res) => {
+		const parsed = ProfileBody.safeParse(req.body);
+		if (!parsed.success) return res.status(400).json({ error: "bad-request", issues: parsed.error.issues });
+		const { target, ...change } = parsed.data as ProfileChange & { target: string };
+		const account = getRequestAccount(res);
+		try {
+			if (target === "main") {
+				if (!client.user) return res.status(503).json({ error: "not-logged-in" });
+				try {
+					await client.user.edit(change);
+				} catch (error) {
+					const status = (error as { status?: number }).status ?? 500;
+					if (status >= 500) throw error;
+					const raw = (error as { rawError?: Record<string, unknown> }).rawError ?? {};
+					return sendRefusal(res, refusal(status, { message: (error as Error).message, ...raw }));
+				}
+			} else {
+				const token = await helperToken(target);
+				if (!token) return res.sendStatus(404);
+				await editHelperProfile(token, change);
+			}
+			globalApp.important(
+				`Profile of ${target} (${Object.keys(change).join(", ")}) changed from the dashboard by account ${account?.id}`,
+			);
+			return res.sendStatus(200);
+		} catch (error) {
+			if (error instanceof ProfileRefused) return sendRefusal(res, error);
+			exp.error(`Failed to change a bot profile: ${error}`);
+			return res.sendStatus(500);
+		}
+	});
+}
+
+/** Forget a removed helper's own presence. */
+export function forgetHelperPresence(id: string) {
+	if (storedPresence(id)) savePresence(id, null);
+}

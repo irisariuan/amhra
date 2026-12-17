@@ -16,6 +16,7 @@ import { languageText, parseLocale } from "./language";
 import { recordUsage } from "./usageHistory";
 import { readSetting } from "./setting";
 import { scopeOf, withVoiceScope } from "./fleet/scope";
+import { applyMainPresence } from "./botProfile";
 
 export const client = new CustomClient({
 	// Every confirmation goes through message components, so no reaction
@@ -44,6 +45,11 @@ client.on(Events.ClientReady, (ready) => {
 		`Loaded context commands ${Array.from(contextCommands.keys()).join(", ")}`,
 	);
 });
+
+// The status and activity chosen on the dashboard, on every fresh login and
+// after a resume, so a change made while the connection was down still lands.
+client.on(Events.ShardReady, () => applyMainPresence(client));
+client.on(Events.ShardResume, () => applyMainPresence(client));
 
 client.on(Events.InteractionCreate, async (interaction) => {
 	const language = memberLanguage(interaction.locale, interaction.guildId);
