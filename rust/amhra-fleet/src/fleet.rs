@@ -122,14 +122,15 @@ impl Bot {
 			username: self.user.as_ref().map(|user| user.username.clone()),
 			avatar: self.user.as_ref().and_then(|user| user.avatar.clone()),
 			guild_ids: self.guilds.iter().cloned().collect(),
+			// Seats still joining are listed too (not ready), so the bot does
+			// not count the helper as free in that server.
 			seats: self
 				.seats
 				.iter()
-				.filter(|(_, seat)| seat.phase == Phase::Connected)
 				.map(|(guild_id, seat)| SeatStatus {
 					guild_id: guild_id.clone(),
 					channel_id: seat.channel_id.clone(),
-					ready: seat.ready,
+					ready: seat.phase == Phase::Connected && seat.ready,
 				})
 				.collect(),
 		}
@@ -223,6 +224,7 @@ impl Fleet {
 				pending: Vec::new(),
 			},
 		);
+		self.dirty = true;
 		effects
 	}
 
@@ -862,11 +864,13 @@ mod tests {
 	}
 
 	#[test]
-	fn status_lists_only_seated_channels() {
+	fn status_lists_joining_seats_as_not_ready() {
 		let now = Instant::now();
 		let mut fleet = two_bots(now);
+		fleet.take_dirty();
 		fleet.join("r1".into(), "g".into(), "c1".into(), now);
-		assert!(fleet.status()[0].seats.is_empty());
+		assert!(fleet.take_dirty());
+		assert_eq!(fleet.status()[0].seats, vec![SeatStatus { guild_id: "g".into(), channel_id: "c1".into(), ready: false }]);
 		seat(&mut fleet, "a", "g", "c1", now);
 		fleet.on_sidecar("a", VoiceEvent::Ready { guild_id: "g".into(), dave_version: 1 }, now);
 		let status = &fleet.status()[0];
