@@ -48,8 +48,16 @@ client.on(Events.ClientReady, (ready) => {
 
 // The status and activity chosen on the dashboard, on every fresh login and
 // after a resume, so a change made while the connection was down still lands.
-client.on(Events.ShardReady, () => applyMainPresence(client));
-client.on(Events.ShardResume, () => applyMainPresence(client));
+// A hand-broken data/botPresence.json is logged, not thrown inside the listener.
+const restorePresence = () => {
+	try {
+		applyMainPresence(client);
+	} catch (error) {
+		globalApp.err("Failed to restore the bot's presence: ", error);
+	}
+};
+client.on(Events.ShardReady, restorePresence);
+client.on(Events.ShardResume, restorePresence);
 
 client.on(Events.InteractionCreate, async (interaction) => {
 	const language = memberLanguage(interaction.locale, interaction.guildId);
