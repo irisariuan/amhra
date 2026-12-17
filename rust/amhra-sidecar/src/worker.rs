@@ -591,9 +591,20 @@ fn apply(
 			}
 		}
 		WorkerCommand::Seek { queue, position_ms, track_id } => {
-			let sought = queues
-				.get(&queue)
-				.is_some_and(|queue| seek_player(&mut queue.player, track_id.as_deref(), position_ms));
+			let sought = queues.get(&queue).is_some_and(|queue| {
+				let sought = seek_player(&mut queue.player, track_id.as_deref(), position_ms);
+				// The bot moved its clock for a seek that was dropped: say where
+				// the track playing really is, so it is put right at once.
+				if let Some((track_id, position_ms)) = dropped_seek(&queue.player, track_id.as_deref()) {
+					let _ = events.send(Event::Position {
+						guild_id: guild_id.to_owned(),
+						queue_id: queue.id.clone(),
+						track_id,
+						position_ms,
+					});
+				}
+				sought
+			});
 			if !sought {
 				report(events, guild_id, format!("nothing is playing on queue {queue} to seek"));
 			}
@@ -678,6 +689,13 @@ fn seek_player(player: &mut Player, track_id: Option<&str>, position_ms: u32) ->
 	player.seek(position_ms).is_some()
 }
 
+/// The track playing and where it is, when a seek naming `track_id` was
+/// dropped by `seek_player` for being meant for another track.
+fn dropped_seek(player: &Player, track_id: Option<&str>) -> Option<(String, u32)> {
+	let current = player.current_id()?;
+	(track_id? != current).then(|| (current.to_owned(), player.position_ms()))
+}
+
 fn report(events: &Sender<Event>, guild_id: &str, message: String) {
 	let _ = events.send(Event::Error {
 		guild_id: Some(guild_id.to_owned()),
@@ -734,6 +752,18 @@ mod tests {
 		assert!(seek_player(&mut player, None, 1_000), "a seek naming no track still applies");
 		assert_eq!(player.position_ms(), 1_000);
 		assert!(!seek_player(&mut Player::new(), Some("a"), 1_000), "nothing playing");
+	}
+
+	#[test]
+	fn a_dropped_seek_reports_where_the_track_playing_is() {
+		let (_writer, feed) = amhra_audio::stream::channel();
+		let mut player = Player::new();
+		player.play("b", CacheReader::streaming(feed));
+		player.seek(2_000);
+		assert_eq!(dropped_seek(&player, Some("a")), Some(("b".to_owned(), 2_000)));
+		assert_eq!(dropped_seek(&player, Some("b")), None, "a seek that applied");
+		assert_eq!(dropped_seek(&player, None), None, "a seek naming no track applies");
+		assert_eq!(dropped_seek(&Player::new(), Some("a")), None, "nothing playing");
 	}
 
 	#[test]
