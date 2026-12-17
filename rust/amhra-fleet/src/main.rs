@@ -85,6 +85,9 @@ struct Runtime {
 	events: std_mpsc::Sender<FleetEvent>,
 	gateways: HashMap<String, (u64, GatewayHandle)>,
 	sidecars: HashMap<String, SidecarProcess>,
+	/// Threads seeing stopped sidecars out (or killing them), which shutdown
+	/// waits for so none is left orphaned.
+	stopping: Vec<std::thread::JoinHandle<()>>,
 	generation: u64,
 }
 
@@ -215,7 +218,8 @@ impl Runtime {
 		// Dropping the sender ends the writer thread, which closes stdin: the
 		// sidecar's own signal to exit.
 		drop(process.commands);
-		std::thread::spawn(move || {
+		self.stopping.retain(|handle| !handle.is_finished());
+		self.stopping.push(std::thread::spawn(move || {
 			let deadline = Instant::now() + STOP_GRACE;
 			while Instant::now() < deadline {
 				if let Ok(Some(_)) = process.child.try_wait() {
@@ -225,7 +229,7 @@ impl Runtime {
 			}
 			let _ = process.child.kill();
 			let _ = process.child.wait();
-		});
+		}));
 	}
 
 	/// Returns false when the process should exit.
@@ -269,7 +273,7 @@ impl Runtime {
 				if self.sidecars.get(&bot).is_none_or(|process| process.generation != generation) {
 					return true;
 				}
-				let effects = self.fleet.on_sidecar(&bot, event);
+				let effects = self.fleet.on_sidecar(&bot, event, Instant::now());
 				self.apply(effects);
 			}
 			Input::SidecarExited { bot, generation } => {
@@ -357,6 +361,7 @@ async fn run(args: Args) {
 		events,
 		gateways: HashMap::new(),
 		sidecars: HashMap::new(),
+		stopping: Vec::new(),
 		generation: 0,
 	};
 	state.emit(FleetEvent::Hello { version: FLEET_PROTOCOL_VERSION, pid: std::process::id() });
@@ -390,7 +395,14 @@ async fn run(args: Args) {
 	for bot in bots {
 		state.stop_sidecar(&bot);
 	}
-	tokio::time::sleep(Duration::from_millis(200)).await;
+	// Each stop thread ends within STOP_GRACE, killing a sidecar that hangs.
+	let stopping = std::mem::take(&mut state.stopping);
+	let _ = tokio::task::spawn_blocking(move || {
+		for handle in stopping {
+			let _ = handle.join();
+		}
+	})
+	.await;
 	drop(state);
 	let _ = writer.join();
 }

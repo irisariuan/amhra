@@ -33,13 +33,18 @@ keep exactly what they had and nothing is migrated.
 | `GlobalSettings` | 8 | `/api/admin/settings` (the bot's `setting.json`) |
 | `Servers` | 16 | every server's settings, the every-server level, and locks |
 | `Logs` | 32 | `/api/log` |
-| `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/restart`, `/maintenance` |
+| `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/api/admin/helpers` (helper bots), `/restart`, `/maintenance` |
 | `ManageAdmins` | 128 | `/api/admin/accounts`: give and take these flags on other accounts |
 
 Any one of them opens `/api/admin/status`. `GET /api/admin/accounts` lists web accounts with
 their flags; `POST /api/admin/accounts/:id/flags` with `{ "flags": ["logs", "operate"] }` sets
 them (all five are stored as `Admin`). Nobody changes their own flags, so whoever manages
 admins stays one. `tools/grantAdmin.ts` still makes the first admin.
+
+Opening the player of a server you are not a member of (`accountCanAccessGuild` in
+`lib/server/auth.ts`, and `/api/playingGuildIds`) still needs the full `Admin`, that is all
+five flags. A web admin with only some of them, `Servers` included, sees the players of the
+servers their linked Discord account is in, like any other member.
 
 ### Server settings
 
@@ -71,7 +76,7 @@ the role table itself. `/managers set|remove|list` does this in Discord, and `/a
 | --- | --- | --- |
 | `/api/servers` | GET | Servers the account may change settings in. A web admin gets every joined server, and any server id with saved settings |
 | `/api/servers/:id/settings` | GET | The settings page for one server: each setting's value here, the value it inherits, whether it is locked and whether the caller may change it; the role table and the server's roles |
-| `/api/servers/:id/settings` | POST | `{ values?, $unset?, roles?, locked? }`. `$unset` hands a setting back to the level above. `roles` and `locked` replace the whole table or list |
+| `/api/servers/:id/settings` | POST | `{ values?, $unset?, roles?, rolePatch?, locked? }`. `$unset` hands a setting back to the level above. `roles` and `locked` replace the whole table or list. `rolePatch` changes only the roles it names (an empty list takes a role out); send it or `roles`, not both |
 
 `:id` is a Discord server id, or `global` for the every-server level (web admins only). A
 web admin can save settings for a server the bot has not joined; they apply when it does.

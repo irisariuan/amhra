@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { prisma } from "../lib/db/core";
-import { Permission } from "../lib/db/account";
+import { Permission, withAdminFlags } from "../lib/db/account";
 
 /**
  * Grants (or revokes) the Admin permission bit on a web account. Since the
@@ -8,7 +8,7 @@ import { Permission } from "../lib/db/account";
  * bootstrapped.
  *
  *   bun tools/grantAdmin.ts <accountId>            # grant admin
- *   bun tools/grantAdmin.ts <accountId> --revoke   # revoke admin
+ *   bun tools/grantAdmin.ts <accountId> --revoke   # revoke admin and every admin flag
  */
 async function main() {
 	const accountId = process.argv[2];
@@ -23,7 +23,8 @@ async function main() {
 		process.exit(1);
 	}
 	const permission = revoke
-		? account.permission & ~Permission.Admin
+		? // Every piece of web admin goes, not only the Admin bit
+			withAdminFlags(account.permission, [])
 		: account.permission | Permission.Admin | Permission.HasSettings;
 	await prisma.account.update({
 		where: { id: accountId },

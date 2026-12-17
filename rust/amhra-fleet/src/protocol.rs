@@ -70,14 +70,14 @@ pub enum BotState {
 	Failed,
 }
 
-/// Where a helper is sitting in one server.
+/// Where a helper is sitting, or is being sent, in one server.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "fleet.d.ts")]
 pub struct SeatStatus {
 	pub guild_id: String,
 	pub channel_id: String,
-	/// Audio can flow: the voice connection is up.
+	/// Audio can flow: the voice connection is up. False while still joining.
 	pub ready: bool,
 }
 

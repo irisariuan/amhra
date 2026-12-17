@@ -98,7 +98,10 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 					: scope === "server" && stored.locked?.includes(key)
 						? "server"
 						: null,
-				editable: mayChange(actor, key, global, scope === "server" ? stored : {}),
+				// A server's own value does nothing while the key is locked for all servers
+				editable:
+					mayChange(actor, key, global, scope === "server" ? stored : {}) &&
+					!(scope === "server" && global.locked?.includes(key)),
 			};
 		}),
 		// This level's own locks, also where the key is locked for all servers as well
@@ -214,9 +217,12 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 			if (body.$unset !== undefined && !isList(body.$unset)) return res.sendStatus(400);
 			if (body.locked !== undefined && !isList(body.locked)) return res.sendStatus(400);
 			// @everyone (whose id is the server's) and bot-managed roles are not given flags
-			if (typeof body.roles === "object" && body.roles !== null) {
+			const roleIds = [body.roles, body.rolePatch].flatMap((table) =>
+				typeof table === "object" && table !== null ? Object.keys(table) : [],
+			);
+			if (roleIds.length) {
 				const guild = client.guilds.cache.get(id);
-				const refused = Object.keys(body.roles).find(
+				const refused = roleIds.find(
 					(roleId) => roleId === id || guild?.roles.cache.get(roleId)?.managed,
 				);
 				if (refused) return res.status(400).json({ error: `Role ${refused} cannot be given flags` });
@@ -229,6 +235,7 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 					values: values as Record<string, unknown>,
 					unset: body.$unset as string[] | undefined,
 					roles: body.roles as Record<string, unknown> | undefined,
+					rolePatch: body.rolePatch as Record<string, unknown> | undefined,
 					locked: body.locked as string[] | undefined,
 				},
 				actor,

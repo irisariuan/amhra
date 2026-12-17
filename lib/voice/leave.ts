@@ -114,9 +114,19 @@ function sweepHelpers(client: CustomClient, now: number) {
 		const listeners =
 			channel?.isVoiceBased() ? channel.members.filter((member) => !member.user.bot).size : null;
 		const carried = player ?? bareHelpers.get(connection.key);
+		const busy = !!player && !player.isPaused && (player.isPlaying || player.wait !== null);
+		// The main bot was moved into this channel: an idle helper steps aside,
+		// so commands here reach the main bot again
+		const mainHere =
+			client.guilds.cache.get(connection.guildId)?.members.me?.voice.channelId === connection.channelId;
+		if (mainHere && !busy) {
+			dcb.log(`Helper leaving ${connection.channelId} in ${connection.guildId}: the main bot is here`);
+			connection.disconnect();
+			continue;
+		}
 		const plan = planLeave(
 			{
-				busy: !!player && !player.isPaused && (player.isPlaying || player.wait !== null),
+				busy,
 				listeners,
 				idleSince: carried?.idleSince ?? null,
 				aloneSince: carried?.aloneSince ?? null,

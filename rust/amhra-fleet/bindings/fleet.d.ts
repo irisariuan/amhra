@@ -62,10 +62,10 @@ export type JoinFailure = "noFreeBot" | "timedOut" | "botLost";
 export type LeaveReason = "asked" | "moved" | "removed" | "sidecarExited" | "botGone";
 
 /**
- * Where a helper is sitting in one server.
+ * Where a helper is sitting, or is being sent, in one server.
  */
 export type SeatStatus = { guildId: string, channelId: string, 
 /**
- * Audio can flow: the voice connection is up.
+ * Audio can flow: the voice connection is up. False while still joining.
  */
 ready: boolean, };

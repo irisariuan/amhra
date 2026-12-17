@@ -1,5 +1,7 @@
 import { SlashCommandBuilder } from "discord.js";
-import { getAudioPlayer } from "../../lib/voice/core";
+import { getAudioPlayer, scopedHelper } from "../../lib/voice/core";
+import { helperPlayers } from "../../lib/fleet/players";
+import { helperKey } from "../../lib/voice/native";
 import type { Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { indexChoices } from "../../lib/autocompletePlan";
@@ -24,11 +26,17 @@ export default {
 		// Looked up directly: getAudioPlayer would also rebind the player's
 		// channel and language, which only a real command should do.
 		const queue = queueOf(interaction) ?? 1;
+		// In a helper's channel, its queue is the one execute removes from
+		const helper = scopedHelper(interaction.guildId)?.helper;
 		const player = !interaction.guildId
 			? undefined
-			: queue === 1
-				? client.player.get(interaction.guildId)
-				: findQueue(interaction.guildId, queue);
+			: helper
+				? queue === 1
+					? helperPlayers.get(helperKey(interaction.guildId, helper.botId))
+					: undefined
+				: queue === 1
+					? client.player.get(interaction.guildId)
+					: findQueue(interaction.guildId, queue);
 		// Cached titles only: Discord drops an answer that takes over three
 		// seconds, too short to look up every song in a long queue.
 		const labels = (player?.queue ?? []).map(

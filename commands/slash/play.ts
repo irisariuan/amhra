@@ -22,7 +22,7 @@ import {
 	needsHelper,
 	scopedHelper,
 } from "../../lib/voice/core";
-import { joinHelperVoice } from "../../lib/voice/native";
+import { helperJoinPending, joinHelperVoice } from "../../lib/voice/native";
 import { runningFleet } from "../../lib/fleet/fleet";
 import { sendInteractionSkipMessage } from "../../lib/voice/segment";
 import { offerQueueAlternatives } from "../../lib/voice/searchPick";
@@ -93,7 +93,11 @@ export default {
 			// existing connection
 			getConnection(interaction.guild.id) &&
 			interaction.member.voice.channel.id !== botVoiceChannel.id &&
-			!(wantsHelper && helpers?.hasFreeHelper(interaction.guild.id))
+			!(
+				wantsHelper &&
+				(helpers?.hasFreeHelper(interaction.guild.id) ||
+					helperJoinPending(interaction.guild.id, interaction.member.voice.channel.id))
+			)
 		) {
 			return await interaction.reply({
 				content: languageText(helpers?.status().length ? "no_free_helper" : "not_same_voice", language),

@@ -1,4 +1,4 @@
-import { SlashCommandBuilder, type SlashCommandIntegerOption } from "discord.js";
+import { MessageFlags, SlashCommandBuilder, type SlashCommandIntegerOption } from "discord.js";
 import { type Command, type Language } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { dcb, misc } from "../../lib/misc";
@@ -174,7 +174,8 @@ export default {
 		const subcommand = interaction.options.getSubcommand(true);
 
 		if (subcommand === "list") {
-			const main = getAudioPlayer(client, guildId, null, language, { createPlayer: false });
+			// The main bot's own queue 1, also when asked from a helper's channel
+			const main = client.player.get(guildId);
 			return interaction.reply({
 				content: listText(guildId, main?.mainVolume ?? 100, language),
 				flags: ["SuppressEmbeds"],
@@ -202,7 +203,10 @@ export default {
 			});
 		}
 		if (scopedHelper(interaction.guild.id))
-			return await interaction.reply({ content: languageText("helper_main_only", language) });
+			return await interaction.reply({
+				content: languageText("helper_main_only", language),
+				flags: MessageFlags.Ephemeral,
+			});
 
 		if (subcommand === "add") {
 			const input = interaction.options.getString("search", true);
@@ -338,7 +342,11 @@ export default {
 			}
 			case "loop": {
 				const loop = interaction.options.getBoolean("enabled") ?? !track.customSetting.looping;
-				setTrackLoop(track, loop);
+				if (!setTrackLoop(track, loop))
+					return interaction.reply({
+						content: languageText("setting_locked", language),
+						flags: MessageFlags.Ephemeral,
+					});
 				return interaction.reply(
 					languageText(loop ? "mix_loop_on" : "mix_loop_off", language, { track: index }),
 				);

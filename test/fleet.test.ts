@@ -107,6 +107,61 @@ describe("fleet events", () => {
 });
 
 const built = fleetBin.available();
+describe("seats a join gave", () => {
+	/** A fleet with a stand-in process: what it writes is kept, and frames are fed to it. */
+	function fakeFleet() {
+		const fleet = new Fleet();
+		const written: { type: string; requestId?: string }[] = [];
+		const inner = fleet as unknown as { child: unknown; consume(chunk: Buffer): void };
+		inner.child = {
+			stdin: {
+				write: (frame: Buffer) => {
+					written.push(JSON.parse(frame.subarray(4).toString("utf8")));
+					return true;
+				},
+			},
+		};
+		const feed = (...events: object[]) =>
+			inner.consume(
+				Buffer.concat(
+					events.map((event) => {
+						const body = Buffer.from(JSON.stringify(event));
+						const header = Buffer.alloc(4);
+						header.writeUInt32BE(body.length, 0);
+						return Buffer.concat([header, body]);
+					}),
+				),
+			);
+		return { fleet, written, feed };
+	}
+	const joined = (requestId: string) => ({
+		type: "joined",
+		requestId,
+		botId: "b1",
+		userId: "u1",
+		guildId: "g1",
+		channelId: "c1",
+	});
+
+	test("a seat is held until its left comes", async () => {
+		const { fleet, written, feed } = fakeFleet();
+		const join = fleet.join("g1", "c1");
+		feed(joined(written[0]!.requestId!));
+		await join;
+		expect(fleet.isSeated("b1", "g1")).toBe(true);
+		feed({ type: "left", botId: "b1", guildId: "g1", reason: "removed" });
+		expect(fleet.isSeated("b1", "g1")).toBe(false);
+	});
+
+	test("a left in the same chunk as its joined is seen once the caller goes on", async () => {
+		const { fleet, written, feed } = fakeFleet();
+		const join = fleet.join("g1", "c1");
+		feed(joined(written[0]!.requestId!), { type: "left", botId: "b1", guildId: "g1", reason: "removed" });
+		const seat = await join;
+		expect(fleet.isSeated(seat.botId, "g1")).toBe(false);
+	});
+});
+
 const describeBuilt = built ? describe : describe.skip;
 if (!built) console.warn(`skipping fleet process tests: ${fleetBin.path()} is not built`);
 
