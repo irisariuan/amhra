@@ -602,8 +602,10 @@ mod tests {
 		let glide_frames = (VOLUME_GLIDE_MS / 20) as usize;
 
 		// The first frame of the change is still close to where it was: no
-		// jump, and no dip from codecs starting cold.
-		assert!(level[20] > source * 0.85, "first frame fell to {:.2}", level[20] / source);
+		// jump, and no dip from codecs starting cold. It measures about 0.89;
+		// a cold start gives about 0.52, so 0.75 tells the two apart with room
+		// for codec differences between machines.
+		assert!(level[20] > source * 0.75, "first frame fell to {:.2}", level[20] / source);
 		// Halfway through it is clearly on its way, not there yet.
 		let middle = level[20 + glide_frames / 2] / source;
 		assert!((0.45..0.8).contains(&middle), "halfway it was at {middle:.2}");
