@@ -498,7 +498,7 @@
 								"usageHistory": "사용 기록 (명령어 통계)",
 								"wakeClips": "음성 클립 (이름 인식 개선용)",
 								"transcriptLogs": "봇 로그의 음성 받아쓰기",
-								"voiceMemory": "음성 이어 말하기 (최근 1분 기억)",
+								"voiceMemory": "이어서 요청하기 (음성·멘션 최근 1분 기억)",
 								"chatContext": "채팅 맥락 (저를 태그할 때 최근 메시지)"
 							}
 						},
@@ -673,7 +673,7 @@
 	"PRIVACY_DESC_WAKECLIPS": "제 이름을 부를 때의 1초 남짓한 소리를, 이름을 더 잘 알아듣도록 학습하는 데 저장합니다.",
 	"PRIVACY_DESC_USAGEHISTORY": "어떤 명령을 언제 어디서 썼는지 당신의 통계로 보여 줍니다. 입력하거나 말한 내용은 저장하지 않습니다. 90일 보관합니다.",
 	"PRIVACY_DESC_LISTENHISTORY": "당신이 음성 채널에 있을 때 재생된 곡을 당신 이름으로 저장해, 라디오 모드가 모든 서버에서 취향을 알게 합니다. 끄면: 라디오는 각 서버의 기록으로만 배웁니다.",
-	"PRIVACY_OPTION_VOICEMEMORY": "음성 이어 말하기",
+	"PRIVACY_OPTION_VOICEMEMORY": "이어서 요청하기",
 	"PRIVACY_OPTION_CHATCONTEXT": "채팅 맥락",
 	"PRIVACY_OPTION_TRANSCRIPTLOGS": "로그의 음성 받아쓰기",
 	"PRIVACY_OPTION_WAKECLIPS": "음성 클립",

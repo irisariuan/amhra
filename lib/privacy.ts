@@ -1,5 +1,6 @@
 import { privacyChoices } from "./privacyChoices";
 import {
+	PRIVACY_DEFAULTS,
 	PRIVACY_OPTIONS,
 	type PrivacyChoices,
 	type PrivacyOption,
@@ -9,7 +10,7 @@ import {
 } from "./privacyPlan";
 import { dcb, globalApp } from "./misc";
 import { forgetUsage, pruneUsage, usageOf } from "./usageHistory";
-import { setUserSetting, userSetting } from "./userSetting";
+import { replaceUserSetting, userSetting } from "./userSetting";
 import { forgetListens, listensOf } from "./voice/listenHistory";
 import { forgetVoiceMemory } from "./voice/voiceCommands";
 import { clipKeepDays, clipsOf, forgetClips, sweepClips, syncClipConsent } from "./voice/wakeClips";
@@ -48,15 +49,23 @@ export function forget(userId: string, what: ForgetTarget): Forgotten {
  * off always means nothing is kept. Returns the choices now, and what was
  * deleted.
  */
-export function setPrivacy(userId: string, change: Partial<PrivacyChoices>) {
+export function setPrivacy(userId: string, change: Partial<PrivacyChoices>, unset: PrivacyOption[] = []) {
 	const before = privacyChoices(userId);
 	const clean: Partial<PrivacyChoices> = {};
 	for (const option of PRIVACY_OPTIONS) {
 		if (typeof change[option] === "boolean") clean[option] = change[option];
 	}
-	setUserSetting(userId, { privacy: { ...userSetting(userId).privacy, ...clean } });
+	const saved: Partial<PrivacyChoices> = { ...userSetting(userId).privacy, ...clean };
+	for (const option of unset) delete saved[option];
+	const { privacy: _old, ...rest } = userSetting(userId);
+	replaceUserSetting(userId, Object.keys(saved).length ? { ...rest, privacy: saved } : rest);
+	const after = privacyChoices(userId);
+	// Back to a default that is off counts as turning it off.
+	for (const option of unset) {
+		if (!(option in clean) && !after[option]) clean[option] = false;
+	}
 	// Stop the sidecar saving before deleting, so no clip lands between.
-	if ("wakeClips" in clean && clean.wakeClips !== before.wakeClips) syncClipConsent();
+	if (after.wakeClips !== before.wakeClips) syncClipConsent();
 	const deleted: Forgotten = { listens: 0, uses: 0, clips: 0 };
 	for (const option of turnedOff(clean)) {
 		if (option === "listenHistory") deleted.listens = forgetListens(userId);
@@ -76,6 +85,9 @@ export function privacyReport(userId: string) {
 	const uses = usageOf(userId);
 	return {
 		choices: privacyChoices(userId),
+		/** The choices they made; the rest show the default. */
+		chosen: PRIVACY_OPTIONS.filter((option) => typeof userSetting(userId).privacy?.[option] === "boolean"),
+		defaults: PRIVACY_DEFAULTS,
 		/** Whether the owner allows each at all; off means the choice does nothing. */
 		available: {
 			listenHistory: true,

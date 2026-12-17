@@ -148,6 +148,8 @@ export default {
 			throw new Error("Execution Error");
 		}
 		connection.subscribe(player);
+		// The first song of a session: their own start choices apply
+		player.startedBy(interaction.user.id);
 
 		//searching data on youtube and add to queue
 		// find if there is cache, cache is saved in YoutubeVideo form

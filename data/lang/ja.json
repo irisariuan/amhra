@@ -498,7 +498,7 @@
 								"usageHistory": "利用履歴（コマンドの統計）",
 								"wakeClips": "音声クリップ（名前の聞き取り改善用）",
 								"transcriptLogs": "ボットのログ内の音声文字起こし",
-								"voiceMemory": "音声の続き（直前1分間を記憶）",
+								"voiceMemory": "続きの指示（声とメンションの直前1分間を記憶）",
 								"chatContext": "チャットの文脈（メンション時の最近のメッセージ）"
 							}
 						},
@@ -673,7 +673,7 @@
 	"PRIVACY_DESC_WAKECLIPS": "私の名前を呼んだときの約1秒の音声を、名前の聞き取りを改善するために保存します。",
 	"PRIVACY_DESC_USAGEHISTORY": "どのコマンドをいつどこで使ったかを、あなたの統計として表示します。入力や発言の内容は保存しません。90日間保存します。",
 	"PRIVACY_DESC_LISTENHISTORY": "あなたがボイスチャンネルにいる間に流れた曲を、あなたの名前で保存します。ラジオモードがどのサーバーでもあなたの好みを分かるようになります。オフ:ラジオは各サーバー自身の履歴だけから学びます。",
-	"PRIVACY_OPTION_VOICEMEMORY": "音声の続きの指示",
+	"PRIVACY_OPTION_VOICEMEMORY": "続きの指示",
 	"PRIVACY_OPTION_CHATCONTEXT": "チャットの文脈",
 	"PRIVACY_OPTION_TRANSCRIPTLOGS": "ログへの音声の文字起こし",
 	"PRIVACY_OPTION_WAKECLIPS": "音声クリップ",

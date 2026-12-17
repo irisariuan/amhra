@@ -20,7 +20,7 @@ import { type IntentReading, isSpoken, quickIntent, readIntent } from "../voice/
 import { startIntentServer } from "../voice/intentServer";
 import { describePlayback, playbackState } from "../voice/voiceContext";
 import { abandonReply, voiceInteraction } from "../voice/voiceInteraction";
-import { REMEMBER_FOR_MS, VoiceMemory } from "../voice/voiceMemory";
+import { mentionMemory } from "./mentionMemory";
 import { allows } from "../privacyChoices";
 import { CHAT_FETCH, type ChatMessage, chatContext } from "./chatContext";
 import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typedLanguage } from "./mentionPlan";
@@ -66,7 +66,7 @@ import { ReplyStream } from "./replyStream";
 type Lookup = (name: string) => Command<SlashCommandBuilder> | undefined;
 
 /** Members' recent requests, by guild, channel and member. */
-const memory = new VoiceMemory(() => readSetting().VOICE_MEMORY_MS ?? REMEMBER_FOR_MS);
+const memory = mentionMemory;
 const limiter = new RequestLimiter();
 
 /** Shown, not pinged; links not unfurled. */
@@ -182,7 +182,8 @@ async function answer(
 		const [state, chat] = await Promise.all([playbackState(client, guildId), recentChat(message)]);
 		read = await readIntent(text, lang, lookup, readSetting(), {
 			context: describePlayback(state),
-			history: memory.recall(key),
+			// Follow-ups only for those who allow them (privacy: voiceMemory)
+			history: allows(member.id, "voiceMemory") ? memory.recall(key) : [],
 			answerIn,
 			speaks: voiceLanguages,
 			typed: true,
@@ -199,7 +200,7 @@ async function answer(
 	if (!streamed) await stream.cancel();
 	// The model's emoji, before anything else it does: it may be all it does.
 	for (const emoji of reactions) await message.react(emoji).catch(() => {});
-	if (by !== "fallback") memory.remember(key, [{ role: "user", content: text }, ...(turns ?? [])]);
+	if (by !== "fallback" && allows(member.id, "voiceMemory")) memory.remember(key, [{ role: "user", content: text }, ...(turns ?? [])]);
 	const language = intents[0]?.language ?? recogniserLanguage(lang) ?? Language.English;
 
 	if (!intents.length) {

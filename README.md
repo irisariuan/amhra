@@ -133,7 +133,7 @@ notice tells members their voice clips are kept and how to say no.
 | Usage history | on | Which commands they used, when and where (never what they typed or said), shown back as their stats | 90 days |
 | Voice clips | on | The second or so of audio when they say the bot's name, for retraining the wake model | `VOICE_WAKE_CLIP_DAYS`, 90 |
 | Voice transcripts in the log | off | Their words after the name, in the log, only while the owner has `VOICE_LOG_TRANSCRIPTS` on | as the log |
-| Voice follow-ups | on | Their voice requests from the last minute, in memory only | 1 minute |
+| Follow-ups | on | Their voice requests, and requests typed when tagging the bot, from the last minute, in memory only | 1 minute |
 
 Each server's own play history, which names nobody, is always kept for radio mode.
 Turning a choice off deletes what it kept. `/privacy forget` deletes data and keeps the

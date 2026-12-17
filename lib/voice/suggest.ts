@@ -115,7 +115,7 @@ export async function getSuggestions(
 		const current = currentOf(player);
 		const ranked = await recommend(
 			guildId,
-			player ? listenersOf(player.channel) : [],
+			listenersOf(player),
 			{ current, exclude: excludeOf(player) },
 		);
 		// What this guild has played, so a reason never names another server's song
@@ -175,7 +175,7 @@ export async function topUpRadio(
 
 async function pickFor(player: CustomAudioPlayer): Promise<string | null> {
 	try {
-		const ranked = await recommend(player.guildId, listenersOf(player.channel), {
+		const ranked = await recommend(player.guildId, listenersOf(player), {
 			current: currentOf(player),
 			exclude: excludeOf(player),
 		});
