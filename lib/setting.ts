@@ -129,7 +129,7 @@ export interface Setting {
 	 * A repeating maintenance window: the bot goes offline at this local time,
 	 * "HH:MM", to put in whatever is staged, after telling servers in use
 	 * (lib/maintenance.ts). Unset for none. One-off windows are scheduled
-	 * with /maintenance.
+	 * from the dashboard's Overview.
 	 */
 	MAINTENANCE_TIME?: string;
 	/** IANA time zone of MAINTENANCE_TIME, such as "Asia/Hong_Kong". UTC if unset. */
@@ -168,7 +168,7 @@ export interface Setting {
 	/**
 	 * Let guilds turn on voice commands. Off by default: it needs the Rust
 	 * sidecar built with voice commands, and its models hold about 570MB.
-	 * Each guild still opts in with /voicecommands. Read when the sidecar
+	 * Each guild still opts in from the dashboard's Server settings. Read when the sidecar
 	 * starts.
 	 */
 	VOICE_COMMANDS?: boolean;

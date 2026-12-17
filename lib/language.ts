@@ -20,11 +20,8 @@ let languages = {
 	unsupported: null,
 };
 
-export interface CommandLocale {
-	name?: string;
-	description?: string;
-	options?: Record<string, CommandLocale>;
-}
+import type { CommandLocale } from "./commandLocale";
+export type { CommandLocale } from "./commandLocale";
 
 /** Commands said plainly enough to need no model; see lib/voice/quickMatch.ts. */
 export interface VoicePatterns {
@@ -100,6 +97,11 @@ export function languageVariants(
 	);
 	if (!variants.length) globalApp.warn(`Unknown label: ${id}`);
 	return variants;
+}
+
+/** A command's translations, by its `commands` key (see lib/commandLocale.ts). */
+export function languageCommand(key: string, language: Language): CommandLocale | null {
+	return languages[language]?.commands?.[key] ?? null;
 }
 
 export function languageCommandName(

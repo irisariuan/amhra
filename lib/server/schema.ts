@@ -356,7 +356,7 @@ export const ScheduleRespondSchema = z.object({
 	action: z.enum(["cancel", "queue"]),
 });
 
-/** A one-off maintenance window from the dashboard, with the bounds /maintenance has. */
+/** A one-off maintenance window from the dashboard. */
 export const MaintenanceScheduleSchema = z.object({
 	/** Minutes from now, up to a week. */
 	inMinutes: z.number().int().min(0).max(60 * 24 * 7),

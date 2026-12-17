@@ -24,7 +24,7 @@ export function registerPipelineRoutes(app: Express) {
 
 	// Asks the supervisor to look for a new release now, and reads GitHub
 	// again. Staging never touches the running bot, so this is always safe;
-	// applying stays with the Update card and /restart.
+	// applying stays with the Update card.
 	app.post("/api/admin/pipeline/check", auth(Permission.Operate, false), async (_req, res) => {
 		if (!supervised()) return res.status(409).json({ error: "not-supervised" });
 		requestCheck();

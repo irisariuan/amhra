@@ -495,7 +495,7 @@ export async function initServer(client: CustomClient) {
 	registerServerRoutes(app, client);
 	registerHelperRoutes(app, client);
 
-	// One-off maintenance windows, as /maintenance schedules them. Only under
+	// One-off maintenance windows, scheduled from the Overview. Only under
 	// the supervisor: nothing else would start the bot again afterwards.
 	app.post("/api/admin/maintenance", jsonParser, auth(Permission.Operate, false), (req, res) => {
 		if (!supervised()) return res.status(409).json({ error: "not-supervised" });

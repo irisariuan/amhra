@@ -1,107 +1,28 @@
-import {
-	ApplicationCommandOptionType,
-	ApplicationCommandType,
-	REST,
-	RESTPostAPIChatInputApplicationCommandsJSONBody,
-	RESTPostAPIContextMenuApplicationCommandsJSONBody,
-	Routes,
-	type SlashCommandBuilder,
-} from "discord.js";
+import { REST, Routes, type SlashCommandBuilder } from "discord.js";
 import { requireSecret } from "../lib/secrets";
 import { readSetting } from "../lib/setting";
 import { select } from "@inquirer/prompts";
 import { loadCommandsJson } from "../lib/core";
-import {
-	CommandLocale,
-	languageCommandName,
-	parseLanguageToLocale,
-} from "../lib/language";
+import { languageCommand, parseLanguageToLocale } from "../lib/language";
+import { commandKey, localizeCommand, type CommandJson } from "../lib/commandLocale";
 import { Language } from "../lib/interaction";
 
 const setting = readSetting();
 
-function loadLocale(
-	command:
-		| RESTPostAPIChatInputApplicationCommandsJSONBody
-		| RESTPostAPIContextMenuApplicationCommandsJSONBody,
-) {
-	for (const lang of Object.values(Language).filter(
-		(v) => v !== Language.Unsupported,
-	)) {
-		const locale = languageCommandName(command.name, lang);
-		if (!locale) continue;
-		if (!command.name_localizations) command.name_localizations = {};
-		if (locale.name) {
-			console.log(`Loaded locale name ${lang} for ${command.name}`);
-			command.name_localizations[parseLanguageToLocale(lang)] =
-				locale.name;
+/**
+ * Adds every language's command names, descriptions, option names and choice
+ * names (data/lang/*.json, `commands`). English is left out: the commands'
+ * own text is the English one.
+ */
+function loadLocale(command: CommandJson) {
+	for (const lang of Object.values(Language)) {
+		if (lang === Language.Unsupported || lang === Language.English) continue;
+		const locale = languageCommand(commandKey(command), lang);
+		if (!locale) {
+			console.warn(`No ${lang} translation for ${commandKey(command)}`);
+			continue;
 		}
-		if (!command.description_localizations)
-			command.description_localizations = {};
-		if (locale.description) {
-			console.log(
-				`Loaded locale description ${lang} for ${command.name}`,
-			);
-			command.description_localizations[parseLanguageToLocale(lang)] =
-				locale.description;
-		}
-		if (locale.options && "options" in command && command.options) {
-			for (const option of command.options) {
-				const localeOption = locale.options[option.name];
-				if (!localeOption) continue;
-				if (localeOption.name) {
-					if (!option.name_localizations)
-						option.name_localizations = {};
-					option.name_localizations[parseLanguageToLocale(lang)] =
-						localeOption.name;
-					console.log(
-						`Loaded locale name ${lang} for option ${option.name} of ${command.name}`,
-					);
-				}
-				if (localeOption.description) {
-					if (!option.description_localizations)
-						option.description_localizations = {};
-					option.description_localizations[
-						parseLanguageToLocale(lang)
-					] = localeOption.description;
-					console.log(
-						`Loaded locale description ${lang} for option ${option.name} of ${command.name}`,
-					);
-				}
-				if (
-					(option.type ===
-						ApplicationCommandOptionType.SubcommandGroup ||
-						option.type === ApplicationCommandOptionType.Subcommand) &&
-					localeOption.options
-				) {
-					for (const subOption of option.options ?? []) {
-						const localeSubOption =
-							localeOption.options[subOption.name];
-						if (!localeSubOption) continue;
-						if (localeSubOption.name) {
-							if (!subOption.name_localizations)
-								subOption.name_localizations = {};
-							subOption.name_localizations[
-								parseLanguageToLocale(lang)
-							] = localeSubOption.name;
-							console.log(
-								`Loaded locale name ${lang} for sub-option ${subOption.name} of ${option.name} of ${command.name}`,
-							);
-						}
-						if (localeSubOption.description) {
-							if (!subOption.description_localizations)
-								subOption.description_localizations = {};
-							subOption.description_localizations[
-								parseLanguageToLocale(lang)
-							] = localeSubOption.description;
-							console.log(
-								`Loaded locale description ${lang} for sub-option ${subOption.name} of ${option.name} of ${command.name}`,
-							);
-						}
-					}
-				}
-			}
-		}
+		localizeCommand(command, locale, parseLanguageToLocale(lang));
 	}
 }
 
