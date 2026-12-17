@@ -321,6 +321,33 @@ impl Crossfader {
 		Ok(())
 	}
 
+	/// The incoming track jumped mid-fade (a seek): start its side again at
+	/// `incoming`, the next packet the fade covers, with its decoder warmed on
+	/// `before`, the packets just ahead of it, oldest first.
+	///
+	/// Only the incoming side is touched. The encoder and the outgoing side
+	/// carry on as they were, so the level of the track going out does not
+	/// jump the way a fresh [`Crossfader::begin`] would make it.
+	pub fn reseat_incoming(&mut self, before: &[&[u8]], incoming: &[u8]) -> Result<(), DspError> {
+		self.decoder_b.reset_state()?;
+		for packet in before {
+			self.queued_b.clear();
+			self.decode(Side::Incoming, packet)?;
+		}
+		self.queued_b.clear();
+		self.decode(Side::Incoming, incoming)?;
+		// Line up with the outgoing side: the head of this packet that the
+		// lookahead already covered went out in the last packet sent.
+		let keep = self.queued_a.len();
+		if self.queued_b.len() > keep {
+			self.queued_b.drain(..self.queued_b.len() - keep);
+		} else {
+			let short = keep - self.queued_b.len();
+			self.queued_b.splice(0..0, std::iter::repeat_n(0, short));
+		}
+		Ok(())
+	}
+
 	/// The bytes produced by the last `mix`.
 	///
 	/// Separate from `mix` so a caller holding other borrows can finish with

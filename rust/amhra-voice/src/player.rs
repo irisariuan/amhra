@@ -109,11 +109,14 @@ struct Fade {
 	total_ms: u32,
 	/// Whether the fader has been set up for this seam yet.
 	primed: bool,
+	/// The incoming track was seeked since the last frame mixed, so its side
+	/// of the fader starts again at the new spot.
+	reseat: bool,
 }
 
 impl Fade {
 	fn over(total_ms: u16) -> Self {
-		Self { elapsed_ms: 0, total_ms: total_ms as u32, primed: false }
+		Self { elapsed_ms: 0, total_ms: total_ms as u32, primed: false, reseat: false }
 	}
 }
 
@@ -322,12 +325,12 @@ impl Player {
 		let landed = slot.reader.seek(timestamp_ms);
 		slot.heard = 0;
 		// Mid-fade only the track coming in jumps: the one going out keeps
-		// fading, and the mix re-primes at the new spot on the next frame. A
-		// seek still waiting for its audio has nothing to mix, so it ends the
-		// fade as before.
+		// fading, and the mix picks the incoming side up at the new spot on
+		// the next frame. A seek still waiting for its audio has nothing to
+		// mix, so it ends the fade as before.
 		let pending = slot.reader.peek_frame(0).is_none();
 		match self.fade.as_mut() {
-			Some(fade) if !pending => fade.primed = false,
+			Some(fade) if !pending => fade.reseat = true,
 			_ => self.drop_outgoing(),
 		}
 		self.reset_stretch();
@@ -547,6 +550,12 @@ impl Player {
 					going.reader.peek_frame(0).expect("checked ready"),
 					coming.reader.peek_frame(0).expect("checked ready"),
 				)?;
+			} else if fade.reseat {
+				// Warmed on the source just ahead of the new spot, which is
+				// what a decoder playing straight through would have seen.
+				let before: Vec<&[u8]> =
+					(1..=PRIME_FRAMES).rev().filter_map(|back| coming.reader.previous_frame(back)).collect();
+				fader.reseat_incoming(&before, coming.reader.peek_frame(0).expect("checked ready"))?;
 			}
 			// Counted at the end of this frame, so the last one lands on 1.
 			let progress = (fade.elapsed_ms + 20) as f32 / fade.total_ms.max(1) as f32;
@@ -572,7 +581,7 @@ impl Player {
 			coming.started = true;
 			events.push(Event::Started(coming.id.clone()));
 		}
-		self.fade = Some(Fade { elapsed_ms: fade.elapsed_ms + 20, primed: true, ..fade });
+		self.fade = Some(Fade { elapsed_ms: fade.elapsed_ms + 20, primed: true, reseat: false, ..fade });
 		Some(samples)
 	}
 
@@ -1116,6 +1125,45 @@ mod tests {
 		player.tick();
 		assert_eq!(primes(&player), 1);
 		std::fs::remove_file(&path).ok();
+	}
+
+	/// A seek deep into a crossfade must not reset the encoder: the listener's
+	/// decoder last heard the quiet mix, and a fresh start would dip the level
+	/// of the track going out for a few frames.
+	#[test]
+	fn a_seek_late_in_a_crossfade_keeps_the_level_of_the_track_going_out() {
+		let tone = test_support::tone_packet(8000);
+		let silence = test_support::tone_packet(0);
+		let (first, first_path) = test_support::timed_reader("player-latefade-a", &vec![tone; 100]);
+		let (second, second_path) = test_support::timed_reader("player-latefade-b", &vec![silence; 200]);
+		let mut player = faded_player(2000);
+		player.play("a", first);
+		player.set_next("b", second);
+
+		let mut listener = opus::Decoder::new(amhra_audio::opus::SAMPLE_RATE, opus::Channels::Stereo).unwrap();
+		let mut pcm = vec![0i16; MAX_SAMPLES];
+		let mut level = |player: &mut Player| {
+			let Tick::Frame { bytes, .. } = player.tick() else { panic!("expected a frame") };
+			let samples = listener.decode(bytes, &mut pcm, false).unwrap() * 2;
+			(pcm[..samples].iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / samples as f64).sqrt()
+		};
+		let mut levels = Vec::new();
+		for _ in 0..80 {
+			levels.push(level(&mut player));
+		}
+		assert!(player.is_fading());
+		player.seek(1_000);
+		assert!(player.is_fading());
+		for _ in 0..8 {
+			levels.push(level(&mut player));
+		}
+		// The old track keeps falling smoothly: no frame after the seek drops
+		// far below the one before it.
+		for pair in levels[78..].windows(2) {
+			assert!(pair[1] > pair[0] * 0.8, "level fell from {} to {}: {levels:?}", pair[0], pair[1]);
+		}
+		std::fs::remove_file(&first_path).ok();
+		std::fs::remove_file(&second_path).ok();
 	}
 
 	#[test]
