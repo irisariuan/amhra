@@ -734,5 +734,7 @@
 	"NO_HELPERS": "還沒有設定任何小幫手機器人。管理員可以在控制台加入。",
 	"HELPERS_ALL_HERE": "所有小幫手機器人都已經在這個伺服器了。",
 	"HELPER_LABEL": "加入小幫手 {n}",
-	"HELPER_MAIN_ONLY": "這個指令只能用在主機器人上。請在主機器人所在的語音頻道使用。"
+	"HELPER_MAIN_ONLY": "這個指令只能用在主機器人上。請在主機器人所在的語音頻道使用。",
+	"MANAGERS_ROLE_NOT_ALLOWED": "無法給這個身分組旗標：@everyone 和由應用程式管理的身分組不在此列。",
+	"MANAGERS_FLAG_NOT_HELD": "你只能給予或移除你自己擁有的旗標。"
 }

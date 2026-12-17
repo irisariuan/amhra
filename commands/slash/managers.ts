@@ -96,7 +96,7 @@ export default {
 		const role = interaction.options.getRole("role", true);
 		// @everyone (whose id is the server's) and bot-managed roles are not given flags
 		if (subcommand === "set" && (role.id === guildId || ("managed" in role && role.managed))) {
-			return reply("managers_forbidden");
+			return reply("managers_role_not_allowed");
 		}
 		const mention = `<@&${role.id}>`;
 		const next = { ...roles };
@@ -120,7 +120,10 @@ export default {
 			"server",
 			guildSetting(GLOBAL_SERVER_ID),
 		);
-		if ("error" in patched) return reply("managers_forbidden");
+		if ("error" in patched) {
+			// Past managesRoles above, a 403 means a flag they do not hold themselves
+			return reply(patched.status === 403 ? "managers_flag_not_held" : "managers_forbidden");
+		}
 		replaceGuildSetting(guildId, patched.next);
 		dcb.log(
 			`(Guild ID: ${guildId}) Role ${role.id} may now change [${flags.join(", ")}], set by ${interaction.user.id}`,
