@@ -19,7 +19,7 @@ import { recogniserLanguage } from "../voice/intent";
 import { type IntentReading, isSpoken, quickIntent, readIntent } from "../voice/intentModel";
 import { startIntentServer } from "../voice/intentServer";
 import { describePlayback, playbackState } from "../voice/voiceContext";
-import { voiceInteraction } from "../voice/voiceInteraction";
+import { abandonReply, voiceInteraction } from "../voice/voiceInteraction";
 import { REMEMBER_FOR_MS, VoiceMemory } from "../voice/voiceMemory";
 import { allows } from "../privacyChoices";
 import { CHAT_FETCH, type ChatMessage, chatContext } from "./chatContext";
@@ -265,9 +265,13 @@ async function answer(
 		const interaction = voiceInteraction(member, channel, intent, { message: waiting, typed: true });
 		try {
 			await command.execute({ interaction, client, language: intent.language });
+			// One that deferred and never answered leaves no loading emoji.
+			await abandonReply(interaction);
 		} catch (error) {
 			// What came after it may have counted on it.
 			globalApp.err(`Mention command ${intent.command} failed; not doing the rest`, error);
+			// A deferred reply still spinning stops: nothing will replace it.
+			await abandonReply(interaction);
 			await channel.send({ content: languageText("error", intent.language), ...QUIET }).catch(() => {});
 			return;
 		} finally {

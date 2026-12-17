@@ -1,5 +1,6 @@
 import type { Channel } from "discord.js";
 import type { CustomAudioPlayer, QueueItem } from "../custom";
+import { serverLocked } from "../serverSetting";
 import { getYouTubeVideoId } from "../youtube";
 import { closeQueue, createQueue, createResource, getVideoInfo, isVideo } from "./core";
 import { clampGap, clampLeadIn, MAX_QUEUE_LENGTH, MAX_QUEUES } from "./queuePlan";
@@ -210,9 +211,12 @@ export function setTrackGap(track: CustomAudioPlayer, gapMs: number) {
 	track.gapMs = clampGap(gapMs);
 }
 
+/** False, and nothing changes, while a web admin has locked loop for the server. */
 export function setTrackLoop(track: CustomAudioPlayer, loop: boolean) {
+	if (serverLocked(track.guildId, "loop")) return false;
 	if (loop) track.enableLoop();
 	else track.disableLoop();
+	return true;
 }
 
 /**

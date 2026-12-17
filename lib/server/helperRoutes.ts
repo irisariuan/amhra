@@ -105,7 +105,7 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 	const jsonParser = bodyParser.json();
 	const collect = collectHelpers(client);
 
-	app.get("/api/admin/helpers", auth(Permission.Admin, false), async (_req, res) => {
+	app.get("/api/admin/helpers", auth(Permission.Operate, false), async (_req, res) => {
 		try {
 			return res.json(await collect());
 		} catch (error) {
@@ -114,7 +114,7 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 		}
 	});
 
-	app.post("/api/admin/helpers", jsonParser, auth(Permission.Admin, false), async (req, res) => {
+	app.post("/api/admin/helpers", jsonParser, auth(Permission.Operate, false), async (req, res) => {
 		const parsed = AddSchema.safeParse(req.body);
 		if (!parsed.success) return res.status(400).json({ error: "bad-request" });
 		const token = parsed.data.token.trim();
@@ -135,7 +135,7 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 		}
 	});
 
-	app.post("/api/admin/helpers/:id", jsonParser, auth(Permission.Admin, false), async (req, res) => {
+	app.post("/api/admin/helpers/:id", jsonParser, auth(Permission.Operate, false), async (req, res) => {
 		const parsed = EnableSchema.safeParse(req.body);
 		if (!parsed.success) return res.status(400).json({ error: "bad-request" });
 		try {
@@ -148,7 +148,7 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 		}
 	});
 
-	app.delete("/api/admin/helpers/:id", auth(Permission.Admin, false), async (req, res) => {
+	app.delete("/api/admin/helpers/:id", auth(Permission.Operate, false), async (req, res) => {
 		try {
 			if (!(await removeHelper(String(req.params.id)))) return res.sendStatus(404);
 			const account = getRequestAccount(res);

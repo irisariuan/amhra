@@ -50,18 +50,25 @@ export class TranscriptStatus<M extends EditableMessage> {
 	private said: string | null = null;
 	/** An edit showing them is waiting its turn, and will show the latest. */
 	private heardQueued = false;
+	/** The last edit made shows the line settled, so settling has nothing to do. */
+	private settledShown = false;
+	/** It stopped rotating for good: whatever shows from here shows settled. */
+	private frozen = false;
 
 	/**
 	 * `message` is the status already posted, at its first wording of
 	 * `stage`, or null if it could not be; it may still be on its way.
 	 * `wordings` gives a stage's wordings, at least one; `settled` asks for
 	 * them as they read once nothing more is coming (no loading emoji).
+	 * `gaveUp` goes under the line once it stops rotating, to say no answer
+	 * is coming.
 	 */
 	constructor(
 		readonly message: Promise<M | null>,
 		stage: TranscriptStage,
 		private readonly wordings: (stage: TranscriptStage, settled?: boolean) => string[],
 		private readonly clock: Clock = realClock,
+		private readonly gaveUp: string | null = null,
 	) {
 		this.stage = stage;
 		this.started = clock.now();
@@ -85,6 +92,7 @@ export class TranscriptStatus<M extends EditableMessage> {
 	heard(line: string) {
 		if (this.finished) return;
 		this.said = line;
+		this.settledShown = this.frozen;
 		// Behind a slow edit only the latest counts: a queue of them would only
 		// get further behind what is being said.
 		if (!this.heardQueued) {
@@ -116,7 +124,7 @@ export class TranscriptStatus<M extends EditableMessage> {
 	async settle() {
 		const message = await this.finish();
 		const settled = this.current(true);
-		if (!message || settled === undefined || settled === this.current()) return;
+		if (!message || this.settledShown || settled === undefined || settled === this.current()) return;
 		await message.edit({ content: settled, allowedMentions: { parse: [] } }).catch(() => {});
 	}
 
@@ -126,8 +134,11 @@ export class TranscriptStatus<M extends EditableMessage> {
 			if (this.clock.now() - this.started >= ROTATE_FOR_MS) {
 				this.stopTimer?.();
 				this.stopTimer = null;
-				// It stays as it is from here: show it settled.
-				if (this.current(true) !== this.current()) this.show(true);
+				if (this.frozen) return;
+				// It stays as it is from here: show it settled, and that no answer is coming.
+				const before = this.current();
+				this.frozen = true;
+				if (this.current() !== before) this.show(true);
 				return;
 			}
 			this.variant += 1;
@@ -137,14 +148,18 @@ export class TranscriptStatus<M extends EditableMessage> {
 
 	private show(settled = false) {
 		const content = this.current(settled);
-		if (content !== undefined) this.queue(() => content);
+		if (content === undefined) return;
+		this.settledShown = settled || this.frozen;
+		this.queue(() => content);
 	}
 
 	/** The line as it stands: the wording, and what they have said under it. */
 	private current(settled = false) {
-		const wordings = this.wordings(this.stage, settled);
+		const wordings = this.wordings(this.stage, settled || this.frozen);
 		const wording = wordings[this.variant % wordings.length];
-		return wording !== undefined && this.said ? `${wording}\n${this.said}` : wording;
+		if (wording === undefined) return undefined;
+		const lines = [wording, this.said, this.frozen ? this.gaveUp : null];
+		return lines.filter((line) => line).join("\n");
 	}
 
 	private queue(content: () => string | undefined) {

@@ -28,9 +28,20 @@ function onHelperLeft(player: CustomAudioPlayer, reason: string) {
 		.catch((error) => dcb.log(`Could not say why a helper stopped: ${error}`));
 }
 
-/** Load the helpers and start the fleet when there are any. Safe to call often. */
-export async function refreshHelpers(client: CustomClient | null = boundClient): Promise<void> {
+/** The refresh running now, so the next one waits for it. */
+let refreshing: Promise<void> = Promise.resolve();
+
+/**
+ * Load the helpers and start the fleet when there are any. Safe to call often:
+ * refreshes run one at a time, so an older read never lands after a newer one.
+ */
+export function refreshHelpers(client: CustomClient | null = boundClient): Promise<void> {
 	if (client) boundClient = client;
+	refreshing = refreshing.then(applyHelpers, applyHelpers);
+	return refreshing;
+}
+
+async function applyHelpers(): Promise<void> {
 	if (!nativeVoiceActive()) return;
 	let configs: { id: string; token: string }[];
 	try {

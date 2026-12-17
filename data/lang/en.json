@@ -703,5 +703,8 @@
 	"NO_HELPERS": "No helper bots are set up yet. An admin can add them on the dashboard.",
 	"HELPERS_ALL_HERE": "Every helper bot is already in this server.",
 	"HELPER_LABEL": "Add helper {n}",
-	"HELPER_MAIN_ONLY": "This command works only with the main bot. Use it from the main bot's voice channel."
+	"HELPER_MAIN_ONLY": "This command works only with the main bot. Use it from the main bot's voice channel.",
+	"MANAGERS_ROLE_NOT_ALLOWED": "That role can't be given flags: @everyone and roles managed by an app are left out.",
+	"MANAGERS_FLAG_NOT_HELD": "You can only give or take flags you hold yourself.",
+	"VOICE_TRANSCRIPT_GAVE_UP": "-# No answer is coming for this one. Say my name to try again."
 }

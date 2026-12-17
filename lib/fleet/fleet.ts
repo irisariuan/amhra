@@ -128,6 +128,11 @@ export class Fleet extends EventEmitter {
 		string,
 		{ resolve: (seat: HelperSeat) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
 	>();
+	/**
+	 * Seats handed to a caller and not left since, as `guild:bot`. A `left` can
+	 * come in the same chunk as its `joined`, before the caller's await goes on.
+	 */
+	private readonly seated = new Set<string>();
 	/** Which build is running, to tell when a newer one was staged. */
 	binary: string | null = null;
 
@@ -143,6 +148,11 @@ export class Fleet extends EventEmitter {
 	/** The last helper list the fleet sent. */
 	status(): HelperStatus[] {
 		return this.bots;
+	}
+
+	/** Whether a seat that {@link join} gave is still held, or has left since. */
+	isSeated(botId: string, guildId: string): boolean {
+		return this.seated.has(`${guildId}:${botId}`);
 	}
 
 	/** Whether any helper is seated anywhere: restarting now would cut it off. */
@@ -195,6 +205,7 @@ export class Fleet extends EventEmitter {
 				}
 			}
 			this.bots = [];
+			this.seated.clear();
 			this.emit("bots", this.bots);
 			for (const [requestId, join] of this.joins) {
 				clearTimeout(join.timer);
@@ -312,6 +323,7 @@ export class Fleet extends EventEmitter {
 				}
 				clearTimeout(join.timer);
 				this.joins.delete(payload.requestId);
+				this.seated.add(`${payload.guildId}:${payload.botId}`);
 				join.resolve({ botId: payload.botId, userId: payload.userId });
 				break;
 			}
@@ -324,6 +336,7 @@ export class Fleet extends EventEmitter {
 				break;
 			}
 			case "left":
+				this.seated.delete(`${payload.guildId}:${payload.botId}`);
 				this.emit("left", payload);
 				break;
 			case "voice":

@@ -54,13 +54,31 @@ export async function accountActor(
 }
 
 /**
+ * How long a Discord command waits for the database before it treats the
+ * member as not a web admin: the reply must come within Discord's 3 s.
+ */
+export const ACCOUNT_LOOKUP_MS = 1500;
+
+/** The promise's value, or null once `ms` has passed without one. */
+export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<null>((resolve) => {
+		timer = setTimeout(() => resolve(null), ms);
+	});
+	return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/**
  * {@link memberActor}, and a web admin too if the member linked a dashboard
  * account that is one. The flag lives on the account, never on the Discord
  * user, so it is looked up rather than trusted; with the database away they
  * are simply not one.
  */
 export async function discordActor(member: GuildMember): Promise<ServerActor> {
-	const account = await getAccountByDiscordId(member.id).catch(() => null);
+	const account = await withTimeout(
+		getAccountByDiscordId(member.id).catch(() => null),
+		ACCOUNT_LOOKUP_MS,
+	);
 	return {
 		...memberActor(member),
 		webAdmin: !!account && hasPermission(account, Permission.Servers),

@@ -321,6 +321,12 @@ export interface ServerPatch {
 	unset?: readonly string[];
 	/** The whole new table of roles and their flags */
 	roles?: Record<string, unknown>;
+	/**
+	 * Only the roles that changed, each with its whole new list of flags (an
+	 * empty list takes the role out). The rest of the stored table is kept, so
+	 * two people editing different roles do not undo each other.
+	 */
+	rolePatch?: Record<string, unknown>;
 	/** The whole new list of locked settings */
 	locked?: readonly string[];
 }
@@ -369,12 +375,24 @@ export function applyServerPatch(
 		(next as Record<string, unknown>)[key] = value;
 	}
 
-	if (patch.roles !== undefined) {
+	if (patch.roles !== undefined || patch.rolePatch !== undefined) {
 		if (scope === "global") return { error: "Roles belong to one server", status: 400 };
 		if (!managesRoles(actor)) {
 			return { error: "You may not change which roles manage this server", status: 403 };
 		}
-		const roles = parseRoles(patch.roles);
+		if (patch.roles !== undefined && patch.rolePatch !== undefined) {
+			return { error: "Send roles or rolePatch, not both", status: 400 };
+		}
+		const { rolePatch } = patch;
+		if (
+			rolePatch !== undefined &&
+			(typeof rolePatch !== "object" || rolePatch === null || Array.isArray(rolePatch))
+		) {
+			return { error: "rolePatch must map role ids to lists of flags", status: 400 };
+		}
+		const roles = parseRoles(
+			rolePatch !== undefined ? { ...(current.roles ?? {}), ...rolePatch } : patch.roles,
+		);
 		if (!roles) {
 			return { error: `roles must map up to ${MAX_ROLES} role ids to lists of flags`, status: 400 };
 		}

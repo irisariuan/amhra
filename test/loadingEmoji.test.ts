@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { loadingEmojiText, pickLoading } from "../lib/loadingEmoji";
+import type { Client } from "discord.js";
+import { findLoadingEmojis, loadingEmoji, loadingEmojiText, pickLoading } from "../lib/loadingEmoji";
 
 describe("loadingEmojiText", () => {
 	test("finds the three by name, in order, animated or not", () => {
@@ -36,5 +37,27 @@ describe("pickLoading", () => {
 		expect(pickLoading(list, "…", () => 0)).toBe("a");
 		expect(pickLoading(list, "…", () => 0.5)).toBe("b");
 		expect(pickLoading(list, "…", () => 0.999)).toBe("c");
+	});
+});
+
+describe("findLoadingEmojis", () => {
+	test("a failed lookup is tried again until one gets through", async () => {
+		let calls = 0;
+		const client = {
+			application: {
+				emojis: {
+					fetch: async () => {
+						calls++;
+						if (calls === 1) throw new Error("Discord is away");
+						return new Map([["7", { id: "7", name: "loading1", animated: true }]]);
+					},
+				},
+			},
+		} as unknown as Client<true>;
+		await findLoadingEmojis(client, 5);
+		expect(loadingEmoji("…")).toBe("…");
+		await Bun.sleep(50);
+		expect(calls).toBe(2);
+		expect(loadingEmoji("…")).toBe("<a:loading1:7>");
 	});
 });

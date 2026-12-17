@@ -29,7 +29,9 @@ model Account {
   type        AccountType
   displayName String?
 
-  /// Permission bitfield. User = 1, Admin = 2, HasSettings = 4.
+  /// Permission bitfield. User = 1, Admin = 2 (holds every flag below), HasSettings = 4,
+  /// GlobalSettings = 8, Servers = 16, Logs = 32, Operate = 64, ManageAdmins = 128
+  /// (lib/db/permission.ts, docs/ACCOUNTS.md).
   permission Int @default(1)
 
   // Web account: one or more passkeys.

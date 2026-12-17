@@ -35,6 +35,7 @@ import { CustomAudioPlayer, type CustomClient, type Resource } from "../custom";
 import { Language } from "../interaction";
 import { dcb, globalApp } from "../misc";
 import { event } from "../server/event";
+import { serverLocked } from "../serverSetting";
 import { readSetting } from "../setting";
 import { getSegments, SegmentCategory, sendSkipMessage } from "./segment";
 import {
@@ -214,7 +215,8 @@ export function createQueue(
 	return addQueue(guildId, number, (n) => {
 		const player = createAudioPlayer(guildId, channel, {}, n);
 		if (gapMs !== undefined) player.gapMs = clampGap(gapMs);
-		if (loop) player.customSetting.looping = true;
+		// A web admin's loop lock keeps new queues as they start
+		if (loop && !serverLocked(guildId, "loop")) player.customSetting.looping = true;
 		player.setVolume(volume ?? 1);
 		return player;
 	});
@@ -280,6 +282,8 @@ export function getAudioPlayer(
 		if (!player && option.createPlayer) {
 			player = createAudioPlayer(guildId, channel, {});
 			player.helper = helper.helper;
+			// Radio stays with the main bot, so a helper never shows it on
+			player.customSetting.autoSuggest = false;
 			helperPlayers.set(key, player);
 		}
 		if (channel) player?.setChannel(channel);
