@@ -215,8 +215,9 @@ encoded once per frame. A volume change glides to its new level over 300ms
 not a jump; a level set while nothing is playing applies at once. Layers
 joining or leaving slide across one frame, which is enough to stop clicks.
 When the mix leaves the free path, its codecs are first run over the last few
-packets the listener heard, so the first re-encoded frame is not quieter than
-the one before it. The sum
+packets the listener heard, so the first re-encoded frame is only slightly
+quieter than the one before it (about 11% on a steady tone, where cold codecs
+lose about half). The sum
 saturates instead of limiting, so two loud tracks at full gain will clip, and
 turning one down fixes it. `stop` silences the layers along with the queue.
 `swapLayer` trades a layer with the queue's track on one tick: gain, position
