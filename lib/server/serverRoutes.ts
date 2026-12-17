@@ -1,6 +1,6 @@
 import type { Express, Response } from "express";
 import bodyParser from "body-parser";
-import { getLinkedUserGuilds } from "../auth/discord";
+import { getLinkedDiscordId, getLinkedUserGuilds } from "../auth/discord";
 import type { CustomClient } from "../custom";
 import {
 	ADMIN_FLAGS,
@@ -18,7 +18,7 @@ import {
 	replaceGuildSetting,
 } from "../guildSetting";
 import { exp } from "../misc";
-import { accountActor } from "../serverAccess";
+import { accountActor, memberActor } from "../serverAccess";
 import { serverValue } from "../serverSetting";
 import {
 	applyServerPatch,
@@ -162,15 +162,23 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 					.map((id) => ({ id, name: null, joined: false }));
 				return res.json({ webAdmin: true, content: [...joined, ...others] });
 			}
+			// The linked Discord id once, then every server at the same time
+			const discordId = account.type === "web" ? await getLinkedDiscordId(account.id) : null;
+			if (!discordId) return res.json({ webAdmin: false, content: [] });
 			const guilds = (await getLinkedUserGuilds(account.id)) ?? [];
-			const content = [];
-			for (const { id } of guilds) {
-				const guild = client.guilds.cache.get(id);
-				if (!guild) continue;
-				if (managesServer(await accountActor(client, account, id))) {
-					content.push({ id, name: guild.name, joined: true });
-				}
-			}
+			const listed = await Promise.all(
+				guilds.map(async ({ id }) => {
+					const guild = client.guilds.cache.get(id);
+					if (!guild) return null;
+					const member =
+						guild.members.cache.get(discordId) ??
+						(await guild.members.fetch(discordId).catch(() => null));
+					return member && managesServer(memberActor(member))
+						? { id, name: guild.name, joined: true }
+						: null;
+				}),
+			);
+			const content = listed.filter((entry) => entry !== null);
 			return res.json({ webAdmin: false, content });
 		} catch (error) {
 			exp.error(`Failed to list manageable servers: ${error}`);
