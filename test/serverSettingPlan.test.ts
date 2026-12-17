@@ -143,7 +143,12 @@ describe("who may change a server's settings", () => {
 		expect(applyServerPatch({}, { roles }, admin, "server", {})).toEqual({
 			next: { roles: { [ROLE]: ["voice", "chat"] } },
 		});
-		expect(applyServerPatch({}, { roles }, withFlags("roles"), "server", {})).toHaveProperty("next");
+		expect(applyServerPatch({}, { roles }, withFlags("roles"), "server", {})).toMatchObject({
+			status: 403,
+		});
+		expect(
+			applyServerPatch({}, { roles: { [ROLE]: ["voice"] } }, withFlags("roles", "voice"), "server", {}),
+		).toEqual({ next: { roles: { [ROLE]: ["voice"] } } });
 		expect(applyServerPatch({}, { roles }, withFlags("voice", "chat"), "server", {})).toMatchObject({
 			status: 403,
 		});

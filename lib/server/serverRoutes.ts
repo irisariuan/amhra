@@ -1,6 +1,6 @@
 import type { Express, Response } from "express";
 import bodyParser from "body-parser";
-import { getLinkedUserGuilds } from "../auth/discord";
+import { getLinkedDiscordId, getLinkedUserGuilds } from "../auth/discord";
 import type { CustomClient } from "../custom";
 import {
 	ADMIN_FLAGS,
@@ -18,7 +18,7 @@ import {
 	replaceGuildSetting,
 } from "../guildSetting";
 import { exp } from "../misc";
-import { accountActor } from "../serverAccess";
+import { accountActor, memberActor } from "../serverAccess";
 import { serverValue } from "../serverSetting";
 import {
 	applyServerPatch,
@@ -101,6 +101,8 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 				editable: mayChange(actor, key, global, scope === "server" ? stored : {}),
 			};
 		}),
+		// This level's own locks, also where the key is locked for all servers as well
+		serverLocked: scope === "server" ? (stored.locked ?? []) : (global.locked ?? []),
 		roles: scope === "server" ? (stored.roles ?? {}) : {},
 		roleFlags: ROLE_FLAGS,
 		// The server's roles, to pick from; none for a server the bot is not in
@@ -160,15 +162,23 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 					.map((id) => ({ id, name: null, joined: false }));
 				return res.json({ webAdmin: true, content: [...joined, ...others] });
 			}
+			// The linked Discord id once, then every server at the same time
+			const discordId = account.type === "web" ? await getLinkedDiscordId(account.id) : null;
+			if (!discordId) return res.json({ webAdmin: false, content: [] });
 			const guilds = (await getLinkedUserGuilds(account.id)) ?? [];
-			const content = [];
-			for (const { id } of guilds) {
-				const guild = client.guilds.cache.get(id);
-				if (!guild) continue;
-				if (managesServer(await accountActor(client, account, id))) {
-					content.push({ id, name: guild.name, joined: true });
-				}
-			}
+			const listed = await Promise.all(
+				guilds.map(async ({ id }) => {
+					const guild = client.guilds.cache.get(id);
+					if (!guild) return null;
+					const member =
+						guild.members.cache.get(discordId) ??
+						(await guild.members.fetch(discordId).catch(() => null));
+					return member && managesServer(memberActor(member))
+						? { id, name: guild.name, joined: true }
+						: null;
+				}),
+			);
+			const content = listed.filter((entry) => entry !== null);
 			return res.json({ webAdmin: false, content });
 		} catch (error) {
 			exp.error(`Failed to list manageable servers: ${error}`);
@@ -203,6 +213,14 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 			}
 			if (body.$unset !== undefined && !isList(body.$unset)) return res.sendStatus(400);
 			if (body.locked !== undefined && !isList(body.locked)) return res.sendStatus(400);
+			// @everyone (whose id is the server's) and bot-managed roles are not given flags
+			if (typeof body.roles === "object" && body.roles !== null) {
+				const guild = client.guilds.cache.get(id);
+				const refused = Object.keys(body.roles).find(
+					(roleId) => roleId === id || guild?.roles.cache.get(roleId)?.managed,
+				);
+				if (refused) return res.status(400).json({ error: `Role ${refused} cannot be given flags` });
+			}
 
 			const global = guildSetting(GLOBAL_SERVER_ID) as StoredLevel;
 			const patched = applyServerPatch(
@@ -285,6 +303,16 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 			try {
 				const account = await prisma.account.findUnique({ where: { id } });
 				if (!account || account.type !== "web") return res.sendStatus(404);
+				// Only flags you hold are yours to give or take, and an account
+				// holding a flag you lack is not yours to edit.
+				const mine = adminFlagsOf(getRequestAccount(res)!.permission);
+				const theirs = adminFlagsOf(account.permission);
+				const changed = (Object.keys(ADMIN_FLAGS) as AdminFlag[]).filter(
+					(flag) => theirs.includes(flag) !== flags.includes(flag),
+				);
+				if (changed.some((flag) => !mine.includes(flag)) || theirs.some((flag) => !mine.includes(flag))) {
+					return res.status(403).json({ error: "beyond-own-flags" });
+				}
 				const permission = withAdminFlags(account.permission, flags);
 				await prisma.account.update({ where: { id }, data: { permission } });
 				exp.log(
