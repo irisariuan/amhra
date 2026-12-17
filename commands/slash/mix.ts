@@ -203,7 +203,10 @@ export default {
 			});
 		}
 		if (scopedHelper(interaction.guild.id))
-			return await interaction.reply({ content: languageText("helper_main_only", language) });
+			return await interaction.reply({
+				content: languageText("helper_main_only", language),
+				flags: MessageFlags.Ephemeral,
+			});
 
 		if (subcommand === "add") {
 			const input = interaction.options.getString("search", true);
