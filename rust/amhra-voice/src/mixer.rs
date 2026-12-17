@@ -198,6 +198,9 @@ impl Mixer {
 	/// Forget a queue: its level and its decoder.
 	pub fn remove(&mut self, id: &str) {
 		self.sources.retain(|source| source.id != id);
+		if self.recent_id == id {
+			self.recent.clear();
+		}
 	}
 
 	/// Whether this frame from `id`, sounding alone, would go out untouched.
@@ -247,6 +250,9 @@ impl Mixer {
 				source.glide = None;
 				source.snap = true;
 			}
+			// What was heard before the silence is not what comes after it:
+			// warming up on it would put the old song into the new one.
+			self.recent.clear();
 			return Ok(None);
 		}
 
@@ -255,7 +261,8 @@ impl Mixer {
 			self.source_mut(id);
 		}
 		if self.encoder.is_none() {
-			self.warm_up()?;
+			let heard = frames.iter().any(|(id, _)| *id == self.recent_id);
+			self.warm_up(heard)?;
 		}
 		let Self { master, sources, pcm, sum, failures, .. } = self;
 		// Interleaved samples in this frame. Set by the first queue to produce
@@ -341,11 +348,14 @@ impl Mixer {
 	/// mixed frame comes out at the level it should.
 	///
 	/// What this encodes is thrown away: the listener has that audio already.
-	fn warm_up(&mut self) -> Result<(), DspError> {
+	/// Only when `heard`, that queue sounding in this frame, is it a
+	/// continuation; otherwise the codecs start fresh.
+	fn warm_up(&mut self, heard: bool) -> Result<(), DspError> {
 		let mut encoder = encoder()?;
 		let recent = std::mem::take(&mut self.recent);
 		let id = std::mem::take(&mut self.recent_id);
-		if let Some(index) = self.sources.iter().position(|source| source.id == id)
+		if heard
+			&& let Some(index) = self.sources.iter().position(|source| source.id == id)
 			&& self.sources[index].decoder.is_none()
 		{
 			let mut decoder = stereo_decoder()?;
@@ -592,8 +602,10 @@ mod tests {
 		let glide_frames = (VOLUME_GLIDE_MS / 20) as usize;
 
 		// The first frame of the change is still close to where it was: no
-		// jump, and no dip from codecs starting cold.
-		assert!(level[20] > source * 0.85, "first frame fell to {:.2}", level[20] / source);
+		// jump, and no dip from codecs starting cold. It measures about 0.89;
+		// a cold start gives about 0.52, so 0.75 tells the two apart with room
+		// for codec differences between machines.
+		assert!(level[20] > source * 0.75, "first frame fell to {:.2}", level[20] / source);
 		// Halfway through it is clearly on its way, not there yet.
 		let middle = level[20 + glide_frames / 2] / source;
 		assert!((0.45..0.8).contains(&middle), "halfway it was at {middle:.2}");
@@ -624,6 +636,41 @@ mod tests {
 		mixer.mix(&[("1", frame(&tone)), ("2", frame(&tone))]).unwrap();
 		let source = mixer.sources.iter().find(|source| source.id == "2").unwrap();
 		assert_eq!(source.applied, 0.0, "a queue being removed must not take a whole glide");
+	}
+
+	/// What a fresh mixer sends for `packets` at `gain`.
+	fn mixed_at(mixer: &mut Mixer, gain: f32, packets: &[Vec<u8>]) -> Vec<Vec<u8>> {
+		mixer.set_master(gain);
+		packets.iter().map(|packet| mixer.mix(&[("1", frame(packet))]).unwrap().unwrap().bytes.to_vec()).collect()
+	}
+
+	#[test]
+	fn a_new_song_after_a_stop_starts_clean() {
+		let old = crate::test_support::tone_stream(30, 30_000);
+		let new = crate::test_support::tone_stream(10, 3_000);
+		let clean = mixed_at(&mut Mixer::new(), 0.5, &new);
+
+		// The old song plays at full level and is stopped, then the next one
+		// starts at half: none of the old song may leak into its first frames.
+		let mut mixer = Mixer::new();
+		for packet in &old {
+			mixer.mix(&[("1", frame(packet))]).unwrap();
+		}
+		for _ in 0..50 {
+			mixer.mix(&[]).unwrap();
+		}
+		assert!(mixed_at(&mut mixer, 0.5, &new) == clean, "the old song leaked in after silence");
+
+		// The same when the old queue is removed and another takes over at once.
+		let mut mixer = Mixer::new();
+		for packet in &old {
+			mixer.mix(&[("1", frame(packet))]).unwrap();
+		}
+		mixer.remove("1");
+		mixer.set_master(0.5);
+		let after: Vec<Vec<u8>> =
+			new.iter().map(|packet| mixer.mix(&[("2", frame(packet))]).unwrap().unwrap().bytes.to_vec()).collect();
+		assert!(after == clean, "the old queue leaked into the next after a removal");
 	}
 
 	#[test]
