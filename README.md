@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/amhra-banner.png" alt="Amhra Music" width="680"></p>
+
 # Amhra
 
 **Amhra**, a bot designed for smooth music playing experience in Discord
