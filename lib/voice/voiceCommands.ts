@@ -81,7 +81,10 @@ export function bindVoiceCommands(client: CustomClient, lookup: Lookup) {
 	const handle = handlers(client, lookup);
 	for (const type of Object.keys(handle) as (keyof typeof handle)[]) {
 		const on = handle[type] as (payload: SidecarEvent, ear: Ear) => void;
-		bus.on(type, (payload: SidecarEvent) => on(payload, mainEar));
+		bus.on(type, (payload: SidecarEvent) => {
+			if (helperHearsMainChannel(payload)) return;
+			on(payload, mainEar);
+		});
 	}
 
 	// The phrases always said the same are made ready once per sidecar, so
@@ -103,6 +106,20 @@ export function bindVoiceCommands(client: CustomClient, lookup: Lookup) {
 	alsoSendSettingsTo((command) => runningFleet()?.broadcast(command));
 	const fleet = runningFleet();
 	if (fleet) bindHelperVoiceCommands(fleet);
+}
+
+/** What the main bot hears from a person, which a helper beside it hears too. */
+const HEARD_FROM_PEOPLE = new Set(["woke", "utterance", "captured", "partial", "nothingHeard"]);
+
+/**
+ * A helper sits in the main bot's channel, so it hears the same person: only
+ * the helper answers, as typed commands in that channel go to it too.
+ */
+function helperHearsMainChannel(payload: SidecarEvent) {
+	const guildId = "guildId" in payload ? payload.guildId : null;
+	if (!HEARD_FROM_PEOPLE.has(payload.type) || !guildId) return false;
+	const channelId = getNativeConnection(guildId)?.channelId;
+	return !!channelId && !!helperConnectionIn(guildId, channelId);
 }
 
 let boundLookup: Lookup | null = null;
