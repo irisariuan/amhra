@@ -160,6 +160,8 @@ export async function editHelperProfile(
 		method: "PATCH",
 		headers: { Authorization: `Bot ${token}`, "Content-Type": "application/json" },
 		body: JSON.stringify(change),
+		// A stuck connection must not hold the dashboard's request forever
+		signal: AbortSignal.timeout(15_000),
 	});
 	const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 	if (!response.ok) throw refusal(response.status, body);
