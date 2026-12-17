@@ -699,7 +699,7 @@
 	"PRIVACY_STORED_CLIPS": "已保存 {count} 段,每段 {days} 天後刪除;用於訓練而取走的副本,會保留到你關閉此選項或刪除為止",
 	"PRIVACY_STORED_USES": "已保存 {count} 次使用",
 	"PRIVACY_STORED_LISTENS": "已保存 {count} 首歌",
-	"PRIVACY_DESC_VOICEMEMORY": "記住你最近一分鐘的語音要求,讓「再大聲一點」能接著「音量 40」。只在記憶體中,不會保存。",
+	"PRIVACY_DESC_VOICEMEMORY": "記住你最近一分鐘的要求(語音或標註我),讓「再大聲一點」能接著「音量 40」。只在記憶體中,不會保存。",
 	"PRIVACY_DESC_CHATCONTEXT": "有人在文字頻道標記機器人時,把你在那裡最近的幾則訊息給機器人的語言模型看,讓它跟得上對話。只在當下讀取,不會保存。",
 	"PRIVACY_DESC_TRANSCRIPTLOGS": "擁有者調整語音指令時,你在名字後說的話可能會寫進機器人的日誌。",
 	"PRIVACY_DESC_WAKECLIPS": "你說我名字時那一秒多的聲音,用來訓練我更聽得懂名字。",
