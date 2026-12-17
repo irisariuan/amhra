@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readDeployState, updateDeployState } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
@@ -12,7 +12,7 @@ import {
 	nativeAssetName,
 	readManifest,
 } from "./releases";
-import { nativeFiles } from "./apply";
+import { movedByHand, nativeFiles } from "./apply";
 import {
 	StepError,
 	copy,
@@ -157,8 +157,31 @@ export type StageResult =
 	| { outcome: "built"; sha: string }
 	| { outcome: "unreachable"; error: string };
 
+/**
+ * What the live checkout really holds: someone may have moved it by hand (a
+ * `git pull`) since the last apply. Only its source moved, so that is noted
+ * apart from `applied` (`movedByHand`), and a release it already has is not
+ * staged, as it could only fail to apply. Returns the live HEAD (null when it
+ * cannot be read), and why the release is not staged, if it is not.
+ */
+export async function catchUpToLiveHead(
+	live: string,
+	manifest: ReleaseManifest,
+): Promise<{ head: string | null; outcome?: "running" | "staged" | "failed" }> {
+	const head = await git(live, "rev-parse", "HEAD").catch(() => null);
+	const known = readDeployState();
+	if (head && head !== (known?.liveHead?.sha ?? known?.applied?.sha)) movedByHand(head);
+	const decision = decideStage(readDeployState(), manifest);
+	if (!decision.stage) return { head, outcome: decision.reason };
+	if (head && (await gitOk(live, "merge-base", "--is-ancestor", manifest.sha, "HEAD"))) {
+		movedByHand(head, manifest);
+		return { head, outcome: "running" };
+	}
+	return { head };
+}
+
 /** Checks for a new release and builds it. Never throws: failures are recorded. */
-export async function stageLatest(): Promise<StageResult> {
+export async function stageLatest(live = process.cwd()): Promise<StageResult> {
 	let release: GithubRelease | null;
 	let manifest: ReleaseManifest;
 	try {
@@ -171,12 +194,15 @@ export async function stageLatest(): Promise<StageResult> {
 		return { outcome: "unreachable", error: (error as Error).message };
 	}
 
+	const { head, outcome } = await catchUpToLiveHead(live, manifest);
+	if (outcome) return { outcome, sha: manifest.sha };
 	const state = readDeployState();
-	const decision = decideStage(state, manifest);
-	if (!decision.stage) return { outcome: decision.reason, sha: manifest.sha };
 
 	const dir = stagingDir();
-	const liveSha = state?.applied?.sha ?? null;
+	// Where the source is, so the release is newer than it and can be applied.
+	const liveSha = head ?? state?.applied?.sha ?? null;
+	// What the built code (and the running Rust binaries) came from.
+	const builtSha = state?.applied?.sha ?? liveSha;
 	log(`Staging ${manifest.tag} (${manifest.sha.slice(0, 7)}: ${manifest.subject})`);
 	// The release staged earlier is about to be overwritten in this directory,
 	// so it must not be applied while this one builds.
@@ -199,7 +225,7 @@ export async function stageLatest(): Promise<StageResult> {
 		}
 		const head = await git(dir, "rev-parse", "HEAD");
 		if (head !== manifest.sha) throw new StepError("verify", `staging is at ${head}`);
-		const manual = await manualReason(dir, liveSha, manifest.sha);
+		const manual = await manualReason(dir, builtSha, manifest.sha);
 		updateDeployState((s) => ({
 			...s,
 			staging: undefined,
@@ -220,7 +246,7 @@ export async function stageLatest(): Promise<StageResult> {
 			...(manual ? { detail: manual } : {}),
 		});
 		// The release itself is fine; only the side copy failed.
-		await stageNative(dir, liveSha, manifest.sha).catch((e) => log(`Rust binaries not staged: ${e}`));
+		await stageNative(dir, builtSha, manifest.sha).catch((e) => log(`Rust binaries not staged: ${e}`));
 		return { outcome: "built", sha: manifest.sha };
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "stage";
@@ -252,7 +278,15 @@ export async function stageLatest(): Promise<StageResult> {
 }
 
 if (require.main === module) {
-	stageLatest().then((result) => {
+	// The folder it runs in is taken as the live checkout, whose HEAD goes in
+	// the state file: refuse any folder but the checkout this script is in.
+	const live = process.cwd();
+	const root = join(__dirname, "..", "..");
+	if (realpathSync(live) !== realpathSync(root) || (existsSync(stagingDir()) && realpathSync(root) === realpathSync(stagingDir()))) {
+		log(`Run this from the bot's live checkout (cd there, then \`bun scripts/deploy/stage.ts\`), not ${live}`);
+		process.exit(1);
+	}
+	stageLatest(live).then((result) => {
 		log(`Result: ${JSON.stringify(result)}`);
 		process.exit(result.outcome === "failed" ? 1 : 0);
 	});
