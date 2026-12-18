@@ -368,7 +368,7 @@ async function naturalAnswer(
 	dcb.log(`(Guild ID: ${message.guildId}) Answered ${member.user.tag}'s mention in the model's own words`);
 	const content = languageText("mention_ran", language, {
 		user: `<@${member.id}>`,
-		command: ran.map((outcome) => outcome.command).join(" · "),
+		command: ran.map((outcome) => escapeMarkdown(outcome.command)).join(" · "),
 		answer: escapeMarkdown(written),
 	});
 	const placeholders = kept.flatMap((each) => (each.placeholder ? [each.placeholder] : []));
