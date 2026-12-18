@@ -11,6 +11,7 @@ import {
 	presenceSchema,
 	ProfileRefused,
 	profileSchema,
+	ProfileTimedOut,
 	refusal,
 	savePresence,
 	storedPresence,
@@ -125,5 +126,25 @@ describe("bot profile", () => {
 		expect(error).toBeInstanceOf(ProfileRefused);
 		expect(error.discordMessage).toBe("You are changing your username too fast.");
 		expect(refusal(429, { message: "You are being rate limited.", retry_after: 12.5 }).retryAfter).toBe(12.5);
+	});
+
+	test("a 429 from Discord comes back as a refusal with its wait", async () => {
+		const fake = (async () =>
+			new Response(JSON.stringify({ message: "You are being rate limited.", retry_after: 1800, global: false }), {
+				status: 429,
+			})) as unknown as typeof fetch;
+		const error = await editHelperProfile("tok", { username: "Again" }, fake).catch((e) => e);
+		expect(error).toBeInstanceOf(ProfileRefused);
+		expect(error.status).toBe(429);
+		expect(error.retryAfter).toBe(1800);
+		expect(error.discordMessage).toBe("You are being rate limited.");
+	});
+
+	test("a timeout says the change may have been made", async () => {
+		const fake = (async () => {
+			throw new DOMException("The operation timed out.", "TimeoutError");
+		}) as unknown as typeof fetch;
+		const error = await editHelperProfile("tok", { username: "Late" }, fake).catch((e) => e);
+		expect(error).toBeInstanceOf(ProfileTimedOut);
 	});
 });
