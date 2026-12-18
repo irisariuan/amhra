@@ -1,10 +1,9 @@
 import { describe, expect, mock, test } from "bun:test";
 import * as permission from "../lib/db/permission";
 
-// The database is never reached here: the account lookup is stubbed to hang,
-// as it does when Postgres is slow but not down.
+// The database is never reached here: importing lib/serverAccess pulls in
+// the Discord account lookup and the account store, so both are stubbed.
 mock.module("../lib/auth/discord", () => ({
-	getAccountByDiscordId: () => new Promise(() => {}),
 	getLinkedDiscordId: async () => null,
 }));
 mock.module("../lib/db/account", () => permission);
