@@ -49,7 +49,7 @@ function bannerUrl(userId: string | null, hash: string | null | undefined) {
 	return `https://cdn.discordapp.com/banners/${userId}/${hash}.${ext}?size=600`;
 }
 
-function sendRefusal(res: import("express").Response, error: ProfileRefused) {
+export function sendRefusal(res: import("express").Response, error: ProfileRefused) {
 	// A 5xx from Discord's edge may come after it passed the change on: as a timeout
 	if (error.status >= 500) {
 		return res.status(504).json({ error: "maybe-applied", message: error.discordMessage, retryAfter: null });
