@@ -274,6 +274,18 @@ describe("holding plain answers back for the model's own words", () => {
 		expect(held?.placeholder).toBeNull();
 	});
 
+	test("a follow-up with buttons posts what was held first", async () => {
+		const { channel, sent } = fakeChannel();
+		const interaction = voiceInteraction(fakeMember(), channel, intent, { typed: true, hold: true });
+		await interaction.deferReply();
+		await interaction.editReply({ content: "Now playing" });
+		await interaction.followUp({ content: "skip the intro?", components: [{ type: 1 } as never] });
+		expect(sent).toHaveLength(2);
+		expect(sent[0].edits.at(-1)?.content).toContain("Now playing");
+		expect(sent[1].content).toContain("skip the intro?");
+		expect(heldReplies(interaction)?.texts).toEqual([]);
+	});
+
 	test("without hold nothing is held", async () => {
 		const { channel, sent } = fakeChannel();
 		const interaction = voiceInteraction(fakeMember(), channel, intent, { typed: true });

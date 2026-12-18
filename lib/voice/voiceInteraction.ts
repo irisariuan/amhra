@@ -184,6 +184,21 @@ export function voiceInteraction(
 		return sending;
 	};
 
+	/** Post what was held as it would have been without holding it. */
+	const release = async () => {
+		if (sending) await sending.catch(() => {});
+		const answer = heldAnswer;
+		const followUps = heldFollowUps.splice(0);
+		heldAnswer = null;
+		if (answer !== null) {
+			loading = null;
+			shown = true;
+			if (reply) await reply.edit(options({ content: answer }, true) as MessageEditOptions);
+			else await send({ content: answer });
+		}
+		for (const text of followUps) await channel.send(options({ content: text }, false));
+	};
+
 	const values: Record<string, string | boolean | number | undefined> = {
 		...intent.options,
 		search: intent.command === "play" ? intent.query : intent.options?.search,
@@ -257,6 +272,9 @@ export function voiceInteraction(
 				heldFollowUps.push(text);
 				return holding();
 			}
+			// A prompt with buttons (the sponsor skip) may wait a while for a
+			// press: what was held goes up first, so it shows now and above it.
+			if (hold && (heldAnswer !== null || heldFollowUps.length)) await release().catch(() => {});
 			return channel.send(options(payload, false));
 		},
 		deleteReply: async () => {
@@ -269,19 +287,7 @@ export function voiceInteraction(
 		holders.set(interaction, () => ({
 			texts: [...(heldAnswer !== null ? [heldAnswer] : []), ...heldFollowUps],
 			placeholder: shown ? null : (reply ?? waiting),
-			release: async () => {
-				if (sending) await sending.catch(() => {});
-				const answer = heldAnswer;
-				const followUps = heldFollowUps.splice(0);
-				heldAnswer = null;
-				if (answer !== null) {
-					loading = null;
-					shown = true;
-					if (reply) await reply.edit(options({ content: answer }, true) as MessageEditOptions);
-					else await send({ content: answer });
-				}
-				for (const text of followUps) await channel.send(options({ content: text }, false));
-			},
+			release,
 		}));
 	}
 	abandoners.set(interaction, async () => {
