@@ -147,6 +147,13 @@ export class ProfileRefused extends Error {
 	}
 }
 
+/** Discord did not answer in time: the change may or may not have been made. */
+export class ProfileTimedOut extends Error {
+	constructor() {
+		super("Discord did not answer the profile change in time; it may have been applied");
+	}
+}
+
 /**
  * Change a helper's name, avatar or banner over Discord's REST API with its
  * own token. The fleet hears the result as USER_UPDATE and shows it.
@@ -162,6 +169,10 @@ export async function editHelperProfile(
 		body: JSON.stringify(change),
 		// A stuck connection must not hold the dashboard's request forever
 		signal: AbortSignal.timeout(15_000),
+	}).catch((error: unknown) => {
+		// Discord may have made the change and only answered late
+		if (error instanceof Error && error.name === "TimeoutError") throw new ProfileTimedOut();
+		throw error;
 	});
 	const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 	if (!response.ok) throw refusal(response.status, body);

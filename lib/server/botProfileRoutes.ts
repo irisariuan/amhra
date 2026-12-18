@@ -7,6 +7,7 @@ import {
 	helperOverrides,
 	presenceSchema,
 	ProfileRefused,
+	ProfileTimedOut,
 	profileSchema,
 	savePresence,
 	storedPresence,
@@ -148,6 +149,10 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 			return res.sendStatus(200);
 		} catch (error) {
 			if (error instanceof ProfileRefused) return sendRefusal(res, error);
+			if (error instanceof ProfileTimedOut) {
+				// Not a plain failure: a retry could use up the username limit
+				return res.status(504).json({ error: "maybe-applied", message: error.message, retryAfter: null });
+			}
 			exp.error(`Failed to change a bot profile: ${error}`);
 			return res.sendStatus(500);
 		}
