@@ -579,6 +579,15 @@ export class CustomAudioPlayer extends AudioPlayer {
 		}
 	}
 
+	/**
+	 * /play found nothing after {@link startedBy}: forget whose session this
+	 * was, if nothing ever started, so the next /play starts it afresh.
+	 */
+	startFailed() {
+		if (this.nowPlaying || this.queue.length) return;
+		this.startedFor = null;
+	}
+
 	toggleLoop(): boolean {
 		if (this.customSetting.looping) {
 			this.disableLoop();

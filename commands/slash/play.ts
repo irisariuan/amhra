@@ -178,6 +178,7 @@ export default {
 					playlist = await getYouTubePlaylist(input);
 				} catch (e) {
 					globalApp.err("Failed to read playlist: ", e);
+					player.startFailed();
 					return interaction.editReply(
 						languageText("error", language),
 					);
@@ -185,10 +186,12 @@ export default {
 				client.cache.set(input, playlist, "playlist");
 			}
 
-			if (!playlist.videos.length)
+			if (!playlist.videos.length) {
+				player.startFailed();
 				return interaction.editReply(
 					languageText("empty_playlist", language),
 				);
+			}
 			player.bulkAddToQueue(
 				playlist.videos.map((v) => v.url),
 				false,
@@ -215,6 +218,7 @@ export default {
 					queue,
 				});
 				if ("entry" in result) {
+					player.startFailed();
 					return interaction.editReply({
 						content: languageText("schedule_premiere_added", language, {
 							title: result.entry.title,
@@ -239,6 +243,7 @@ export default {
 			} else {
 				const query = await searchYouTube(input);
 				if (!query.length) {
+					player.startFailed();
 					return interaction.editReply(
 						misc.errorMessageObj(language),
 					);
