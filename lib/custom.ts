@@ -298,6 +298,14 @@ export class CustomAudioPlayer extends AudioPlayer {
 	private loopFromStart = false;
 	/** Whose own start choices this session took, once: see {@link startedBy}. */
 	private startedFor: string | null = null;
+	/**
+	 * What {@link startedBy} wrote, each with the value it replaced, for
+	 * {@link startFailed} to put back.
+	 */
+	private beforeStart: {
+		setting: { key: keyof AudioPlayerSetting; before: boolean | undefined; wrote: boolean }[];
+		loopFromStart?: { before: boolean; wrote: boolean };
+	} | null = null;
 
 	activeSkipMessage: Message | null;
 	/**
@@ -549,6 +557,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		// Starting choices are for the session, which is queue 1; extra queues start plain.
 		this.loopFromStart = false;
 		this.startedFor = null;
+		this.beforeStart = null;
 		if (this.queueId !== 1) return choices;
 		if (serverValue(this.guildId, "autoSkip")) choices.autoSkipSegment = true;
 		// Radio stays with the main bot; a helper's player is reset with this too
@@ -567,15 +576,50 @@ export class CustomAudioPlayer extends AudioPlayer {
 	startedBy(userId: string) {
 		if (this.queueId !== 1 || this.startedFor !== null || this.nowPlaying || this.queue.length) return;
 		this.startedFor = userId;
+		const before: NonNullable<typeof this.beforeStart> = { setting: [] };
+		this.beforeStart = before;
+		const write = (key: keyof AudioPlayerSetting, value: boolean) => {
+			before.setting.push({ key, before: this.customSetting[key], wrote: value });
+			this.customSetting[key] = value;
+		};
 		const start = personalStart(userSetting(userId), (key) => serverLocked(this.guildId, key), {
 			helper: !!this.helper,
 		});
-		if (start.radio !== undefined) this.customSetting.autoSuggest = start.radio;
-		if (start.autoSkip !== undefined) this.customSetting.autoSkipSegment = start.autoSkip;
+		if (start.radio !== undefined) write("autoSuggest", start.radio);
+		if (start.autoSkip !== undefined) write("autoSkipSegment", start.autoSkip);
 		if (start.loop !== undefined) {
 			// Loop repeats a song, and there is none yet: it goes on with the first.
+			before.loopFromStart = { before: this.loopFromStart, wrote: start.loop };
 			this.loopFromStart = start.loop;
-			if (!start.loop) this.customSetting.looping = false;
+			if (!start.loop) write("looping", false);
+		}
+	}
+
+	/**
+	 * The starter's /play found nothing after {@link startedBy}: forget whose
+	 * session this was, if nothing ever started, so the next /play starts it
+	 * afresh. The starter's choices are undone too, back to what was there
+	 * before (not to the server's starting choices: a loop or radio switched
+	 * on in a session that ran dry outlives it, see {@link endPlayback}).
+	 *
+	 * Only the starter's own failure counts: another member's failed /play
+	 * while the starter's search runs leaves the session theirs. And only what
+	 * {@link startedBy} wrote, and still holds what it wrote, is put back, so
+	 * a /loop or /radio during the search stays.
+	 */
+	startFailed(userId: string) {
+		if (this.startedFor !== userId || this.nowPlaying || this.queue.length) return;
+		this.startedFor = null;
+		const before = this.beforeStart;
+		this.beforeStart = null;
+		if (!before) return;
+		for (const { key, before: was, wrote } of before.setting) {
+			if (this.customSetting[key] !== wrote) continue;
+			if (was === undefined) delete this.customSetting[key];
+			else this.customSetting[key] = was;
+		}
+		if (before.loopFromStart && this.loopFromStart === before.loopFromStart.wrote) {
+			this.loopFromStart = before.loopFromStart.before;
 		}
 	}
 

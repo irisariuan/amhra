@@ -103,8 +103,20 @@ Rules:
 }
 
 /**
- * The model's answer as the reply to show: its thinking taken out, any
- * wrapping quotes or "Reply:" label dropped, one paragraph, cut to
+ * The model's words without links: song titles and other people's messages
+ * it was shown could talk it into posting one in the bot's voice.
+ */
+export function withoutLinks(text: string): string {
+	return text
+		.replace(/https?:\/\/\S+/gi, "")
+		.replace(/(?:discord\.gg|discord(?:app)?\.com\/invite)\/\S+/gi, "")
+		.replace(/[ \t]{2,}/g, " ")
+		.trim();
+}
+
+/**
+ * The model's answer as the reply to show: its thinking and any links taken
+ * out, any wrapping quotes or "Reply:" label dropped, one paragraph, cut to
  * {@link MAX_REPLY_CHARS}. Null for nothing usable, so the fixed texts are
  * posted instead.
  */
@@ -122,7 +134,7 @@ export function replyFrom(answer: string | undefined): string | null {
 			return null;
 		}
 	}
-	text = text
+	text = withoutLinks(text)
 		.replace(/^(?:reply|answer|amhra)\s*:\s*/i, "")
 		.replace(/\s*\n+\s*/g, " ")
 		.replace(/^["“「『](.*)["”」』]$/s, "$1")

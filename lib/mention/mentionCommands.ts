@@ -25,7 +25,7 @@ import { mentionMemory } from "./mentionMemory";
 import { allows } from "../privacyChoices";
 import { CHAT_FETCH, type ChatMessage, chatContext } from "./chatContext";
 import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typedLanguage } from "./mentionPlan";
-import { type Outcome, replyFrom, replyPrompt } from "./naturalReply";
+import { type Outcome, replyFrom, replyPrompt, withoutLinks } from "./naturalReply";
 import { ReplyStream } from "./replyStream";
 
 /**
@@ -83,6 +83,8 @@ const limiter = new RequestLimiter();
 const QUIET = { allowedMentions: { parse: [], repliedUser: false }, flags: MessageFlags.SuppressEmbeds } as const;
 
 let bound: CustomClient | null = null;
+/** Said once that MENTION_BY_NAME cannot work without the Message Content Intent. */
+let warnedNoContent = false;
 
 /** Answer messages that mention the bot. Idempotent; call before login. */
 export function bindMentionCommands(client: CustomClient, lookup: Lookup) {
@@ -102,6 +104,11 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	if (serverValue(message.guildId, "mentionCommands") === false) return;
 	// @everyone and role pings are not for the bot; a reply to it is.
 	const tagged = message.mentions.users.has(me.id) || message.mentions.repliedUser?.id === me.id;
+	// Switched on while running, without the intent: untagged text comes empty
+	if (!tagged && readSetting().MENTION_BY_NAME === true && !warnedNoContent && !client.options.intents.has(GatewayIntentBits.MessageContent)) {
+		warnedNoContent = true;
+		globalApp.warn("MENTION_BY_NAME is on, but the bot logged in without the Message Content Intent: restart it to hear its name");
+	}
 	// Named without a tag: only with the model, which decides if it was for the bot.
 	const named =
 		!tagged &&
@@ -361,7 +368,7 @@ async function naturalAnswer(
 	dcb.log(`(Guild ID: ${message.guildId}) Answered ${member.user.tag}'s mention in the model's own words`);
 	const content = languageText("mention_ran", language, {
 		user: `<@${member.id}>`,
-		command: ran.map((outcome) => outcome.command).join(" · "),
+		command: ran.map((outcome) => escapeMarkdown(outcome.command)).join(" · "),
 		answer: escapeMarkdown(written),
 	});
 	const placeholders = kept.flatMap((each) => (each.placeholder ? [each.placeholder] : []));
@@ -369,15 +376,20 @@ async function naturalAnswer(
 	const payload = { content, ...QUIET };
 	const edited = target ? await target.edit(payload).catch(() => null) : null;
 	if (!edited) {
-		await message.reply(payload).catch(() => {});
+		const posted = await message.reply(payload).catch(() => null);
+		// Neither way worked: the fixed answers, rather than nothing at all
+		if (!posted) {
+			for (const each of kept) await each.release().catch((error) => globalApp.err("Posting a mention command's answer failed", error));
+			return;
+		}
 		if (target) rest.push(target);
 	}
 	for (const other of rest) await other.delete().catch(() => {});
 }
 
-/** The model's words to `member`, as shown in the chat: plain text. */
+/** The model's words to `member`, as shown in the chat: plain text, no links. */
 function answerText(member: GuildMember, said: string, language: Language) {
-	return languageText("mention_answer", language, { user: `<@${member.id}>`, answer: escapeMarkdown(said) });
+	return languageText("mention_answer", language, { user: `<@${member.id}>`, answer: escapeMarkdown(withoutLinks(said)) });
 }
 
 /**

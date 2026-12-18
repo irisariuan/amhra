@@ -320,7 +320,10 @@ fn run(
 				}
 				match player.tick() {
 					Tick::Frame { bytes, samples } => frames.push((id.as_str(), Frame { bytes, samples })),
-					Tick::Starving => stalled = true,
+					Tick::Starving => {
+						stalled = true;
+						mixer.stall(id);
+					}
 					Tick::Held => stopped = true,
 					Tick::Idle => {}
 				}
@@ -549,6 +552,8 @@ fn apply(
 					reader.seek(start_ms);
 				}
 				queue.player.play(track_id, *reader);
+				// The packets kept for a warm-up are the old song's.
+				mixer.forget_recent(&queue.id);
 				// A track started on a queue is one to hear: it ends that
 				// queue's own pause, though not the guild's.
 				queue.paused = false;
@@ -592,7 +597,12 @@ fn apply(
 		}
 		WorkerCommand::Seek { queue, position_ms, track_id } => {
 			let sought = queues.get(&queue).is_some_and(|queue| {
+				let moves = seek_moves(&queue.player, track_id.as_deref());
 				let sought = seek_player(&mut queue.player, track_id.as_deref(), position_ms);
+				// The packets kept for a warm-up are from before the new spot.
+				if sought && moves {
+					mixer.forget_recent(&queue.id);
+				}
 				// The bot moved its clock for a seek that was dropped: say where
 				// the track playing really is, so it is put right at once.
 				if let Some((track_id, position_ms)) = dropped_seek(&queue.player, track_id.as_deref()) {
@@ -610,7 +620,13 @@ fn apply(
 			}
 		}
 		WorkerCommand::SetVolume(gain) => mixer.set_master(gain),
-		WorkerCommand::SetQueueVolume { queue, gain } => mixer.set_gain(&queue, gain),
+		WorkerCommand::SetQueueVolume { queue, gain } => {
+			// One fading out must reach silence on this frame: a level now
+			// would have it dropped at that level, which clicks.
+			if !queues.list.iter().any(|leaving| leaving.id == queue && leaving.leaving) {
+				mixer.set_gain(&queue, gain);
+			}
+		}
 		WorkerCommand::SetSpeed { queue, speed } => match queues.get_or_make(&queue) {
 			Ok(queue) => queue.player.set_speed(speed),
 			Err(message) => report(events, guild_id, message),
@@ -689,6 +705,12 @@ fn seek_player(player: &mut Player, track_id: Option<&str>, position_ms: u32) ->
 	player.seek(position_ms).is_some()
 }
 
+/// Whether a seek naming `track_id` would move the track playing on `player`,
+/// rather than be dropped by [`seek_player`] or find nothing to seek.
+fn seek_moves(player: &Player, track_id: Option<&str>) -> bool {
+	player.current_id().is_some_and(|current| track_id.is_none_or(|wanted| wanted == current))
+}
+
 /// The track playing and where it is, when a seek naming `track_id` was
 /// dropped by `seek_player` for being meant for another track.
 fn dropped_seek(player: &Player, track_id: Option<&str>) -> Option<(String, u32)> {
@@ -741,6 +763,17 @@ mod tests {
 	}
 
 	#[test]
+	fn only_a_seek_of_the_track_playing_moves_it() {
+		assert!(!seek_moves(&Player::new(), None), "nothing is playing");
+		let (_writer, feed) = amhra_audio::stream::channel();
+		let mut player = Player::new();
+		player.play("b", CacheReader::streaming(feed));
+		assert!(seek_moves(&player, None));
+		assert!(seek_moves(&player, Some("b")));
+		assert!(!seek_moves(&player, Some("a")), "a seek for the old song is dropped");
+	}
+
+	#[test]
 	fn a_seek_for_another_track_is_ignored() {
 		let (_writer, feed) = amhra_audio::stream::channel();
 		let mut player = Player::new();
@@ -788,6 +821,26 @@ mod tests {
 		let fresh = queues.get_or_make("2").unwrap();
 		assert!(!fresh.leaving);
 		assert_eq!(queues.list.len(), 1);
+	}
+
+	#[test]
+	fn a_volume_for_a_queue_on_its_way_out_is_ignored() {
+		let (events, _received) = std::sync::mpsc::channel();
+		let mut queues = Queues::default();
+		let mut mixer = Mixer::new();
+		let mut output = Output::default();
+		let mut attachment = None;
+		let mut paused = false;
+		let mut send = |command, queues: &mut Queues, mixer: &mut Mixer| {
+			apply(command, queues, mixer, &mut output, &mut attachment, &mut paused, "g", &events);
+		};
+		queues.get_or_make("2").unwrap();
+		send(WorkerCommand::RemoveQueue("2".to_owned()), &mut queues, &mut mixer);
+		send(WorkerCommand::SetQueueVolume { queue: "2".to_owned(), gain: 0.8 }, &mut queues, &mut mixer);
+		assert_eq!(mixer.gain("2"), 0.0, "it must stay faded to silence");
+		// Any other queue still takes its level.
+		send(WorkerCommand::SetQueueVolume { queue: "3".to_owned(), gain: 0.8 }, &mut queues, &mut mixer);
+		assert_eq!(mixer.gain("3"), 0.8);
 	}
 
 	#[test]

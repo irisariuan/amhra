@@ -9,6 +9,7 @@ import {
 	type SendableChannels,
 } from "discord.js";
 import { languageCommandName, languageText } from "../language";
+import { globalApp } from "../misc";
 import type { VoiceIntent } from "./intent";
 
 /** What a reply to an interaction may carry that a plain message may not. */
@@ -152,8 +153,12 @@ export function voiceInteraction(
 	/** The held answer: its last reply or edit. */
 	let heldAnswer: string | null = null;
 	const heldFollowUps: string[] = [];
-	/** What a held answer gives back: the message, if there is one yet. */
-	const holding = () => Promise.resolve((reply ?? waiting) as Message);
+	/**
+	 * What a held answer gives back: the message, if there is one yet. Null
+	 * for a command that did not defer and was given no message, so a caller
+	 * must not use the result without checking.
+	 */
+	const holding = (): Promise<Message | null> => Promise.resolve(reply ?? waiting);
 
 	const options = (payload: ReplyPayload, withHeading: boolean) => {
 		const { ephemeral: _e, withResponse: _w, flags: _f, ...rest } =
@@ -178,6 +183,40 @@ export function voiceInteraction(
 			return reply;
 		})();
 		return sending;
+	};
+
+	/**
+	 * Post what was held as it would have been without holding it. When the
+	 * message to edit is gone (deleted, or permission lost), the answer goes in
+	 * a new one instead, and the follow-ups are posted either way; what still
+	 * failed is thrown at the end.
+	 */
+	const release = async () => {
+		if (sending) await sending.catch(() => {});
+		const answer = heldAnswer;
+		const followUps = heldFollowUps.splice(0);
+		heldAnswer = null;
+		let failed: unknown = null;
+		if (answer !== null) {
+			loading = null;
+			shown = true;
+			try {
+				if (reply) await reply.edit(options({ content: answer }, true) as MessageEditOptions);
+				else await send({ content: answer });
+			} catch (error) {
+				globalApp.err("Editing a held answer in failed, posting it anew", error);
+				reply = await channel.send(options({ content: answer }, true)).catch((error) => {
+					failed ??= error;
+					return reply;
+				});
+			}
+		}
+		for (const text of followUps) {
+			await channel.send(options({ content: text }, false)).catch((error) => {
+				failed ??= error;
+			});
+		}
+		if (failed !== null) throw failed;
 	};
 
 	const values: Record<string, string | boolean | number | undefined> = {
@@ -220,6 +259,7 @@ export function voiceInteraction(
 			}
 			loading = null;
 			shown = true;
+			heldAnswer = null;
 			return send(payload);
 		},
 		// There is no "thinking…" for a message, so the heading stands in for
@@ -238,6 +278,7 @@ export function voiceInteraction(
 			}
 			loading = null;
 			shown = true;
+			heldAnswer = null;
 			// Wait for a first answer still being posted, so this edits it.
 			if (sending) await sending.catch(() => {});
 			return reply ? reply.edit(options(payload, true) as MessageEditOptions) : send(payload);
@@ -251,6 +292,11 @@ export function voiceInteraction(
 				heldFollowUps.push(text);
 				return holding();
 			}
+			// A prompt with buttons (the sponsor skip) may wait a while for a
+			// press: what was held goes up first, so it shows now and above it.
+			if (hold && (heldAnswer !== null || heldFollowUps.length)) {
+				await release().catch((error) => globalApp.err("Posting a voice command's held answer failed", error));
+			}
 			return channel.send(options(payload, false));
 		},
 		deleteReply: async () => {
@@ -263,19 +309,7 @@ export function voiceInteraction(
 		holders.set(interaction, () => ({
 			texts: [...(heldAnswer !== null ? [heldAnswer] : []), ...heldFollowUps],
 			placeholder: shown ? null : (reply ?? waiting),
-			release: async () => {
-				if (sending) await sending.catch(() => {});
-				const answer = heldAnswer;
-				const followUps = heldFollowUps.splice(0);
-				heldAnswer = null;
-				if (answer !== null) {
-					loading = null;
-					shown = true;
-					if (reply) await reply.edit(options({ content: answer }, true) as MessageEditOptions);
-					else await send({ content: answer });
-				}
-				for (const text of followUps) await channel.send(options({ content: text }, false));
-			},
+			release,
 		}));
 	}
 	abandoners.set(interaction, async () => {

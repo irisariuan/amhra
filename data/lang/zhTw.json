@@ -122,7 +122,7 @@
 					"options": {
 						"index": {
 							"name": "編號",
-							"description": "/schedule list 顯示的編號"
+							"description": "/預約 列表 顯示的編號"
 						}
 					}
 				}
@@ -402,7 +402,7 @@
 					"options": {
 						"queue": {
 							"name": "佇列",
-							"description": "佇列編號（2 以上，如 /mix list 所示）"
+							"description": "佇列編號（2 以上，如 /混音 列表 所示）"
 						},
 						"song": {
 							"name": "歌曲",
@@ -416,7 +416,7 @@
 					"options": {
 						"queue": {
 							"name": "佇列",
-							"description": "佇列編號（2 以上，如 /mix list 所示）"
+							"description": "佇列編號（2 以上，如 /混音 列表 所示）"
 						}
 					}
 				},
@@ -426,7 +426,7 @@
 					"options": {
 						"queue": {
 							"name": "佇列",
-							"description": "佇列編號（2 以上，如 /mix list 所示）"
+							"description": "佇列編號（2 以上，如 /混音 列表 所示）"
 						},
 						"volume": {
 							"name": "音量",
@@ -440,7 +440,7 @@
 					"options": {
 						"queue": {
 							"name": "佇列",
-							"description": "佇列編號（2 以上，如 /mix list 所示）"
+							"description": "佇列編號（2 以上，如 /混音 列表 所示）"
 						},
 						"seconds": {
 							"name": "秒數",
@@ -454,7 +454,7 @@
 					"options": {
 						"queue": {
 							"name": "佇列",
-							"description": "佇列編號（2 以上，如 /mix list 所示）"
+							"description": "佇列編號（2 以上，如 /混音 列表 所示）"
 						},
 						"enabled": {
 							"name": "啟用",

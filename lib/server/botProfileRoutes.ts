@@ -7,6 +7,7 @@ import {
 	helperOverrides,
 	presenceSchema,
 	ProfileRefused,
+	ProfileTimedOut,
 	profileSchema,
 	savePresence,
 	storedPresence,
@@ -48,7 +49,11 @@ function bannerUrl(userId: string | null, hash: string | null | undefined) {
 	return `https://cdn.discordapp.com/banners/${userId}/${hash}.${ext}?size=600`;
 }
 
-function sendRefusal(res: import("express").Response, error: ProfileRefused) {
+export function sendRefusal(res: import("express").Response, error: ProfileRefused) {
+	// A 5xx from Discord's edge may come after it passed the change on: as a timeout
+	if (error.status >= 500) {
+		return res.status(504).json({ error: "maybe-applied", message: error.discordMessage, retryAfter: null });
+	}
 	return res.status(error.status === 429 ? 429 : 400).json({
 		error: error.status === 429 ? "rate-limited" : "discord-refused",
 		message: error.discordMessage,
@@ -148,6 +153,10 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 			return res.sendStatus(200);
 		} catch (error) {
 			if (error instanceof ProfileRefused) return sendRefusal(res, error);
+			if (error instanceof ProfileTimedOut) {
+				// Not a plain failure: a retry could use up the username limit
+				return res.status(504).json({ error: "maybe-applied", message: error.message, retryAfter: null });
+			}
 			exp.error(`Failed to change a bot profile: ${error}`);
 			return res.sendStatus(500);
 		}
