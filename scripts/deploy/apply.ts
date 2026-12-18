@@ -76,6 +76,9 @@ export async function applyPending(live: string): Promise<string | null> {
 	}
 	const staging = stagingDir();
 	const before = await git(live, "rev-parse", "HEAD");
+	// What ran until now is the last apply's build, even when the source was
+	// pulled by hand since: a rollback puts that build back, with its source.
+	const ranBefore = state?.applied?.sha ?? before;
 	let swapped = false;
 	try {
 		const staged = await git(staging, "rev-parse", "HEAD");
@@ -123,18 +126,18 @@ export async function applyPending(live: string): Promise<string | null> {
 	updateDeployState((s) => ({
 		...s,
 		applied: { sha: pending.sha, appliedAt: new Date().toISOString() },
-		previous: { sha: before },
+		previous: { sha: ranBefore },
 		pending: undefined,
 		applyRequested: undefined,
 		// The full apply brings its own Rust binaries.
 		nativeStaged: undefined,
 		liveHead: undefined,
 	}));
-	log(`Applied ${pending.sha.slice(0, 7)} (${pending.subject}), was ${before.slice(0, 7)}`);
+	log(`Applied ${pending.sha.slice(0, 7)} (${pending.subject}), was ${ranBefore.slice(0, 7)}`);
 	recordDeployEvent({
 		kind: "applied",
 		sha: pending.sha,
-		from: before,
+		from: ranBefore,
 		tag: pending.tag,
 		subject: pending.subject,
 	});

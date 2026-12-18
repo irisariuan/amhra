@@ -372,6 +372,37 @@ describe("swapping a release in and out", () => {
 		expect(history[0]).toMatchObject({ kind: "skipped", sha: second, tag: "build-164" });
 	});
 
+	test("a checkout pulled by hand to exactly the release still gets its built code", async () => {
+		git(live, "pull", "-q", "--ff-only");
+		writeDeployState({ applied: { sha: first, appliedAt: "" } });
+		const release = manifest({ sha: second, tag: "build-212" });
+		// Staged, not skipped: the source is there but dist and the binaries are not.
+		expect(await catchUpToLiveHead(live, release)).toEqual({ head: second });
+		expect(readDeployState()?.liveHead).toMatchObject({ sha: second, skipped: [] });
+		expect(readDeployHistory()).toEqual([]);
+
+		writeDeployState({
+			...readDeployState(),
+			pending: { sha: second, subject: "two", builtAt: "", tag: "build-212" },
+			applyRequested: true,
+		});
+		expect(await applyPending(live)).toBe(second);
+		expect(git(live, "rev-parse", "HEAD")).toBe(second);
+		expect(read(join(live, "dist/index.js"))).toBe("new");
+		expect(read(join(live, "rust/target/release/amhra-sidecar"))).toBe("new");
+		const state = readDeployState();
+		expect(state).toMatchObject({ applied: { sha: second }, previous: { sha: first } });
+		expect(state?.liveHead).toBeUndefined();
+		expect(handPulled(state)).toBeNull();
+		expect(readDeployHistory()[0]).toMatchObject({ kind: "applied", sha: second, from: first });
+
+		// A rollback puts back the build that ran before, with its own source.
+		expect(await rollBack(live)).toBe(true);
+		expect(git(live, "rev-parse", "HEAD")).toBe(first);
+		expect(read(join(live, "dist/index.js"))).toBe("old");
+		expect(readDeployState()).toMatchObject({ applied: { sha: first }, failed: { sha: second } });
+	});
+
 	test("staging goes ahead with a release the live checkout does not have yet", async () => {
 		writeDeployState({ applied: { sha: first, appliedAt: "" } });
 		expect(await catchUpToLiveHead(live, manifest({ sha: second }))).toEqual({ head: first });

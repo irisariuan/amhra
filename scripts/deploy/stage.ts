@@ -160,8 +160,9 @@ export type StageResult =
 /**
  * What the live checkout really holds: someone may have moved it by hand (a
  * `git pull`) since the last apply. Only its source moved, so that is noted
- * apart from `applied` (`movedByHand`), and a release it already has is not
- * staged, as it could only fail to apply. Returns the live HEAD (null when it
+ * apart from `applied` (`movedByHand`). A release the checkout is exactly at
+ * is staged, so its built code catches up; one the checkout went past is not
+ * staged, as it could only go backwards. Returns the live HEAD (null when it
  * cannot be read), and why the release is not staged, if it is not.
  */
 export async function catchUpToLiveHead(
@@ -173,7 +174,15 @@ export async function catchUpToLiveHead(
 	if (head && head !== (known?.liveHead?.sha ?? known?.applied?.sha)) movedByHand(head);
 	const decision = decideStage(readDeployState(), manifest);
 	if (!decision.stage) return { head, outcome: decision.reason };
-	if (head && (await gitOk(live, "merge-base", "--is-ancestor", manifest.sha, "HEAD"))) {
+	// A checkout pulled by hand to exactly this release still runs the old
+	// built code: build the release and apply it, which only swaps the built
+	// output in. Only a checkout pulled past the release (to commits it does
+	// not have) skips it, as applying it would go backwards.
+	if (
+		head &&
+		head !== manifest.sha &&
+		(await gitOk(live, "merge-base", "--is-ancestor", manifest.sha, "HEAD"))
+	) {
 		movedByHand(head, manifest);
 		return { head, outcome: "running" };
 	}
