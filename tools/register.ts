@@ -11,12 +11,12 @@ const setting = readSetting();
 
 /**
  * Adds every language's command names, descriptions, option names and choice
- * names (data/lang/*.json, `commands`). English is left out: the commands'
- * own text is the English one.
+ * names (data/lang/*.json, `commands`). English goes on as en-US, so en-US
+ * users see en.json's text; other English locales see the commands' own.
  */
 function loadLocale(command: CommandJson) {
 	for (const lang of Object.values(Language)) {
-		if (lang === Language.Unsupported || lang === Language.English) continue;
+		if (lang === Language.Unsupported) continue;
 		const locale = languageCommand(commandKey(command), lang);
 		if (!locale) {
 			console.warn(`No ${lang} translation for ${commandKey(command)}`);

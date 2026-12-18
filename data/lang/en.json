@@ -356,6 +356,9 @@
 					"description": "Turn radio on or off; switches it if left empty"
 				}
 			}
+		},
+		"addbots": {
+			"description": "Invite the helper bots, so music can play in several voice channels at once"
 		}
 	},
 	"SEARCH_PICK": "Not the right song? Pick another result below.",
