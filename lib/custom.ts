@@ -298,6 +298,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 	private loopFromStart = false;
 	/** Whose own start choices this session took, once: see {@link startedBy}. */
 	private startedFor: string | null = null;
+	/** The choices as they were before {@link startedBy} applied the starter's, for {@link startFailed}. */
+	private beforeStart: { setting: Partial<AudioPlayerSetting>; loopFromStart: boolean } | null = null;
 
 	activeSkipMessage: Message | null;
 	/**
@@ -549,6 +551,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		// Starting choices are for the session, which is queue 1; extra queues start plain.
 		this.loopFromStart = false;
 		this.startedFor = null;
+		this.beforeStart = null;
 		if (this.queueId !== 1) return choices;
 		if (serverValue(this.guildId, "autoSkip")) choices.autoSkipSegment = true;
 		// Radio stays with the main bot; a helper's player is reset with this too
@@ -567,6 +570,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	startedBy(userId: string) {
 		if (this.queueId !== 1 || this.startedFor !== null || this.nowPlaying || this.queue.length) return;
 		this.startedFor = userId;
+		this.beforeStart = { setting: { ...this.customSetting }, loopFromStart: this.loopFromStart };
 		const start = personalStart(userSetting(userId), (key) => serverLocked(this.guildId, key), {
 			helper: !!this.helper,
 		});
@@ -581,11 +585,19 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 	/**
 	 * /play found nothing after {@link startedBy}: forget whose session this
-	 * was, if nothing ever started, so the next /play starts it afresh.
+	 * was, if nothing ever started, so the next /play starts it afresh. The
+	 * starter's choices are undone too, back to what was there before (not to
+	 * the server's starting choices: a loop or radio switched on in a session
+	 * that ran dry outlives it, see {@link endPlayback}).
 	 */
 	startFailed() {
 		if (this.nowPlaying || this.queue.length) return;
 		this.startedFor = null;
+		if (this.beforeStart) {
+			this.customSetting = this.beforeStart.setting;
+			this.loopFromStart = this.beforeStart.loopFromStart;
+			this.beforeStart = null;
+		}
 	}
 
 	toggleLoop(): boolean {
