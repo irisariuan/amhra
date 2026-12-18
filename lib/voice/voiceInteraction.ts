@@ -220,6 +220,7 @@ export function voiceInteraction(
 			}
 			loading = null;
 			shown = true;
+			heldAnswer = null;
 			return send(payload);
 		},
 		// There is no "thinking…" for a message, so the heading stands in for
@@ -238,6 +239,7 @@ export function voiceInteraction(
 			}
 			loading = null;
 			shown = true;
+			heldAnswer = null;
 			// Wait for a first answer still being posted, so this edits it.
 			if (sending) await sending.catch(() => {});
 			return reply ? reply.edit(options(payload, true) as MessageEditOptions) : send(payload);
