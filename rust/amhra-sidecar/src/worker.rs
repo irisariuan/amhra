@@ -597,7 +597,12 @@ fn apply(
 		}
 		WorkerCommand::Seek { queue, position_ms, track_id } => {
 			let sought = queues.get(&queue).is_some_and(|queue| {
+				let moves = seek_moves(&queue.player, track_id.as_deref());
 				let sought = seek_player(&mut queue.player, track_id.as_deref(), position_ms);
+				// The packets kept for a warm-up are from before the new spot.
+				if sought && moves {
+					mixer.forget_recent(&queue.id);
+				}
 				// The bot moved its clock for a seek that was dropped: say where
 				// the track playing really is, so it is put right at once.
 				if let Some((track_id, position_ms)) = dropped_seek(&queue.player, track_id.as_deref()) {
@@ -700,6 +705,12 @@ fn seek_player(player: &mut Player, track_id: Option<&str>, position_ms: u32) ->
 	player.seek(position_ms).is_some()
 }
 
+/// Whether a seek naming `track_id` would move the track playing on `player`,
+/// rather than be dropped by [`seek_player`] or find nothing to seek.
+fn seek_moves(player: &Player, track_id: Option<&str>) -> bool {
+	player.current_id().is_some_and(|current| track_id.is_none_or(|wanted| wanted == current))
+}
+
 /// The track playing and where it is, when a seek naming `track_id` was
 /// dropped by `seek_player` for being meant for another track.
 fn dropped_seek(player: &Player, track_id: Option<&str>) -> Option<(String, u32)> {
@@ -749,6 +760,17 @@ mod tests {
 			"expected a seek complaint, got {errors:?}"
 		);
 		worker.shutdown();
+	}
+
+	#[test]
+	fn only_a_seek_of_the_track_playing_moves_it() {
+		assert!(!seek_moves(&Player::new(), None), "nothing is playing");
+		let (_writer, feed) = amhra_audio::stream::channel();
+		let mut player = Player::new();
+		player.play("b", CacheReader::streaming(feed));
+		assert!(seek_moves(&player, None));
+		assert!(seek_moves(&player, Some("b")));
+		assert!(!seek_moves(&player, Some("a")), "a seek for the old song is dropped");
 	}
 
 	#[test]
