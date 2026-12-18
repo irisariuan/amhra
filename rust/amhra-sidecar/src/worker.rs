@@ -615,7 +615,13 @@ fn apply(
 			}
 		}
 		WorkerCommand::SetVolume(gain) => mixer.set_master(gain),
-		WorkerCommand::SetQueueVolume { queue, gain } => mixer.set_gain(&queue, gain),
+		WorkerCommand::SetQueueVolume { queue, gain } => {
+			// One fading out must reach silence on this frame: a level now
+			// would have it dropped at that level, which clicks.
+			if !queues.list.iter().any(|leaving| leaving.id == queue && leaving.leaving) {
+				mixer.set_gain(&queue, gain);
+			}
+		}
 		WorkerCommand::SetSpeed { queue, speed } => match queues.get_or_make(&queue) {
 			Ok(queue) => queue.player.set_speed(speed),
 			Err(message) => report(events, guild_id, message),
@@ -793,6 +799,26 @@ mod tests {
 		let fresh = queues.get_or_make("2").unwrap();
 		assert!(!fresh.leaving);
 		assert_eq!(queues.list.len(), 1);
+	}
+
+	#[test]
+	fn a_volume_for_a_queue_on_its_way_out_is_ignored() {
+		let (events, _received) = std::sync::mpsc::channel();
+		let mut queues = Queues::default();
+		let mut mixer = Mixer::new();
+		let mut output = Output::default();
+		let mut attachment = None;
+		let mut paused = false;
+		let mut send = |command, queues: &mut Queues, mixer: &mut Mixer| {
+			apply(command, queues, mixer, &mut output, &mut attachment, &mut paused, "g", &events);
+		};
+		queues.get_or_make("2").unwrap();
+		send(WorkerCommand::RemoveQueue("2".to_owned()), &mut queues, &mut mixer);
+		send(WorkerCommand::SetQueueVolume { queue: "2".to_owned(), gain: 0.8 }, &mut queues, &mut mixer);
+		assert_eq!(mixer.gain("2"), 0.0, "it must stay faded to silence");
+		// Any other queue still takes its level.
+		send(WorkerCommand::SetQueueVolume { queue: "3".to_owned(), gain: 0.8 }, &mut queues, &mut mixer);
+		assert_eq!(mixer.gain("3"), 0.8);
 	}
 
 	#[test]
