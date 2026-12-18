@@ -152,8 +152,12 @@ export function voiceInteraction(
 	/** The held answer: its last reply or edit. */
 	let heldAnswer: string | null = null;
 	const heldFollowUps: string[] = [];
-	/** What a held answer gives back: the message, if there is one yet. */
-	const holding = () => Promise.resolve((reply ?? waiting) as Message);
+	/**
+	 * What a held answer gives back: the message, if there is one yet. Null
+	 * for a command that did not defer and was given no message, so a caller
+	 * must not use the result without checking.
+	 */
+	const holding = (): Promise<Message | null> => Promise.resolve(reply ?? waiting);
 
 	const options = (payload: ReplyPayload, withHeading: boolean) => {
 		const { ephemeral: _e, withResponse: _w, flags: _f, ...rest } =
