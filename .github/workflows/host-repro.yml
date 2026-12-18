@@ -1,0 +1,28 @@
+# TEMPORARY: reproduces the host's staging test run on macOS. Removed before merge.
+name: Host repro
+on:
+  push:
+    branches: [claude/project-thread-19vty5]
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Release binaries like the host stages them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p rust/target/release
+          gh release download build-214 -p amhra-native-darwin-arm64.tar.gz -D rust/target
+          tar -xzf rust/target/amhra-native-darwin-arm64.tar.gz -C rust/target/release
+          ls -la rust/target/release
+      - run: bun install --frozen-lockfile
+      - run: bunx prisma generate
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      - name: Test like the host
+        run: bun test test/ 2>&1 | tee test.log; exit ${PIPESTATUS[0]}
+      - name: Test without binaries
+        if: always()
+        run: rm -rf rust/target/release && bun test test/
