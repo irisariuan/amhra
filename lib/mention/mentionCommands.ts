@@ -83,6 +83,8 @@ const limiter = new RequestLimiter();
 const QUIET = { allowedMentions: { parse: [], repliedUser: false }, flags: MessageFlags.SuppressEmbeds } as const;
 
 let bound: CustomClient | null = null;
+/** Said once that MENTION_BY_NAME cannot work without the Message Content Intent. */
+let warnedNoContent = false;
 
 /** Answer messages that mention the bot. Idempotent; call before login. */
 export function bindMentionCommands(client: CustomClient, lookup: Lookup) {
@@ -102,6 +104,11 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	if (serverValue(message.guildId, "mentionCommands") === false) return;
 	// @everyone and role pings are not for the bot; a reply to it is.
 	const tagged = message.mentions.users.has(me.id) || message.mentions.repliedUser?.id === me.id;
+	// Switched on while running, without the intent: untagged text comes empty
+	if (!tagged && readSetting().MENTION_BY_NAME === true && !warnedNoContent && !client.options.intents.has(GatewayIntentBits.MessageContent)) {
+		warnedNoContent = true;
+		globalApp.warn("MENTION_BY_NAME is on, but the bot logged in without the Message Content Intent: restart it to hear its name");
+	}
 	// Named without a tag: only with the model, which decides if it was for the bot.
 	const named =
 		!tagged &&
