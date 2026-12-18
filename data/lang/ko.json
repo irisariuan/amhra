@@ -122,7 +122,7 @@
 					"options": {
 						"index": {
 							"name": "번호",
-							"description": "/schedule list에 표시된 번호"
+							"description": "/예약 목록에 표시된 번호"
 						}
 					}
 				}
@@ -402,7 +402,7 @@
 					"options": {
 						"queue": {
 							"name": "대기열",
-							"description": "대기열 번호 (2 이상, /mix list에 표시된 대로)"
+							"description": "대기열 번호 (2 이상, /믹스 목록에 표시된 대로)"
 						},
 						"song": {
 							"name": "곡",
@@ -416,7 +416,7 @@
 					"options": {
 						"queue": {
 							"name": "대기열",
-							"description": "대기열 번호 (2 이상, /mix list에 표시된 대로)"
+							"description": "대기열 번호 (2 이상, /믹스 목록에 표시된 대로)"
 						}
 					}
 				},
@@ -426,7 +426,7 @@
 					"options": {
 						"queue": {
 							"name": "대기열",
-							"description": "대기열 번호 (2 이상, /mix list에 표시된 대로)"
+							"description": "대기열 번호 (2 이상, /믹스 목록에 표시된 대로)"
 						},
 						"volume": {
 							"name": "음량",
@@ -440,7 +440,7 @@
 					"options": {
 						"queue": {
 							"name": "대기열",
-							"description": "대기열 번호 (2 이상, /mix list에 표시된 대로)"
+							"description": "대기열 번호 (2 이상, /믹스 목록에 표시된 대로)"
 						},
 						"seconds": {
 							"name": "초",
@@ -454,7 +454,7 @@
 					"options": {
 						"queue": {
 							"name": "대기열",
-							"description": "대기열 번호 (2 이상, /mix list에 표시된 대로)"
+							"description": "대기열 번호 (2 이상, /믹스 목록에 표시된 대로)"
 						},
 						"enabled": {
 							"name": "사용",

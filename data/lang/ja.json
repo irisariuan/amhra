@@ -122,7 +122,7 @@
 					"options": {
 						"index": {
 							"name": "番号",
-							"description": "/schedule list で表示される番号"
+							"description": "/予約 一覧 で表示される番号"
 						}
 					}
 				}
@@ -402,7 +402,7 @@
 					"options": {
 						"queue": {
 							"name": "キュー",
-							"description": "キューの番号（2以上、/mix list の表示どおり）"
+							"description": "キューの番号（2以上、/ミックス 一覧 の表示どおり）"
 						},
 						"song": {
 							"name": "曲",
@@ -416,7 +416,7 @@
 					"options": {
 						"queue": {
 							"name": "キュー",
-							"description": "キューの番号（2以上、/mix list の表示どおり）"
+							"description": "キューの番号（2以上、/ミックス 一覧 の表示どおり）"
 						}
 					}
 				},
@@ -426,7 +426,7 @@
 					"options": {
 						"queue": {
 							"name": "キュー",
-							"description": "キューの番号（2以上、/mix list の表示どおり）"
+							"description": "キューの番号（2以上、/ミックス 一覧 の表示どおり）"
 						},
 						"volume": {
 							"name": "音量",
@@ -440,7 +440,7 @@
 					"options": {
 						"queue": {
 							"name": "キュー",
-							"description": "キューの番号（2以上、/mix list の表示どおり）"
+							"description": "キューの番号（2以上、/ミックス 一覧 の表示どおり）"
 						},
 						"seconds": {
 							"name": "秒",
@@ -454,7 +454,7 @@
 					"options": {
 						"queue": {
 							"name": "キュー",
-							"description": "キューの番号（2以上、/mix list の表示どおり）"
+							"description": "キューの番号（2以上、/ミックス 一覧 の表示どおり）"
 						},
 						"enabled": {
 							"name": "有効",
