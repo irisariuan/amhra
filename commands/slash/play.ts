@@ -151,204 +151,212 @@ export default {
 		// The first song of a session: their own start choices apply
 		player.startedBy(interaction.user.id);
 
-		//searching data on youtube and add to queue
-		// find if there is cache, cache is saved in YoutubeVideo form
-		// resultUrl could be a video or playlist
-		let resultUrl: string;
-		// Shown as the link text in the reply, and said by a voice command.
-		// Left unset for a pasted video link, whose title is only looked up if
-		// the reply needs it, so a voice command says it only if it starts now.
-		let resultTitle: string | undefined;
-		// Set only when the input was a free-text search, so the user can be
-		// offered the other hits once something is already playing
-		let alternatives: {
-			results: YouTubeVideo[];
-			chosenUrl: string;
-		} | null = null;
-		// Checked before the video case: a link shared from an open playlist is a
-		// watch URL carrying `list=`, and reading it as a single video would
-		// queue one song where the whole set was asked for
-		if (isPlaylist(input)) {
-			let playlist: YouTubePlaylist;
-			const cached = client.cache.get(input);
-			if (cached?.isPlaylist()) {
-				playlist = cached.value;
-			} else {
-				try {
-					playlist = await getYouTubePlaylist(input);
-				} catch (e) {
-					globalApp.err("Failed to read playlist: ", e);
+		// Whatever throws from here on (a failed reply before anything is
+		// queued, say) must not leave the session marked as theirs: a no-op
+		// once something is queued or playing.
+		try {
+			//searching data on youtube and add to queue
+			// find if there is cache, cache is saved in YoutubeVideo form
+			// resultUrl could be a video or playlist
+			let resultUrl: string;
+			// Shown as the link text in the reply, and said by a voice command.
+			// Left unset for a pasted video link, whose title is only looked up if
+			// the reply needs it, so a voice command says it only if it starts now.
+			let resultTitle: string | undefined;
+			// Set only when the input was a free-text search, so the user can be
+			// offered the other hits once something is already playing
+			let alternatives: {
+				results: YouTubeVideo[];
+				chosenUrl: string;
+			} | null = null;
+			// Checked before the video case: a link shared from an open playlist is a
+			// watch URL carrying `list=`, and reading it as a single video would
+			// queue one song where the whole set was asked for
+			if (isPlaylist(input)) {
+				let playlist: YouTubePlaylist;
+				const cached = client.cache.get(input);
+				if (cached?.isPlaylist()) {
+					playlist = cached.value;
+				} else {
+					try {
+						playlist = await getYouTubePlaylist(input);
+					} catch (e) {
+						globalApp.err("Failed to read playlist: ", e);
+						player.startFailed(interaction.user.id);
+						return interaction.editReply(
+							languageText("error", language),
+						);
+					}
+					client.cache.set(input, playlist, "playlist");
+				}
+
+				if (!playlist.videos.length) {
 					player.startFailed(interaction.user.id);
 					return interaction.editReply(
-						languageText("error", language),
+						languageText("empty_playlist", language),
 					);
 				}
-				client.cache.set(input, playlist, "playlist");
-			}
-
-			if (!playlist.videos.length) {
-				player.startFailed(interaction.user.id);
-				return interaction.editReply(
-					languageText("empty_playlist", language),
+				player.bulkAddToQueue(
+					playlist.videos.map((v) => v.url),
+					false,
+					next ? 0 : undefined,
 				);
-			}
-			player.bulkAddToQueue(
-				playlist.videos.map((v) => v.url),
-				false,
-				next ? 0 : undefined,
-			);
-			resultUrl = playlist.url;
-			resultTitle = playlist.title;
-		} else if (isVideo(input)) {
-			// A premiere cannot be played before it starts, so rather than
-			// queueing something that will fail, it is set to cut in when it does
-			const upcoming =
-				serverValue(interaction.guild.id, "autoSchedulePremieres") !== false
-					? await findUpcoming(input)
-					: null;
-			if (upcoming) {
-				const result = await requestSchedule({
-					guildId: interaction.guild.id,
-					url: input,
-					at: null,
-					channelId: interaction.channelId,
-					createdBy: interaction.user.displayName,
-					language,
-					upcoming,
-					queue,
-				});
-				if ("entry" in result) {
-					player.startFailed(interaction.user.id);
-					return interaction.editReply({
-						content: languageText("schedule_premiere_added", language, {
-							title: result.entry.title,
-							url: result.entry.url,
-							...discordTime(result.entry.at),
-						}),
+				resultUrl = playlist.url;
+				resultTitle = playlist.title;
+			} else if (isVideo(input)) {
+				// A premiere cannot be played before it starts, so rather than
+				// queueing something that will fail, it is set to cut in when it does
+				const upcoming =
+					serverValue(interaction.guild.id, "autoSchedulePremieres") !== false
+						? await findUpcoming(input)
+						: null;
+				if (upcoming) {
+					const result = await requestSchedule({
+						guildId: interaction.guild.id,
+						url: input,
+						at: null,
+						channelId: interaction.channelId,
+						createdBy: interaction.user.displayName,
+						language,
+						upcoming,
+						queue,
 					});
-				}
-			}
-			resultUrl = input;
-			player.addToQueue(resultUrl, false, next ? 0 : undefined);
-
-			// searching on YouTube
-		} else {
-			// Kept so the user can switch to another hit afterwards; a cache hit
-			// only remembers the best match, so there is nothing to offer then
-			let searchResults: YouTubeVideo[] = [];
-			const cached = client.cache.get(input);
-			if (cached?.isVideo()) {
-				resultUrl = cached.value.url;
-				resultTitle = cached.value.title;
-			} else {
-				const query = await searchYouTube(input);
-				if (!query.length) {
-					player.startFailed(interaction.user.id);
-					return interaction.editReply(
-						misc.errorMessageObj(language),
-					);
-				}
-				client.cache.set(input, query[0], "video");
-				resultUrl = query[0].url;
-				resultTitle = query[0].title;
-				searchResults = query;
-			}
-			player.addToQueue(resultUrl, false, next ? 0 : undefined);
-			alternatives = { results: searchResults, chosenUrl: resultUrl };
-		}
-
-		if (resultTitle) {
-			reportFound(interaction, { title: resultTitle, queued: player.isPlaying, next });
-		}
-
-		// start playing if the player is not playing
-		if (!player.isPlaying) {
-			dcb.log("Started to play music");
-			try {
-				const videoUrl = player.getNextQueueItem();
-				if (!videoUrl) {
-					player.startFailed(interaction.user.id);
-					return interaction.editReply(
-						misc.errorMessageObj(language),
-					);
-				}
-				const data = await createResource(videoUrl, undefined, force);
-				if (!data) {
-					player.startFailed(interaction.user.id);
-					return interaction.editReply(
-						misc.errorMessageObj(language),
-					);
-				}
-				player.playResource(data);
-				if (!resultTitle) {
-					reportFound(interaction, { title: data.title, queued: false, next });
-				}
-
-				dcb.log(`Playing Searched URL ${videoUrl}`);
-				await interaction.editReply({
-					content: languageText("playing_display", language, {
-						title: data.title,
-						url: videoUrl,
-					}),
-					flags: ["SuppressEmbeds"],
-				});
-				if (alternatives) {
-					await offerQueueAlternatives({
-						interaction,
-						player,
-						...alternatives,
-					});
-				}
-				if (data.segments && player.currentSegment()) {
-					if (player.customSetting.autoSkipSegment) {
-						await player.skipCurrentSegment();
-					} else {
-						await sendInteractionSkipMessage(interaction, player);
+					if ("entry" in result) {
+						player.startFailed(interaction.user.id);
+						return interaction.editReply({
+							content: languageText("schedule_premiere_added", language, {
+								title: result.entry.title,
+								url: result.entry.url,
+								...discordTime(result.entry.at),
+							}),
+						});
 					}
 				}
-				// The track is playing, not queued. Falling through to the
-				// queue reply below would overwrite "now playing" with "added
-				// to queue" and offer the search alternatives a second time.
-				return;
-			} catch (e) {
-				globalApp.err(
-					"An error occurred while trying to start playing music: ",
-					e,
-				);
-				// Nothing started (a no-op once the track is playing)
-				player.startFailed(interaction.user.id);
-				return interaction.editReply(languageText("error", language));
-			}
-		}
+				resultUrl = input;
+				player.addToQueue(resultUrl, false, next ? 0 : undefined);
 
-		// respond to interaction
-		dcb.log("Searched URL and added URL to queue");
-		const baseText = isPlaylist(input)
-			? "playlist_add_to_queue"
-			: "add_to_queue";
-		const title =
-			resultTitle ??
-			(await getVideoInfo(resultUrl).catch(() => null))?.video_details
-				.title ??
-			input;
-		const reply = await interaction.editReply({
-			content: languageText(
-				next ? `${baseText}_next` : baseText,
-				language,
-				{
-					title,
-					url: resultUrl,
-				},
-			),
-			flags: ["SuppressEmbeds"],
-		});
-		if (alternatives) {
-			await offerQueueAlternatives({
-				interaction,
-				player,
-				...alternatives,
+				// searching on YouTube
+			} else {
+				// Kept so the user can switch to another hit afterwards; a cache hit
+				// only remembers the best match, so there is nothing to offer then
+				let searchResults: YouTubeVideo[] = [];
+				const cached = client.cache.get(input);
+				if (cached?.isVideo()) {
+					resultUrl = cached.value.url;
+					resultTitle = cached.value.title;
+				} else {
+					const query = await searchYouTube(input);
+					if (!query.length) {
+						player.startFailed(interaction.user.id);
+						return interaction.editReply(
+							misc.errorMessageObj(language),
+						);
+					}
+					client.cache.set(input, query[0], "video");
+					resultUrl = query[0].url;
+					resultTitle = query[0].title;
+					searchResults = query;
+				}
+				player.addToQueue(resultUrl, false, next ? 0 : undefined);
+				alternatives = { results: searchResults, chosenUrl: resultUrl };
+			}
+
+			if (resultTitle) {
+				reportFound(interaction, { title: resultTitle, queued: player.isPlaying, next });
+			}
+
+			// start playing if the player is not playing
+			if (!player.isPlaying) {
+				dcb.log("Started to play music");
+				try {
+					const videoUrl = player.getNextQueueItem();
+					if (!videoUrl) {
+						player.startFailed(interaction.user.id);
+						return interaction.editReply(
+							misc.errorMessageObj(language),
+						);
+					}
+					const data = await createResource(videoUrl, undefined, force);
+					if (!data) {
+						player.startFailed(interaction.user.id);
+						return interaction.editReply(
+							misc.errorMessageObj(language),
+						);
+					}
+					player.playResource(data);
+					if (!resultTitle) {
+						reportFound(interaction, { title: data.title, queued: false, next });
+					}
+
+					dcb.log(`Playing Searched URL ${videoUrl}`);
+					await interaction.editReply({
+						content: languageText("playing_display", language, {
+							title: data.title,
+							url: videoUrl,
+						}),
+						flags: ["SuppressEmbeds"],
+					});
+					if (alternatives) {
+						await offerQueueAlternatives({
+							interaction,
+							player,
+							...alternatives,
+						});
+					}
+					if (data.segments && player.currentSegment()) {
+						if (player.customSetting.autoSkipSegment) {
+							await player.skipCurrentSegment();
+						} else {
+							await sendInteractionSkipMessage(interaction, player);
+						}
+					}
+					// The track is playing, not queued. Falling through to the
+					// queue reply below would overwrite "now playing" with "added
+					// to queue" and offer the search alternatives a second time.
+					return;
+				} catch (e) {
+					globalApp.err(
+						"An error occurred while trying to start playing music: ",
+						e,
+					);
+					// Nothing started (a no-op once the track is playing)
+					player.startFailed(interaction.user.id);
+					return interaction.editReply(languageText("error", language));
+				}
+			}
+
+			// respond to interaction
+			dcb.log("Searched URL and added URL to queue");
+			const baseText = isPlaylist(input)
+				? "playlist_add_to_queue"
+				: "add_to_queue";
+			const title =
+				resultTitle ??
+				(await getVideoInfo(resultUrl).catch(() => null))?.video_details
+					.title ??
+				input;
+			const reply = await interaction.editReply({
+				content: languageText(
+					next ? `${baseText}_next` : baseText,
+					language,
+					{
+						title,
+						url: resultUrl,
+					},
+				),
+				flags: ["SuppressEmbeds"],
 			});
+			if (alternatives) {
+				await offerQueueAlternatives({
+					interaction,
+					player,
+					...alternatives,
+				});
+			}
+			return reply;
+		} catch (e) {
+			player.startFailed(interaction.user.id);
+			throw e;
 		}
-		return reply;
 	},
 } as Command<SlashCommandBuilder>;
