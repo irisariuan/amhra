@@ -20,10 +20,13 @@ import {
 	WAKE_CLIPS_DIR,
 } from "../lib/voice/voiceSetting";
 
-// The player can't be loaded here (it reads data/setting.json as it is
-// imported), and the handlers below only ask it whether anything is playing.
-// Nothing is.
+// The handlers below only ask the player whether anything is playing.
+// Nothing is. mock.module lasts for the whole run, so the rest of the module
+// stays real: a partial stub breaks every later test file that imports
+// something else from it (the order of files differs between machines).
+const realCore = { ...(await import("../lib/voice/core")) };
 mock.module("../lib/voice/core", () => ({
+	...realCore,
 	getAudioPlayer: () => null,
 	getBotVoiceChannel: () => undefined,
 	getConnection: () => undefined,

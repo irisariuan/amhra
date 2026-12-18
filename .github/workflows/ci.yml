@@ -117,6 +117,12 @@ jobs:
         run: bunx tsc --noEmit
       - name: Test
         run: bun test test/
+      # All files share one module registry, so a mock.module in one file
+      # reaches every file after it. Bun takes the files in directory order,
+      # which differs between machines: the host (macOS) once failed a release
+      # this job had passed. A second order catches such leaks here.
+      - name: Test in reverse file order
+        run: bun test $(ls test/*.test.ts | sort -r | sed 's|^|./|')
 
   # The Rust binaries a host runs, built the way a release ships them: with
   # voice commands, for the machines the bot is deployed on. Runs on pull
