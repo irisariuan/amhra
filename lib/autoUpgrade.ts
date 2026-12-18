@@ -27,7 +27,7 @@ import { sweepFleetUpgrade } from "./fleet/fleet";
  * It only runs under the supervisor (which sets AMHRA_SUPERVISED): exiting is
  * how the bot asks for the swap, and without a supervisor nothing would start
  * it again. `AUTO_UPGRADE: false` in data/setting.json turns it off, leaving
- * /restart as the only way a release goes live.
+ * the dashboard's Apply update as the only way a release goes live.
  */
 export const UPGRADE_SWEEP_MS = 30_000;
 /** Two sweeps of quiet, so a /play typed during the first one still counts. */
