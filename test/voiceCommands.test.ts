@@ -286,6 +286,24 @@ describe("holding plain answers back for the model's own words", () => {
 		expect(heldReplies(interaction)?.texts).toEqual([]);
 	});
 
+	test("when the placeholder cannot be edited, the held answer goes in a new message and the follow-ups still go", async () => {
+		const { channel, sent } = fakeChannel();
+		const interaction = voiceInteraction(fakeMember(), channel, intent, { typed: true, hold: true });
+		const deferred = await interaction.deferReply();
+		// Deleted by a moderator meanwhile
+		(deferred.resource.message as unknown as { edit: () => Promise<never> }).edit = async () => {
+			throw new Error("Unknown Message");
+		};
+		await interaction.editReply({ content: "Now playing" });
+		await interaction.followUp({ content: "queued too" });
+		await heldReplies(interaction)?.release();
+		expect(sent.map((message) => message.content)).toEqual([
+			expect.any(String),
+			expect.stringContaining("Now playing"),
+			"queued too",
+		]);
+	});
+
 	test("without hold nothing is held", async () => {
 		const { channel, sent } = fakeChannel();
 		const interaction = voiceInteraction(fakeMember(), channel, intent, { typed: true });

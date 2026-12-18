@@ -9,6 +9,7 @@ import {
 	type SendableChannels,
 } from "discord.js";
 import { languageCommandName, languageText } from "../language";
+import { globalApp } from "../misc";
 import type { VoiceIntent } from "./intent";
 
 /** What a reply to an interaction may carry that a plain message may not. */
@@ -184,19 +185,38 @@ export function voiceInteraction(
 		return sending;
 	};
 
-	/** Post what was held as it would have been without holding it. */
+	/**
+	 * Post what was held as it would have been without holding it. When the
+	 * message to edit is gone (deleted, or permission lost), the answer goes in
+	 * a new one instead, and the follow-ups are posted either way; what still
+	 * failed is thrown at the end.
+	 */
 	const release = async () => {
 		if (sending) await sending.catch(() => {});
 		const answer = heldAnswer;
 		const followUps = heldFollowUps.splice(0);
 		heldAnswer = null;
+		let failed: unknown = null;
 		if (answer !== null) {
 			loading = null;
 			shown = true;
-			if (reply) await reply.edit(options({ content: answer }, true) as MessageEditOptions);
-			else await send({ content: answer });
+			try {
+				if (reply) await reply.edit(options({ content: answer }, true) as MessageEditOptions);
+				else await send({ content: answer });
+			} catch (error) {
+				globalApp.err("Editing a held answer in failed, posting it anew", error);
+				reply = await channel.send(options({ content: answer }, true)).catch((error) => {
+					failed ??= error;
+					return reply;
+				});
+			}
 		}
-		for (const text of followUps) await channel.send(options({ content: text }, false));
+		for (const text of followUps) {
+			await channel.send(options({ content: text }, false)).catch((error) => {
+				failed ??= error;
+			});
+		}
+		if (failed !== null) throw failed;
 	};
 
 	const values: Record<string, string | boolean | number | undefined> = {
@@ -274,7 +294,9 @@ export function voiceInteraction(
 			}
 			// A prompt with buttons (the sponsor skip) may wait a while for a
 			// press: what was held goes up first, so it shows now and above it.
-			if (hold && (heldAnswer !== null || heldFollowUps.length)) await release().catch(() => {});
+			if (hold && (heldAnswer !== null || heldFollowUps.length)) {
+				await release().catch((error) => globalApp.err("Posting a voice command's held answer failed", error));
+			}
 			return channel.send(options(payload, false));
 		},
 		deleteReply: async () => {
