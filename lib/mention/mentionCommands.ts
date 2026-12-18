@@ -25,7 +25,7 @@ import { mentionMemory } from "./mentionMemory";
 import { allows } from "../privacyChoices";
 import { CHAT_FETCH, type ChatMessage, chatContext } from "./chatContext";
 import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typedLanguage } from "./mentionPlan";
-import { type Outcome, replyFrom, replyPrompt } from "./naturalReply";
+import { type Outcome, replyFrom, replyPrompt, withoutLinks } from "./naturalReply";
 import { ReplyStream } from "./replyStream";
 
 /**
@@ -380,9 +380,9 @@ async function naturalAnswer(
 	for (const other of rest) await other.delete().catch(() => {});
 }
 
-/** The model's words to `member`, as shown in the chat: plain text. */
+/** The model's words to `member`, as shown in the chat: plain text, no links. */
 function answerText(member: GuildMember, said: string, language: Language) {
-	return languageText("mention_answer", language, { user: `<@${member.id}>`, answer: escapeMarkdown(said) });
+	return languageText("mention_answer", language, { user: `<@${member.id}>`, answer: escapeMarkdown(withoutLinks(said)) });
 }
 
 /**

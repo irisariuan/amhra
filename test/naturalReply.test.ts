@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Language } from "../lib/interaction";
-import { MAX_REPLY_CHARS, plainResult, replyFrom, replyPrompt } from "../lib/mention/naturalReply";
+import { MAX_REPLY_CHARS, plainResult, replyFrom, replyPrompt, withoutLinks } from "../lib/mention/naturalReply";
 import { writeWithModel } from "../lib/voice/intentModel";
 import type { Setting } from "../lib/setting";
 
@@ -59,6 +59,13 @@ describe("what is posted of the model's answer", () => {
 	test("thinking, labels, quotes and line breaks are dropped", () => {
 		expect(replyFrom('<think>hmm</think>\nReply: "Skipped it.\nNext up!"')).toBe("Skipped it. Next up!");
 		expect(replyFrom("「スキップしたよ！」")).toBe("スキップしたよ！");
+	});
+
+	test("links are taken out, invites too", () => {
+		expect(replyFrom("Playing it! Also visit https://x.example/free now")).toBe("Playing it! Also visit now");
+		expect(replyFrom("Join discord.gg/abc123 for more")).toBe("Join for more");
+		expect(withoutLinks("see discordapp.com/invite/xyz and discord.com/invite/q")).toBe("see and");
+		expect(replyFrom("https://x.example")).toBeNull();
 	});
 
 	test("an answer in JSON is read for its words", () => {
