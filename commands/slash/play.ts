@@ -267,12 +267,14 @@ export default {
 			try {
 				const videoUrl = player.getNextQueueItem();
 				if (!videoUrl) {
+					player.startFailed();
 					return interaction.editReply(
 						misc.errorMessageObj(language),
 					);
 				}
 				const data = await createResource(videoUrl, undefined, force);
 				if (!data) {
+					player.startFailed();
 					return interaction.editReply(
 						misc.errorMessageObj(language),
 					);
@@ -313,6 +315,8 @@ export default {
 					"An error occurred while trying to start playing music: ",
 					e,
 				);
+				// Nothing started (a no-op once the track is playing)
+				player.startFailed();
 				return interaction.editReply(languageText("error", language));
 			}
 		}
