@@ -140,5 +140,11 @@ export default {
 			page = Math.max(0, Math.min(pages - 1, page + (press.customId === "addbots-next" ? 1 : -1)));
 			await press.update({ content, components: render(page) }).catch(() => {});
 		});
+		// Once the buttons stop answering, show them as off
+		collector.on("end", async () => {
+			const rows = render(page);
+			for (const button of rows[rows.length - 1].components) button.setDisabled(true);
+			await interaction.editReply({ content, components: rows }).catch(() => {});
+		});
 	},
 } as Command<SlashCommandBuilder>;
