@@ -67,6 +67,9 @@ struct Source {
 	/// The next change is a join or a leave rather than a volume change, so it
 	/// takes one frame instead of a full glide.
 	snap: bool,
+	/// Waiting on its download this tick: a gap in the song, not an end, so
+	/// a glide it is in carries on afterwards.
+	stalled: bool,
 	/// Built on the first mixed frame. Opus decoding carries state from packet
 	/// to packet, so each queue needs its own.
 	decoder: Option<opus::Decoder>,
@@ -81,7 +84,7 @@ impl std::fmt::Debug for Source {
 impl Source {
 	fn new(id: &str) -> Self {
 		// Not heard yet, so its first level is a join, not a change.
-		Self { id: id.to_owned(), gain: 1.0, applied: 1.0, glide: None, snap: true, decoder: None }
+		Self { id: id.to_owned(), gain: 1.0, applied: 1.0, glide: None, snap: true, stalled: false, decoder: None }
 	}
 
 	/// The gain this frame should end at, moving towards `target` by one
@@ -195,6 +198,15 @@ impl Mixer {
 		source.snap = true;
 	}
 
+	/// Queue `id` has nothing to send this tick only because its download is
+	/// behind. Called before [`Self::mix`]; a glide it is in is kept through
+	/// the gap instead of being dropped as for a pause or a stop.
+	pub fn stall(&mut self, id: &str) {
+		if let Some(source) = self.sources.iter_mut().find(|source| source.id == id) {
+			source.stalled = true;
+		}
+	}
+
 	/// Forget a queue: its level and its decoder.
 	pub fn remove(&mut self, id: &str) {
 		self.sources.retain(|source| source.id != id);
@@ -230,6 +242,7 @@ impl Mixer {
 			// others are silent, so they fade in when they next sound.
 			self.source_mut(id);
 			for source in &mut self.sources {
+				source.stalled = false;
 				source.decoder = None;
 				source.glide = None;
 				// The one passed through is being heard at unity, so a change
@@ -245,8 +258,12 @@ impl Mixer {
 		}
 		if frames.is_empty() {
 			// Nothing is heard, so nothing is mid-glide: a level set now is
-			// simply where the next sound starts.
+			// simply where the next sound starts. A queue only stalled on its
+			// download is still mid-song, so its glide waits for it.
 			for source in &mut self.sources {
+				if std::mem::take(&mut source.stalled) {
+					continue;
+				}
 				source.glide = None;
 				source.snap = true;
 			}
@@ -270,6 +287,7 @@ impl Mixer {
 		let mut filled = 0;
 
 		for source in sources.iter_mut() {
+			source.stalled = false;
 			let Some((_, frame)) = frames.iter().find(|(id, _)| *id == source.id) else {
 				// Absent from this frame, so it fades back in rather than
 				// cutting in when it returns.
@@ -625,6 +643,30 @@ mod tests {
 		// A song starting quiet starts quiet, rather than gliding down from full.
 		let early = levels(&sent)[3] / loud;
 		assert!(early < 0.35, "three frames in it was still at {early:.2}");
+	}
+
+	#[test]
+	fn a_glide_carries_on_across_a_download_stall() {
+		let tone = crate::test_support::tone_stream(10, 16_000);
+		let glide_of = |stall: bool| {
+			let mut mixer = Mixer::new();
+			for (index, packet) in tone.iter().enumerate() {
+				if index == 5 {
+					mixer.set_master(0.25);
+				}
+				mixer.mix(&[("1", frame(packet))]).unwrap();
+			}
+			if stall {
+				mixer.stall("1");
+			}
+			mixer.mix(&[]).unwrap();
+			let source = mixer.sources.iter().find(|source| source.id == "1").unwrap();
+			(source.glide.is_some(), source.snap)
+		};
+		// A stall is a gap in the same song: the glide picks up where it was.
+		assert_eq!(glide_of(true), (true, false), "a stall must not end the glide");
+		// A pause or a stop still leaves the next level to apply at once.
+		assert_eq!(glide_of(false), (false, true));
 	}
 
 	#[test]

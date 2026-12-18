@@ -320,7 +320,10 @@ fn run(
 				}
 				match player.tick() {
 					Tick::Frame { bytes, samples } => frames.push((id.as_str(), Frame { bytes, samples })),
-					Tick::Starving => stalled = true,
+					Tick::Starving => {
+						stalled = true;
+						mixer.stall(id);
+					}
 					Tick::Held => stopped = true,
 					Tick::Idle => {}
 				}
