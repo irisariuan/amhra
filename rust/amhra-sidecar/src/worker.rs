@@ -552,6 +552,8 @@ fn apply(
 					reader.seek(start_ms);
 				}
 				queue.player.play(track_id, *reader);
+				// The packets kept for a warm-up are the old song's.
+				mixer.forget_recent(&queue.id);
 				// A track started on a queue is one to hear: it ends that
 				// queue's own pause, though not the guild's.
 				queue.paused = false;

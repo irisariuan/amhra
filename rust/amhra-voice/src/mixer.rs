@@ -207,6 +207,14 @@ impl Mixer {
 		}
 	}
 
+	/// A new track is starting on queue `id`: what it passed through before
+	/// belongs to the old song, so it must not warm the codecs for the new one.
+	pub fn forget_recent(&mut self, id: &str) {
+		if self.recent_id == id {
+			self.recent.clear();
+		}
+	}
+
 	/// Forget a queue: its level and its decoder.
 	pub fn remove(&mut self, id: &str) {
 		self.sources.retain(|source| source.id != id);
@@ -713,6 +721,19 @@ mod tests {
 		let after: Vec<Vec<u8>> =
 			new.iter().map(|packet| mixer.mix(&[("2", frame(packet))]).unwrap().unwrap().bytes.to_vec()).collect();
 		assert!(after == clean, "the old queue leaked into the next after a removal");
+	}
+
+	#[test]
+	fn a_new_track_on_the_same_queue_forgets_the_old_packets() {
+		let old = crate::test_support::tone_stream(5, 30_000);
+		let mut mixer = Mixer::new();
+		for packet in &old {
+			mixer.mix(&[("1", frame(packet))]).unwrap();
+		}
+		mixer.forget_recent("2");
+		assert_eq!(mixer.recent.len(), WARM_FRAMES, "another queue's new track leaves these alone");
+		mixer.forget_recent("1");
+		assert!(mixer.recent.is_empty(), "the old song must not warm up the new one");
 	}
 
 	#[test]
