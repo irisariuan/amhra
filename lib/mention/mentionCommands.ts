@@ -369,7 +369,12 @@ async function naturalAnswer(
 	const payload = { content, ...QUIET };
 	const edited = target ? await target.edit(payload).catch(() => null) : null;
 	if (!edited) {
-		await message.reply(payload).catch(() => {});
+		const posted = await message.reply(payload).catch(() => null);
+		// Neither way worked: the fixed answers, rather than nothing at all
+		if (!posted) {
+			for (const each of kept) await each.release().catch((error) => globalApp.err("Posting a mention command's answer failed", error));
+			return;
+		}
 		if (target) rest.push(target);
 	}
 	for (const other of rest) await other.delete().catch(() => {});
