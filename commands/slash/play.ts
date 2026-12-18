@@ -178,7 +178,7 @@ export default {
 					playlist = await getYouTubePlaylist(input);
 				} catch (e) {
 					globalApp.err("Failed to read playlist: ", e);
-					player.startFailed();
+					player.startFailed(interaction.user.id);
 					return interaction.editReply(
 						languageText("error", language),
 					);
@@ -187,7 +187,7 @@ export default {
 			}
 
 			if (!playlist.videos.length) {
-				player.startFailed();
+				player.startFailed(interaction.user.id);
 				return interaction.editReply(
 					languageText("empty_playlist", language),
 				);
@@ -218,7 +218,7 @@ export default {
 					queue,
 				});
 				if ("entry" in result) {
-					player.startFailed();
+					player.startFailed(interaction.user.id);
 					return interaction.editReply({
 						content: languageText("schedule_premiere_added", language, {
 							title: result.entry.title,
@@ -243,7 +243,7 @@ export default {
 			} else {
 				const query = await searchYouTube(input);
 				if (!query.length) {
-					player.startFailed();
+					player.startFailed(interaction.user.id);
 					return interaction.editReply(
 						misc.errorMessageObj(language),
 					);
@@ -267,14 +267,14 @@ export default {
 			try {
 				const videoUrl = player.getNextQueueItem();
 				if (!videoUrl) {
-					player.startFailed();
+					player.startFailed(interaction.user.id);
 					return interaction.editReply(
 						misc.errorMessageObj(language),
 					);
 				}
 				const data = await createResource(videoUrl, undefined, force);
 				if (!data) {
-					player.startFailed();
+					player.startFailed(interaction.user.id);
 					return interaction.editReply(
 						misc.errorMessageObj(language),
 					);
@@ -316,7 +316,7 @@ export default {
 					e,
 				);
 				// Nothing started (a no-op once the track is playing)
-				player.startFailed();
+				player.startFailed(interaction.user.id);
 				return interaction.editReply(languageText("error", language));
 			}
 		}
