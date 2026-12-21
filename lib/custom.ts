@@ -47,6 +47,7 @@ import { Language } from "./interaction";
 import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHistory";
 import { topUpRadio } from "./voice/suggest";
 import { announceBanned, songBanFor, songFacts } from "./songBan";
+import { announceRefused, cachedVerdict, reviewAfterStart, reviewSongOf } from "./aiReview";
 
 const setting = readSetting();
 
@@ -717,9 +718,16 @@ export class CustomAudioPlayer extends AudioPlayer {
 			this.guildId,
 			songFacts(resource.url, resource.title, resource.videoId ?? resource.details?.id),
 		);
-		if (banned) {
-			dcb.log(`Not playing ${resource.url} in ${this.guildId}: banned (${banned.scope} ${banned.ban.id})`);
-			announceBanned(this, resource.title, banned);
+		// AI review already found it breaks this server's rules (lib/aiReview.ts)
+		const refused = banned ? null : cachedVerdict(this.guildId, reviewSongOf(resource));
+		if (banned || refused?.allow === false) {
+			if (banned) {
+				dcb.log(`Not playing ${resource.url} in ${this.guildId}: banned (${banned.scope} ${banned.ban.id})`);
+				announceBanned(this, resource.title, banned);
+			} else if (refused) {
+				dcb.log(`Not playing ${resource.url} in ${this.guildId}: refused by AI review`);
+				announceRefused(this, resource.title, refused);
+			}
 			// Opened for nothing: let the download and decode behind it go
 			resource.stream?.stream.destroy();
 			this.endPlayback();
@@ -760,6 +768,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 		this.clearSongTimeouts();
 		this.updateSongTimeouts();
+		// Reviewed while it plays, never before: nothing waits on the model
+		if (!replay) reviewAfterStart(this, resource);
 		return true;
 	}
 

@@ -837,5 +837,7 @@
 	"SONG_BAN_REFUSED": "**{title}** はこのサーバーで再生禁止{until}のため、追加しませんでした",
 	"SONG_BAN_REFUSED_GLOBAL": "**{title}** はこのボット全体で再生禁止{until}のため、追加しませんでした",
 	"SONG_BAN_PLAYLIST_ALL": "このプレイリストの曲はすべて再生禁止のため、何も追加しませんでした",
-	"SONG_BAN_PLAYLIST_SOME": "再生禁止の曲を {count} 曲除外しました"
+	"SONG_BAN_PLAYLIST_SOME": "再生禁止の曲を {count} 曲除外しました",
+	"AI_REVIEW_SKIPPED": "**{title}** はAI審査でこのサーバーの曲ルールに違反すると判断されたため、スキップしました",
+	"AI_REVIEW_SKIPPED_REASON": "**{title}** はAI審査でこのサーバーの曲ルールに違反すると判断されたため、スキップしました（{reason}）"
 }

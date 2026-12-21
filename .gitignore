@@ -21,6 +21,10 @@ data/guildSetting.json
 data/guildSetting.json.tmp
 data/songBans.json
 data/songBans.json.tmp
+data/aiReview.json
+data/aiReview.json.tmp
+data/aiReviewCache.json
+data/aiReviewCache.json.tmp
 data/userSetting.json
 data/userSetting.json.tmp
 data/botPresence.json

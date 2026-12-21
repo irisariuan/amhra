@@ -7,6 +7,7 @@ import { isCached } from "./cache";
 import { nativeFetchBin } from "./nativeFetch";
 import { planArm } from "./nativePlan";
 import { mayArm } from "../songBan";
+import { knownRefused } from "../aiReview";
 import { gapBefore } from "./queuePlan";
 import { dropExtraQueues, findQueue } from "./queues";
 import { JoinRefused, runningFleet, type HelperSeat } from "../fleet/fleet";
@@ -535,7 +536,9 @@ export function armNext(player: CustomAudioPlayer) {
 	// Nor can a banned one: the sidecar would start it before playResource
 	// had the chance to pass it over.
 	const armable =
-		next && !next.seek && !gapBefore("song", player.gapMs, next) && mayArm(player.guildId, next.url);
+		next && !next.seek && !gapBefore("song", player.gapMs, next) &&
+		mayArm(player.guildId, next.url) &&
+		!knownRefused(player.guildId, next.url);
 	const plan = planArm(armable ? armableTrackId(next.url) : null, playback.armed);
 	const guildId = player.guildId;
 	const key = player.voiceKey;

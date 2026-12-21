@@ -680,5 +680,7 @@
 	"SONG_BAN_REFUSED": "**{title}** is banned in this server {until}, so it was not added",
 	"SONG_BAN_REFUSED_GLOBAL": "**{title}** is banned on this bot {until}, so it was not added",
 	"SONG_BAN_PLAYLIST_ALL": "Every song in this playlist is banned here, so nothing was added",
-	"SONG_BAN_PLAYLIST_SOME": "Left out {count} banned song(s)"
+	"SONG_BAN_PLAYLIST_SOME": "Left out {count} banned song(s)",
+	"AI_REVIEW_SKIPPED": "Skipped **{title}**: AI review found it breaks this server's song rules",
+	"AI_REVIEW_SKIPPED_REASON": "Skipped **{title}**: AI review found it breaks this server's song rules ({reason})"
 }
