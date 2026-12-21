@@ -143,7 +143,7 @@ function serverView(client: CustomClient, id: string, actor: ServerActor, viewer
 					.sort((a, b) => b.position - a.position)
 					.map((role) => ({ id: role.id, name: role.name, color: role.hexColor }))
 			: [],
-		// The server's text channels, for the text channel settings (moderation)
+		// The server's text channels, for the channel settings
 		guildChannels: textChannelsFor(guild, actor, viewer),
 		// The voice channels this person may pick from, for settings that pick one (24/7 mode)
 		voiceChannels: guild

@@ -119,10 +119,10 @@ export function isRoleFlag(flag: unknown): flag is RoleFlag {
 
 interface Spec {
 	/**
-	 * "textChannel" is one text channel's id, "textChannels" a list of them
-	 * (moderation); "channel" is one of the server's voice channels, by id (24/7 mode).
+	 * "channel" is one of the server's voice channels, by id; "textChannel" is one
+	 * text channel's id, "textChannels" a list of them. All belong to one server.
 	 */
-	type: "boolean" | "integer" | "number" | "enum" | "textChannel" | "textChannels" | "channel";
+	type: "boolean" | "integer" | "number" | "enum" | "channel" | "textChannel" | "textChannels";
 	/** Means something only in one server, such as a channel: not set for every server. */
 	serverOnly?: boolean;
 	/** The chunk it is shown and permitted under */
@@ -338,7 +338,6 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		chunk: "voice",
 		label: "24/7 channel",
 		description: "The voice channel 24/7 mode stays in. The bot goes back to it after a restart, and after it was used somewhere else. Unset, it stays wherever it is.",
-		serverOnly: true,
 	},
 };
 
@@ -509,7 +508,7 @@ export function applyServerPatch(
 	for (const key of [...Object.keys(values), ...unset]) {
 		if (!isServerSettingKey(key)) return { error: `${key} is not a server setting`, status: 400 };
 		// Channels are one server's own: no id means the same channel in two servers
-		if (scope === "global" && SERVER_SETTINGS[key].serverOnly && key in values) {
+		if (scope === "global" && (SERVER_SETTINGS[key].serverOnly || SERVER_SETTINGS[key].type === "channel") && key in values) {
 			return { error: `${key} is set one server at a time`, status: 400 };
 		}
 		if (actor.webAdmin) continue;

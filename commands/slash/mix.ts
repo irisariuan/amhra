@@ -33,7 +33,7 @@ import { MAX_GAP_MS } from "../../lib/voice/queuePlan";
 import type { CustomAudioPlayer } from "../../lib/custom";
 import { offerTrackAlternatives } from "../../lib/voice/searchPick";
 import { QUEUE_OPTION, queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
-import { addAllowance, djRefused, guildMemberOf, memberIsDj, noteAdded } from "../../lib/moderation";
+import { addAllowance, cappedVolume, djRefused, guildMemberOf, memberIsDj, noteAdded } from "../../lib/moderation";
 
 /** Songs shown under each track by `/mix list`, so a long queue fits a message. */
 const LIST_QUEUE_SHOWN = 5;
@@ -224,13 +224,19 @@ export default {
 				return interaction.reply({ content: allowance.refusal, allowedMentions: { parse: [] } });
 			}
 			const input = interaction.options.getString("search", true);
-			const volume = interaction.options.getNumber("volume");
+			const asked = interaction.options.getNumber("volume");
+			// Held under the server's cap, as /volume is
+			const volume = asked === null ? null : cappedVolume(guildId, asked);
 			const gap = interaction.options.getNumber("gap");
 			// A number that is not a queue yet starts one under it
 			const number = queueOf(interaction) ?? undefined;
 			const track = number === undefined ? undefined : trackAt(guildId, number);
 			if (isPlaylist(input))
 				return interaction.reply(languageText("mix_video_only", language));
+			// Changing an existing queue's volume or gap is a DJ's, as /mix volume and /mix gap are
+			if (track && (volume !== null || gap !== null) && djRefused(guildId, guildMemberOf(interaction.guild, interaction.user))) {
+				return interaction.reply({ content: languageText("dj_only_command", language) });
+			}
 			if (!track && isFull(guildId))
 				return interaction.reply(languageText("mix_full", language));
 
@@ -328,7 +334,7 @@ export default {
 		}
 
 		if (subcommand === "main") {
-			const volume = interaction.options.getNumber("volume", true);
+			const volume = cappedVolume(guildId, interaction.options.getNumber("volume", true));
 			getAudioPlayer(client, guildId, interaction.channel, language)?.setMainVolume(volume);
 			return interaction.reply(languageText("mix_main_set", language, { volume }));
 		}
@@ -386,7 +392,7 @@ export default {
 		}
 
 		// volume
-		const volume = interaction.options.getNumber("volume", true);
+		const volume = cappedVolume(guildId, interaction.options.getNumber("volume", true));
 		setTrackVolume(track, volume);
 		return interaction.reply(languageText("mix_volume_set", language, { track: index, volume }));
 	},
