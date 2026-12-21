@@ -29,6 +29,8 @@ import {
 import { SongEditType } from "./event";
 import { SongEditRequest } from "./schema";
 import { topUpRadio } from "../voice/suggest";
+import { isMusicLink, readMusicLink, resolveMusicLink } from "../musicLinks";
+import { firstMatch, queueRestOfLink } from "../voice/musicLinkQueue";
 
 export async function handleSongInterruption(
 	client: CustomClient,
@@ -126,6 +128,43 @@ export async function handleSongInterruption(
 			break;
 		}
 		case SongEditType.AddPlaylist: {
+			if (isMusicLink(data.detail.url)) {
+				// Spotify or Apple Music: the first song is found on YouTube
+				// now, the rest in order once it plays (lib/voice/musicLinkQueue.ts)
+				const link = await resolveMusicLink(data.detail.url);
+				const listing = link
+					? await readMusicLink(link).catch((error) => {
+							globalApp.err(`Failed to read ${link.url} from dashboard: `, error);
+							return null;
+						})
+					: null;
+				if (!listing) return 502;
+				if (!listing.tracks.length) return 400;
+				const first = await firstMatch(listing.tracks);
+				if (!first) return 404;
+				player.addToQueue(first.video.url, false, data.detail.next ? 0 : undefined);
+				dcb.log(`Added ${listing.link.url} (${listing.tracks.length} songs) from dashboard to queue`);
+				if (!player.isPlaying) {
+					const next = player.shiftQueue();
+					if (!next) return 400;
+					const res = await createResource(next.url, next.seek, data.detail.force);
+					if (!res) {
+						globalApp.err("Failed to create resource");
+						return 500;
+					}
+					if (next.resumed) res.resumed = true;
+					player.playResource(res);
+					dcb.log("Started playing song from queue");
+				}
+				void queueRestOfLink({
+					player,
+					listing,
+					first,
+					next: !!data.detail.next,
+					language: player.currentLanguage,
+				}).catch((error) => globalApp.err("Failed to queue the rest of a music link: ", error));
+				break;
+			}
 			let playlist: Awaited<ReturnType<typeof getYouTubePlaylist>>;
 			try {
 				playlist = await getYouTubePlaylist(data.detail.url);

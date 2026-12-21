@@ -34,6 +34,8 @@ import {
 import { readSetting } from "../../lib/setting";
 import { reportFound } from "../../lib/voice/voiceInteraction";
 import { queueOf, queueOption, queueRefusal, respondQueues } from "../../lib/voice/queueOption";
+import { isMusicLink, readMusicLink, resolveMusicLink } from "../../lib/musicLinks";
+import { firstMatch, queueRestOfLink } from "../../lib/voice/musicLinkQueue";
 
 const setting = readSetting();
 
@@ -169,10 +171,62 @@ export default {
 				results: YouTubeVideo[];
 				chosenUrl: string;
 			} | null = null;
+			// Whether a whole set was queued, for the wording of the reply
+			let queuedList = false;
+			// Spotify or Apple Music: the songs still to be found on YouTube, and
+			// the line telling the user they are on their way
+			let laterSongs: (() => void) | null = null;
+			let musicNote = "";
 			// Checked before the video case: a link shared from an open playlist is a
 			// watch URL carrying `list=`, and reading it as a single video would
 			// queue one song where the whole set was asked for
-			if (isPlaylist(input)) {
+			if (isMusicLink(input)) {
+				// Neither service can be streamed, so each song is found on
+				// YouTube. The first is found now, to start playing; the rest
+				// are found and queued in order once the reply is out.
+				const link = await resolveMusicLink(input);
+				const listing = link ? await readMusicLink(link).catch((error) => {
+					globalApp.err(`Failed to read ${link.url}: `, error);
+					return null;
+				}) : null;
+				if (!listing) {
+					player.startFailed(interaction.user.id);
+					return interaction.editReply(languageText("music_link_unreadable", language));
+				}
+				if (!listing.tracks.length) {
+					player.startFailed(interaction.user.id);
+					return interaction.editReply(languageText("empty_playlist", language));
+				}
+				const first = await firstMatch(listing.tracks);
+				if (!first) {
+					player.startFailed(interaction.user.id);
+					return interaction.editReply(
+						languageText(listing.tracks.length > 1 ? "music_link_no_matches" : "music_link_no_match", language),
+					);
+				}
+				player.addToQueue(first.video.url, false, next ? 0 : undefined);
+				if (listing.link.kind === "track") {
+					resultUrl = first.video.url;
+					resultTitle = first.video.title;
+				} else {
+					queuedList = true;
+					resultUrl = listing.link.url;
+					resultTitle = listing.title || first.video.title;
+					const rest = listing.tracks.length - first.index - 1;
+					if (rest > 0) {
+						musicNote = `\n${languageText("music_link_matching", language, { count: rest })}`;
+					}
+					laterSongs = () =>
+						void queueRestOfLink({
+							interaction,
+							player,
+							listing,
+							first,
+							next,
+							language,
+						}).catch((error) => globalApp.err("Failed to queue the rest of a music link: ", error));
+				}
+			} else if (isPlaylist(input)) {
 				let playlist: YouTubePlaylist;
 				const cached = client.cache.get(input);
 				if (cached?.isPlaylist()) {
@@ -201,6 +255,7 @@ export default {
 					false,
 					next ? 0 : undefined,
 				);
+				queuedList = true;
 				resultUrl = playlist.url;
 				resultTitle = playlist.title;
 			} else if (isVideo(input)) {
@@ -290,12 +345,14 @@ export default {
 
 					dcb.log(`Playing Searched URL ${videoUrl}`);
 					await interaction.editReply({
-						content: languageText("playing_display", language, {
-							title: data.title,
-							url: videoUrl,
-						}),
+						content:
+							languageText("playing_display", language, {
+								title: data.title,
+								url: videoUrl,
+							}) + musicNote,
 						flags: ["SuppressEmbeds"],
 					});
+					laterSongs?.();
 					if (alternatives) {
 						await offerQueueAlternatives({
 							interaction,
@@ -327,7 +384,7 @@ export default {
 
 			// respond to interaction
 			dcb.log("Searched URL and added URL to queue");
-			const baseText = isPlaylist(input)
+			const baseText = queuedList
 				? "playlist_add_to_queue"
 				: "add_to_queue";
 			const title =
@@ -336,16 +393,18 @@ export default {
 					.title ??
 				input;
 			const reply = await interaction.editReply({
-				content: languageText(
-					next ? `${baseText}_next` : baseText,
-					language,
-					{
-						title,
-						url: resultUrl,
-					},
-				),
+				content:
+					languageText(
+						next ? `${baseText}_next` : baseText,
+						language,
+						{
+							title,
+							url: resultUrl,
+						},
+					) + musicNote,
 				flags: ["SuppressEmbeds"],
 			});
+			laterSongs?.();
 			if (alternatives) {
 				await offerQueueAlternatives({
 					interaction,

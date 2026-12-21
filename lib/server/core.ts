@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import chalk from "chalk";
 import express, { type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
+import { isMusicLink, readMusicLink, resolveMusicLink } from "../musicLinks";
 import {
 	getYouTubePlaylist,
 	getYouTubeVideoInfo,
@@ -709,6 +710,32 @@ export async function initServer(client: CustomClient) {
 		auth(Permission.User),
 		basicCheckBuilder(["url"]),
 		async (req, res) => {
+			if (req.body.url && isMusicLink(req.body.url)) {
+				// A Spotify or Apple Music link, previewed by its songs' names.
+				// They have no YouTube link until they are queued, so `url`
+				// and `id` are empty.
+				const link = await resolveMusicLink(req.body.url);
+				if (!link) return res.sendStatus(400);
+				try {
+					const listing = await readMusicLink(link);
+					return res.json({
+						url: listing.link.url,
+						title: listing.title,
+						source: listing.link.service,
+						videos: listing.tracks.map((track) => ({
+							id: "",
+							url: "",
+							title: track.title,
+							durationInSec: track.durationSec,
+							channel: { name: track.artists.join(", "), url: "" },
+							thumbnails: [],
+						})),
+					});
+				} catch (error) {
+					exp.error(`Failed to read ${link.url}: ${error}`);
+					return res.sendStatus(502);
+				}
+			}
 			if (!req.body.url || !isYouTubePlaylist(req.body.url)) {
 				return res.sendStatus(400);
 			}

@@ -34,6 +34,13 @@ export const SECRET_NAMES = {
 	 * so the helpers would need adding again.
 	 */
 	HELPER_TOKEN_KEY: "HELPER_TOKEN_KEY",
+	/**
+	 * Optional Spotify app credentials (developer.spotify.com). With them,
+	 * Spotify playlist links list every song; without them, the public embed
+	 * page is read, which stops at about the first hundred.
+	 */
+	SPOTIFY_CLIENT_ID: "SPOTIFY_CLIENT_ID",
+	SPOTIFY_CLIENT_SECRET: "SPOTIFY_CLIENT_SECRET",
 } as const;
 
 export type SecretName = keyof typeof SECRET_NAMES;
