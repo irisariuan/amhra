@@ -53,16 +53,23 @@ export function namesUnreadReason(client: Client): Unread | null {
  * bot logs in without it, as it always could.
  */
 export async function enableContentIntent(client: Client, token: string, log: (text: string) => void) {
+	// Kept so it can be cleared once the race is over.
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		client.rest.setToken(token);
 		const app = (await Promise.race([
 			client.rest.get(Routes.currentApplication()),
-			new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), 10_000)),
+			new Promise((_, reject) => {
+				timer = setTimeout(() => reject(new Error("timed out")), 10_000);
+			}),
 		])) as { flags?: number };
 		allowed = contentIntentAllowed(app.flags);
 	} catch (error) {
 		log(`Could not ask Discord whether the Message Content Intent is on (${String(error)}); the bot will not hear its name in plain messages`);
 		return;
+	} finally {
+		// Do not leave a 10 s timer behind after a quick answer.
+		clearTimeout(timer);
 	}
 	if (!allowed) {
 		log("Message Content Intent is off in the Discord developer portal, so the bot will not hear its name in plain messages (\"Amhra, skip\"). Turn it on under Bot, then restart");
