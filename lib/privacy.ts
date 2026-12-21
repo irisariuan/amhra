@@ -16,6 +16,7 @@ import { forgetVoiceMemory } from "./voice/voiceCommands";
 import { clipKeepDays, clipsOf, forgetClips, sweepClips, syncClipConsent } from "./voice/wakeClips";
 import { collectsWakeClips } from "./voice/voiceSetting";
 import { readSetting } from "./setting";
+import { pruneLogs } from "./log/prune";
 
 /**
  * What each person lets the bot keep about them, and the means to see it,
@@ -128,7 +129,8 @@ let sweeping: ReturnType<typeof setInterval> | null = null;
 
 /**
  * Delete what is past its keep, now and every six hours: wake clips after
- * `VOICE_WAKE_CLIP_DAYS` (90 unless set), command use after 90 days.
+ * `VOICE_WAKE_CLIP_DAYS` (90 unless set), command use after 90 days, log
+ * lines after 30 days.
  */
 export function startPrivacySweeps() {
 	if (sweeping) return;
@@ -137,6 +139,7 @@ export function startPrivacySweeps() {
 			const deleted = sweepClips();
 			if (deleted) dcb.log(`Deleted ${deleted} wake clip(s) past their keep or no longer agreed to`);
 			pruneUsage();
+			pruneLogs();
 		} catch (error) {
 			globalApp.warn(`Privacy sweep failed: ${error}`);
 		}
