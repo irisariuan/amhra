@@ -33,9 +33,17 @@ function main() {
 			console.log("The supervisor starts the bot within about 10 seconds.");
 			return;
 		}
-		case "cancel":
-			console.log(cancelScheduled() ? "Cancelled the scheduled one-off window." : "No one-off window was scheduled.");
+		case "cancel": {
+			const cancelled = cancelScheduled();
+			console.log(
+				cancelled === "scheduled"
+					? "Cancelled the scheduled one-off window."
+					: cancelled === "over"
+						? "The one-off window had already ended; removed what was left of it."
+						: "No one-off window was scheduled.",
+			);
 			return;
+		}
 		default:
 			console.error("Usage: bun tools/maintenance.ts [status|end|cancel]");
 			process.exit(1);

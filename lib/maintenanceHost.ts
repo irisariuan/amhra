@@ -1,4 +1,4 @@
-import { type DeployState, updateDeployState } from "./deploy";
+import { type DeployState, readDeployState, updateDeployState } from "./deploy";
 
 /**
  * Ending maintenance from the bot's own computer (tools/maintenance.ts), for
@@ -33,6 +33,9 @@ export function describe(state: DeployState | null, now = Date.now()): string[] 
 
 /** Ends the window under way. Returns its old end, or null when there was none. */
 export function endNow(now = Date.now()): number | null {
+	// Nothing to end: leave the file alone (it may not even be the bot's).
+	const current = when(readDeployState()?.maintenanceUntil);
+	if (current === null || current <= now) return null;
 	let ended: number | null = null;
 	updateDeployState((s) => {
 		const until = when(s.maintenanceUntil);
@@ -48,11 +51,19 @@ export function endNow(now = Date.now()): number | null {
 	return ended;
 }
 
-/** Drops the scheduled one-off window. Returns whether there was one. */
-export function cancelScheduled(): boolean {
-	let had = false;
+/**
+ * Drops the scheduled one-off window. Returns "scheduled" when one was still
+ * to come or under way, "over" when only a leftover whose time had passed was
+ * removed, and null when there was none.
+ */
+export function cancelScheduled(now = Date.now()): "scheduled" | "over" | null {
+	if (!readDeployState()?.maintenance) return null;
+	let had: "scheduled" | "over" | null = null;
 	updateDeployState((s) => {
-		had = Boolean(s.maintenance);
+		const once = s.maintenance;
+		if (!once) return s;
+		const start = when(once.start);
+		had = start !== null && start + once.minutes * 60_000 > now ? "scheduled" : "over";
 		return { ...s, maintenance: undefined };
 	});
 	return had;
