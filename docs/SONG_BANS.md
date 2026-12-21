@@ -17,8 +17,8 @@ Stored in `data/songBans.json`. Who may change them: anyone holding the server's
 Playback chunk (server admins, roles given Playback); for every server, web admins
 with the Servers flag.
 
-API: `GET/POST /api/servers/:id/bans`, `PATCH/DELETE /api/servers/:id/bans/:banId`
-(`:id` is a server id or `global`). POST/PATCH take `{ kind, value, until, reason }`,
+API: `GET/POST /api/servers/:id/bans`, `POST/DELETE /api/servers/:id/bans/:banId` (POST edits)
+(`:id` is a server id or `global`). Add and edit take `{ kind, value, until, reason }`,
 `until` in epoch ms or null.
 
 ## AI review (`lib/aiReviewPlan.ts`, `lib/aiReview.ts`)

@@ -16,7 +16,7 @@ import { auth, getRequestAccount } from "./auth";
 import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
 
 /**
- * Song bans for the dashboard: GET to list, POST to add, PATCH to change
+ * Song bans for the dashboard: GET to list, POST to add, POST to /bans/:banId to change
  * one (pattern, end, reason), DELETE to lift.
  *
  * Anyone who may open a server's settings may see its bans; changing them
@@ -88,7 +88,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 		}
 	});
 
-	app.patch("/api/servers/:id/bans/:banId", jsonParser, auth(Permission.User, false), async (req, res) => {
+	app.post("/api/servers/:id/bans/:banId", jsonParser, auth(Permission.User, false), async (req, res) => {
 		const id = req.params.id as string;
 		const banId = req.params.banId as string;
 		if (!SERVER_ID.test(id) || !BAN_ID.test(banId)) return res.sendStatus(400);
