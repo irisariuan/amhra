@@ -134,7 +134,7 @@ async function advance(player: CustomAudioPlayer) {
 }
 
 /** Take the head of a queue and play it. */
-async function playNext(player: CustomAudioPlayer) {
+export async function playNext(player: CustomAudioPlayer) {
 	try {
 		const next = player.shiftQueue();
 		const nextUrl = next?.url;

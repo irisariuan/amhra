@@ -1,3 +1,4 @@
+import type { Guild } from "discord.js";
 import type { Express, Response } from "express";
 import bodyParser from "body-parser";
 import { getLinkedDiscordId, getLinkedUserGuilds } from "../auth/discord";
@@ -92,7 +93,7 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 				max: spec.max ?? null,
 				options: spec.options ?? null,
 				// Why the setting cannot work as things stand, whatever it is set to
-				note: settingNote(client, key),
+				note: settingNote(client, key, guild, scope === "server" ? (stored[key] ?? null) : null),
 				value: stored[key] ?? null,
 				inherited: (fromGlobal ? global[key] : base) ?? null,
 				inheritedFrom: fromGlobal ? "global" : "default",
@@ -119,11 +120,34 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 					.sort((a, b) => b.position - a.position)
 					.map((role) => ({ id: role.id, name: role.name, color: role.hexColor }))
 			: [],
+		// The server's voice channels, for settings that pick one (24/7 mode)
+		voiceChannels: guild
+			? guild.channels.cache
+					.filter((channel) => channel.isVoiceBased())
+					.sort((a, b) => ("position" in a && "position" in b ? a.position - b.position : 0))
+					.map((channel) => ({ id: channel.id, name: channel.name }))
+			: [],
 	};
 }
 
 /** What stops a setting from working on this bot: a code for translations, and its English. */
-function settingNote(client: CustomClient, key: ServerSettingKey): { code: string; text: string } | null {
+function settingNote(
+	client: CustomClient,
+	key: ServerSettingKey,
+	guild: Guild | undefined,
+	value: unknown,
+): { code: string; text: string } | null {
+	if (SERVER_SETTINGS[key].type === "channel") {
+		if (!guild || typeof value !== "string") return null;
+		const channel = guild.channels.cache.get(value);
+		if (!channel?.isVoiceBased()) {
+			return { code: "channelGone", text: "Not working: this channel no longer exists." };
+		}
+		if (!channel.joinable) {
+			return { code: "channelLocked", text: "Not working: the bot may not join this channel." };
+		}
+		return null;
+	}
 	if (key !== "mentionByName") return null;
 	if (settingJson().MENTION_COMMANDS === false) {
 		return { code: "mentionsOff", text: "Not working: mention commands are off for the whole bot (MENTION_COMMANDS)." };
