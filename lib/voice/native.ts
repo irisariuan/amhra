@@ -260,7 +260,6 @@ function dropHelperPlayer(key: string) {
 	return player;
 }
 
-/** The main bot's connection in a server. */
 /** The voice channel a queue plays in, on either backend; null if not known. */
 export function voiceChannelOf(player: CustomAudioPlayer): string | null {
 	return (
@@ -270,6 +269,7 @@ export function voiceChannelOf(player: CustomAudioPlayer): string | null {
 	);
 }
 
+/** The main bot's connection in a server. */
 export function getNativeConnection(guildId: string) {
 	return connections.get(guildId);
 }

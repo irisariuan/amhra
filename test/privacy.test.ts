@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agree } from "../lib/agreement";
 import { exportUserData, forget, privacyReport, setPrivacy } from "../lib/privacy";
 import { flushModLog, modLog, useModLogDir } from "../lib/modLog";
 import {
@@ -35,6 +36,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 describe("privacy choices", () => {
 	test("listen history, usage history and voice clips are on by default; log words are off", () => {
 		expect(PRIVACY_DEFAULTS).toEqual({
+			voiceCommands: true,
 			listenHistory: true,
 			usageHistory: true,
 			wakeClips: true,
@@ -177,6 +179,13 @@ describe("report, export and forget", () => {
 		const report = privacyReport("300");
 		expect(report.choices.listenHistory).toBe(true);
 		expect(report.stored).toEqual({ listens: 1, uses: 1, clips: 0 });
+	});
+
+	test("the report says voice commands wait until they agree", () => {
+		expect(privacyReport("310").agreed).toBe(false);
+		expect(privacyReport("310").choices.voiceCommands).toBe(true);
+		agree("310");
+		expect(privacyReport("310").agreed).toBe(true);
 	});
 
 	test("the export holds everything", () => {

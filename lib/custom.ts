@@ -570,7 +570,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (this.queueId !== 1) return choices;
 		if (serverValue(this.guildId, "autoSkip")) choices.autoSkipSegment = true;
 		// Radio stays with the main bot; a helper's player is reset with this too
-		if (serverValue(this.guildId, "radio") && !this.helper) choices.autoSuggest = true;
+		// 24/7 mode keeps the radio going, so it starts on there too
+		if ((serverValue(this.guildId, "radio") || serverValue(this.guildId, "alwaysOn")) && !this.helper) {
+			choices.autoSuggest = true;
+		}
 		// Loop repeats a song, and there is none yet: it goes on with the first.
 		this.loopFromStart = serverValue(this.guildId, "loop") === true;
 		return choices;
@@ -717,6 +720,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 	/** Why the last track handed to playResource was not started, as shown to people. */
 	lastRefusal: string | null = null;
+	/** A radio pick was refused, and logged, since the last track started. */
+	private radioRefusalNoted = false;
 
 	/**
 	 * Start a track on this queue. A song banned here (lib/songBan.ts), one AI
@@ -741,6 +746,11 @@ export class CustomAudioPlayer extends AudioPlayer {
 			!banned && !aiNo && !limited && !long && !again &&
 			resource.details?.ageRestricted === true &&
 			serverValue(this.guildId, "blockAgeRestricted") === true;
+		// A radio pick refused again before anything played (24/7 mode retries
+		// every few minutes): logged and announced once a streak, not each try
+		const radioPick = isRadioPick(this.guildId, resource.url);
+		const repeat = radioPick && this.radioRefusalNoted;
+		if (repeat) announce = false;
 		const notice = banned
 			? announceBanned(this, resource.title, banned, announce)
 			: refused?.allow === false
@@ -763,7 +773,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 						: long
 							? "too_long"
 							: "age_restricted";
-			modLog(this.guildId, why, {
+			if (radioPick) this.radioRefusalNoted = true;
+			if (!repeat) modLog(this.guildId, why, {
 				title: resource.title,
 				url: resource.url,
 				...(banned
@@ -784,6 +795,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			!this.nowPlaying
 		)
 			this.playCounter++;
+		this.radioRefusalNoted = false;
 		this.nowPlaying = resource;
 		this.isPlaying = true;
 		this.isPaused = false;

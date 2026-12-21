@@ -46,6 +46,12 @@ export interface UserSetting {
 	startRadio?: boolean;
 	startLoop?: boolean;
 	startAutoSkip?: boolean;
+	/**
+	 * When they agreed to the Terms of Service and the Privacy Policy, in ms:
+	 * their first command, or the button under the voice channel's notice.
+	 * Unset, they are not an Amhra user yet (lib/agreement.ts).
+	 */
+	agreedAt?: number;
 	/** Their old per-account Settings row was copied in (lib/personalSettings.ts `fromAccountSetting`). */
 	importedAccountSetting?: boolean;
 }

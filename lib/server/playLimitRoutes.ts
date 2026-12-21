@@ -2,7 +2,7 @@ import type { Account } from "@prisma/client";
 import type { Express, Response } from "express";
 import bodyParser from "body-parser";
 import type { CustomClient } from "../custom";
-import { Permission } from "../db/account";
+import { hasPermission, Permission } from "../db/account";
 import { GLOBAL_SERVER_ID } from "../guildSetting";
 import { exp } from "../misc";
 import { aiReviewLevel, modelConfigured } from "../aiReview";
@@ -25,25 +25,33 @@ import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
  *
  * Changing them takes the Playback chunk; "global" takes the Servers flag.
  * A topic limit on a server needs AI review allowed there, since it asks
- * the bot's model about every song.
+ * the bot's model about every song; on "global" it takes the AiReview flag.
  */
 
 const LIMIT_ID = /^[\w-]{1,64}$/;
 
 const mayEdit = (actor: ServerActor) => holdsChunk(actor, "playback");
 
-const topicsAllowed = (id: string) =>
-	id === "global" || isAllowed(aiReviewLevel(id), aiReviewLevel(GLOBAL_SERVER_ID));
+/**
+ * Whether topic limits may be set here. Every server's topic limits make the
+ * model judge every song on every server, so "global" takes the AiReview flag,
+ * the same as switching AI review on.
+ */
+export const topicsAllowed = (id: string, account: Account | null | undefined) =>
+	id === "global"
+		? !!account && account.type === "web" && hasPermission(account, Permission.AiReview)
+		: isAllowed(aiReviewLevel(id), aiReviewLevel(GLOBAL_SERVER_ID));
 
-function limitsView(id: string, actor: ServerActor) {
+function limitsView(id: string, actor: ServerActor, account: Account | null | undefined) {
 	return {
 		id,
 		canEdit: mayEdit(actor),
 		max: MAX_LIMITS_PER_LEVEL,
-		topicsAllowed: topicsAllowed(id),
+		topicsAllowed: topicsAllowed(id, account),
 		modelReady: modelConfigured(),
 		limits: levelLimits(storeId(id)),
-		global: id === "global" ? [] : levelLimits(GLOBAL_SERVER_ID),
+		// Without who set them: a server's people need not know the bot's admins
+		global: id === "global" ? [] : levelLimits(GLOBAL_SERVER_ID).map(({ by: _by, editedBy: _editedBy, ...rest }) => rest),
 	};
 }
 
@@ -63,7 +71,7 @@ export function registerPlayLimitRoutes(app: Express, client: CustomClient) {
 		if (!SERVER_ID.test(id)) return res.sendStatus(400);
 		const actor = await serverActorFor(client, res, id);
 		if (!actor || !managesServer(actor)) return res.sendStatus(403);
-		return res.json(limitsView(id, actor));
+		return res.json(limitsView(id, actor, getRequestAccount(res)));
 	});
 
 	/** Add (no limitId) or change one limit. */
@@ -72,15 +80,15 @@ export function registerPlayLimitRoutes(app: Express, client: CustomClient) {
 		if (!actor || !mayEdit(actor)) return res.sendStatus(403);
 		const checked = checkLimitRequest(body, id === "global" ? "global" : "server", getYouTubeVideoId);
 		if ("error" in checked) return res.status(400).json({ error: checked.error });
-		if (checked.kind === "topic" && !topicsAllowed(id)) return res.status(403).json({ error: "ai-not-allowed" });
 		const account = getRequestAccount(res);
+		if (checked.kind === "topic" && !topicsAllowed(id, account)) return res.status(403).json({ error: "ai-not-allowed" });
 		const title = checked.kind === "video" ? await titleOf(checked.value) : null;
 		try {
 			const extra = { by: byName(account), title };
 			const saved = limitId ? editLimit(storeId(id), limitId, checked, extra) : addLimit(storeId(id), checked, extra);
 			if (!saved) return limitId ? res.sendStatus(404) : res.status(409).json({ error: "full" });
 			exp.log(`Play limit ${saved.id} ${limitId ? "changed" : "added"} in ${id} by account ${account?.id}`);
-			return res.json(limitsView(id, actor));
+			return res.json(limitsView(id, actor, account));
 		} catch (error) {
 			exp.error(`Failed to save a play limit: ${error}`);
 			return res.sendStatus(500);
@@ -109,7 +117,7 @@ export function registerPlayLimitRoutes(app: Express, client: CustomClient) {
 		try {
 			if (!removeLimit(storeId(id), limitId)) return res.sendStatus(404);
 			exp.log(`Play limit ${limitId} removed in ${id} by account ${getRequestAccount(res)?.id}`);
-			return res.json(limitsView(id, actor));
+			return res.json(limitsView(id, actor, getRequestAccount(res)));
 		} catch (error) {
 			exp.error(`Failed to remove a play limit: ${error}`);
 			return res.sendStatus(500);

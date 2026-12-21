@@ -33,6 +33,7 @@ pub mod classifier;
 pub mod clips;
 pub mod engine;
 pub mod gate;
+pub mod heard;
 pub mod keywords;
 pub mod lazy;
 #[cfg(unix)]

@@ -68,6 +68,10 @@ export interface ServerValues {
 	modLogChannel?: string;
 	/** Pass over songs YouTube marks as age-restricted. */
 	blockAgeRestricted?: boolean;
+	/** 24/7 mode: stay in voice and keep the radio going when nobody queues. */
+	alwaysOn?: boolean;
+	/** The voice channel 24/7 mode stays in; unset, wherever the bot is. */
+	alwaysOnChannel?: string;
 }
 
 export type ServerSettingKey = keyof ServerValues;
@@ -114,8 +118,11 @@ export function isRoleFlag(flag: unknown): flag is RoleFlag {
 }
 
 interface Spec {
-	/** "textChannel" is one text channel's id, "textChannels" a list of them. */
-	type: "boolean" | "integer" | "number" | "enum" | "textChannel" | "textChannels";
+	/**
+	 * "textChannel" is one text channel's id, "textChannels" a list of them
+	 * (moderation); "channel" is one of the server's voice channels, by id (24/7 mode).
+	 */
+	type: "boolean" | "integer" | "number" | "enum" | "textChannel" | "textChannels" | "channel";
 	/** Means something only in one server, such as a channel: not set for every server. */
 	serverOnly?: boolean;
 	/** The chunk it is shown and permitted under */
@@ -319,6 +326,20 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		description: "Pass over songs YouTube marks as age-restricted.",
 		builtin: false,
 	},
+	alwaysOn: {
+		type: "boolean",
+		chunk: "voice",
+		label: "24/7 mode",
+		description: "Stay in voice and keep the radio playing when nobody queues anything. The leave timers stop applying in the 24/7 channel. Members can still turn the radio off with /radio.",
+		builtin: false,
+	},
+	alwaysOnChannel: {
+		type: "channel",
+		chunk: "voice",
+		label: "24/7 channel",
+		description: "The voice channel 24/7 mode stays in. The bot goes back to it after a restart, and after it was used somewhere else. Unset, it stays wherever it is.",
+		serverOnly: true,
+	},
 };
 
 export const SERVER_SETTING_KEYS = Object.keys(SERVER_SETTINGS) as ServerSettingKey[];
@@ -433,6 +454,7 @@ export function parseServerValue(key: ServerSettingKey, value: unknown) {
 	if (spec.type === "enum") {
 		return typeof value === "string" && spec.options?.includes(value) ? value : undefined;
 	}
+	if (spec.type === "channel") return typeof value === "string" && SNOWFLAKE.test(value) ? value : undefined;
 	if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
 	if (spec.type === "integer" && !Number.isInteger(value)) return undefined;
 	if (spec.min !== undefined && value < spec.min) return undefined;
@@ -486,6 +508,7 @@ export function applyServerPatch(
 
 	for (const key of [...Object.keys(values), ...unset]) {
 		if (!isServerSettingKey(key)) return { error: `${key} is not a server setting`, status: 400 };
+		// Channels are one server's own: no id means the same channel in two servers
 		if (scope === "global" && SERVER_SETTINGS[key].serverOnly && key in values) {
 			return { error: `${key} is set one server at a time`, status: 400 };
 		}

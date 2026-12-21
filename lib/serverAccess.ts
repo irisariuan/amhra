@@ -36,14 +36,8 @@ export async function accountActor(
 	if (account.type === "web" && hasPermission(account, Permission.Servers)) {
 		return { webAdmin: true, admin: false, flags: NO_FLAGS };
 	}
-	const nobody: ServerActor = { webAdmin: false, admin: false, flags: NO_FLAGS };
-	if (account.type !== "web") return nobody;
-	const discordId = await getLinkedDiscordId(account.id);
-	if (!discordId) return nobody;
-	const guild = client.guilds.cache.get(guildId);
-	if (!guild) return nobody;
-	const member = await guild.members.fetch(discordId).catch(() => null);
-	return member ? memberActor(member) : nobody;
+	const member = await accountMember(client, account, guildId);
+	return member ? memberActor(member) : { webAdmin: false, admin: false, flags: NO_FLAGS };
 }
 
 /**

@@ -9,7 +9,7 @@ import { GLOBAL_SERVER_ID } from "../guildSetting";
 import { exp } from "../misc";
 import { holdsChunk, managesServer, type ServerActor } from "../serverSettingPlan";
 import { addBan, editBan, levelBans, removeBan, skipNowBanned } from "../songBan";
-import { checkBanRequest, MAX_BANS_PER_LEVEL, type BanRequest } from "../songBanPlan";
+import { checkBanRequest, MAX_BANS_PER_LEVEL, videoToLookUp, type BanRequest } from "../songBanPlan";
 import { getVideoInfo } from "../voice/core";
 import { getYouTubeVideoId } from "../youtube";
 import { auth, getRequestAccount } from "./auth";
@@ -34,8 +34,9 @@ function bansView(id: string, actor: ServerActor) {
 		canEdit: mayEditBans(actor),
 		max: MAX_BANS_PER_LEVEL,
 		bans: levelBans(storeId(id)),
-		// A server's people should see what the whole bot bans too, read-only
-		global: id === "global" ? [] : levelBans(GLOBAL_SERVER_ID),
+		// A server's people should see what the whole bot bans too, read-only,
+		// but not which of the bot's admins set it
+		global: id === "global" ? [] : levelBans(GLOBAL_SERVER_ID).map(({ by: _by, editedBy: _editedBy, ...rest }) => rest),
 	};
 }
 
@@ -108,7 +109,9 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 		const change: { value?: unknown; until?: unknown; reason?: unknown } = {};
 		for (const key of ["value", "until", "reason"] as const) if (key in body) change[key] = body[key];
 		const account = getRequestAccount(res);
-		const videoId = typeof change.value === "string" ? getYouTubeVideoId(change.value.trim()) ?? change.value.trim() : null;
+		// Only a video ban moved to another video needs its title looked up
+		const old = levelBans(storeId(id)).find((ban) => ban.id === banId);
+		const videoId = videoToLookUp(old, change.value, getYouTubeVideoId);
 		const title = videoId ? await titleOf(videoId) : null;
 		try {
 			const edited = editBan(storeId(id), banId, change, getYouTubeVideoId, { by: byName(account), title });

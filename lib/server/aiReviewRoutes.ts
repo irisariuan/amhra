@@ -11,7 +11,14 @@ import {
 	replaceAiReviewLevel,
 	reviewWithRules,
 } from "../aiReview";
-import { checkRules, isAllowed, rulesFor, type AiReviewLevel } from "../aiReviewPlan";
+import {
+	checkRules,
+	isAllowed,
+	makeCooldown,
+	rulesFor,
+	TEST_COOLDOWN_MS,
+	type AiReviewLevel,
+} from "../aiReviewPlan";
 import { auth, getRequestAccount } from "./auth";
 import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
 
@@ -20,7 +27,8 @@ import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
  *
  * GET  /api/servers/:id/ai-review       what is set, and what this account may change
  * POST /api/servers/:id/ai-review       { allowed?, enabled?, rules? }
- * POST /api/servers/:id/ai-review/test  { title, channel? }: try the rules on one song
+ * POST /api/servers/:id/ai-review/test  { title, channel? }: try the rules on one song,
+ *                                       once per TEST_COOLDOWN_MS an account (429 too-soon)
  *
  * `allowed` takes the AiReview web admin flag. `enabled` and a server's
  * `rules` take the Playback chunk, and only once the server is allowed.
@@ -34,6 +42,8 @@ const MAX_TEST_TEXT = 300;
 
 export function registerAiReviewRoutes(app: Express, client: CustomClient) {
 	const jsonParser = bodyParser.json();
+	// Each test asks the model afresh, so one account can't loop it
+	const testCooldown = makeCooldown(TEST_COOLDOWN_MS);
 
 	const accessFor = async (res: Response, id: string): Promise<Access | null> => {
 		const account = getRequestAccount(res);
@@ -133,6 +143,8 @@ export function registerAiReviewRoutes(app: Express, client: CustomClient) {
 		const rules = id === "global" ? (own.rules ?? []) : rulesFor(own, aiReviewLevel(GLOBAL_SERVER_ID));
 		if (!rules.length) return res.status(409).json({ error: "no-rules" });
 		if (!modelConfigured()) return res.status(409).json({ error: "no-model" });
+		const account = getRequestAccount(res);
+		if (!account || !testCooldown.take(account.id)) return res.status(429).json({ error: "too-soon" });
 		// Not cached: a made-up title is no song, and should not stand for one
 		const verdict = await reviewWithRules(
 			{ title: title.trim(), channel: typeof channel === "string" ? channel.trim() : null },

@@ -9,6 +9,7 @@ import {
 	findBan,
 	normalizeTitle,
 	titleMatches,
+	videoToLookUp,
 	withBan,
 	type SongBan,
 } from "../lib/songBanPlan";
@@ -94,6 +95,26 @@ describe("withBan", () => {
 		const gone = ban({ id: "g", value: "zz", until: NOW - 1 });
 		const next = withBan([old, gone], ban({ id: "b", value: "nightcore " }), NOW);
 		expect(next?.map((b) => b.id)).toEqual(["b"]);
+	});
+});
+
+describe("videoToLookUp", () => {
+	const video = { kind: "video" as const, value: "dQw4w9WgXcQ" };
+	test("a name ban's pattern is never looked up as a video", () => {
+		expect(videoToLookUp({ kind: "name", value: "never gonna*up" }, "never gonna*up", getYouTubeVideoId)).toBeNull();
+		expect(videoToLookUp({ kind: "name", value: "ab" }, "abcdefghijk", getYouTubeVideoId)).toBeNull();
+	});
+	test("a video ban kept on the same video is not looked up again", () => {
+		expect(videoToLookUp(video, "dQw4w9WgXcQ", getYouTubeVideoId)).toBeNull();
+		expect(videoToLookUp(video, "https://youtu.be/dQw4w9WgXcQ", getYouTubeVideoId)).toBeNull();
+		expect(videoToLookUp(video, undefined, getYouTubeVideoId)).toBeNull();
+	});
+	test("a video ban moved to another video is looked up", () => {
+		expect(videoToLookUp(video, " https://www.youtube.com/watch?v=9bZkp7q19f0 ", getYouTubeVideoId)).toBe("9bZkp7q19f0");
+	});
+	test("text that is no video, or no ban, is not looked up", () => {
+		expect(videoToLookUp(video, "not a link", getYouTubeVideoId)).toBeNull();
+		expect(videoToLookUp(undefined, "9bZkp7q19f0", getYouTubeVideoId)).toBeNull();
 	});
 });
 
