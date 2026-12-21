@@ -829,5 +829,13 @@
 	"HELPER_MAIN_ONLY": "このコマンドはメインのボットでのみ使えます。メインのボットがいるボイスチャンネルから使ってください。",
 	"VOICE_TRANSCRIPT_GAVE_UP": "-# これへの応答はもう来ません。もう一度名前を呼んでください。",
 	"HELPER_ADDED_LABEL": "{name} 追加済み",
-	"ADD_BOTS_PAGE": "{page}/{pages} ページ"
+	"ADD_BOTS_PAGE": "{page}/{pages} ページ",
+	"SONG_BAN_FOREVER": "（無期限）",
+	"SONG_BAN_UNTIL": "（{time}に解除）",
+	"SONG_BAN_SKIPPED": "**{title}** はこのサーバーで再生禁止{until}のため、スキップしました",
+	"SONG_BAN_SKIPPED_GLOBAL": "**{title}** はこのボット全体で再生禁止{until}のため、スキップしました",
+	"SONG_BAN_REFUSED": "**{title}** はこのサーバーで再生禁止{until}のため、追加しませんでした",
+	"SONG_BAN_REFUSED_GLOBAL": "**{title}** はこのボット全体で再生禁止{until}のため、追加しませんでした",
+	"SONG_BAN_PLAYLIST_ALL": "このプレイリストの曲はすべて再生禁止のため、何も追加しませんでした",
+	"SONG_BAN_PLAYLIST_SOME": "再生禁止の曲を {count} 曲除外しました"
 }

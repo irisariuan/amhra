@@ -32,6 +32,8 @@ import {
 	requestSchedule,
 } from "../../lib/voice/schedule";
 import { readSetting } from "../../lib/setting";
+import { banUntilText, songBanFor, songFacts } from "../../lib/songBan";
+import type { FoundBan } from "../../lib/songBanPlan";
 import { reportFound } from "../../lib/voice/voiceInteraction";
 import { queueOf, queueOption, queueRefusal, respondQueues } from "../../lib/voice/queueOption";
 
@@ -169,6 +171,25 @@ export default {
 				results: YouTubeVideo[];
 				chosenUrl: string;
 			} | null = null;
+			// Songs banned in this server (lib/songBan.ts) are refused here, so
+			// the person is told, rather than passed over once they come up
+			const guildId = interaction.guild.id;
+			const bannedFor = (url: string, title?: string | null) =>
+				songBanFor(guildId, songFacts(url, title));
+			const refuseBanned = (found: FoundBan, title: string) => {
+				player.startFailed(interaction.user.id);
+				return interaction.editReply({
+					content: languageText(
+						found.scope === "global" ? "song_ban_refused_global" : "song_ban_refused",
+						language,
+						{ title, until: banUntilText(found, language) },
+					),
+					flags: ["SuppressEmbeds"],
+					allowedMentions: { parse: [] },
+				});
+			};
+			// Said under the reply when a playlist had banned songs left out
+			let banNote = "";
 			// Checked before the video case: a link shared from an open playlist is a
 			// watch URL carrying `list=`, and reading it as a single video would
 			// queue one song where the whole set was asked for
@@ -196,8 +217,15 @@ export default {
 						languageText("empty_playlist", language),
 					);
 				}
+				const allowed = playlist.videos.filter((v) => !bannedFor(v.url, v.title));
+				const leftOut = playlist.videos.length - allowed.length;
+				if (!allowed.length) {
+					player.startFailed(interaction.user.id);
+					return interaction.editReply(languageText("song_ban_playlist_all", language));
+				}
+				if (leftOut) banNote = `\n${languageText("song_ban_playlist_some", language, { count: leftOut })}`;
 				player.bulkAddToQueue(
-					playlist.videos.map((v) => v.url),
+					allowed.map((v) => v.url),
 					false,
 					next ? 0 : undefined,
 				);
@@ -232,6 +260,10 @@ export default {
 						});
 					}
 				}
+				// Its title is needed to check name bans; it is looked up to play it anyway
+				const info = await getVideoInfo(input).catch(() => null);
+				const found = bannedFor(input, info?.video_details.title);
+				if (found) return refuseBanned(found, info?.video_details.title ?? input);
 				resultUrl = input;
 				player.addToQueue(resultUrl, false, next ? 0 : undefined);
 
@@ -242,6 +274,8 @@ export default {
 				let searchResults: YouTubeVideo[] = [];
 				const cached = client.cache.get(input);
 				if (cached?.isVideo()) {
+					const found = bannedFor(cached.value.url, cached.value.title);
+					if (found) return refuseBanned(found, cached.value.title);
 					resultUrl = cached.value.url;
 					resultTitle = cached.value.title;
 				} else {
@@ -252,10 +286,13 @@ export default {
 							misc.errorMessageObj(language),
 						);
 					}
-					client.cache.set(input, query[0], "video");
-					resultUrl = query[0].url;
-					resultTitle = query[0].title;
-					searchResults = query;
+					// The best hit that may be played here
+					const pick = query.find((video) => !bannedFor(video.url, video.title));
+					if (!pick) return refuseBanned(bannedFor(query[0].url, query[0].title)!, query[0].title);
+					client.cache.set(input, pick, "video");
+					resultUrl = pick.url;
+					resultTitle = pick.title;
+					searchResults = query.filter((video) => !bannedFor(video.url, video.title));
 				}
 				player.addToQueue(resultUrl, false, next ? 0 : undefined);
 				alternatives = { results: searchResults, chosenUrl: resultUrl };
@@ -283,17 +320,23 @@ export default {
 							misc.errorMessageObj(language),
 						);
 					}
-					player.playResource(data);
+					if (!player.playResource(data)) {
+						// Banned since it was queued; playResource told the channel
+						const found = bannedFor(videoUrl, data.title);
+						if (found) return refuseBanned(found, data.title);
+						return interaction.editReply(misc.errorMessageObj(language));
+					}
 					if (!resultTitle) {
 						reportFound(interaction, { title: data.title, queued: false, next });
 					}
 
 					dcb.log(`Playing Searched URL ${videoUrl}`);
 					await interaction.editReply({
-						content: languageText("playing_display", language, {
-							title: data.title,
-							url: videoUrl,
-						}),
+						content:
+							languageText("playing_display", language, {
+								title: data.title,
+								url: videoUrl,
+							}) + banNote,
 						flags: ["SuppressEmbeds"],
 					});
 					if (alternatives) {
@@ -343,7 +386,7 @@ export default {
 						title,
 						url: resultUrl,
 					},
-				),
+				) + banNote,
 				flags: ["SuppressEmbeds"],
 			});
 			if (alternatives) {

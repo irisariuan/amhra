@@ -844,5 +844,13 @@
 	"HELPER_MAIN_ONLY": "這個指令只能用在主機器人上。請在主機器人所在的語音頻道使用。",
 	"VOICE_TRANSCRIPT_GAVE_UP": "-# 這次不會有回應了。請再叫一次我的名字。",
 	"HELPER_ADDED_LABEL": "已加入 {name}",
-	"ADD_BOTS_PAGE": "第 {page}/{pages} 頁"
+	"ADD_BOTS_PAGE": "第 {page}/{pages} 頁",
+	"SONG_BAN_FOREVER": "（永久）",
+	"SONG_BAN_UNTIL": "（{time}解除）",
+	"SONG_BAN_SKIPPED": "**{title}** 在此伺服器被禁止播放{until}，已跳過",
+	"SONG_BAN_SKIPPED_GLOBAL": "**{title}** 在整個機器人被禁止播放{until}，已跳過",
+	"SONG_BAN_REFUSED": "**{title}** 在此伺服器被禁止播放{until}，因此沒有加入",
+	"SONG_BAN_REFUSED_GLOBAL": "**{title}** 在整個機器人被禁止播放{until}，因此沒有加入",
+	"SONG_BAN_PLAYLIST_ALL": "此歌單的歌曲全部被禁止播放，沒有加入任何歌曲",
+	"SONG_BAN_PLAYLIST_SOME": "已略過 {count} 首被禁止播放的歌曲"
 }

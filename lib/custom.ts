@@ -7,7 +7,7 @@ import {
 import { Channel, Client, Message, type ClientOptions } from "discord.js";
 import { type YouTubeChannel, type YouTubeVideo } from "./youtube";
 import { SearchCache } from "./cache";
-import { globalApp } from "./misc";
+import { dcb, globalApp } from "./misc";
 import { readSetting } from "./setting";
 import { createResource, Stream } from "./voice/core";
 import type { VolumeControl } from "./voice/volume";
@@ -46,6 +46,7 @@ import { prefetch } from "./voice/stream";
 import { Language } from "./interaction";
 import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHistory";
 import { topUpRadio } from "./voice/suggest";
+import { announceBanned, songBanFor, songFacts } from "./songBan";
 
 const setting = readSetting();
 
@@ -706,7 +707,25 @@ export class CustomAudioPlayer extends AudioPlayer {
 		return resumed;
 	}
 
-	playResource(resource: Resource, replay = false) {
+	/**
+	 * Start a track on this queue. A song banned here (lib/songBan.ts) is not
+	 * started: the queue moves on as it does after a track that failed to
+	 * load, and the channel is told why. Returns whether it started.
+	 */
+	playResource(resource: Resource, replay = false): boolean {
+		const banned = songBanFor(
+			this.guildId,
+			songFacts(resource.url, resource.title, resource.videoId ?? resource.details?.id),
+		);
+		if (banned) {
+			dcb.log(`Not playing ${resource.url} in ${this.guildId}: banned (${banned.scope} ${banned.ban.id})`);
+			announceBanned(this, resource.title, banned);
+			// Opened for nothing: let the download and decode behind it go
+			resource.stream?.stream.destroy();
+			this.endPlayback();
+			if (this.queue.length) this.wait = { from: Date.now(), after: "skip" };
+			return false;
+		}
 		if (
 			(this.nowPlaying && this.nowPlaying.url !== resource.url) ||
 			!this.nowPlaying
@@ -741,6 +760,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 		this.clearSongTimeouts();
 		this.updateSongTimeouts();
+		return true;
 	}
 
 	/**

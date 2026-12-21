@@ -188,6 +188,15 @@ export function getYouTubeVideoInfo(url: string): Promise<YouTubeVideoInfo> {
 	return videoInfos.get(id, () => fetchVideoInfo(url));
 }
 
+/**
+ * A video's title if its details were looked up lately, without asking
+ * YouTube: for checks that cannot wait, such as arming the next track.
+ */
+export function cachedVideoTitle(url: string): string | null {
+	const id = parseVideoId(url) ?? url;
+	return videoInfos.peek(id)?.video_details.title ?? null;
+}
+
 async function fetchVideoInfo(url: string): Promise<YouTubeVideoInfo> {
 	const info = await getYtdl().getInfo(url);
 	const details = info.videoDetails;

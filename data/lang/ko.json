@@ -827,5 +827,13 @@
 	"HELPER_MAIN_ONLY": "이 명령어는 메인 봇에서만 쓸 수 있어요. 메인 봇이 있는 음성 채널에서 사용해 주세요.",
 	"VOICE_TRANSCRIPT_GAVE_UP": "-# 이 요청에는 더 이상 응답이 오지 않아요. 다시 제 이름을 불러 주세요.",
 	"HELPER_ADDED_LABEL": "{name} 추가됨",
-	"ADD_BOTS_PAGE": "{page}/{pages} 페이지"
+	"ADD_BOTS_PAGE": "{page}/{pages} 페이지",
+	"SONG_BAN_FOREVER": "(영구)",
+	"SONG_BAN_UNTIL": "({time} 해제)",
+	"SONG_BAN_SKIPPED": "**{title}** 은(는) 이 서버에서 재생이 금지되어 건너뛰었습니다 {until}",
+	"SONG_BAN_SKIPPED_GLOBAL": "**{title}** 은(는) 이 봇 전체에서 재생이 금지되어 건너뛰었습니다 {until}",
+	"SONG_BAN_REFUSED": "**{title}** 은(는) 이 서버에서 재생이 금지되어 추가하지 않았습니다 {until}",
+	"SONG_BAN_REFUSED_GLOBAL": "**{title}** 은(는) 이 봇 전체에서 재생이 금지되어 추가하지 않았습니다 {until}",
+	"SONG_BAN_PLAYLIST_ALL": "이 재생 목록의 모든 곡이 재생 금지라 아무것도 추가하지 않았습니다",
+	"SONG_BAN_PLAYLIST_SOME": "재생 금지 곡 {count}개를 제외했습니다"
 }

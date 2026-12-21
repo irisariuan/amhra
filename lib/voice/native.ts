@@ -6,6 +6,7 @@ import { getYouTubeVideoId } from "../youtube";
 import { isCached } from "./cache";
 import { nativeFetchBin } from "./nativeFetch";
 import { planArm } from "./nativePlan";
+import { mayArm } from "../songBan";
 import { gapBefore } from "./queuePlan";
 import { dropExtraQueues, findQueue } from "./queues";
 import { JoinRefused, runningFleet, type HelperSeat } from "../fleet/fleet";
@@ -531,7 +532,10 @@ export function armNext(player: CustomAudioPlayer) {
 	// Left unarmed, it starts with an ordinary `play` at the right place.
 	// Nor can one with a gap before it: the sidecar runs straight on into
 	// whatever is armed, and the gap is this side's to wait out.
-	const armable = next && !next.seek && !gapBefore("song", player.gapMs, next);
+	// Nor can a banned one: the sidecar would start it before playResource
+	// had the chance to pass it over.
+	const armable =
+		next && !next.seek && !gapBefore("song", player.gapMs, next) && mayArm(player.guildId, next.url);
 	const plan = planArm(armable ? armableTrackId(next.url) : null, playback.armed);
 	const guildId = player.guildId;
 	const key = player.voiceKey;

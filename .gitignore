@@ -19,6 +19,8 @@ data/log/*
 data/setting.json
 data/guildSetting.json
 data/guildSetting.json.tmp
+data/songBans.json
+data/songBans.json.tmp
 data/userSetting.json
 data/userSetting.json.tmp
 data/botPresence.json
