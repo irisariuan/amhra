@@ -40,6 +40,7 @@
     "start": "bun dist/index.js --prod",
     "start:dev": "bun dist/index.js",
     "start:supervised": "bun scripts/deploy/run.ts",
+    "maintenance": "bun tools/maintenance.ts",
     "test": "bun test test/",
     "test:rust": "cargo test --manifest-path rust/Cargo.toml",
     "test:all": "bun test test/ && cargo test --manifest-path rust/Cargo.toml",

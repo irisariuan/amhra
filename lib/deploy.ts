@@ -110,6 +110,12 @@ export interface DeployState {
 	 * supervisor updates and keeps it off until then (ISO time).
 	 */
 	maintenanceUntil?: string;
+	/**
+	 * Set when an admin ends a maintenance window early from the host
+	 * (tools/maintenance.ts): the end the window had (ISO time). Until then
+	 * the bot does not go offline again for the same window.
+	 */
+	maintenanceEndedEarly?: string;
 	/** A one-off maintenance window an admin scheduled from the dashboard. */
 	maintenance?: OneOffWindow;
 	/**
