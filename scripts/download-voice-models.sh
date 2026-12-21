@@ -44,7 +44,18 @@ STT="sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
 QWEN3="sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25"
 QWEN3_FILES=(conv_frontend.onnx encoder.int8.onnx decoder.int8.onnx
 	tokenizer/vocab.json tokenizer/merges.txt tokenizer/tokenizer_config.json)
-HUGGING_FACE="https://huggingface.co/csukuangfj2"
+# Fetched at one fixed revision and checked against the SHA-256 of each file
+# there, so a later push to the model repository cannot change what is
+# downloaded without this script changing too.
+QWEN3_SOURCE="https://huggingface.co/csukuangfj2/$QWEN3/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a"
+QWEN3_SHA256=(
+	"d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e  conv_frontend.onnx"
+	"60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9  encoder.int8.onnx"
+	"4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771  decoder.int8.onnx"
+	"ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910  tokenizer/vocab.json"
+	"8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5  tokenizer/merges.txt"
+	"4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c  tokenizer/tokenizer_config.json"
+)
 # Optional Qwen3-ASR 1.7B, int8 (`--recogniser qwen3-1.7B`): 2.4GB. sherpa-onnx
 # publishes no export of this size, so this is a third party's, made with the
 # same script and laid out the same. It is fetched at one fixed revision and
@@ -60,6 +71,13 @@ QWEN3_LARGE_SHA256=(
 # full-precision export uses external weights; these int8 files are standalone.
 WHISPER_TURBO="sherpa-onnx-whisper-turbo"
 WHISPER_FILES=(turbo-encoder.int8.onnx turbo-decoder.int8.onnx turbo-tokens.txt)
+# Pinned and checked like Qwen3-ASR 0.6B.
+WHISPER_SOURCE="https://huggingface.co/csukuangfj/$WHISPER_TURBO/resolve/2ca6ff69fc878651b770880507669577ac41c2ff"
+WHISPER_SHA256=(
+	"b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b  turbo-encoder.int8.onnx"
+	"20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547  turbo-decoder.int8.onnx"
+	"b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126  turbo-tokens.txt"
+)
 # End of speech.
 VAD="silero_vad.onnx"
 # Speech, for answering aloud (see the sidecar's speech::models). English,
@@ -106,6 +124,21 @@ fetch_archive() {
 fetch_archive kws-models "$KWS"
 fetch_archive asr-models "$STT"
 
+# Check the files staged for `name` against `sha256sum` lines, if any are
+# given. A mismatch stops the script and leaves them in place to look at.
+verify() {
+	local name="$1"
+	shift
+	[[ $# -gt 0 ]] || return 0
+	local sum=(sha256sum)
+	command -v sha256sum >/dev/null || sum=(shasum -a 256)
+	if ! (cd ".staging.$name" && printf '%s\n' "$@" | "${sum[@]}" -c -); then
+		echo "$name is not the files expected; left in .staging.$name." >&2
+		echo "Delete .staging.$name before running this again, or the same files are reused." >&2
+		exit 1
+	fi
+}
+
 # Qwen3-ASR, either size: `name` from `source`, file by file. Any further
 # arguments are `sha256sum` lines the files must match.
 fetch_qwen3() {
@@ -122,18 +155,11 @@ fetch_qwen3() {
 	for file in "${QWEN3_FILES[@]}"; do
 		download "$source/$file" ".staging.$name/$file"
 	done
-	if [[ $# -gt 0 ]]; then
-		local sum=(sha256sum)
-		command -v sha256sum >/dev/null || sum=(shasum -a 256)
-		if ! (cd ".staging.$name" && printf '%s\n' "$@" | "${sum[@]}" -c -); then
-			echo "$name is not the files expected; left in .staging.$name" >&2
-			exit 1
-		fi
-	fi
+	verify "$name" "$@"
 	mv ".staging.$name" "$name"
 }
 
-fetch_qwen3 "$QWEN3" "$HUGGING_FACE/$QWEN3/resolve/main"
+fetch_qwen3 "$QWEN3" "$QWEN3_SOURCE" "${QWEN3_SHA256[@]}"
 if [[ "$QWEN3_LARGE_WANTED" == 1 ]]; then
 	fetch_qwen3 "$QWEN3_LARGE" "$QWEN3_LARGE_SOURCE" "${QWEN3_LARGE_SHA256[@]}"
 fi
@@ -145,8 +171,9 @@ if [[ "$WHISPER" == 1 ]]; then
 		echo "fetching $WHISPER_TURBO"
 		mkdir -p ".staging.$WHISPER_TURBO"
 		for file in "${WHISPER_FILES[@]}"; do
-			download "https://huggingface.co/csukuangfj/$WHISPER_TURBO/resolve/main/$file" ".staging.$WHISPER_TURBO/$file"
+			download "$WHISPER_SOURCE/$file" ".staging.$WHISPER_TURBO/$file"
 		done
+		verify "$WHISPER_TURBO" "${WHISPER_SHA256[@]}"
 		mv ".staging.$WHISPER_TURBO" "$WHISPER_TURBO"
 	fi
 fi

@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # The defaults, plus label changes, for the skip-build label (see native).
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 # Off main, a superseded run tells us nothing the newer one won't, so it is
@@ -128,10 +130,16 @@ jobs:
   # voice commands, for the machines the bot is deployed on. Runs on pull
   # requests too, so a change that breaks the release build is caught before
   # it reaches main.
+  #
+  # The skip-build label on a pull request skips this job, so the PR waits for
+  # tests only. Such a run leaves no "passed" marker and no binaries, so main
+  # never reuses it: the merge runs every job, builds included, before release.
   native:
     name: Native (${{ matrix.target }})
     needs: reuse
-    if: needs.reuse.outputs.run-id == ''
+    if: >-
+      needs.reuse.outputs.run-id == ''
+      && !contains(github.event.pull_request.labels.*.name, 'skip-build')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -164,6 +172,7 @@ jobs:
 
   # On a pull request, once every job passed, leaves a small marker artifact
   # named after the tree that was tested. The reuse job above looks for it.
+  # Skipped along with native: a run without builds must not vouch for a release.
   passed:
     name: Passed
     if: github.event_name == 'pull_request'

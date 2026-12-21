@@ -136,6 +136,21 @@ A repeating window is skipped, and not announced, when nothing new is waiting
 (`MAINTENANCE_ONLY_WITH_UPDATE: false` to restart anyway). A one-off window
 always runs. Register the new command once with `bun tools/register.ts`.
 
+### Ending a window early
+
+While the bot is offline nobody can sign in to the dashboard (sign-in goes
+through the bot), so a window under way is ended from the bot's computer, as
+the user the supervisor runs as:
+
+    bun tools/maintenance.ts          # what is going on
+    bun tools/maintenance.ts end      # end it now; the bot starts within 10 s
+    bun tools/maintenance.ts cancel   # drop the scheduled one-off window
+
+`end` clears `maintenanceUntil` in the state file, which the supervisor reads
+again every 10 seconds, and sets `maintenanceEndedEarly` so the bot does not go
+straight back offline for the same window. A supervisor from before this
+change only reads the end once; restart it after `end` if the bot stays off.
+
 ## 6. In the dashboard
 
 The admin dashboard's CI/CD tab reads `GET /api/admin/pipeline`:

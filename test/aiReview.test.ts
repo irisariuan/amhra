@@ -13,6 +13,7 @@ import {
 import {
 	checkRules,
 	isAllowed,
+	makeCooldown,
 	parseVerdict,
 	reviewPrompt,
 	reviewsOn,
@@ -63,6 +64,23 @@ describe("parseVerdict", () => {
 		expect(parseVerdict('{"allow": false, "rule": 9}', 2, 5)).toEqual({ allow: false, at: 5 });
 		expect(parseVerdict("sure, it's fine", 2)).toBeNull();
 		expect(parseVerdict('{"allow": "yes"}', 2)).toBeNull();
+	});
+});
+
+describe("makeCooldown", () => {
+	test("one take per key per period", () => {
+		const cooldown = makeCooldown(3000);
+		expect(cooldown.take("a", 10_000)).toBe(true);
+		expect(cooldown.take("a", 11_000)).toBe(false);
+		expect(cooldown.take("b", 11_000)).toBe(true);
+		expect(cooldown.take("a", 12_999)).toBe(false);
+		expect(cooldown.take("a", 13_000)).toBe(true);
+	});
+	test("a refused take does not push the wait back", () => {
+		const cooldown = makeCooldown(3000);
+		cooldown.take("a", 0);
+		cooldown.take("a", 2000);
+		expect(cooldown.take("a", 3000)).toBe(true);
 	});
 });
 

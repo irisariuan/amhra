@@ -382,11 +382,17 @@ export default {
 						const found = bannedFor(videoUrl, data.title);
 						if (found) return refuseBanned(found, data.title);
 						player.startFailed(interaction.user.id);
-						return interaction.editReply(
-							player.lastRefusal
-								? { content: player.lastRefusal, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } }
-								: misc.errorMessageObj(language),
-						);
+						if (!player.lastRefusal) return interaction.editReply(misc.errorMessageObj(language));
+						// The playlist's other songs stay queued and play on from here
+						const rest =
+							isPlaylist(input) && player.queue.length
+								? `\n${languageText("song_refused_playlist_rest", language)}`
+								: "";
+						return interaction.editReply({
+							content: player.lastRefusal + rest + banNote,
+							flags: ["SuppressEmbeds"],
+							allowedMentions: { parse: [] },
+						});
 					}
 					if (!resultTitle) {
 						reportFound(interaction, { title: data.title, queued: false, next });
