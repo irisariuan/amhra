@@ -1,2 +1,0 @@
-Releases are paused while this file is on main: CI tests each merge but builds
-and releases nothing. Delete it on main to release everything merged since.
