@@ -90,6 +90,11 @@ export const USAGE_KEEP_DAYS = 90;
 export const USAGE_MAX_EVENTS = 1000;
 /** Wake clips older than this are deleted, unless the owner sets another. */
 export const WAKE_CLIP_KEEP_DAYS = 90;
+/**
+ * Lines in the bot's log files (data/log) older than this are deleted. The
+ * privacy policy promises it, so it is not a setting.
+ */
+export const LOG_KEEP_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -201,4 +206,38 @@ export function topCommands(events: { name: string }[], limit = 5) {
 		.map(([name, count]) => ({ name, count }))
 		.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
 		.slice(0, limit);
+}
+
+/**
+ * Whether to keep each line of a log, fed the lines in order: the rule of
+ * `trimLog`, one line at a time, for files too big to read whole.
+ */
+export function logLineKeeper(now: number, keepDays = LOG_KEEP_DAYS): (line: string) => boolean {
+	const since = now - keepDays * DAY_MS;
+	let keep = true;
+	return (line) => {
+		const stamp = /^T(\d{13}): /.exec(line);
+		if (stamp) keep = Number(stamp[1]) >= since;
+		return keep;
+	};
+}
+
+/**
+ * A log file's text without the lines older than `keepDays`. Each line starts
+ * `T<ms>: `; a line without that stamp (a message that held a newline) goes
+ * with the stamped line before it. Returns null when nothing is dropped.
+ */
+export function trimLog(text: string, now: number, keepDays = LOG_KEEP_DAYS): string | null {
+	const keeps = logLineKeeper(now, keepDays);
+	const lines = text.split("\n");
+	const kept: string[] = [];
+	let dropped = false;
+	for (const [index, line] of lines.entries()) {
+		// The empty string after the last newline
+		if (index === lines.length - 1 && line === "") break;
+		if (keeps(line)) kept.push(line);
+		else dropped = true;
+	}
+	if (!dropped) return null;
+	return kept.length ? `${kept.join("\n")}\n` : "";
 }

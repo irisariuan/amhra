@@ -92,6 +92,9 @@ import { registerAiReviewRoutes } from "./aiReviewRoutes";
 import { registerPlayLimitRoutes } from "./playLimitRoutes";
 import { helpersIn, registerHelperRoutes } from "./helperRoutes";
 import { registerBotProfileRoutes } from "./botProfileRoutes";
+import { registerTicketRoutes } from "./ticketRoutes";
+import { ticketsOf } from "../tickets";
+import { forOwner } from "../ticketPlan";
 
 const setting = readSetting(`${process.cwd()}/data/setting.json`);
 /**
@@ -512,6 +515,7 @@ export async function initServer(client: CustomClient) {
 	registerModerationRoutes(app, client);
 	registerHelperRoutes(app, client);
 	registerBotProfileRoutes(app, client);
+	registerTicketRoutes(app);
 
 	// One-off maintenance windows, scheduled from the Overview. Only under
 	// the supervisor: nothing else would start the bot again afterwards.
@@ -996,10 +1000,18 @@ export async function initServer(client: CustomClient) {
 		"/api/privacy/export",
 		auth(Permission.User, false),
 		async (_req, res) => {
-			const userId = await privacyUser(res);
-			if (!userId) return;
+			const account = getRequestAccount(res);
+			if (!account) return res.sendStatus(401);
+			// Help tickets are kept by dashboard account, not Discord user, so they
+			// are exported even without a linked Discord account
+			const tickets = ticketsOf(account.id).map(forOwner);
+			const userId = await getLinkedDiscordId(account.id);
+			if (!userId) {
+				res.setHeader("Content-Disposition", `attachment; filename="amhra-help-tickets.json"`);
+				return res.json({ helpTickets: tickets });
+			}
 			res.setHeader("Content-Disposition", `attachment; filename="amhra-data-${userId}.json"`);
-			res.json(exportUserData(userId));
+			res.json({ ...exportUserData(userId), helpTickets: tickets });
 		},
 	);
 

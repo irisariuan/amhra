@@ -720,8 +720,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 	/** Why the last track handed to playResource was not started, as shown to people. */
 	lastRefusal: string | null = null;
-	/** A radio pick was refused, and logged, since the last track started. */
-	private radioRefusalNoted = false;
+	/** Radio picks refused, and logged, since the last track started (by URL). */
+	private radioRefusalNoted = new Set<string>();
 
 	/**
 	 * Start a track on this queue. A song banned here (lib/songBan.ts), one AI
@@ -747,9 +747,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 			resource.details?.ageRestricted === true &&
 			serverValue(this.guildId, "blockAgeRestricted") === true;
 		// A radio pick refused again before anything played (24/7 mode retries
-		// every few minutes): logged and announced once a streak, not each try
+		// every few minutes): each song is logged and announced once a streak,
+		// not each try; a different refused song is still logged
 		const radioPick = isRadioPick(this.guildId, resource.url);
-		const repeat = radioPick && this.radioRefusalNoted;
+		const repeat = radioPick && this.radioRefusalNoted.has(resource.url);
 		if (repeat) announce = false;
 		const notice = banned
 			? announceBanned(this, resource.title, banned, announce)
@@ -773,7 +774,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 						: long
 							? "too_long"
 							: "age_restricted";
-			if (radioPick) this.radioRefusalNoted = true;
+			if (radioPick) this.radioRefusalNoted.add(resource.url);
 			if (!repeat) modLog(this.guildId, why, {
 				title: resource.title,
 				url: resource.url,
@@ -795,7 +796,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			!this.nowPlaying
 		)
 			this.playCounter++;
-		this.radioRefusalNoted = false;
+		this.radioRefusalNoted.clear();
 		this.nowPlaying = resource;
 		this.isPlaying = true;
 		this.isPaused = false;

@@ -53,7 +53,7 @@ and blocked members turned away (at most once a minute each); skips, vote skips,
 capped volumes. Posted in `modLogChannel` too, when set. Words in an entry (when a block ends,
 which ban stopped a song, a dashboard account with no name) are kept as data and put in the
 reader's language when shown. A member's entries are in their `/privacy export`, and
-`/privacy forget everything` deletes them.
+`/privacy forget everything` and `/privacy delete-account` delete them.
 
 A channel chosen in `musicChannels` and since deleted is left out; with none left, commands work
 everywhere.
