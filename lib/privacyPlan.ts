@@ -3,6 +3,9 @@
  * behind `/privacy` and the dashboard's Privacy tab. Pure, so it is tested
  * without files; lib/privacy.ts does the reading and deleting.
  *
+ * Voice commands are heard only from Amhra users (lib/agreement.ts), and
+ * from them until they turn it off.
+ *
  * Listen history, usage history and voice clips are on until a person turns
  * them off: the owner chose that (2026-12-12), so radio, stats and the wake
  * model get data from everyone who has not said no. Anyone who never chose
@@ -12,6 +15,7 @@
  */
 
 export const PRIVACY_OPTIONS = [
+	"voiceCommands",
 	"listenHistory",
 	"usageHistory",
 	"wakeClips",
@@ -23,6 +27,12 @@ export type PrivacyOption = (typeof PRIVACY_OPTIONS)[number];
 export type PrivacyChoices = Record<PrivacyOption, boolean>;
 
 export const PRIVACY_DEFAULTS: PrivacyChoices = {
+	/**
+	 * The bot hears their voice commands: it listens for its name in what they
+	 * say in a voice channel. Only ever for Amhra users, who agreed to the
+	 * terms (lib/agreement.ts); for nobody else, whatever this says. On.
+	 */
+	voiceCommands: true,
 	/**
 	 * Songs played while they are in the voice channel, kept under their own
 	 * name and used by radio mode in every server they listen in. Turned off,
@@ -62,6 +72,8 @@ export const PRIVACY_DEFAULTS: PrivacyChoices = {
 
 /** Whether turning a choice off also deletes what it kept. */
 export const FORGOTTEN_WHEN_OFF: Record<PrivacyOption, boolean> = {
+	// Nothing is kept by hearing them; their clips are the wakeClips choice.
+	voiceCommands: false,
 	listenHistory: true,
 	usageHistory: true,
 	wakeClips: true,

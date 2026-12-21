@@ -1,8 +1,9 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { globalApp } from "../misc";
-import { everyoneAllowing, everyoneRefusing } from "../privacyChoices";
-import { clipOwner, clipsToDrop, keptNotes, PRIVACY_DEFAULTS, parseForgotten, WAKE_CLIP_KEEP_DAYS } from "../privacyPlan";
+import { voiceUsers } from "../agreement";
+import { allows } from "../privacyChoices";
+import { clipOwner, clipsToDrop, keptNotes, parseForgotten, WAKE_CLIP_KEEP_DAYS } from "../privacyPlan";
 import { readSetting } from "../setting";
 import { sendWakeClipUsers } from "./sidecar";
 import { WAKE_CLIPS_DIR } from "./voiceSetting";
@@ -12,8 +13,8 @@ import { WAKE_CLIPS_DIR } from "./voiceSetting";
  * keep, deleting them when they are too old or their speaker changes their
  * mind, and counting them for `/privacy`.
  *
- * The sidecar keeps the clips of everyone `/privacy` allows: everyone who has
- * not turned voice clips off, as they are on by default. Someone who turns it off, or asks to be forgotten, has their
+ * The sidecar keeps the clips of the Amhra users it hears whom `/privacy`
+ * allows: those who have not turned voice clips off, as they are on by default. Someone who turns it off, or asks to be forgotten, has their
  * clips deleted here, and their id and the time written to `forgotten.txt`
  * beside them, so amhra-wake's ingest deletes the copies it already took of
  * clips from before then. Clips from after, should they turn it on again, are
@@ -100,11 +101,11 @@ export function sweepClips(now = Date.now(), keepDays = clipKeepDays()) {
 }
 
 /**
- * Tell the sidecar whose clips to keep. On by default, that is everyone but
- * those who turned them off, since most people never choose; off by default,
- * only those who turned them on.
+ * Tell the sidecar whose clips to keep: only Amhra users it may hear (see
+ * lib/agreement.ts), and of them, those `/privacy` allows. On by default, that
+ * is everyone of them who did not turn clips off. Named outright, never as
+ * "everyone but", so nobody who has not agreed has a clip kept.
  */
 export function syncClipConsent() {
-	if (PRIVACY_DEFAULTS.wakeClips) sendWakeClipUsers(everyoneRefusing("wakeClips"), true);
-	else sendWakeClipUsers(everyoneAllowing("wakeClips"), false);
+	sendWakeClipUsers(voiceUsers().filter((userId) => allows(userId, "wakeClips")), false);
 }

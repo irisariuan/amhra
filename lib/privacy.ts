@@ -14,7 +14,8 @@ import { replaceUserSetting, userSetting } from "./userSetting";
 import { forgetListens, listensOf } from "./voice/listenHistory";
 import { forgetVoiceMemory } from "./voice/voiceCommands";
 import { clipKeepDays, clipsOf, forgetClips, sweepClips, syncClipConsent } from "./voice/wakeClips";
-import { collectsWakeClips } from "./voice/voiceSetting";
+import { collectsWakeClips, voiceCommandsAllowed } from "./voice/voiceSetting";
+import { isAmhraUser, voiceUsersChanged } from "./agreement";
 import { readSetting } from "./setting";
 import { pruneLogs } from "./log/prune";
 
@@ -58,6 +59,8 @@ export function forgetPerson(userId: string): Forgotten {
 		Object.entries(userSetting(userId)?.privacy ?? {}).filter(([, on]) => on === false),
 	);
 	replaceUserSetting(userId, Object.keys(off).length ? { privacy: off } : {});
+	// They are no longer an Amhra user: the sidecars stop hearing them now
+	voiceUsersChanged();
 	// Their clip choice may have changed with the rest; tell the sidecar
 	syncClipConsent();
 	return deleted;
@@ -87,6 +90,8 @@ export function setPrivacy(userId: string, change: Partial<PrivacyChoices>, unse
 	}
 	// Stop the sidecar saving before deleting, so no clip lands between.
 	if (after.wakeClips !== before.wakeClips) syncClipConsent();
+	// Stop hearing them, or start, at once; clips follow who is heard.
+	if (after.voiceCommands !== before.voiceCommands) voiceUsersChanged();
 	const deleted: Forgotten = { listens: 0, uses: 0, clips: 0 };
 	for (const option of turnedOff(clean)) {
 		if (option === "listenHistory") deleted.listens = forgetListens(userId);
@@ -109,8 +114,11 @@ export function privacyReport(userId: string) {
 		/** The choices they made; the rest show the default. */
 		chosen: PRIVACY_OPTIONS.filter((option) => typeof userSetting(userId).privacy?.[option] === "boolean"),
 		defaults: PRIVACY_DEFAULTS,
+		/** Whether they agreed to the terms; until they do, voice commands are off whatever their choice. */
+		agreed: isAmhraUser(userId),
 		/** Whether the owner allows each at all; off means the choice does nothing. */
 		available: {
+			voiceCommands: voiceCommandsAllowed(setting),
 			listenHistory: true,
 			usageHistory: true,
 			wakeClips: collectsWakeClips(setting),
