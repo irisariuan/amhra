@@ -89,7 +89,13 @@ describe("reviewing with a model", () => {
 	let answer = '{"allow": false, "rule": 1, "reason": "explicit"}';
 	useAiReviewFile(join(dir, "aiReview.json"));
 	provideSetting({ ...before, VOICE_INTENT_MODEL_URL: "http://127.0.0.1:1/v1" });
-	globalThis.fetch = (async () => {
+	let lastBody = "";
+	globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+		// Lyrics lookups find nothing here
+		if (!String(input).includes("/chat/completions")) {
+			return new Response("[]", { headers: { "content-type": "application/json" } });
+		}
+		lastBody = String(init?.body ?? "");
 		asked++;
 		return new Response(JSON.stringify({ choices: [{ message: { content: answer } }] }), {
 			headers: { "content-type": "application/json" },
@@ -125,6 +131,15 @@ describe("reviewing with a model", () => {
 		expect(cachedVerdict("1", song)?.allow).toBe(false);
 		await reviewInGuild("1", song);
 		expect(asked).toBe(1);
+	});
+
+	test("lyrics go in as a reference when given", async () => {
+		replaceAiReviewLevel("1", { enabled: true, rules: ["no lyrics about rain"] });
+		answer = '{"allow": true}';
+		await reviewInGuild("1", { ...song, videoId: "lyricsxxxxx", lyrics: "rain rain go away" });
+		expect(lastBody).toContain("lyrics_reference");
+		expect(lastBody).toContain("rain rain go away");
+		expect(lastBody).toContain("reference only");
 	});
 
 	test("new rules ask again; an unreadable answer is not cached", async () => {

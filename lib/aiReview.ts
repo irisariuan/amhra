@@ -10,8 +10,11 @@ import { settingStore } from "./settingStore";
 import {
 	isFresh,
 	MAX_VERDICTS,
+	parseTopic,
 	parseVerdict,
 	reviewPrompt,
+	topicKey,
+	topicPrompt,
 	reviewsOn,
 	rulesFor,
 	verdictKey,
@@ -21,6 +24,7 @@ import {
 } from "./aiReviewPlan";
 import { writeWithModel } from "./voice/intentModel";
 import { defaultIntentModel, modelEndpoint } from "./voice/intentServer";
+import { lyricsForQuery, lyricsForTrack } from "./lyrics";
 import { cachedVideoTitle, getYouTubeVideoId, getYouTubeVideoInfo } from "./youtube";
 
 /**
@@ -117,6 +121,33 @@ export function cachedVerdict(guildId: string, song: ReviewSong): AiVerdict | nu
 	return verdict && isFresh(verdict) ? verdict : null;
 }
 
+/** How long a lyrics lookup may hold up asking the model. */
+const LYRICS_WAIT_MS = 5000;
+
+/**
+ * The song with its lyrics, if a lookup finds any in time. Only asked for
+ * when the model is about to be asked, so a cached answer costs no lookup.
+ * Nothing found, or no answer, leaves the song as it was.
+ */
+export async function withLyrics(song: ReviewSong): Promise<ReviewSong> {
+	if (song.lyrics !== undefined) return song;
+	const lookup = song.url
+		? lyricsForTrack({
+				url: song.url,
+				title: song.title,
+				channel: song.channel ?? undefined,
+				durationInSec: song.durationInSec ?? undefined,
+			})
+		: lyricsForQuery(song.channel ? `${song.title} ${song.channel}` : song.title);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<null>((resolve) => {
+		timer = setTimeout(() => resolve(null), LYRICS_WAIT_MS);
+	});
+	const found = await Promise.race([lookup.catch(() => null), late]).finally(() => clearTimeout(timer));
+	const text = found?.instrumental ? "(instrumental)" : (found?.plain ?? found?.synced?.map((line) => line.text).join("\n") ?? null);
+	return { ...song, lyrics: text || null };
+}
+
 /** Reviews running now, so a song asked about twice at once is asked once. */
 const pending = new Map<string, Promise<AiVerdict | null>>();
 
@@ -137,7 +168,7 @@ export async function reviewWithRules(song: ReviewSong, rules: string[], useCach
 		if (waiting) return waiting;
 	}
 	const asking = (async () => {
-		const answer = await writeWithModel(reviewPrompt(song, rules), readSetting(), 0);
+		const answer = await writeWithModel(reviewPrompt(await withLyrics(song), rules), readSetting(), 0);
 		if (answer === undefined) return null;
 		const verdict = parseVerdict(answer, rules.length);
 		if (!verdict) {
@@ -163,6 +194,8 @@ export function reviewSongOf(resource: Resource): ReviewSong {
 		videoId: resource.videoId ?? resource.details?.id ?? getYouTubeVideoId(resource.url),
 		title: resource.title,
 		channel: resource.channel?.name ?? null,
+		url: resource.url,
+		durationInSec: Number(resource.details?.durationInSec) || null,
 	};
 }
 
@@ -172,7 +205,13 @@ async function reviewSongOfUrl(url: string): Promise<ReviewSong | null> {
 	const info = await getYouTubeVideoInfo(url).catch(() => null);
 	const title = info?.video_details.title ?? cachedVideoTitle(url);
 	if (!title) return null;
-	return { videoId, title, channel: info?.video_details.channel?.name ?? null };
+	return {
+		videoId,
+		title,
+		channel: info?.video_details.channel?.name ?? null,
+		url,
+		durationInSec: Number(info?.video_details.durationInSec) || null,
+	};
 }
 
 /** Whether a queued link is known to be refused, from what is cached; for arming. */
@@ -224,4 +263,33 @@ export function reviewAfterStart(player: CustomAudioPlayer, resource: Resource) 
 	if (next) {
 		void reviewSongOfUrl(next.url).then((song) => (song ? reviewInGuild(player.guildId, song) : null));
 	}
+}
+
+// ---- Topics, for play limits ----
+
+/** Whether a song is on a topic, from what is cached: null while it has not been judged. */
+export function cachedTopic(song: ReviewSong, topic: string): boolean | null {
+	if (!modelConfigured()) return null;
+	const hit = loadVerdicts().get(topicKey(song, topic, modelName()));
+	return hit && isFresh(hit) ? hit.allow : null;
+}
+
+/** Whether a song is on a topic, asking the model if need be; null when there is no answer. */
+export async function judgeTopic(song: ReviewSong, topic: string): Promise<boolean | null> {
+	if (!modelConfigured()) return null;
+	const key = topicKey(song, topic, modelName());
+	const hit = loadVerdicts().get(key);
+	if (hit && isFresh(hit)) return hit.allow;
+	const waiting = pending.get(key);
+	if (waiting) return (await waiting)?.allow ?? null;
+	const asking = (async () => {
+		const answer = await writeWithModel(topicPrompt(await withLyrics(song), topic), readSetting(), 0);
+		if (answer === undefined) return null;
+		const verdict = parseTopic(answer);
+		if (verdict) remember(key, verdict);
+		else globalApp.warn(`Topic answer unreadable for "${song.title}": ${answer.slice(0, 200)}`);
+		return verdict;
+	})().finally(() => pending.delete(key));
+	pending.set(key, asking);
+	return (await asking)?.allow ?? null;
 }
