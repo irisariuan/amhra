@@ -157,6 +157,22 @@ export function checkBanRequest(
 }
 
 /**
+ * The video whose title an edit needs looked up: only a video ban moved to a
+ * different video. Null for a name ban (its pattern is no video), an unchanged
+ * video, or text that is no video at all.
+ */
+export function videoToLookUp(
+	old: Pick<SongBan, "kind" | "value"> | undefined,
+	value: unknown,
+	videoIdOf: (text: string) => string | null,
+): string | null {
+	if (old?.kind !== "video" || typeof value !== "string") return null;
+	const text = value.trim();
+	const videoId = VIDEO_ID.test(text) ? text : videoIdOf(text);
+	return videoId && videoId !== old.value ? videoId : null;
+}
+
+/**
  * A level's bans with a new one added: run-out bans dropped, and one that
  * names the same song (same video, or same pattern once folded) replaced
  * rather than kept twice. Null when the level is full.

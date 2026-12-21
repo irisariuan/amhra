@@ -38,7 +38,8 @@ is told. Verdicts are cached by song + exact ruleset + model, in
 through and caches nothing.
 
 API: `GET/POST /api/servers/:id/ai-review` (`{ allowed?, enabled?, rules? }`),
-`POST /api/servers/:id/ai-review/test` (`{ title, channel? }`, not cached).
+`POST /api/servers/:id/ai-review/test` (`{ title, channel? }`, not cached; once every
+3 s per account, else 429 `too-soon`).
 
 AI review (and topic limits below) also gets the song's lyrics from LRCLIB when they
 can be found within 5 s, marked to the model as a reference only that may be wrong.
@@ -51,7 +52,8 @@ They are only looked up when the model is about to be asked.
 - a **video**, a **name** pattern (as bans match), or a **topic** ("christmas songs"),
   which the AI model judges per song, cached like review verdicts. Until a song is
   judged it plays, and it is counted (or skipped, if already over) once the answer comes.
-  Topic limits on a server need AI review allowed there.
+  Topic limits on a server need AI review allowed there; all-servers topic limits
+  need the `AiReview` flag to set.
 - **in** each voice channel, the whole server, or (all-servers limits only) every
   server together.
 

@@ -738,7 +738,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 					: null;
 		this.lastRefusal = notice;
 		if (notice) {
-			dcb.log(`Not playing ${resource.url} in ${this.guildId}: ${banned ? "banned" : refused ? "refused by AI review" : "over a play limit"}`);
+			dcb.log(`Not playing ${resource.url} in ${this.guildId}: ${banned ? "banned" : refused?.allow === false ? "refused by AI review" : "over a play limit"}`);
 			// Opened for nothing: let the download and decode behind it go
 			resource.stream?.stream.destroy();
 			this.endPlayback();

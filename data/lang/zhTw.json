@@ -853,6 +853,7 @@
 	"SONG_BAN_REFUSED_GLOBAL": "**{title}** 在整個機器人被禁止播放{until}，因此沒有加入",
 	"SONG_BAN_PLAYLIST_ALL": "此歌單的歌曲全部被禁止播放，沒有加入任何歌曲",
 	"SONG_BAN_PLAYLIST_SOME": "已略過 {count} 首被禁止播放的歌曲",
+	"SONG_REFUSED_PLAYLIST_REST": "歌單中的其餘歌曲已加入佇列，將接著播放",
 	"AI_REVIEW_SKIPPED": "AI 審查認為 **{title}** 違反此伺服器的歌曲規則，已跳過",
 	"AI_REVIEW_SKIPPED_REASON": "AI 審查認為 **{title}** 違反此伺服器的歌曲規則，已跳過（{reason}）",
 	"PLAY_LIMIT_SKIPPED": "已跳過 **{title}**：{where}每 {period} 只能播放 {max} 次，{next}可再播放",

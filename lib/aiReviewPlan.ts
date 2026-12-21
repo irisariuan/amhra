@@ -78,6 +78,27 @@ export const MAX_REASON_LENGTH = 200;
 export const VERDICT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_VERDICTS = 5000;
 
+/** How often one account may try the rules on a made-up song from the dashboard. */
+export const TEST_COOLDOWN_MS = 3000;
+
+/**
+ * A per-key cooldown: `take(key)` is true, and starts the wait, when the key's
+ * last take was at least `ms` ago. Old entries are dropped as it goes, so it
+ * holds at most the keys seen within the last `ms`.
+ */
+export function makeCooldown(ms: number) {
+	const last = new Map<string, number>();
+	return {
+		take(key: string, now = Date.now()): boolean {
+			const at = last.get(key);
+			if (at !== undefined && now - at < ms) return false;
+			for (const [other, time] of last) if (now - time >= ms) last.delete(other);
+			last.set(key, now);
+			return true;
+		},
+	};
+}
+
 /** Whether a server may use review: its own switch, else the every-server one. */
 export function isAllowed(server: AiReviewLevel, global: AiReviewLevel): boolean {
 	return server.allowed ?? global.allowed ?? false;
