@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Permission } from "../lib/db/permission";
 import { setPrivacy } from "../lib/privacy";
+import { openTicket, ticketsOf, useTicketFile } from "../lib/tickets";
 import { userSetting, useUserSettingFile } from "../lib/userSetting";
 
 // The module reaches the database module, which only wants a URL to exist; nothing connects.
@@ -16,6 +17,7 @@ else process.env.DATABASE_URL = hadUrl;
 
 const dir = mkdtempSync(join(tmpdir(), "delete-account-"));
 useUserSettingFile(join(dir, "users.json"));
+useTicketFile(join(dir, "tickets.json"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 /** A database with one linked account and some others, by permission. */
@@ -47,6 +49,24 @@ describe("deleteAccount", () => {
 		expect(await deleteAccount("u1", db)).toMatchObject({ dashboardAccount: true });
 		expect(deleted).toEqual(["acc-1"]);
 		expect(userSetting("u1")).toEqual({});
+	});
+
+	test("deletes the help tickets of the deleted dashboard account, and no one else's", async () => {
+		const owner = (accountId: string) => ({ accountId, displayName: null, discordId: null, discordName: null });
+		const input = { category: "other", subject: "Hi", body: "Hello there" } as const;
+		openTicket(owner("acc-1"), input);
+		openTicket(owner("acc-other"), input);
+		const { db } = fakeDb(Permission.User, []);
+		await deleteAccount("u6", db);
+		expect(ticketsOf("acc-1")).toEqual([]);
+		expect(ticketsOf("acc-other")).toHaveLength(1);
+	});
+
+	test("keeps the tickets when the dashboard account could not be deleted", async () => {
+		const input = { category: "other", subject: "Hi", body: "Hello there" } as const;
+		openTicket({ accountId: "acc-1", displayName: null, discordId: null, discordName: null }, input);
+		await deleteAccount("u7", fakeDb(Permission.User, [], "delete").db);
+		expect(ticketsOf("acc-1")).toHaveLength(1);
 	});
 
 	test("no linked account is not a failure", async () => {

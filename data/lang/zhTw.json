@@ -708,7 +708,7 @@
 	"PRIVACY_DELETE_CANCEL": "取消",
 	"PRIVACY_DELETE_KEPT": "沒有刪除任何資料。",
 	"PRIVACY_DELETED_ACCOUNT": "🗑️ 已刪除你的 Amhra 帳戶：{listens} 首歌曲、{uses} 次指令使用、{clips} 個語音片段及你的設定。已關閉的項目仍保持關閉。日誌中的紀錄會在 30 天內消失。如要再次使用 Amhra，請在下一個指令按下「同意」。",
-	"PRIVACY_DELETED_ACCOUNT_DASHBOARD": "🗑️ 已刪除你的 Amhra 帳戶：{listens} 首歌曲、{uses} 次指令使用、{clips} 個語音片段、你的設定，以及控制台帳戶和其通行密鑰。已關閉的項目仍保持關閉。日誌中的紀錄會在 30 天內消失。如要再次使用 Amhra，請在下一個指令按下「同意」。",
+	"PRIVACY_DELETED_ACCOUNT_DASHBOARD": "🗑️ 已刪除你的 Amhra 帳戶：{listens} 首歌曲、{uses} 次指令使用、{clips} 個語音片段、你的設定，以及控制台帳戶和其通行密鑰與客服單。已關閉的項目仍保持關閉。日誌中的紀錄會在 30 天內消失。如要再次使用 Amhra，請在下一個指令按下「同意」。",
 	"PRIVACY_DELETE_LAST_ADMIN": "⚠️ 沒有刪除任何資料：你的控制台帳戶是唯一能管理管理員的帳戶，刪除後控制台就沒有管理員了。請先在控制台給另一個帳戶「管理管理員」權限，或請機器人的擁有者為其他人執行 `bun tools/grantAdmin.ts`。",
 	"PRIVACY_DELETED_ACCOUNT_FAILED": "⚠️ 已刪除我保存的關於你的資料：{listens} 首歌曲、{uses} 次指令使用、{clips} 個語音片段及你的設定。已關閉的項目仍保持關閉。但我無法刪除你的控制台帳戶。請稍後再次執行 `/privacy delete-account`，或請機器人的擁有者刪除。",
 	"PRIVACY_EXPORT": "📦 這是我保存的所有關於你的資料。",
