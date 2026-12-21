@@ -50,6 +50,12 @@ export class Memo<K, V> {
 		return loading;
 	}
 
+	/** The stored value, if there is one still fresh; never starts a lookup. */
+	peek(key: K, now = Date.now()): V | undefined {
+		const hit = this.entries.get(key);
+		return hit && now - hit.at < this.ttlMs ? hit.value : undefined;
+	}
+
 	set(key: K, value: V, now = Date.now()) {
 		// Re-inserting moves the key to the end, so the first key is the oldest
 		this.entries.delete(key);

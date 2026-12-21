@@ -52,9 +52,9 @@ import { auth, getRequestAccount } from "./auth";
  */
 
 /** A server id as the routes take it: a Discord id, or "global" for every server. */
-const SERVER_ID = /^(global|\d{5,25})$/;
+export const SERVER_ID = /^(global|\d{5,25})$/;
 
-const storeId = (id: string) => (id === "global" ? GLOBAL_SERVER_ID : id);
+export const storeId = (id: string) => (id === "global" ? GLOBAL_SERVER_ID : id);
 
 const settingJson = () => readSetting() as unknown as Record<string, unknown>;
 
@@ -147,21 +147,28 @@ function applyLive(client: CustomClient, id: string, before: Map<string, boolean
 	}
 }
 
+/** Who the signed-in account is to a server, or to "global"; null when signed out. */
+export async function serverActorFor(
+	client: CustomClient,
+	res: Response,
+	id: string,
+): Promise<ServerActor | null> {
+	const account = getRequestAccount(res);
+	if (!account) return null;
+	if (id === "global") {
+		return {
+			webAdmin: hasPermission(account, Permission.Servers),
+			admin: false,
+			flags: NO_FLAGS,
+		};
+	}
+	return accountActor(client, account, id);
+}
+
 export function registerServerRoutes(app: Express, client: CustomClient) {
 	const jsonParser = bodyParser.json();
 
-	const actorFor = async (res: Response, id: string): Promise<ServerActor | null> => {
-		const account = getRequestAccount(res);
-		if (!account) return null;
-		if (id === "global") {
-			return {
-				webAdmin: hasPermission(account, Permission.Servers),
-				admin: false,
-				flags: NO_FLAGS,
-			};
-		}
-		return accountActor(client, account, id);
-	};
+	const actorFor = (res: Response, id: string) => serverActorFor(client, res, id);
 
 	// The servers this account may change settings in
 	app.get("/api/servers", auth(Permission.User, false), async (_req, res) => {
