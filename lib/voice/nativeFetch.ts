@@ -113,7 +113,9 @@ export function nativeFetch(
 	// the track can be streamed instead of filling the cache.
 	const limit = directStreamLimit();
 	if (limit !== null) args.push("--max-bytes", String(limit));
-	if (background) args.push("--background");
+	// Only matters with a size limit, and an older binary without the flag
+	// would refuse to run, so it is sent only when a limit is set.
+	if (background && limit !== null) args.push("--background");
 	// The client ladder is compiled into the binary, so a client YouTube
 	// retires would otherwise need a rebuild to replace. Handing the fetcher an
 	// operator file when one exists makes that a JSON edit and a restart, which

@@ -124,6 +124,15 @@ export function setTicketStatus(
 	return after;
 }
 
+/** Delete every ticket someone opened, when their account goes. Returns how many went. */
+export function deleteTicketsOf(accountId: string): number {
+	const gone = ticketsOf(accountId);
+	if (!gone.length) return 0;
+	for (const t of gone) delete all()[t.id];
+	save();
+	return gone.length;
+}
+
 /** Delete closed tickets past their keep time. Returns how many went. */
 export function sweepTickets(now = Date.now()): number {
 	const gone = expired(allTickets(), now);

@@ -2,6 +2,7 @@ import { prisma } from "./db/core";
 import { hasPermission, Permission } from "./db/permission";
 import { globalApp } from "./misc";
 import { type Forgotten, forgetPerson } from "./privacy";
+import { deleteTicketsOf } from "./tickets";
 
 /** The parts of the database deleting an account touches (tests pass a fake). */
 export type AccountDb = Pick<typeof prisma, "discordIdentity" | "account">;
@@ -21,7 +22,7 @@ export type DeleteAccountResult =
 /**
  * Delete someone from Amhra: everything the bot keeps about them, their
  * settings, and the dashboard account linked to their Discord, with its
- * passkeys and sign-ins. Refuses when that account is the last one able to
+ * passkeys, sign-ins and help tickets. Refuses when that account is the last one able to
  * manage admins, so the dashboard is never left without one.
  */
 export async function deleteAccount(discordId: string, db: AccountDb = prisma): Promise<DeleteAccountResult> {
@@ -49,6 +50,8 @@ export async function deleteAccount(discordId: string, db: AccountDb = prisma): 
 	try {
 		// Deleting the account takes its passkeys, sessions, settings and the link with it
 		await db.account.delete({ where: { id: identity.accountId } });
+		// Help tickets live in a file, not the database, so they go by hand
+		deleteTicketsOf(identity.accountId);
 		return { ...deleted, dashboardAccount: true };
 	} catch (error) {
 		globalApp.err(`Could not delete dashboard account ${identity.accountId} of ${discordId}: ${error}`);
