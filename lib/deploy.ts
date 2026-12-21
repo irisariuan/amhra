@@ -1,6 +1,8 @@
 import {
 	closeSync,
+	copyFileSync,
 	existsSync,
+	fsyncSync,
 	linkSync,
 	mkdirSync,
 	openSync,
@@ -183,18 +185,77 @@ export function statePath(): string {
 	);
 }
 
+/** The last state written, to go back to when the state file is damaged. */
+function backupPath(): string {
+	return `${statePath()}.bak`;
+}
+
+/** The state in the file, or null when it holds something else (cut short, empty). */
+function parseState(path: string): DeployState | null {
+	const text = readFileSync(path, "utf8");
+	try {
+		const state: unknown = JSON.parse(text);
+		if (typeof state !== "object" || state === null || Array.isArray(state)) return null;
+		return state as DeployState;
+	} catch {
+		return null;
+	}
+}
+
+function readBackup(): DeployState | null {
+	try {
+		return parseState(backupPath());
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Reads the deploy state, or null when there is none. A host without the deploy
  * agent installed is the normal case for a development checkout, not an error.
+ * A damaged state file reads as its backup.
  */
 export function readDeployState(): DeployState | null {
 	const path = statePath();
 	if (!existsSync(path)) return null;
 	try {
-		return JSON.parse(readFileSync(path, "utf8")) as DeployState;
+		return parseState(path) ?? readBackup();
 	} catch {
-		return null;
+		return readBackup();
 	}
+}
+
+/**
+ * The state an update starts from. Unlike readDeployState, a file that cannot
+ * be read at all throws: it may be fine, and must not be written over. A
+ * damaged one is kept as `<state>.damaged` for a person to look at.
+ */
+function readStateToChange(): DeployState {
+	const path = statePath();
+	if (!existsSync(path)) return {};
+	const state = parseState(path);
+	if (state) return state;
+	const backup = readBackup();
+	try {
+		copyFileSync(path, `${path}.damaged`);
+	} catch {}
+	console.error(
+		`The deploy state file is damaged (${path}); ${backup ? "going on from its backup" : "it has no usable backup, starting over"}`,
+	);
+	return backup ?? {};
+}
+
+/** Writes a file in one step, and to the disk before it takes the old one's place. */
+function replaceFile(path: string, text: string): void {
+	const tmp = `${path}.${process.pid}.tmp`;
+	const fd = openSync(tmp, "w");
+	try {
+		writeFileSync(fd, text);
+		fsyncSync(fd);
+	} finally {
+		closeSync(fd);
+	}
+	renameSync(tmp, path);
 }
 
 /**
@@ -204,9 +265,14 @@ export function readDeployState(): DeployState | null {
 export function writeDeployState(state: DeployState): void {
 	const path = statePath();
 	mkdirSync(dirname(path), { recursive: true });
-	const tmp = `${path}.${process.pid}.tmp`;
-	writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
-	renameSync(tmp, path);
+	const text = `${JSON.stringify(state, null, 2)}\n`;
+	replaceFile(path, text);
+	try {
+		replaceFile(backupPath(), text);
+	} catch (error) {
+		// The state itself is saved; only the spare copy is behind.
+		console.error("Could not back up the deploy state:", error);
+	}
 }
 
 /**
@@ -362,7 +428,7 @@ export function updateDeployState(
 	change: (state: DeployState) => DeployState,
 ): DeployState {
 	return withStateLock(() => {
-		const next = change(readDeployState() ?? {});
+		const next = change(readStateToChange());
 		writeDeployState(next);
 		return next;
 	});

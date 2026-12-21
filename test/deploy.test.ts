@@ -93,7 +93,48 @@ describe("the state file", () => {
 	test("leaves no temporary file behind", () => {
 		writeDeployState({});
 		const dir = join(root, "home");
-		expect(spawnSync("ls", [dir]).stdout.toString().trim()).toBe("state.json");
+		expect(spawnSync("ls", [dir]).stdout.toString().trim()).toBe("state.json\nstate.json.bak");
+	});
+
+	test("a damaged file is read and updated from its backup, and kept aside", () => {
+		const path = process.env.AMHRA_DEPLOY_STATE as string;
+		const state: DeployState = {
+			applied: { sha: sha("a"), appliedAt: "x" },
+			previous: { sha: sha("c") },
+			pending: { sha: sha("b"), subject: "s", builtAt: "y" },
+		};
+		for (const damaged of ["", '{"applied": {"sha"', "null", "[]"]) {
+			writeDeployState(state);
+			writeFileSync(path, damaged);
+			expect(readDeployState()).toEqual(state);
+			updateDeployState((s) => ({ ...s, checkRequested: "now" }));
+			expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ ...state, checkRequested: "now" });
+			expect(readFileSync(`${path}.damaged`, "utf8")).toBe(damaged);
+		}
+	});
+
+	test("a damaged file without a usable backup starts over, but is kept aside", () => {
+		const path = process.env.AMHRA_DEPLOY_STATE as string;
+		mkdirSync(join(root, "home"), { recursive: true });
+		writeFileSync(path, "{ broken");
+		writeFileSync(`${path}.bak`, "also broken");
+		expect(readDeployState()).toBeNull();
+		expect(updateDeployState((s) => ({ ...s, checkRequested: "now" }))).toEqual({ checkRequested: "now" });
+		expect(readFileSync(`${path}.damaged`, "utf8")).toBe("{ broken");
+	});
+
+	test("a file that cannot be read at all is not written over", () => {
+		const path = process.env.AMHRA_DEPLOY_STATE as string;
+		mkdirSync(path, { recursive: true });
+		expect(() => updateDeployState((s) => s)).toThrow();
+		expect(existsSync(`${path}.lock`)).toBe(false);
+	});
+
+	test("a deleted state file means no state, whatever the backup says", () => {
+		writeDeployState({ applied: { sha: sha("a"), appliedAt: "x" } });
+		rmSync(process.env.AMHRA_DEPLOY_STATE as string);
+		expect(readDeployState()).toBeNull();
+		expect(updateDeployState((s) => s)).toEqual({});
 	});
 
 	test("an update takes the lock and gives it back", () => {

@@ -58,6 +58,10 @@ It starts the bot and starts it again whenever it exits. Around that it:
 State lives in `~/.amhra/state.json`; the build that ran before the last
 upgrade is kept in `~/.amhra/previous`.
 
+Every write also updates `state.json.bak`. If `state.json` is ever damaged, the
+bot and the supervisor go on from that copy and keep the damaged file as
+`state.json.damaged`.
+
 ## 3. When the bot upgrades itself
 
 One bot process serves every server, so an upgrade restarts all of them at
