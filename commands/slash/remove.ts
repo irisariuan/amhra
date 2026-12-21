@@ -65,7 +65,8 @@ export default {
 			});
 			return;
 		}
-		if (index > player.queue.length)
+		// Voice and @mentions pass the number as said, without the slash option's minimum
+		if (index < 1 || index > player.queue.length)
 			return await interaction.reply({
 				content: languageText("queue_index_overflow", language),
 			});

@@ -689,6 +689,7 @@
 	"TRANSCRIPT_OFF": "我不會再貼出聽到你說的內容。",
 	"PRIVACY_EXPORT": "📦 這是我保存的所有關於你的資料。",
 	"PRIVACY_FORGOT": "🗑️ 已刪除 {listens} 首歌、{uses} 次指令使用和 {clips} 段語音片段。你的選擇不變。",
+	"PRIVACY_FORGOT_MODLOG": "也已刪除 {count} 筆關於你的管理紀錄。",
 	"PRIVACY_SET_OFF_DELETED": "⬜ **{option}** 已關閉,並刪除了它保存的 {count} 項資料。",
 	"PRIVACY_SET_OFF": "⬜ **{option}** 已關閉。",
 	"PRIVACY_SET_ON": "✅ **{option}** 已開啟。隨時可用 `/privacy set` 關閉。",
@@ -893,5 +894,8 @@
 	"MODLOG_SKIPPED": "跳過歌曲",
 	"MODLOG_VOTE_SKIPPED": "投票跳過歌曲",
 	"MODLOG_STOPPED": "停止播放",
-	"MODLOG_VOLUME_CAPPED": "音量已限制在上限"
+	"MODLOG_VOLUME_CAPPED": "音量已限制在上限",
+	"MODLOG_BY_ACCOUNT": "執行者：儀表板帳號 {id}",
+	"MODLOG_SCOPE_SERVER": "本伺服器的禁播",
+	"MODLOG_SCOPE_GLOBAL": "所有伺服器的禁播"
 }

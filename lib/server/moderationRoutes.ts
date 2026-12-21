@@ -9,8 +9,9 @@ import { addBlock, levelBlocks, memberBlockFor, removeBlock } from "../memberBlo
 import { exp } from "../misc";
 import { memberIsDj } from "../moderation";
 import { checkBlockRequest, LOG_KINDS, MAX_BLOCKS_PER_LEVEL, type BlockRequest } from "../moderationPlan";
-import { modLog, readModLog } from "../modLog";
-import { holdsChunk, managesServer, type ServerActor } from "../serverSettingPlan";
+import { accountAuthor, modLog, readModLog } from "../modLog";
+import { linkOwner } from "../dashboardLinkOwner";
+import { holdsChunk, type ServerActor } from "../serverSettingPlan";
 import { auth, getRequestAccount } from "./auth";
 import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
 import type { DashboardMember } from "./songEdit";
@@ -25,9 +26,9 @@ import type { DashboardMember } from "./songEdit";
  *   GET    /api/servers/:id/modlog            the server's log, newest first
  *   GET    /api/servers/:id/members?q=        up to 10 members whose name starts with q
  *
- * Anyone who may open a server's settings sees its blocks and log; blocking
- * takes the Moderation chunk. "global" is every server: only web admins with
- * the Servers flag reach it, and it has blocks but no log.
+ * Seeing a server's blocks and log, and blocking, take the Moderation chunk.
+ * "global" is every server: only web admins with the Servers flag reach it,
+ * and it has blocks but no log.
  */
 
 const mayBlock = (actor: ServerActor) => holdsChunk(actor, "moderation");
@@ -54,18 +55,22 @@ export async function dashboardMember(
 	account: Account,
 	guildId: string,
 ): Promise<DashboardMember> {
-	const label = byName(account);
+	const author = accountAuthor(account);
 	// The bot's own admins run the player as they always have
-	if (hasPermission(account, Permission.Admin)) return { discordId: null, dj: true, blocked: false, label };
-	const discordId = account.type === "web" ? await getLinkedDiscordId(account.id).catch(() => null) : null;
-	if (!discordId) return { discordId: null, dj: false, blocked: false, label };
+	if (hasPermission(account, Permission.Admin)) return { discordId: null, dj: true, blocked: false, author };
+	// A /dashboard link is held to the rules of the member it was made for
+	const discordId =
+		account.type === "web"
+			? await getLinkedDiscordId(account.id).catch(() => null)
+			: linkOwner(account.id);
+	if (!discordId) return { discordId: null, dj: false, blocked: false, author };
 	const guild = client.guilds.cache.get(guildId);
 	const member = guild ? await guild.members.fetch(discordId).catch(() => null) : null;
 	return {
 		discordId,
 		dj: memberIsDj(member),
 		blocked: !!memberBlockFor(guildId, discordId),
-		label,
+		author,
 	};
 }
 
@@ -76,7 +81,7 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 		const id = req.params.id as string;
 		if (!SERVER_ID.test(id)) return res.sendStatus(400);
 		const actor = await serverActorFor(client, res, id);
-		if (!actor || !managesServer(actor)) return res.sendStatus(403);
+		if (!actor || !mayBlock(actor)) return res.sendStatus(403);
 		return res.json(blocksView(id, actor));
 	});
 
@@ -105,10 +110,9 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 			if (id !== "global") {
 				modLog(id, "blocked", {
 					userId: block.userId,
-					by: byName(account),
-					detail: [block.until === null ? "forever" : `until <t:${Math.floor(block.until / 1000)}:f>`, block.reason]
-						.filter(Boolean)
-						.join(" · "),
+					...accountAuthor(account),
+					until: block.until,
+					...(block.reason ? { detail: block.reason } : {}),
 				});
 			}
 			return res.json(blocksView(id, actor));
@@ -129,7 +133,7 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 			if (!lifted) return res.sendStatus(404);
 			const account = getRequestAccount(res);
 			exp.log(`Block ${blockId} lifted in ${id} by account ${account?.id}`);
-			if (id !== "global") modLog(id, "unblocked", { userId: lifted.userId, by: byName(account) });
+			if (id !== "global") modLog(id, "unblocked", { userId: lifted.userId, ...accountAuthor(account) });
 			return res.json(blocksView(id, actor));
 		} catch (error) {
 			exp.error(`Failed to lift a block: ${error}`);
@@ -141,7 +145,7 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 		const id = req.params.id as string;
 		if (!SERVER_ID.test(id) || id === "global") return res.sendStatus(400);
 		const actor = await serverActorFor(client, res, id);
-		if (!actor || !managesServer(actor)) return res.sendStatus(403);
+		if (!actor || !mayBlock(actor)) return res.sendStatus(403);
 		const entries = readModLog(id);
 		// Names for the members the entries name, where the bot knows them
 		const guild = client.guilds.cache.get(id);

@@ -13,7 +13,7 @@ import { checkBanRequest, MAX_BANS_PER_LEVEL, type BanRequest } from "../songBan
 import { getVideoInfo } from "../voice/core";
 import { getYouTubeVideoId } from "../youtube";
 import { auth, getRequestAccount } from "./auth";
-import { modLog } from "../modLog";
+import { accountAuthor, modLog } from "../modLog";
 import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
 
 /**
@@ -83,7 +83,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 			exp.log(`Song ban ${ban.id} (${ban.kind}) added to ${id} by account ${account?.id}`);
 			if (id !== "global") {
 				modLog(id, "ban_added", {
-					by: byName(account),
+					...accountAuthor(account),
 					...(ban.kind === "video"
 						? { title: ban.title ?? ban.value, url: `https://www.youtube.com/watch?v=${ban.value}` }
 						: { detail: ban.value }),
@@ -117,7 +117,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 			exp.log(`Song ban ${banId} in ${id} changed by account ${account?.id}`);
 			if (id !== "global") {
 				modLog(id, "ban_changed", {
-					by: byName(account),
+					...accountAuthor(account),
 					...(edited.kind === "video"
 						? { title: edited.title ?? edited.value, url: `https://www.youtube.com/watch?v=${edited.value}` }
 						: { detail: edited.value }),
@@ -143,7 +143,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 			exp.log(`Song ban ${banId} lifted in ${id} by account ${getRequestAccount(res)?.id}`);
 			if (id !== "global") {
 				modLog(id, "ban_lifted", {
-					by: byName(getRequestAccount(res)),
+					...accountAuthor(getRequestAccount(res)),
 					...(lifted?.kind === "video"
 						? { title: lifted.title ?? lifted.value, url: `https://www.youtube.com/watch?v=${lifted.value}` }
 						: lifted

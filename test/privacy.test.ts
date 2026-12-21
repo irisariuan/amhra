@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportUserData, forget, privacyReport, setPrivacy } from "../lib/privacy";
+import { flushModLog, modLog, useModLogDir } from "../lib/modLog";
 import {
 	clipOwner,
 	clipsToDrop,
@@ -28,6 +29,7 @@ useUserSettingFile(join(dir, "users.json"));
 useUsageFile(join(dir, "usage.json"));
 useHistoryFile(join(dir, "listens.json"));
 useClipsDir(clips);
+useModLogDir(join(dir, "modLog"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("privacy choices", () => {
@@ -178,14 +180,18 @@ describe("report, export and forget", () => {
 	});
 
 	test("the export holds everything", () => {
+		modLog("1000001", "skipped", { userId: "300" });
+		flushModLog();
 		const data = exportUserData("300");
+		expect(data.moderationLog.map((entry) => entry.kind)).toEqual(["skipped"]);
 		expect(data.userId).toBe("300");
 		expect(data.listenHistory).toHaveLength(1);
 		expect(data.usageHistory).toHaveLength(1);
 	});
 
 	test("forgetting all deletes it and keeps the choices", () => {
-		expect(forget("300", "all")).toEqual({ listens: 1, uses: 1, clips: 0 });
+		expect(forget("300", "all")).toEqual({ listens: 1, uses: 1, clips: 0, modLog: 1 });
+		expect(exportUserData("300").moderationLog).toEqual([]);
 		expect(listensOf("300")).toEqual([]);
 		expect(privacyReport("300").choices.usageHistory).toBe(true);
 	});

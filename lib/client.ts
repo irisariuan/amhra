@@ -86,8 +86,15 @@ client.on(Events.InteractionCreate, async (interaction) => {
 			interaction.user.id,
 			interaction.commandName,
 			language,
-			interaction.channel ? { id: interaction.channel.id, parentId: "parentId" in interaction.channel ? interaction.channel.parentId : null } : null,
+			// The channel by its id, which is there even when the channel is not cached
+			interaction.channelId
+				? {
+						id: interaction.channelId,
+						parentId: interaction.channel && "parentId" in interaction.channel ? interaction.channel.parentId : null,
+					}
+				: null,
 			guildMemberOf(interaction.guild, interaction.user),
+			interaction.guild,
 		);
 		if (refusal) {
 			if (memberBlockFor(interaction.guildId, interaction.user.id)) {

@@ -481,6 +481,7 @@
 	"TRANSCRIPT_OFF": "I'll stop posting what I hear from you.",
 	"PRIVACY_EXPORT": "📦 Here is everything I keep about you.",
 	"PRIVACY_FORGOT": "🗑️ Deleted {listens} songs, {uses} command uses and {clips} voice clips. Your choices are unchanged.",
+	"PRIVACY_FORGOT_MODLOG": "Also deleted {count} moderation log entries about you.",
 	"PRIVACY_SET_OFF_DELETED": "⬜ **{option}** is off, and the {count} items it kept are deleted.",
 	"PRIVACY_SET_OFF": "⬜ **{option}** is off.",
 	"PRIVACY_SET_ON": "✅ **{option}** is on. Turn it off any time with `/privacy set`.",
@@ -721,5 +722,8 @@
 	"MODLOG_SKIPPED": "Song skipped",
 	"MODLOG_VOTE_SKIPPED": "Song skipped by vote",
 	"MODLOG_STOPPED": "Playback stopped",
-	"MODLOG_VOLUME_CAPPED": "Volume held to the cap"
+	"MODLOG_VOLUME_CAPPED": "Volume held to the cap",
+	"MODLOG_BY_ACCOUNT": "by dashboard account {id}",
+	"MODLOG_SCOPE_SERVER": "this server's ban",
+	"MODLOG_SCOPE_GLOBAL": "ban on every server"
 }

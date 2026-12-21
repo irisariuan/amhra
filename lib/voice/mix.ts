@@ -102,6 +102,7 @@ export async function queueOnTrack(
 		gapBeforeMs,
 		channel = null,
 		number,
+		by,
 		...options
 	}: TrackOptions & {
 		track?: CustomAudioPlayer;
@@ -113,6 +114,8 @@ export async function queueOnTrack(
 		channel?: Channel | null;
 		/** The queue number for a new track; the lowest free one if left out */
 		number?: number;
+		/** The Discord id of who added it, for the per-person queue limit */
+		by?: string;
 	} = {},
 ): Promise<QueueOnTrackResult> {
 	// Checked before the lookup as well as after, so a full mix does not cost
@@ -132,6 +135,7 @@ export async function queueOnTrack(
 		target = added;
 		created = true;
 	}
+	if (by) song.by = by;
 	if (!enqueue(target, song, index)) return { error: "queue_full" };
 	return { track: target, song, created };
 }

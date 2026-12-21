@@ -1,4 +1,5 @@
 import type { Express, Response } from "express";
+import { PermissionFlagsBits, type Guild, type GuildMember } from "discord.js";
 import bodyParser from "body-parser";
 import { getLinkedDiscordId, getLinkedUserGuilds } from "../auth/discord";
 import type { CustomClient } from "../custom";
@@ -18,7 +19,7 @@ import {
 	replaceGuildSetting,
 } from "../guildSetting";
 import { exp } from "../misc";
-import { accountActor, memberActor } from "../serverAccess";
+import { accountActor, accountMember, memberActor } from "../serverAccess";
 import { serverValue } from "../serverSetting";
 import {
 	applyServerPatch,
@@ -58,8 +59,24 @@ export const storeId = (id: string) => (id === "global" ? GLOBAL_SERVER_ID : id)
 
 const settingJson = () => readSetting() as unknown as Record<string, unknown>;
 
+/**
+ * The server's text channels, for the channel settings: only to those who may
+ * change them, and of those only the channels they can see themselves.
+ * `viewer` is the member behind the account; administrators see every channel.
+ */
+function textChannelsFor(guild: Guild | undefined, actor: ServerActor, viewer: GuildMember | null) {
+	if (!guild || !holdsChunk(actor, "moderation")) return [];
+	const everything = actor.webAdmin || actor.admin;
+	if (!everything && !viewer) return [];
+	return guild.channels.cache
+		.filter((channel) => channel.isTextBased() && !channel.isThread() && !channel.isVoiceBased())
+		.filter((channel) => everything || !!channel.permissionsFor(viewer!)?.has(PermissionFlagsBits.ViewChannel))
+		.sort((a, b) => ("position" in a && "position" in b ? a.position - b.position : 0))
+		.map((channel) => ({ id: channel.id, name: channel.name }));
+}
+
 /** Everything the dashboard draws one server's settings page from. */
-function serverView(client: CustomClient, id: string, actor: ServerActor) {
+function serverView(client: CustomClient, id: string, actor: ServerActor, viewer: GuildMember | null = null) {
 	const scope = id === "global" ? "global" : "server";
 	const global = guildSetting(GLOBAL_SERVER_ID) as StoredLevel;
 	const stored = guildSetting(storeId(id)) as StoredLevel;
@@ -120,12 +137,7 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 					.map((role) => ({ id: role.id, name: role.name, color: role.hexColor }))
 			: [],
 		// The server's text channels, for the channel settings
-		guildChannels: guild
-			? guild.channels.cache
-					.filter((channel) => channel.isTextBased() && !channel.isThread() && !channel.isVoiceBased())
-					.sort((a, b) => ("position" in a && "position" in b ? a.position - b.position : 0))
-					.map((channel) => ({ id: channel.id, name: channel.name }))
-			: [],
+		guildChannels: textChannelsFor(guild, actor, viewer),
 	};
 }
 
@@ -176,6 +188,14 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 	const jsonParser = bodyParser.json();
 
 	const actorFor = (res: Response, id: string) => serverActorFor(client, res, id);
+	// The member behind the account, where the channel list needs one
+	const viewerOf = async (res: Response, id: string, actor: ServerActor) => {
+		const account = getRequestAccount(res);
+		if (id === "global" || !account || actor.webAdmin || actor.admin || !holdsChunk(actor, "moderation")) {
+			return null;
+		}
+		return accountMember(client, account, id);
+	};
 
 	// The servers this account may change settings in
 	app.get("/api/servers", auth(Permission.User, false), async (_req, res) => {
@@ -224,7 +244,7 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 		if (!SERVER_ID.test(id)) return res.sendStatus(400);
 		const actor = await actorFor(res, id);
 		if (!actor || !managesServer(actor)) return res.sendStatus(403);
-		return res.json(serverView(client, id, actor));
+		return res.json(serverView(client, id, actor, await viewerOf(res, id, actor)));
 	});
 
 	app.post(
@@ -284,7 +304,7 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 				exp.log(
 					`Server settings for ${id} changed by account ${getRequestAccount(res)?.id}`,
 				);
-				return res.json(serverView(client, id, actor));
+				return res.json(serverView(client, id, actor, await viewerOf(res, id, actor)));
 			} catch (error) {
 				exp.error(`Failed to save server settings: ${error}`);
 				return res.sendStatus(500);

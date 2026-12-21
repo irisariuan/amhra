@@ -10,7 +10,7 @@ built-in), locks and role flags. The rules are in `lib/moderationPlan.ts` (pure,
 | `queueLimit` | Songs one person may have waiting at once. A playlist is cut to fit. | 0 (none) |
 | `maxSongMinutes` | Longer songs are refused by `/play`, left out of playlists and passed over by `playResource`. | 0 (none) |
 | `djOnly` | Only DJs stop, change the volume, remove others' songs or skip at once. Others vote. | off |
-| `voteSkipPercent` | Share of listeners whose votes skip a song. The asker's own vote counts. With DJ only on, 0 means only DJs skip. | 50 |
+| `voteSkipPercent` | Share of listeners whose votes skip a song. The asker's own vote counts, but with others listening at least two votes are needed. With DJ only on, 0 means only DJs skip. | 50 |
 | `playCooldownSec` | Wait between one person's song adds. | 0 (none) |
 | `musicChannels` | Commands and @mentions work only in these text channels (and their threads). Admins are not held to it. One server at a time. | all |
 | `maxVolume` | Highest volume, in percent. Higher asks are turned down to it, from Discord and the dashboard. | none |
@@ -19,6 +19,20 @@ built-in), locks and role flags. The rules are in `lib/moderationPlan.ts` (pure,
 
 **DJs** are members whose role holds the `dj` or `moderation` flag, server admins, and (on the
 dashboard) web admins. DJs skip the queue limit and the wait.
+
+With DJ only on, others cannot `/disconnect`, change `/mix` tracks (`/mix remove` of a song of
+their own aside), or reorder the queue from the dashboard. `/mix add` is held to the queue limit
+and the wait as `/play` is. The wait starts when a `/play` is accepted, before the search, and is
+taken back when nothing gets added, so several `/play`s sent at once cannot all get through.
+
+**Dashboard links.** A `/dashboard` link is held to the rules of the member who made it:
+`lib/dashboardLinkOwner.ts` notes their Discord id against the link's account (in
+`data/dashboardLinks.json`, until the link expires), so a block cuts the link off at once, and
+the queue limit, the wait and DJ only apply. A link whose maker is not known (made before this
+was kept) may not add songs while the queue limit or the wait is set. A refused player action
+answers `{ error }` with `blocked`, `dj-only`, `queue-limit`, `cooldown` or `unknown-member`,
+which the dashboard shows in its own words. A dashboard reorder keeps who added each song from
+the bot's own queue, never from what was sent.
 
 `/privacy` and `/version` work for everyone, everywhere: a blocked member can still manage
 their own data.
@@ -36,7 +50,13 @@ Kept per server in `data/modLog/<guild id>.json`: at most 500 entries, each for 
 bot's log retention). Entries: song bans added, changed or lifted; songs stopped by a ban, AI
 review, a play limit, the length limit or the age filter; queue limit hits; blocks, unblocks
 and blocked members turned away (at most once a minute each); skips, vote skips, stops and
-capped volumes. Posted in `modLogChannel` too, when set.
+capped volumes. Posted in `modLogChannel` too, when set. Words in an entry (when a block ends,
+which ban stopped a song, a dashboard account with no name) are kept as data and put in the
+reader's language when shown. A member's entries are in their `/privacy export`, and
+`/privacy forget everything` deletes them.
+
+A channel chosen in `musicChannels` and since deleted is left out; with none left, commands work
+everywhere.
 
 ## API
 
@@ -49,4 +69,8 @@ capped volumes. Posted in `modLogChannel` too, when set.
 | `/api/servers/:id/members?q=` | GET | Up to 10 members matching a name, to pick whom to block |
 
 The settings page view also lists the server's text channels (`guildChannels`) for the channel
-settings.
+settings (types `textChannel` and `textChannels`): only to those who hold the Moderation chunk,
+and only the channels they can see themselves (all of them for administrators).
+
+The block list and the log are shown only to those who hold the Moderation chunk. The `dj` flag
+on its own opens none of the server's settings.

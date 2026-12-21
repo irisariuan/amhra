@@ -767,7 +767,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 				title: resource.title,
 				url: resource.url,
 				...(banned
-					? { detail: banned.ban.kind === "name" ? `${banned.scope}: ${banned.ban.value}` : banned.scope }
+					? { scope: banned.scope, ...(banned.ban.kind === "name" ? { detail: banned.ban.value } : {}) }
 					: refused?.allow === false && refused.reason
 						? { detail: refused.reason }
 						: {}),

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Client } from "discord.js";
+import { escapeMarkdown, type Client } from "discord.js";
 import { Language } from "./interaction";
 import { languageText, parseLocale } from "./language";
 import { globalApp } from "./misc";
@@ -85,17 +85,76 @@ export function modLog(guildId: string | null | undefined, kind: LogKind, fields
 		const entry: LogEntry = { id: randomUUID(), at: now, kind, ...fields };
 		loaded.set(guildId, withEntry(entriesOf(guildId), entry, now));
 		dirty.add(guildId);
-		flushTimer ??= setTimeout(() => {
-			try {
-				flushModLog();
-			} catch (error) {
-				globalApp.warn(`Could not write the moderation log: ${error}`);
-			}
-		}, 1000);
+		if (!flushTimer) {
+			flushTimer = setTimeout(() => {
+				try {
+					flushModLog();
+				} catch (error) {
+					globalApp.warn(`Could not write the moderation log: ${error}`);
+				}
+			}, 1000);
+			// Not what keeps the process up: the exit hook below writes what is left
+			flushTimer.unref?.();
+		}
 		post(guildId, entry);
 	} catch (error) {
 		globalApp.warn(`Could not note a moderation event: ${error}`);
 	}
+}
+
+// What was noted in the last second before the bot stops is still written
+process.on("exit", () => {
+	try {
+		flushModLog();
+	} catch {
+		// Nothing more can be done on the way out
+	}
+});
+
+/** How a dashboard account is named in the log: its name, or, with none, the start of its id. */
+export function accountAuthor(account: { id: string; displayName: string | null } | null | undefined) {
+	if (account?.displayName) return { by: account.displayName };
+	return account ? { account: account.id.slice(0, 8) } : {};
+}
+
+/** Every server's log that is kept, by guild id: those read, and those only on disk. */
+function everyGuild(): string[] {
+	const ids = new Set(loaded.keys());
+	try {
+		if (existsSync(dir)) {
+			for (const file of readdirSync(dir)) {
+				const id = file.replace(/\.json$/, "");
+				if (file.endsWith(".json") && GUILD_ID.test(id)) ids.add(id);
+			}
+		}
+	} catch (error) {
+		globalApp.warn(`Could not list the moderation logs: ${error}`);
+	}
+	return [...ids];
+}
+
+/** The log entries about someone, in every server, for `/privacy export`. */
+export function modLogOf(userId: string, now = Date.now()): (LogEntry & { guildId: string })[] {
+	return everyGuild().flatMap((guildId) =>
+		readModLog(guildId, now)
+			.filter((entry) => entry.userId === userId)
+			.map((entry) => ({ guildId, ...entry })),
+	);
+}
+
+/** Delete the log entries about someone in every server, for `/privacy forget`; how many went. */
+export function forgetModLog(userId: string): number {
+	let count = 0;
+	for (const guildId of everyGuild()) {
+		const entries = entriesOf(guildId);
+		const kept = entries.filter((entry) => entry.userId !== userId);
+		if (kept.length === entries.length) continue;
+		count += entries.length - kept.length;
+		loaded.set(guildId, kept);
+		dirty.add(guildId);
+	}
+	if (count) flushModLog();
+	return count;
 }
 
 /** The language a server's own notices are in. */
@@ -109,11 +168,26 @@ export function guildLanguage(guildId: string): Language {
 /** One log entry as a line for Discord. */
 export function logLine(entry: LogEntry, language: Language): string {
 	const parts = [`🛡️ **${languageText(`modlog_${entry.kind}`, language)}**`];
-	if (entry.title) parts.push(entry.url ? `[${entry.title}](<${entry.url}>)` : entry.title);
+	if (entry.title) {
+		// A title is anyone's text: it must not break out of the link, or format
+		const title = escapeMarkdown(entry.title).replace(/[[\]]/g, "\\$&");
+		parts.push(entry.url ? `[${title}](<${entry.url}>)` : title);
+	}
 	if (entry.userId) parts.push(`<@${entry.userId}>`);
-	if (entry.by) parts.push(languageText("modlog_by", language, { by: entry.by }));
+	if (entry.by) parts.push(languageText("modlog_by", language, { by: escapeMarkdown(entry.by) }));
+	else if (entry.account) parts.push(languageText("modlog_by_account", language, { id: entry.account }));
+	// Words for the details are the server's language, not the log's
+	const details = [
+		entry.scope ? languageText(entry.scope === "global" ? "modlog_scope_global" : "modlog_scope_server", language) : "",
+		entry.until === undefined
+			? ""
+			: entry.until === null
+				? languageText("song_ban_forever", language)
+				: languageText("song_ban_until", language, { time: `<t:${Math.floor(entry.until / 1000)}:f>` }),
+		entry.detail ?? "",
+	].filter(Boolean);
 	let line = parts.join(" · ");
-	if (entry.detail) line += `\n-# ${entry.detail}`;
+	if (details.length) line += `\n-# ${details.join(" · ")}`;
 	return line.slice(0, 1900);
 }
 

@@ -34,6 +34,28 @@ export function capVolume(percent: number, maxPercent: number | undefined): numb
 	return Math.min(percent, maxPercent);
 }
 
+/**
+ * A queue as the dashboard sent it back, with who added each song taken from
+ * the queue as it was, song by song by URL, and never from what was sent.
+ * Songs that were not in it are kept only when `keepNew`: someone held to
+ * the queue limit may not add songs by naming them in a reorder.
+ */
+export function carryOwners<T extends { url: string; by?: string }>(
+	before: readonly { url: string; by?: string }[],
+	sent: readonly T[],
+	keepNew: boolean,
+): T[] {
+	const owners = new Map<string, (string | undefined)[]>();
+	for (const old of before) owners.set(old.url, [...(owners.get(old.url) ?? []), old.by]);
+	return sent.flatMap((item) => {
+		const { by: _sent, ...rest } = item;
+		const known = owners.get(item.url);
+		if (!known?.length) return keepNew ? [rest as T] : [];
+		const by = known.shift();
+		return [(by ? { ...rest, by } : rest) as T];
+	});
+}
+
 // ---- Who may do what ----
 
 /** Whether a command may be used in a text channel, or in its thread's parent. */
@@ -45,6 +67,19 @@ export function channelAllowed(
 	if (!channels?.length) return true;
 	if (channelId && channels.includes(channelId)) return true;
 	return !!parentId && channels.includes(parentId);
+}
+
+/**
+ * The music channels that still exist, given a check of which do; with none
+ * left, as with none chosen, the result is empty and commands work everywhere.
+ * Without a check (the server not to hand) the list is kept as it is.
+ */
+export function liveChannels(
+	channels: readonly string[] | undefined,
+	exists: ((id: string) => boolean) | null,
+): string[] | undefined {
+	if (!channels || !exists) return channels ? [...channels] : undefined;
+	return channels.filter(exists);
 }
 
 /** What happens when someone asks to skip. */
@@ -80,9 +115,10 @@ export function planSkip(input: {
 	if (input.listeners <= 1) return { kind: "skip" };
 	if (input.force && !input.djOnly) return { kind: "skip" };
 	if (input.percent <= 0) return input.djOnly ? { kind: "refuse" } : { kind: "skip" };
-	const needed = Math.ceil((input.listeners * Math.min(100, input.percent)) / 100);
-	// Asking is the asker's own vote: one vote needed is no vote at all
-	return needed <= 1 ? { kind: "skip" } : { kind: "vote", needed };
+	// Asking is the asker's own vote, so with others listening at least one
+	// more is needed: nobody skips for everyone alone
+	const needed = Math.max(2, Math.ceil((input.listeners * Math.min(100, input.percent)) / 100));
+	return { kind: "vote", needed };
 }
 
 // ---- Blocking a member from the bot ----
@@ -189,12 +225,18 @@ export interface LogEntry {
 	kind: LogKind;
 	/** The member it is about, or who did it, by Discord id */
 	userId?: string;
-	/** Who did it, as shown: a member's name or a dashboard account */
+	/** Who did it, as shown: a member's name or a dashboard account's */
 	by?: string;
+	/** A dashboard account with no name that did it, by the start of its id */
+	account?: string;
+	/** For a block: when it ends, in ms since the epoch; null for never */
+	until?: number | null;
+	/** For a banned song: whether the ban was the server's or every server's */
+	scope?: "server" | "global";
 	/** The song, where there is one */
 	title?: string;
 	url?: string;
-	/** Anything else worth a line: a reason, a pattern, a vote count */
+	/** Anything else worth a line, in no language: a reason, a pattern, a vote count */
 	detail?: string;
 }
 

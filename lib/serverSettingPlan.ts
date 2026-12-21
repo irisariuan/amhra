@@ -114,8 +114,8 @@ export function isRoleFlag(flag: unknown): flag is RoleFlag {
 }
 
 interface Spec {
-	/** "channel" is one text channel's id, "channels" a list of them. */
-	type: "boolean" | "integer" | "number" | "enum" | "channel" | "channels";
+	/** "textChannel" is one text channel's id, "textChannels" a list of them. */
+	type: "boolean" | "integer" | "number" | "enum" | "textChannel" | "textChannels";
 	/** Means something only in one server, such as a channel: not set for every server. */
 	serverOnly?: boolean;
 	/** The chunk it is shown and permitted under */
@@ -291,7 +291,7 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		max: 3600,
 	},
 	musicChannels: {
-		type: "channels",
+		type: "textChannels",
 		chunk: "moderation",
 		label: "Music channels",
 		description: "Commands and @mentions only work in these text channels. None chosen, they work everywhere. Administrators are not held to it.",
@@ -306,7 +306,7 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		max: 500,
 	},
 	modLogChannel: {
-		type: "channel",
+		type: "textChannel",
 		chunk: "moderation",
 		label: "Moderation log channel",
 		description: "Where bans, blocks, refused songs, skips and AI decisions are posted. The dashboard keeps the log either way.",
@@ -379,9 +379,12 @@ export interface ServerActor {
 
 export const NO_FLAGS: ReadonlySet<RoleFlag> = new Set();
 
-/** Whether they may change anything at all in the server. */
+/**
+ * Whether they may change anything at all in the server. The DJ flag alone
+ * does not count: it is for the player, and is often given widely.
+ */
 export function managesServer(actor: ServerActor) {
-	return actor.webAdmin || actor.admin || actor.flags.size > 0;
+	return actor.webAdmin || actor.admin || [...actor.flags].some((flag) => flag !== "dj");
 }
 
 /** Whether they may change the settings of a chunk, locks aside. */
@@ -421,8 +424,8 @@ export function mayChange(
 export function parseServerValue(key: ServerSettingKey, value: unknown) {
 	const spec = SERVER_SETTINGS[key];
 	if (spec.type === "boolean") return typeof value === "boolean" ? value : undefined;
-	if (spec.type === "channel") return typeof value === "string" && SNOWFLAKE.test(value) ? value : undefined;
-	if (spec.type === "channels") {
+	if (spec.type === "textChannel") return typeof value === "string" && SNOWFLAKE.test(value) ? value : undefined;
+	if (spec.type === "textChannels") {
 		if (!Array.isArray(value) || value.length > MAX_CHANNELS) return undefined;
 		if (!value.every((id) => typeof id === "string" && SNOWFLAKE.test(id))) return undefined;
 		return [...new Set(value as string[])];

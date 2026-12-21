@@ -128,11 +128,16 @@ export default {
 		if ("refusal" in allowance) {
 			return interaction.reply({ content: allowance.refusal, allowedMentions: { parse: [] } });
 		}
+		// Marked now, before the search, so /play sent several times at once
+		// does not get past the wait; taken back if nothing is added
+		const unmark = noteAdded(interaction.guild.id, interaction.user.id);
+		let added = false;
 		//prevent error caused by long response time
 
 		await interaction.deferReply();
 
 		if (!interaction.member || !("voice" in interaction.member)) {
+			unmark();
 			return interaction.editReply(misc.errorMessageObj(language));
 		}
 
@@ -145,6 +150,7 @@ export default {
 				await joinHelperVoice(voiceChannel);
 			} catch (error) {
 				globalApp.warn(`No helper could join ${voiceChannel.id}: ${(error as Error).message}`);
+				unmark();
 				return interaction.editReply(languageText("no_free_helper", language));
 			}
 		}
@@ -163,6 +169,7 @@ export default {
 		);
 
 		if (!player || !connection) {
+			unmark();
 			throw new Error("Execution Error");
 		}
 		connection.subscribe(player);
@@ -347,7 +354,7 @@ export default {
 				alternatives = { results: searchResults, chosenUrl: resultUrl };
 			}
 
-			noteAdded(guildId, by);
+			added = true;
 			if (resultTitle) {
 				reportFound(interaction, { title: resultTitle, queued: player.isPlaying, next });
 			}
@@ -455,6 +462,8 @@ export default {
 		} catch (e) {
 			player.startFailed(interaction.user.id);
 			throw e;
+		} finally {
+			if (!added) unmark();
 		}
 	},
 } as Command<SlashCommandBuilder>;

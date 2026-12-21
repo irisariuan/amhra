@@ -401,9 +401,10 @@ export async function initServer(client: CustomClient) {
 			const who = account
 				? await dashboardMember(client, account, parsed.data.guildId)
 				: undefined;
-			return res.sendStatus(
-				await handleSongInterruption(client, parsed.data, who),
-			);
+			const result = await handleSongInterruption(client, parsed.data, who);
+			// A moderation refusal says why, for the dashboard to show
+			if (typeof result !== "number") return res.status(result.status).json({ error: result.error });
+			return res.sendStatus(result);
 		},
 	);
 

@@ -543,6 +543,15 @@ async function handleUtterance(
 	// acts on what the earlier ones did.
 	for (const [index, intent] of intents.entries()) {
 		const last = index === intents.length - 1;
+		// Someone blocked from the bot is not obeyed by voice either, nor
+		// answered aloud (lib/moderation.ts)
+		const refusal = commandRefusal(guildId, userId, intent.command, intent.language, null, member);
+		if (refusal) {
+			logBlockRefused(guildId, userId, intent.command);
+			await channel?.send({ content: refusal, allowedMentions: { parse: [] } }).catch(() => {});
+			if (message) await waitingStatus?.settle();
+			return answered;
+		}
 		if (isSpoken(intent)) {
 			// Only a question at the end is listened back to: the bot has more
 			// to do after one in the middle.
@@ -562,14 +571,6 @@ async function handleUtterance(
 		if (!command) continue;
 		if (!channel) {
 			globalApp.warn(`(Guild ID: ${guildId}) Nowhere to answer a voice command`);
-			if (message) await waitingStatus?.settle();
-			return answered;
-		}
-		// Someone blocked from the bot is not obeyed by voice either (lib/moderation.ts)
-		const refusal = commandRefusal(guildId, userId, intent.command, intent.language, null, member);
-		if (refusal) {
-			logBlockRefused(guildId, userId, intent.command);
-			await channel.send({ content: refusal, allowedMentions: { parse: [] } }).catch(() => {});
 			if (message) await waitingStatus?.settle();
 			return answered;
 		}

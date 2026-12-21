@@ -658,6 +658,7 @@
 	"TRANSCRIPT_OFF": "이제 당신의 말을 올리지 않습니다.",
 	"PRIVACY_EXPORT": "📦 당신에 대해 저장한 모든 것입니다.",
 	"PRIVACY_FORGOT": "🗑️ 곡 {listens}개, 명령 사용 {uses}개, 음성 클립 {clips}개를 삭제했습니다. 설정은 그대로입니다.",
+	"PRIVACY_FORGOT_MODLOG": "회원님에 관한 관리 기록 {count}개도 삭제했습니다.",
 	"PRIVACY_SET_OFF_DELETED": "⬜ **{option}**을(를) 끄고, 저장된 {count}개를 삭제했습니다.",
 	"PRIVACY_SET_OFF": "⬜ **{option}**을(를) 껐습니다.",
 	"PRIVACY_SET_ON": "✅ **{option}**을(를) 켰습니다. `/privacy set`으로 언제든 끌 수 있습니다.",
@@ -876,5 +877,8 @@
 	"MODLOG_SKIPPED": "곡 건너뜀",
 	"MODLOG_VOTE_SKIPPED": "투표로 곡 건너뜀",
 	"MODLOG_STOPPED": "재생 중지",
-	"MODLOG_VOLUME_CAPPED": "볼륨을 상한으로 제한"
+	"MODLOG_VOLUME_CAPPED": "볼륨을 상한으로 제한",
+	"MODLOG_BY_ACCOUNT": "실행: 대시보드 계정 {id}",
+	"MODLOG_SCOPE_SERVER": "이 서버의 재생 금지",
+	"MODLOG_SCOPE_GLOBAL": "모든 서버의 재생 금지"
 }

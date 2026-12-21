@@ -29,8 +29,9 @@ import {
 import { SongEditType } from "./event";
 import { SongEditRequest } from "./schema";
 import { topUpRadio } from "../voice/suggest";
-import { addAllowance, cappedVolume, noteAdded, tooLongHere } from "../moderation";
+import { addAllowance, addLimitsApply, cappedVolume, noteAdded, tooLongHere } from "../moderation";
 import { modLog } from "../modLog";
+import { carryOwners } from "../moderationPlan";
 import { guildQueues } from "../voice/core";
 
 /**
@@ -42,9 +43,14 @@ export interface DashboardMember {
 	discordId: string | null;
 	dj: boolean;
 	blocked: boolean;
-	/** How they are shown in the moderation log */
-	label: string;
+	/** How they are shown in the moderation log (lib/modLog.ts accountAuthor) */
+	author: { by?: string; account?: string };
 }
+
+/** Why the server's moderation turned a dashboard action down; the dashboard says it in its own words. */
+export type ModerationError = "blocked" | "dj-only" | "queue-limit" | "cooldown" | "unknown-member";
+export type SongEditRefusal = { status: number; error: ModerationError };
+const refused = (status: number, error: ModerationError): SongEditRefusal => ({ status, error });
 
 /** What only a DJ may do from the dashboard where the server keeps it to DJs. */
 const DJ_ACTIONS = new Set<SongEditType>([
@@ -56,16 +62,19 @@ const DJ_ACTIONS = new Set<SongEditType>([
 	SongEditType.RemoveMixTrack,
 	SongEditType.SkipMixTrack,
 	SongEditType.SetMixTrack,
+	SongEditType.MoveMixSong,
+	// The whole queue at once: reordering and removing anyone's songs
+	SongEditType.SetQueue,
 ]);
 
 /** Adds songs, and so is held to the queue limit and the wait between songs. */
-const ADD_ACTIONS = new Set<SongEditType>([SongEditType.AddSong, SongEditType.AddPlaylist]);
+const ADD_ACTIONS = new Set<SongEditType>([SongEditType.AddSong, SongEditType.AddPlaylist, SongEditType.AddMixSong]);
 
 export async function handleSongInterruption(
 	client: CustomClient,
 	data: SongEditRequest,
-	who: DashboardMember = { discordId: null, dj: true, blocked: false, label: "dashboard" },
-): Promise<number> {
+	who: DashboardMember = { discordId: null, dj: true, blocked: false, author: {} },
+): Promise<number | SongEditRefusal> {
 	const action = data.action;
 	const guildId = data.guildId;
 	const player = client.player.get(guildId);
@@ -74,18 +83,29 @@ export async function handleSongInterruption(
 		return 400;
 	}
 	// The server's moderation, as for the same commands in Discord
-	if (who.blocked) return 403;
+	if (who.blocked) return refused(403, "blocked");
 	const djOnly = serverValue(guildId, "djOnly") === true && !who.dj;
-	if (djOnly && DJ_ACTIONS.has(action)) return 403;
+	if (djOnly && DJ_ACTIONS.has(action)) return refused(403, "dj-only");
 	if (djOnly && action === SongEditType.RemoveSong) {
 		const target = player.queue[data.detail.index];
-		if (!target || !who.discordId || target.by !== who.discordId) return 403;
+		if (!target || !who.discordId || target.by !== who.discordId) return refused(403, "dj-only");
+	}
+	if (djOnly && action === SongEditType.RemoveMixSong) {
+		const track = laneById(player, data.detail.track);
+		const target = track?.queue[locate(track.queue, data.detail.index, data.detail.url)];
+		if (!target || !who.discordId || target.by !== who.discordId) return refused(403, "dj-only");
 	}
 	let room = Infinity;
-	if (ADD_ACTIONS.has(action) && who.discordId) {
-		const allowance = addAllowance(guildId, who.discordId, who.dj, guildQueues(client, guildId), player.currentLanguage);
-		if ("refusal" in allowance) return 429;
-		room = allowance.room;
+	if (ADD_ACTIONS.has(action) && !who.dj) {
+		if (who.discordId) {
+			const allowance = addAllowance(guildId, who.discordId, who.dj, guildQueues(client, guildId), player.currentLanguage);
+			if ("refusal" in allowance) return refused(429, allowance.why);
+			room = allowance.room;
+		} else if (addLimitsApply(guildId)) {
+			// Nobody known to hold to the limits (a link from before links
+			// noted whom they were for): adding is turned down while they apply
+			return refused(403, "unknown-member");
+		}
 	}
 	const by = who.discordId ?? undefined;
 	switch (action) {
@@ -219,7 +239,7 @@ export async function handleSongInterruption(
 		}
 		case SongEditType.Stop: {
 			dcb.log("Stop the music from dashboard");
-			modLog(guildId, "stopped", { ...(by ? { userId: by } : {}), by: who.label });
+			modLog(guildId, "stopped", { ...(by ? { userId: by } : {}), ...who.author });
 			player.cleanStop();
 			break;
 		}
@@ -227,7 +247,7 @@ export async function handleSongInterruption(
 			dcb.log("Skip the music from dashboard");
 			modLog(guildId, "skipped", {
 				...(by ? { userId: by } : {}),
-				by: who.label,
+				...who.author,
 				title: player.nowPlaying?.title,
 				url: player.nowPlaying?.url,
 			});
@@ -276,7 +296,9 @@ export async function handleSongInterruption(
 		case SongEditType.SetQueue: {
 			dcb.log("Switching queue from dashboard");
 			if (data.detail.queue) {
-				player.queue = data.detail.queue;
+				// Who added each song is the bot's to know, not the dashboard's to
+				// send; someone held to the limits cannot add songs by naming them here
+				player.queue = carryOwners(player.queue, data.detail.queue, who.dj || !addLimitsApply(guildId));
 			} else {
 				globalApp.err("Queue error", data.detail.queue);
 				return 400;
@@ -407,11 +429,13 @@ export async function handleSongInterruption(
 				gapMs,
 				loop,
 				channel: player.channel,
+				by,
 			});
 			if ("error" in result) {
 				globalApp.err(`Failed to queue ${url} on the mix: ${result.error}`);
 				return { not_found: 404, full: 422, queue_full: 422 }[result.error];
 			}
+			if (by) noteAdded(guildId, by);
 			dcb.log(`Queued ${result.song.url} on queue ${result.track.queueId} from dashboard`);
 			break;
 		}

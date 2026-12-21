@@ -4,7 +4,7 @@ import type { Language } from "./interaction";
 import { languageText } from "./language";
 import { memberBlockFor } from "./memberBlock";
 import { modLog } from "./modLog";
-import { capVolume, channelAllowed, cooldownLeft, queueRoom, tooLong } from "./moderationPlan";
+import { capVolume, channelAllowed, cooldownLeft, liveChannels, queueRoom, tooLong } from "./moderationPlan";
 import { guildSetting } from "./guildSetting";
 import { serverValue } from "./serverSetting";
 import { flagsFor, isDj, type ServerActor } from "./serverSettingPlan";
@@ -18,8 +18,9 @@ import { cachedVideoDetails } from "./youtube";
 
 /**
  * Who a member is to their server's settings, as lib/serverAccess.ts's
- * memberActor works it out. Not imported from there: that file reaches the
- * database, and playback, which comes through here, must not.
+ * memberActor works it out: keep the two the same. Not imported from there:
+ * that file reaches the database, and playback, which comes through here,
+ * must not.
  */
 function memberActor(member: GuildMember): ServerActor {
 	return {
@@ -54,6 +55,7 @@ export function commandRefusal(
 	language: Language,
 	channel: { id: string; parentId?: string | null } | null,
 	member: GuildMember | null,
+	guild: Guild | null = member?.guild ?? null,
 ): string | null {
 	if (ALWAYS_ALLOWED.has(command.toLowerCase())) return null;
 	const blocked = memberBlockFor(guildId, userId);
@@ -66,7 +68,8 @@ export function commandRefusal(
 		return languageText(scope === "global" ? "member_blocked_global" : "member_blocked", language, { until });
 	}
 	if (!guildId || !channel) return null;
-	const channels = serverValue(guildId, "musicChannels");
+	// Channels since deleted are left out: with none left, commands work everywhere
+	const channels = liveChannels(serverValue(guildId, "musicChannels"), guild ? (id) => guild.channels.cache.has(id) : null);
 	if (channelAllowed(channels, channel.id, channel.parentId)) return null;
 	// Administrators are not kept to the music channels
 	if (member && memberActor(member).admin) return null;
@@ -91,13 +94,30 @@ export function logBlockRefused(guildId: string | null, userId: string, command:
 /** When each person last added a song, per server: `${guildId}:${userId}`. */
 const lastAdded = new Map<string, number>();
 
-/** Note that someone just added a song, for the wait between songs. */
-export function noteAdded(guildId: string, userId: string, now = Date.now()) {
-	lastAdded.set(`${guildId}:${userId}`, now);
+/**
+ * Note that someone is adding a song, for the wait between songs. Noted as
+ * soon as they may, before the search, so requests sent together do not all
+ * get through. Returns what takes the mark back when nothing was added.
+ */
+export function noteAdded(guildId: string, userId: string, now = Date.now()): () => void {
+	const key = `${guildId}:${userId}`;
+	const before = lastAdded.get(key);
+	lastAdded.set(key, now);
 	// Old marks are dropped now and then, so the map does not only grow
 	if (lastAdded.size > 5000) {
-		for (const [key, at] of lastAdded) if (now - at > 60 * 60 * 1000) lastAdded.delete(key);
+		for (const [old, at] of lastAdded) if (now - at > 60 * 60 * 1000) lastAdded.delete(old);
 	}
+	return () => {
+		// Only this mark: a later add's stays
+		if (lastAdded.get(key) !== now) return;
+		if (before === undefined) lastAdded.delete(key);
+		else lastAdded.set(key, before);
+	};
+}
+
+/** When someone last added a song in a server, as the wait counts from. */
+export function lastAddedAt(guildId: string, userId: string): number | undefined {
+	return lastAdded.get(`${guildId}:${userId}`);
 }
 
 /** How many of someone's songs wait in a server's queues; loop copies do not count. */
@@ -118,22 +138,28 @@ export function addAllowance(
 	queues: readonly CustomAudioPlayer[],
 	language: Language,
 	now = Date.now(),
-): { refusal: string } | { room: number } {
+): { refusal: string; why: "cooldown" | "queue-limit" } | { room: number } {
 	if (dj) return { room: Infinity };
 	const wait = cooldownLeft(lastAdded.get(`${guildId}:${userId}`), serverValue(guildId, "playCooldownSec"), now);
 	// Not logged: the wait is there against spam, and would fill the log with it
 	if (wait > 0) {
 		return {
 			refusal: languageText("play_cooldown", language, { time: `<t:${Math.ceil((now + wait) / 1000)}:R>` }),
+			why: "cooldown",
 		};
 	}
 	const limit = serverValue(guildId, "queueLimit");
 	const room = queueRoom(waitingFor(queues, userId), limit);
 	if (room <= 0) {
 		modLog(guildId, "queue_limited", { userId, detail: `${limit}` });
-		return { refusal: languageText("queue_limit_reached", language, { max: limit ?? 0 }) };
+		return { refusal: languageText("queue_limit_reached", language, { max: limit ?? 0 }), why: "queue-limit" };
 	}
 	return { room };
+}
+
+/** Whether the server holds members to a queue limit or a wait between songs. */
+export function addLimitsApply(guildId: string) {
+	return (serverValue(guildId, "queueLimit") ?? 0) > 0 || (serverValue(guildId, "playCooldownSec") ?? 0) > 0;
 }
 
 /** Whether a song of this many seconds is too long for the server. */

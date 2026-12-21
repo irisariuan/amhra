@@ -16,6 +16,7 @@ import { forgetVoiceMemory } from "./voice/voiceCommands";
 import { clipKeepDays, clipsOf, forgetClips, sweepClips, syncClipConsent } from "./voice/wakeClips";
 import { collectsWakeClips } from "./voice/voiceSetting";
 import { readSetting } from "./setting";
+import { forgetModLog, modLogOf } from "./modLog";
 
 /**
  * What each person lets the bot keep about them, and the means to see it,
@@ -32,6 +33,8 @@ export interface Forgotten {
 	listens: number;
 	uses: number;
 	clips: number;
+	/** Moderation log entries about them, deleted with everything else */
+	modLog?: number;
 }
 
 /** Delete what was kept about them. Their choices stay as they are. */
@@ -41,6 +44,7 @@ export function forget(userId: string, what: ForgetTarget): Forgotten {
 		listens: all || what === "listenHistory" ? forgetListens(userId) : 0,
 		uses: all || what === "usageHistory" ? forgetUsage(userId) : 0,
 		clips: all || what === "wakeClips" ? forgetClips(userId) : 0,
+		...(all ? { modLog: forgetModLog(userId) } : {}),
 	};
 }
 
@@ -120,6 +124,8 @@ export function exportUserData(userId: string, now = Date.now()) {
 		listenHistory: listensOf(userId),
 		usageHistory: usageOf(userId, now),
 		wakeClips: clipsOf(userId),
+		/** What the servers' moderation logs note about them (lib/modLog.ts), kept 30 days */
+		moderationLog: modLogOf(userId, now),
 	};
 }
 
