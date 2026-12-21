@@ -190,3 +190,22 @@ describe("report, export and forget", () => {
 		expect(privacyReport("300").choices.usageHistory).toBe(true);
 	});
 });
+
+describe("forgetPerson", () => {
+	test("deletes their data and their settings", async () => {
+		const { forgetPerson } = await import("../lib/privacy");
+		const { userSetting } = await import("../lib/userSetting");
+		setPrivacy("del-1", { listenHistory: true });
+		recordListen("g1", ["del-1"], {
+			title: "Song",
+			url: "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+			channel: "Artist",
+			durationSec: 200,
+		});
+		expect(listensOf("del-1").length).toBeGreaterThan(0);
+		const deleted = forgetPerson("del-1");
+		expect(deleted.listens).toBeGreaterThan(0);
+		expect(listensOf("del-1")).toHaveLength(0);
+		expect(userSetting("del-1")).toEqual({});
+	});
+});

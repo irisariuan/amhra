@@ -46,6 +46,20 @@ export function forget(userId: string, what: ForgetTarget): Forgotten {
 }
 
 /**
+ * Forget everything about them and their choices too: what `/privacy
+ * delete-account` does on the bot's side. Their settings go, so they count
+ * as someone who never chose. Lines in the bot's log go within 30 days.
+ */
+export function forgetPerson(userId: string): Forgotten {
+	const deleted = forget(userId, "all");
+	forgetVoiceMemory(userId);
+	replaceUserSetting(userId, {});
+	// They may have refused clips before; with the refusal gone, tell the sidecar
+	syncClipConsent();
+	return deleted;
+}
+
+/**
  * Change their choices. Turning something off also deletes what it kept, so
  * off always means nothing is kept. Returns the choices now, and what was
  * deleted.
