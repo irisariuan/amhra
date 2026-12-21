@@ -3,6 +3,9 @@
  * behind `/privacy` and the dashboard's Privacy tab. Pure, so it is tested
  * without files; lib/privacy.ts does the reading and deleting.
  *
+ * Voice commands are heard only from Amhra users (lib/agreement.ts), and
+ * from them until they turn it off.
+ *
  * Listen history, usage history and voice clips are on until a person turns
  * them off: the owner chose that (2026-12-12), so radio, stats and the wake
  * model get data from everyone who has not said no. Anyone who never chose
@@ -12,6 +15,7 @@
  */
 
 export const PRIVACY_OPTIONS = [
+	"voiceCommands",
 	"listenHistory",
 	"usageHistory",
 	"wakeClips",
@@ -23,6 +27,12 @@ export type PrivacyOption = (typeof PRIVACY_OPTIONS)[number];
 export type PrivacyChoices = Record<PrivacyOption, boolean>;
 
 export const PRIVACY_DEFAULTS: PrivacyChoices = {
+	/**
+	 * The bot hears their voice commands: it listens for its name in what they
+	 * say in a voice channel. Only ever for Amhra users, who agreed to the
+	 * terms (lib/agreement.ts); for nobody else, whatever this says. On.
+	 */
+	voiceCommands: true,
 	/**
 	 * Songs played while they are in the voice channel, kept under their own
 	 * name and used by radio mode in every server they listen in. Turned off,
@@ -62,6 +72,8 @@ export const PRIVACY_DEFAULTS: PrivacyChoices = {
 
 /** Whether turning a choice off also deletes what it kept. */
 export const FORGOTTEN_WHEN_OFF: Record<PrivacyOption, boolean> = {
+	// Nothing is kept by hearing them; their clips are the wakeClips choice.
+	voiceCommands: false,
 	listenHistory: true,
 	usageHistory: true,
 	wakeClips: true,
@@ -78,6 +90,11 @@ export const USAGE_KEEP_DAYS = 90;
 export const USAGE_MAX_EVENTS = 1000;
 /** Wake clips older than this are deleted, unless the owner sets another. */
 export const WAKE_CLIP_KEEP_DAYS = 90;
+/**
+ * Lines in the bot's log files (data/log) older than this are deleted. The
+ * privacy policy promises it, so it is not a setting.
+ */
+export const LOG_KEEP_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -189,4 +206,38 @@ export function topCommands(events: { name: string }[], limit = 5) {
 		.map(([name, count]) => ({ name, count }))
 		.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
 		.slice(0, limit);
+}
+
+/**
+ * Whether to keep each line of a log, fed the lines in order: the rule of
+ * `trimLog`, one line at a time, for files too big to read whole.
+ */
+export function logLineKeeper(now: number, keepDays = LOG_KEEP_DAYS): (line: string) => boolean {
+	const since = now - keepDays * DAY_MS;
+	let keep = true;
+	return (line) => {
+		const stamp = /^T(\d{13}): /.exec(line);
+		if (stamp) keep = Number(stamp[1]) >= since;
+		return keep;
+	};
+}
+
+/**
+ * A log file's text without the lines older than `keepDays`. Each line starts
+ * `T<ms>: `; a line without that stamp (a message that held a newline) goes
+ * with the stamped line before it. Returns null when nothing is dropped.
+ */
+export function trimLog(text: string, now: number, keepDays = LOG_KEEP_DAYS): string | null {
+	const keeps = logLineKeeper(now, keepDays);
+	const lines = text.split("\n");
+	const kept: string[] = [];
+	let dropped = false;
+	for (const [index, line] of lines.entries()) {
+		// The empty string after the last newline
+		if (index === lines.length - 1 && line === "") break;
+		if (keeps(line)) kept.push(line);
+		else dropped = true;
+	}
+	if (!dropped) return null;
+	return kept.length ? `${kept.join("\n")}\n` : "";
 }

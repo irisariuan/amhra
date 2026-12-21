@@ -37,6 +37,71 @@ export async function markUsed(id: string, dir = cacheDir()) {
 	await utimes(musicPath(id, dir), now, now).catch(() => {});
 }
 
+/**
+ * The size, in bytes, above which a track is streamed rather than cached, or
+ * null when every track is cached.
+ */
+export function directStreamLimit(): number | null {
+	const mb = readSetting().DIRECT_STREAM_OVER_MB;
+	if (typeof mb !== "number" || !Number.isFinite(mb) || mb <= 0) return null;
+	return Math.floor(mb * 1024 * 1024);
+}
+
+/** Sizes of tracks found to be too large to cache, by id */
+const oversized = new Map<string, number>();
+/** Bound on {@link oversized}; it only saves a repeat size check, so losing it is cheap */
+const OVERSIZED_MAX = 1000;
+
+/** Remember that a track is `bytes` long and was too large to cache */
+export function markOversized(id: string, bytes: number) {
+	oversized.delete(id);
+	oversized.set(id, bytes);
+	if (oversized.size > OVERSIZED_MAX) {
+		const oldest = oversized.keys().next().value;
+		if (oldest !== undefined) oversized.delete(oldest);
+	}
+}
+
+/**
+ * Forget that a track was too large, once a download of it is allowed to go
+ * ahead again (the limit was raised or cleared). Otherwise its partial file
+ * would be ignored and the track downloaded a second time to stream it.
+ */
+export function clearOversized(id: string) {
+	oversized.delete(id);
+}
+
+/** The size a track was found to be when it was too large to cache, if it was */
+export function oversizedBytes(id: string) {
+	return oversized.get(id) ?? null;
+}
+
+/**
+ * Whether a track should be streamed straight into voice instead of cached:
+ * it is known to be over the current limit and is not already on disk.
+ *
+ * Checked against the limit as it is now, so raising or clearing the setting
+ * takes effect without a restart.
+ */
+export function streamsDirect(id: string, dir = cacheDir()) {
+	const bytes = oversized.get(id);
+	if (bytes === undefined) return false;
+	const limit = directStreamLimit();
+	return limit !== null && bytes > limit && !isCached(id, dir);
+}
+
+/** Thrown when a download is refused because the track is over the limit */
+export class TooLargeToCacheError extends Error {
+	constructor(
+		readonly id: string,
+		readonly bytes: number,
+		readonly limit: number,
+	) {
+		super(`${id} is ${bytes} bytes, over the ${limit} byte cache limit`);
+		this.name = "TooLargeToCacheError";
+	}
+}
+
 /** Delete a track and its index, e.g. after a download that cannot be trusted */
 export async function dropCached(id: string, dir = cacheDir()) {
 	await Promise.all([

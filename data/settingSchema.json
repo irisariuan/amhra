@@ -89,6 +89,12 @@
    "default": false,
    "description": "With USE_RUST_VOICE, stream tracks straight into voice without writing them to the cache; each track is held in memory only while it plays"
   },
+  "DIRECT_STREAM_OVER_MB": {
+   "type": "number",
+   "minimum": 0,
+   "default": 0,
+   "description": "Play a song straight from YouTube, without saving it in the cache, when its file is bigger than this many MB. Songs already cached still play from the cache. 0 turns it off"
+  },
   "NATIVE_VOICE_BIN": {
    "type": "string",
    "description": "Path to the amhra-sidecar binary; defaults to rust/target/release/amhra-sidecar"

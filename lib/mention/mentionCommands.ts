@@ -1,4 +1,6 @@
 import { loadingEmoji } from "../loadingEmoji";
+import { commandRefusal, logBlockRefused } from "../moderation";
+import { memberBlockFor } from "../memberBlock";
 import { serverValue } from "../serverSetting";
 import {
 	escapeMarkdown,
@@ -27,6 +29,8 @@ import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typed
 import { type Outcome, replyFrom, replyPrompt, withoutLinks } from "./naturalReply";
 import { ReplyStream } from "./replyStream";
 import { canReadNames, namesUnreadReason } from "./messageContent";
+import { isAmhraUser } from "../agreement";
+import { termsGate } from "../agreementNotice";
 
 /**
  * Commands typed in plain words to the bot by mentioning it: "@Amhra play
@@ -126,7 +130,28 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	// Somewhere they could not type a command, they cannot ask for one.
 	if (!mayUse(channel.permissionsFor(member), null)) return;
 	const language = recogniserLanguage(typedLanguage(text)) ?? Language.English;
+	// Blocked from the bot, or outside the server's music channels (lib/moderation.ts)
+	const refusal = commandRefusal(
+		message.guildId,
+		member.id,
+		"mention",
+		language,
+		{ id: channel.id, parentId: "parentId" in channel ? channel.parentId : null },
+		member,
+	);
+	if (refusal) {
+		if (memberBlockFor(message.guildId, member.id)) logBlockRefused(message.guildId, member.id, "mention");
+		// Untagged chatter that names the bot is let be
+		if (!named) await message.reply({ content: refusal, ...QUIET }).catch(() => {});
+		return;
+	}
 
+	// Nothing runs for someone who has not agreed to the terms. Tagged, they
+	// are asked to; only named, it may not have been for the bot at all.
+	if (!isAmhraUser(member.id)) {
+		if (!named) await message.reply({ ...termsGate(language), ...QUIET }).catch(() => {});
+		return;
+	}
 	const verdict = limiter.take(message.guildId, member.id);
 	if (verdict !== "ok") {
 		if (!named) await message.react("⏳").catch(() => {});

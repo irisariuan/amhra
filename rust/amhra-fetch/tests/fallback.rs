@@ -89,6 +89,8 @@ async fn a_webm_entry_is_a_hit_and_gains_an_index() {
 		download: Default::default(),
 		allow_fallback: false,
 		force: false,
+		max_bytes: None,
+		background: None,
 	};
 	let result = amhra_fetch::fetch("abcdefghijk", &options, |_, _| {}).await.expect("cache hit");
 
@@ -117,6 +119,8 @@ async fn an_unindexable_entry_is_still_a_hit() {
 		// fails outright, which is exactly what it used to do on every play.
 		allow_fallback: false,
 		force: false,
+		max_bytes: None,
+		background: None,
 	};
 	let result = amhra_fetch::fetch("aacOnlyVid1", &options, |_, _| {})
 		.await
@@ -126,6 +130,32 @@ async fn an_unindexable_entry_is_still_a_hit() {
 	assert!(result.index_path.is_none(), "there is no index to point at");
 	assert!(!paths.index.exists(), "no index should be left behind");
 	assert_eq!(result.bytes, 4096);
+
+	tokio::fs::remove_dir_all(&dir).await.ok();
+}
+
+/// The size limit is about what gets downloaded. A big track already on disk
+/// costs nothing more to play from there, so it stays a hit.
+#[tokio::test]
+async fn a_cached_track_over_the_size_limit_is_still_a_hit() {
+	let dir = scratch("oversize");
+	tokio::fs::create_dir_all(&dir).await.unwrap();
+	let paths = CachePaths::new(&dir, "bigCachedV1");
+	tokio::fs::write(&paths.music, aac()).await.unwrap();
+
+	let options = amhra_fetch::FetchOptions {
+		cache_dir: dir.clone(),
+		profiles: None,
+		download: Default::default(),
+		allow_fallback: false,
+		force: false,
+		max_bytes: Some(1),
+		background: None,
+	};
+	let result = amhra_fetch::fetch("bigCachedV1", &options, |_, _| {})
+		.await
+		.expect("a cached file is served whatever its size");
+	assert_eq!(result.source, amhra_fetch::Source::Cache);
 
 	tokio::fs::remove_dir_all(&dir).await.ok();
 }
@@ -143,6 +173,8 @@ async fn an_empty_cache_file_is_not_a_hit() {
 		download: Default::default(),
 		allow_fallback: false,
 		force: false,
+		max_bytes: None,
+		background: None,
 	};
 	// A zero-byte file is a download that died, not a track.
 	assert!(amhra_fetch::fetch("emptyFile01", &options, |_, _| {}).await.is_err());
@@ -160,7 +192,7 @@ async fn the_fallback_creates_the_cache_directory() {
 	let paths = CachePaths::new(&dir, "whateverId1");
 	// Any yt-dlp invocation fails here (the id is not a video), but it must
 	// fail on yt-dlp's terms rather than on a missing directory.
-	let error = amhra_fetch::ytdlp::download("https://example.invalid/x", &paths)
+	let error = amhra_fetch::ytdlp::download("https://example.invalid/x", &paths, None)
 		.await
 		.expect_err("this cannot succeed");
 

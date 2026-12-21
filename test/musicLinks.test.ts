@@ -18,7 +18,7 @@ import {
 	searchQueryFor,
 } from "../lib/musicLinkPlan";
 import { forgetMusicLinks, matchTracks, readMusicLink, resolveMusicLink } from "../lib/musicLinks";
-import { linkTitle, queueRestOfLink } from "../lib/voice/musicLinkQueue";
+import { firstMatch, type LinkRules, linkTitle, NO_LINK_RULES, queueRestOfLink } from "../lib/voice/musicLinkQueue";
 import type { YouTubeVideo } from "../lib/youtube";
 
 /**
@@ -324,13 +324,13 @@ describe("queueing in order", () => {
 	});
 
 	function fakePlayer() {
-		const queue: { url: string }[] = [];
+		const queue: { url: string; by?: string }[] = [];
 		return {
 			isPlaying: true,
 			generation: 0,
 			queue,
-			bulkAddToQueue(urls: string[], _repeating: boolean, at?: number) {
-				const items = urls.map((url) => ({ url }));
+			bulkAddToQueue(urls: string[], _repeating: boolean, at?: number, _prefetch?: number, by?: string) {
+				const items = urls.map((url) => (by ? { url, by } : { url }));
 				if (at === undefined) queue.push(...items);
 				else queue.splice(at, 0, ...items);
 			},
@@ -428,6 +428,68 @@ describe("queueing in order", () => {
 		expect(player.queue).toHaveLength(3);
 		expect(posted).toHaveLength(1);
 	});
+
+describe("a link's songs under the server's rules", () => {
+	const songs = ["banned", "long-by-itself", "missing", "ok", "b", "c", "d"].map((title) => ({
+		title,
+		artists: ["X"],
+		durationSec: title === "long-by-itself" ? 3600 : 100,
+	}));
+	const rules = (room = Infinity): LinkRules => ({
+		...NO_LINK_RULES,
+		refuseTrack: (song) => (song.durationSec > 600 ? "long" : null),
+		refuseVideo: (hit) => (hit.title === "banned" || hit.title === "c" ? "banned" : null),
+		room,
+		by: "user-1",
+		maxMinutes: 10,
+		queueLimit: 3,
+	});
+	const match = async (song: MusicTrack) => (song.title === "missing" ? null : video(song.title));
+
+	test("firstMatch passes over banned and too long songs, without searching the too long", async () => {
+		const searched: string[] = [];
+		const result = await firstMatch(songs, rules(), async (song) => {
+			searched.push(song.title);
+			return match(song);
+		});
+		expect(result.first?.index).toBe(3);
+		expect(result.leftOut).toEqual({ banned: 1, long: 1 });
+		expect(result.missed.map((song) => song.title)).toEqual(["missing"]);
+		expect(result.refused?.title).toBe("banned");
+		expect(searched).not.toContain("long-by-itself");
+	});
+
+	test("firstMatch gives up when every song tried is left out", async () => {
+		const result = await firstMatch(songs.slice(0, 2), rules(), match);
+		expect(result.first).toBeNull();
+		expect(result.leftOut).toEqual({ banned: 1, long: 1 });
+	});
+
+	test("the rest skips banned songs, keeps to the queue limit and is credited", async () => {
+		const player = fakePlayer();
+		const posted: string[] = [];
+		const listing = {
+			link: parseMusicLink(`https://open.spotify.com/playlist/${SP_ID}`)!,
+			title: "List",
+			tracks: songs.slice(3),
+		};
+		await queueRestOfLink({
+			interaction: { followUp: (async (body: { content: string }) => posted.push(body.content)) as never },
+			player: player as never,
+			listing,
+			first: { index: 0, video: video("ok") },
+			next: false,
+			language: Language.English,
+			rules: rules(2),
+			match,
+		});
+		// Room for 2: the first and "b"; "c" is banned, "d" past the limit
+		expect(player.queue).toEqual([{ url: "https://www.youtube.com/watch?v=b", by: "user-1" }]);
+		expect(posted).toHaveLength(1);
+		expect(posted[0]).toContain("Left out 1 banned song(s)");
+		expect(posted[0]).toContain("Left out 1 song(s): you may have 3 waiting at once");
+	});
+});
 });
 
 describe("following short links", () => {

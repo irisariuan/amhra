@@ -5,6 +5,7 @@ import {
 	Events,
 	GatewayIntentBits,
 	type GuildMember,
+	MessageFlags,
 	type SlashCommandBuilder,
 } from "discord.js";
 import { loadCommands } from "./core";
@@ -16,6 +17,10 @@ import { languageText, parseLocale } from "./language";
 import { recordUsage } from "./usageHistory";
 import { scopeOf, withVoiceScope } from "./fleet/scope";
 import { applyMainPresence } from "./botProfile";
+import { commandRefusal, guildMemberOf, logBlockRefused } from "./moderation";
+import { bindModLog } from "./modLog";
+import { memberBlockFor } from "./memberBlock";
+import { needsAgreement, onTermsAgree, onVoiceAgree, TERMS_AGREE_ID, termsGate, VOICE_AGREE_ID } from "./agreementNotice";
 
 export const client = new CustomClient({
 	// Every confirmation goes through message components, so no reaction
@@ -36,6 +41,7 @@ let commands = loadCommands<SlashCommandBuilder>("slash");
 let contextCommands = loadCommands<ContextMenuCommandBuilder>("context");
 
 client.on(Events.ClientReady, (ready) => {
+	bindModLog(ready);
 	dcb.log(`Logged in as ${client.user?.tag}!`);
 	void findLoadingEmojis(ready);
 	dcb.log(`Loaded commands ${Array.from(commands.keys()).join(", ")}`);
@@ -59,6 +65,23 @@ client.on(Events.ShardResume, restorePresence);
 
 client.on(Events.InteractionCreate, async (interaction) => {
 	const language = memberLanguage(interaction.locale, interaction.guildId, interaction.user.id);
+	// The voice channel notice's button: agreeing to the terms, for voice commands
+	if (interaction.isButton() && interaction.customId === VOICE_AGREE_ID) {
+		await onVoiceAgree(interaction, language);
+		return;
+	}
+	if (interaction.isButton() && interaction.customId === TERMS_AGREE_ID) {
+		await onTermsAgree(interaction, language);
+		return;
+	}
+	// Their first command waits until they agree to the terms
+	if (
+		(interaction.isChatInputCommand() || interaction.isUserContextMenuCommand()) &&
+		needsAgreement(interaction.user.id, interaction.commandName)
+	) {
+		await interaction.reply({ ...termsGate(language), flags: MessageFlags.Ephemeral }).catch(() => {});
+		return;
+	}
 	if (interaction.isAutocomplete()) {
 		const command = commands.get(interaction.commandName);
 		try {
@@ -72,6 +95,34 @@ client.on(Events.InteractionCreate, async (interaction) => {
 		// failed or was never given still gets an empty list.
 		if (!interaction.responded) await interaction.respond([]).catch(() => {});
 		return;
+	}
+	// A member blocked from the bot, or a command outside the server's music
+	// channels, is turned away here, before any command runs (lib/moderation.ts)
+	if (interaction.isUserContextMenuCommand() || interaction.isChatInputCommand()) {
+		const refusal = commandRefusal(
+			interaction.guildId,
+			interaction.user.id,
+			interaction.commandName,
+			language,
+			// The channel by its id, which is there even when the channel is not cached
+			interaction.channelId
+				? {
+						id: interaction.channelId,
+						parentId: interaction.channel && "parentId" in interaction.channel ? interaction.channel.parentId : null,
+					}
+				: null,
+			guildMemberOf(interaction.guild, interaction.user),
+			interaction.guild,
+		);
+		if (refusal) {
+			if (memberBlockFor(interaction.guildId, interaction.user.id)) {
+				logBlockRefused(interaction.guildId, interaction.user.id, interaction.commandName);
+			}
+			await interaction
+				.reply({ content: refusal, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } })
+				.catch(() => {});
+			return;
+		}
 	}
 	if (interaction.isUserContextMenuCommand()) {
 		const command = contextCommands.get(interaction.commandName);

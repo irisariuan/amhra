@@ -41,6 +41,24 @@ const MAX_API_PAGES = 10;
  * long links do not get the bot throttled by YouTube in every server.
  */
 const searchSlot = limiter(8);
+/**
+ * Longest a YouTube search may hold one of those slots. yt-search has no
+ * timeout of its own, and a hung search would otherwise keep its slot, so a
+ * few of them could stop matching in every server.
+ */
+const SEARCH_TIMEOUT_MS = 15_000;
+
+/** The search, or an error once SEARCH_TIMEOUT_MS has passed without one. */
+function searchWithTimeout(query: string): Promise<YouTubeVideo[]> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, reject) => {
+		timer = setTimeout(
+			() => reject(new Error(`YouTube search timed out after ${SEARCH_TIMEOUT_MS / 1000}s`)),
+			SEARCH_TIMEOUT_MS,
+		);
+	});
+	return Promise.race([searchYouTube(query), late]).finally(() => clearTimeout(timer));
+}
 /** A browser's, since both sites serve a bare page to clients they don't know. */
 const USER_AGENT =
 	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -261,7 +279,7 @@ async function readApple(link: MusicLink): Promise<MusicListing | null> {
 export function matchTrack(song: MusicTrack): Promise<YouTubeVideo | null> {
 	const key = `${song.artists.join(",")}|${song.title}|${song.durationSec}`.toLowerCase();
 	return matches.get(key, async () => {
-		const hits = await searchSlot(() => searchYouTube(searchQueryFor(song)));
+		const hits = await searchSlot(() => searchWithTimeout(searchQueryFor(song)));
 		return pickMatch(song, hits);
 	});
 }

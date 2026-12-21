@@ -7,7 +7,7 @@ import {
 import { Channel, Client, Message, type ClientOptions } from "discord.js";
 import { type YouTubeChannel, type YouTubeVideo } from "./youtube";
 import { SearchCache } from "./cache";
-import { globalApp } from "./misc";
+import { dcb, globalApp } from "./misc";
 import { readSetting } from "./setting";
 import { createResource, Stream } from "./voice/core";
 import type { VolumeControl } from "./voice/volume";
@@ -16,6 +16,7 @@ import { Segment, sendSkipMessage } from "./voice/segment";
 import { segmentAt, upcomingSegments } from "./voice/segmentTiming";
 import {
 	armNext,
+	voiceChannelOf,
 	nativePause,
 	nativePlay,
 	nativeRemoveQueue,
@@ -46,6 +47,12 @@ import { prefetch } from "./voice/stream";
 import { Language } from "./interaction";
 import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHistory";
 import { topUpRadio } from "./voice/suggest";
+import { announceBanned, songBanFor, songFacts } from "./songBan";
+import { announceRefused, cachedVerdict, reviewAfterStart, reviewSongOf, reviewSongOfUrl } from "./aiReview";
+import { announceLimited, countPlay, limitHit, prejudgeTopics } from "./playLimit";
+import { tooLongHere } from "./moderation";
+import { announceModerated } from "./moderationNotice";
+import { modLog } from "./modLog";
 
 const setting = readSetting();
 
@@ -201,6 +208,8 @@ export interface QueueItem {
 	title?: string;
 	/** Milliseconds; absent or null when the length was not known. */
 	durationMs?: number | null;
+	/** The Discord id of who added it, for the per-person queue limit. */
+	by?: string;
 }
 
 export interface AudioPlayerSetting {
@@ -569,7 +578,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (this.queueId !== 1) return choices;
 		if (serverValue(this.guildId, "autoSkip")) choices.autoSkipSegment = true;
 		// Radio stays with the main bot; a helper's player is reset with this too
-		if (serverValue(this.guildId, "radio") && !this.helper) choices.autoSuggest = true;
+		// 24/7 mode keeps the radio going, so it starts on there too
+		if ((serverValue(this.guildId, "radio") || serverValue(this.guildId, "alwaysOn")) && !this.helper) {
+			choices.autoSuggest = true;
+		}
 		// Loop repeats a song, and there is none yet: it goes on with the first.
 		this.loopFromStart = serverValue(this.guildId, "loop") === true;
 		return choices;
@@ -714,12 +726,85 @@ export class CustomAudioPlayer extends AudioPlayer {
 		return resumed;
 	}
 
-	playResource(resource: Resource, replay = false) {
+	/** Why the last track handed to playResource was not started, as shown to people. */
+	lastRefusal: string | null = null;
+	/** Radio picks refused, and logged, since the last track started (by URL). */
+	private radioRefusalNoted = new Set<string>();
+
+	/**
+	 * Start a track on this queue. A song banned here (lib/songBan.ts), one AI
+	 * review already refused (lib/aiReview.ts), or one over a play limit
+	 * (lib/playLimit.ts) is not started: the queue moves on as it does after
+	 * a track that failed to load, and the channel is told why unless
+	 * `announce` is false. Returns whether it started.
+	 */
+	playResource(resource: Resource, replay = false, announce = true): boolean {
+		const song = reviewSongOf(resource);
+		const place = { guildId: this.guildId, channelId: voiceChannelOf(this) };
+		const banned = songBanFor(this.guildId, songFacts(resource.url, resource.title, song.videoId));
+		const refused = banned ? null : cachedVerdict(this.guildId, song);
+		// Going back within the same song (a seek), or the rest of one a cut-in
+		// interrupted, is not another play
+		const again = replay || !!resource.resumed;
+		const limited = banned || refused?.allow === false || again ? null : limitHit(place, song);
+		// The server's own limits on length and on age-restricted songs
+		const aiNo = refused?.allow === false;
+		const long = !banned && !aiNo && !limited && !again && tooLongHere(this.guildId, resource.details?.durationInSec);
+		const adult =
+			!banned && !aiNo && !limited && !long && !again &&
+			resource.details?.ageRestricted === true &&
+			serverValue(this.guildId, "blockAgeRestricted") === true;
+		// A radio pick refused again before anything played (24/7 mode retries
+		// every few minutes): each song is logged and announced once a streak,
+		// not each try; a different refused song is still logged
+		const radioPick = isRadioPick(this.guildId, resource.url);
+		const repeat = radioPick && this.radioRefusalNoted.has(resource.url);
+		if (repeat) announce = false;
+		const notice = banned
+			? announceBanned(this, resource.title, banned, announce)
+			: refused?.allow === false
+				? announceRefused(this, resource.title, refused, announce)
+				: limited
+					? announceLimited(this, resource.title, limited, announce)
+					: long
+						? announceModerated(this, resource.title, "too_long", announce)
+						: adult
+							? announceModerated(this, resource.title, "age_restricted", announce)
+							: null;
+		this.lastRefusal = notice;
+		if (notice) {
+			const why = banned
+				? "song_banned"
+				: refused?.allow === false
+					? "ai_refused"
+					: limited
+						? "play_limited"
+						: long
+							? "too_long"
+							: "age_restricted";
+			if (radioPick) this.radioRefusalNoted.add(resource.url);
+			if (!repeat) modLog(this.guildId, why, {
+				title: resource.title,
+				url: resource.url,
+				...(banned
+					? { scope: banned.scope, ...(banned.ban.kind === "name" ? { detail: banned.ban.value } : {}) }
+					: refused?.allow === false && refused.reason
+						? { detail: refused.reason }
+						: {}),
+			});
+			dcb.log(`Not playing ${resource.url} in ${this.guildId}: ${why}`);
+			// Opened for nothing: let the download and decode behind it go
+			resource.stream?.stream.destroy();
+			this.endPlayback();
+			if (this.queue.length) this.wait = { from: Date.now(), after: "skip" };
+			return false;
+		}
 		if (
 			(this.nowPlaying && this.nowPlaying.url !== resource.url) ||
 			!this.nowPlaying
 		)
 			this.playCounter++;
+		this.radioRefusalNoted.clear();
 		this.nowPlaying = resource;
 		this.isPlaying = true;
 		this.isPaused = false;
@@ -749,6 +834,24 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 		this.clearSongTimeouts();
 		this.updateSongTimeouts();
+		if (!replay) {
+			// Reviewed while it plays, never before: nothing waits on the model
+			reviewAfterStart(this, resource);
+			const next = this.queue.at(0);
+			if (next) {
+				void reviewSongOfUrl(next.url).then((nextSong) => nextSong && prejudgeTopics(this.guildId, nextSong));
+			}
+		}
+		if (!again) {
+			countPlay(place, song, (hit) => {
+				// A topic judged late: this play is one too many
+				if (this.nowPlaying !== resource || !this.isPlaying) return;
+				modLog(this.guildId, "play_limited", { title: resource.title, url: resource.url });
+				announceLimited(this, resource.title, hit);
+				this.stop();
+			});
+		}
+		return true;
 	}
 
 	/**
@@ -1104,6 +1207,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		repeating = false,
 		insertIndex?: number,
 		maxPrefetch = 5,
+		by?: string,
 	) {
 		insertIndex = this.appendIndex(insertIndex);
 		if (
@@ -1113,12 +1217,13 @@ export class CustomAudioPlayer extends AudioPlayer {
 			for (const link of maxPrefetch >= 0
 				? links.slice(0, maxPrefetch)
 				: links) {
-				prefetch(link);
+				prefetch(link, false, true);
 			}
 		}
 		const items = links.map((link) => ({
 			repeating,
 			url: link,
+			...(by ? { by } : {}),
 		}));
 		if (
 			insertIndex !== undefined &&
@@ -1136,6 +1241,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		repeating = false,
 		insertIndex?: number,
 		allowPrefetch = true,
+		by?: string,
 	) {
 		insertIndex = this.appendIndex(insertIndex);
 		if (
@@ -1143,19 +1249,20 @@ export class CustomAudioPlayer extends AudioPlayer {
 			(this.queue.length > 0 || this.isPlaying) &&
 			allowPrefetch
 		) {
-			prefetch(link);
+			prefetch(link, false, true);
 		}
 		if (
 			insertIndex !== undefined &&
 			insertIndex >= 0 &&
 			insertIndex <= this.queue.length
 		) {
-			this.queue.splice(insertIndex, 0, { repeating, url: link });
+			this.queue.splice(insertIndex, 0, { repeating, url: link, ...(by ? { by } : {}) });
 			return;
 		}
 		this.queue.push({
 			repeating,
 			url: link,
+			...(by ? { by } : {}),
 		});
 	}
 	updateSongTimeouts() {

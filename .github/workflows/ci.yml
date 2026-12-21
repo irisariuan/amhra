@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # The defaults, plus label changes, for the skip-build label (see native).
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 # Off main, a superseded run tells us nothing the newer one won't, so it is
@@ -30,11 +32,23 @@ jobs:
       contents: read
     outputs:
       run-id: ${{ steps.find.outputs.run-id }}
+      paused: ${{ steps.pause.outputs.paused }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
-          sparse-checkout: .github/scripts
+          sparse-checkout: .github
+      # While .github/releases-paused exists, main runs its tests but builds and
+      # releases nothing. Deleting the file on main is what starts the next
+      # release, with everything merged in the meantime.
+      - name: Check whether releases are paused
+        id: pause
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          if [[ -e .github/releases-paused ]]; then
+            echo "paused=true" >> "$GITHUB_OUTPUT"
+            echo "### Releases are paused (.github/releases-paused)" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Find a PR run that tested this exact code
         id: find
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -128,10 +142,16 @@ jobs:
   # voice commands, for the machines the bot is deployed on. Runs on pull
   # requests too, so a change that breaks the release build is caught before
   # it reaches main.
+  #
+  # The skip-build label on a pull request skips this job, so the PR waits for
+  # tests only. Such a run leaves no "passed" marker and no binaries, so main
+  # never reuses it: the merge runs every job, builds included, before release.
   native:
     name: Native (${{ matrix.target }})
     needs: reuse
-    if: needs.reuse.outputs.run-id == ''
+    if: >-
+      needs.reuse.outputs.run-id == '' && needs.reuse.outputs.paused != 'true'
+      && !contains(github.event.pull_request.labels.*.name, 'skip-build')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -164,6 +184,7 @@ jobs:
 
   # On a pull request, once every job passed, leaves a small marker artifact
   # named after the tree that was tested. The reuse job above looks for it.
+  # Skipped along with native: a run without builds must not vouch for a release.
   passed:
     name: Passed
     if: github.event_name == 'pull_request'
@@ -196,7 +217,7 @@ jobs:
     if: >-
       !cancelled()
       && github.event_name == 'push' && github.ref == 'refs/heads/main'
-      && needs.reuse.result == 'success'
+      && needs.reuse.result == 'success' && needs.reuse.outputs.paused != 'true'
       && (needs.reuse.outputs.run-id != ''
         || (needs.rust.result == 'success' && needs.voice-commands.result == 'success'
           && needs.typescript.result == 'success' && needs.native.result == 'success'))

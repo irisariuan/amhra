@@ -1,11 +1,16 @@
 import type { VoiceBasedChannel } from "discord.js";
+import { getVoiceConnection } from "@discordjs/voice";
 import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { dcb, globalApp } from "../misc";
 import { readSetting } from "../setting";
-import { getYouTubeVideoId } from "../youtube";
-import { isCached } from "./cache";
+import { cachedVideoTitle, getYouTubeVideoId } from "../youtube";
+import { isCached, oversizedBytes, streamsDirect } from "./cache";
 import { nativeFetchBin } from "./nativeFetch";
 import { planArm } from "./nativePlan";
+import { mayArm } from "../songBan";
+import { knownRefused } from "../aiReview";
+import { limitHit } from "../playLimit";
+import { mayArmModerated } from "../moderation";
 import { gapBefore } from "./queuePlan";
 import { dropExtraQueues, findQueue } from "./queues";
 import { JoinRefused, runningFleet, type HelperSeat } from "../fleet/fleet";
@@ -255,6 +260,15 @@ function dropHelperPlayer(key: string) {
 	return player;
 }
 
+/** The voice channel a queue plays in, on either backend; null if not known. */
+export function voiceChannelOf(player: CustomAudioPlayer): string | null {
+	return (
+		connections.get(player.voiceKey)?.channelId ??
+		getVoiceConnection(player.guildId)?.joinConfig.channelId ??
+		null
+	);
+}
+
 /** The main bot's connection in a server. */
 export function getNativeConnection(guildId: string) {
 	return connections.get(guildId);
@@ -425,6 +439,23 @@ function route(key: string, command: SidecarCommand) {
  */
 type QueueName = string;
 
+/**
+ * Whether the sidecar should stream `trackId` itself rather than read it from
+ * the cache: always with caching off, otherwise only for a track too large to
+ * cache.
+ *
+ * A track found too large is streamed for as long as it has no cache file,
+ * whatever the limit is now: if the limit was raised between the fetch that
+ * refused it and this play, there is still nothing on disk to read.
+ */
+export function streamTrack(trackId: string) {
+	return (
+		nativeNoCache() ||
+		streamsDirect(trackId) ||
+		(oversizedBytes(trackId) !== null && !isCached(trackId))
+	);
+}
+
 /** Start a track on a queue. Its own pause ends with it; other queues' do not. */
 export function nativePlay(key: string, queueId: QueueName, trackId: string, startMs = 0) {
 	send(key, {
@@ -433,7 +464,7 @@ export function nativePlay(key: string, queueId: QueueName, trackId: string, sta
 		queueId,
 		trackId,
 		startMs: Math.max(0, Math.round(startMs)),
-		stream: nativeNoCache(),
+		stream: streamTrack(trackId),
 	});
 }
 
@@ -508,10 +539,14 @@ export function cachedTrackId(url: string) {
  * file would play and then starve at the seam, which is worse than the small
  * gap of arming nothing — and the queue's own prefetch is what fills the cache.
  * Streaming, arming is what starts the download, which lands long before the
- * seam it is for.
+ * seam it is for. That includes a track too large to cache, once its size is
+ * known.
  */
 function armableTrackId(url: string) {
-	return nativeNoCache() ? getYouTubeVideoId(url) : cachedTrackId(url);
+	if (nativeNoCache()) return getYouTubeVideoId(url);
+	const id = getYouTubeVideoId(url);
+	if (id && streamsDirect(id)) return id;
+	return cachedTrackId(url);
 }
 
 /**
@@ -531,7 +566,17 @@ export function armNext(player: CustomAudioPlayer) {
 	// Left unarmed, it starts with an ordinary `play` at the right place.
 	// Nor can one with a gap before it: the sidecar runs straight on into
 	// whatever is armed, and the gap is this side's to wait out.
-	const armable = next && !next.seek && !gapBefore("song", player.gapMs, next);
+	// Nor can a banned one: the sidecar would start it before playResource
+	// had the chance to pass it over.
+	const armable =
+		next && !next.seek && !gapBefore("song", player.gapMs, next) &&
+		mayArm(player.guildId, next.url) &&
+		!knownRefused(player.guildId, next.url) &&
+		!limitHit(
+			{ guildId: player.guildId, channelId: voiceChannelOf(player) },
+			{ videoId: getYouTubeVideoId(next.url), title: cachedVideoTitle(next.url) ?? "" },
+		) &&
+		mayArmModerated(player.guildId, next.url);
 	const plan = planArm(armable ? armableTrackId(next.url) : null, playback.armed);
 	const guildId = player.guildId;
 	const key = player.voiceKey;
@@ -544,7 +589,7 @@ export function armNext(player: CustomAudioPlayer) {
 				guildId,
 				queueId: player.sidecarQueue,
 				trackId: plan.trackId,
-				stream: nativeNoCache(),
+				stream: streamTrack(plan.trackId),
 			});
 			break;
 		case "clear":

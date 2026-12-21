@@ -8,6 +8,7 @@ import {
 	getAudioPlayer,
 	getBotVoiceChannel,
 	getConnection,
+	guildQueues,
 	scopedHelper,
 	isPlaylist,
 	isVideo,
@@ -32,6 +33,7 @@ import { MAX_GAP_MS } from "../../lib/voice/queuePlan";
 import type { CustomAudioPlayer } from "../../lib/custom";
 import { offerTrackAlternatives } from "../../lib/voice/searchPick";
 import { QUEUE_OPTION, queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
+import { addAllowance, cappedVolume, djRefused, guildMemberOf, memberIsDj, noteAdded } from "../../lib/moderation";
 
 /** Songs shown under each track by `/mix list`, so a long queue fits a message. */
 const LIST_QUEUE_SHOWN = 5;
@@ -208,15 +210,33 @@ export default {
 				flags: MessageFlags.Ephemeral,
 			});
 
+		const member = guildMemberOf(interaction.guild, interaction.user);
 		if (subcommand === "add") {
+			// The server's queue limit and wait between songs, as for /play (lib/moderation.ts)
+			const allowance = addAllowance(
+				guildId,
+				interaction.user.id,
+				memberIsDj(member),
+				guildQueues(client, guildId),
+				language,
+			);
+			if ("refusal" in allowance) {
+				return interaction.reply({ content: allowance.refusal, allowedMentions: { parse: [] } });
+			}
 			const input = interaction.options.getString("search", true);
-			const volume = interaction.options.getNumber("volume");
+			const asked = interaction.options.getNumber("volume");
+			// Held under the server's cap, as /volume is
+			const volume = asked === null ? null : cappedVolume(guildId, asked);
 			const gap = interaction.options.getNumber("gap");
 			// A number that is not a queue yet starts one under it
 			const number = queueOf(interaction) ?? undefined;
 			const track = number === undefined ? undefined : trackAt(guildId, number);
 			if (isPlaylist(input))
 				return interaction.reply(languageText("mix_video_only", language));
+			// Changing an existing queue's volume or gap is a DJ's, as /mix volume and /mix gap are
+			if (track && (volume !== null || gap !== null) && djRefused(guildId, guildMemberOf(interaction.guild, interaction.user))) {
+				return interaction.reply({ content: languageText("dj_only_command", language) });
+			}
 			if (!track && isFull(guildId))
 				return interaction.reply(languageText("mix_full", language));
 
@@ -244,6 +264,7 @@ export default {
 				gapMs: gap === null ? undefined : gap * 1000,
 				channel: interaction.channel,
 				number,
+				by: interaction.user.id,
 			});
 			if ("error" in result) {
 				return interaction.editReply(
@@ -254,6 +275,7 @@ export default {
 							: languageText("mix_not_found", language),
 				);
 			}
+			noteAdded(guildId, interaction.user.id);
 			// Given for an existing track, they change it
 			if (!result.created) {
 				if (volume !== null) setTrackVolume(result.track, volume);
@@ -295,8 +317,24 @@ export default {
 				content: languageText("not_connected", language),
 			});
 
+		// The rest change what everyone hears: where only DJs may, only DJs do.
+		// Taking out a song of their own is the one thing left to everyone.
+		const ownSong =
+			subcommand === "remove" &&
+			trackAt(guildId, interaction.options.getInteger(QUEUE_OPTION, true))?.queue[
+				(interaction.options.getInteger("song") ?? 0) - 1
+			]?.by === interaction.user.id;
+		if (!ownSong && djRefused(guildId, member)) {
+			return interaction.reply({
+				content: languageText(
+					subcommand === "remove" && interaction.options.getInteger("song") !== null ? "dj_only_remove" : "dj_only_command",
+					language,
+				),
+			});
+		}
+
 		if (subcommand === "main") {
-			const volume = interaction.options.getNumber("volume", true);
+			const volume = cappedVolume(guildId, interaction.options.getNumber("volume", true));
 			getAudioPlayer(client, guildId, interaction.channel, language)?.setMainVolume(volume);
 			return interaction.reply(languageText("mix_main_set", language, { volume }));
 		}
@@ -354,7 +392,7 @@ export default {
 		}
 
 		// volume
-		const volume = interaction.options.getNumber("volume", true);
+		const volume = cappedVolume(guildId, interaction.options.getNumber("volume", true));
 		setTrackVolume(track, volume);
 		return interaction.reply(languageText("mix_volume_set", language, { track: index, volume }));
 	},

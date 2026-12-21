@@ -106,7 +106,7 @@ use amhra_sidecar::worker::{Worker, WorkerCommand};
 type Workers = Arc<Mutex<HashMap<String, Sender<WorkerCommand>>>>;
 use amhra_voice::dave::driver::{Action, Driver};
 use amhra_voice::gateway::{self, ConnectionInfo, Event as GatewayEvent};
-use amhra_sidecar::listen::{ListenSetup, VoiceSink};
+use amhra_sidecar::listen::{Heard, ListenSetup, VoiceSink};
 use amhra_sidecar::voice_commands::engine::Engine;
 use amhra_voice::player::FadeSettings;
 use amhra_voice::receive::Membership;
@@ -635,6 +635,11 @@ async fn dispatch(
 			}
 			amhra_sidecar::voice_commands::clips::set_consented(users, all_except);
 		}
+		Command::SetVoiceUsers { user_ids } => {
+			let users: Vec<u64> = user_ids.iter().filter_map(|id| id.parse().ok()).collect();
+			eprintln!("voice commands: hearing {} Amhra user(s)", users.len());
+			amhra_sidecar::voice_commands::heard::set_heard(users);
+		}
 		Command::StreamTranscript { guild_id, user_id } => {
 			if let (Some(engine), Ok(user_id)) = (voice, user_id.parse()) {
 				engine.stream_transcript(&guild_id, user_id);
@@ -1024,10 +1029,21 @@ fn listen_setup(
 
 /// A gate thread for this call's voice, or — if one cannot be started —
 /// nowhere, said once.
+///
+/// Only the members the bot named with `SetVoiceUsers` get that far: anyone
+/// else's voice is dropped here, before the spotter ever hears it.
 fn voice_sink(engine: &Engine, events: &Sender<Event>, guild_id: &str) -> VoiceSink {
-	engine.listen(guild_id).unwrap_or_else(|error| {
+	let mut sink = engine.listen(guild_id).unwrap_or_else(|error| {
 		fail(events, guild_id, format!("could not start voice commands: {error}"));
 		Box::new(|_| {})
+	});
+	Box::new(move |heard| {
+		if let Heard::Voice(frame) = &heard
+			&& !amhra_sidecar::voice_commands::heard::hears(frame.user_id)
+		{
+			return;
+		}
+		sink(heard)
 	})
 }
 

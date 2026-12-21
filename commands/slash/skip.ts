@@ -15,6 +15,10 @@ import { type Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { globalApp } from "../../lib/misc";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
+import { guildMemberOf, memberIsDj } from "../../lib/moderation";
+import { planSkip } from "../../lib/moderationPlan";
+import { modLog } from "../../lib/modLog";
+import { serverValue } from "../../lib/serverSetting";
 
 const VOTE_BUTTON_ID = "skip_vote";
 
@@ -76,13 +80,24 @@ export default {
 			return await interaction.reply(
 				languageText("not_playing", language),
 			);
+		// Whether it goes through now, to a vote, or not at all (lib/moderationPlan.ts)
+		const guildId = interaction.guild.id;
+		const djOnly = serverValue(guildId, "djOnly") === true;
+		const listeners = botVoiceChannel?.members.filter((member) => !member.user.bot).size ?? 1;
+		const plan = planSkip({
+			dj: memberIsDj(guildMemberOf(interaction.guild, interaction.user)),
+			force,
+			djOnly,
+			listeners,
+			percent: serverValue(guildId, "voteSkipPercent") ?? 50,
+		});
+		if (plan.kind === "refuse") {
+			return await interaction.reply({ content: languageText("dj_only_skip", language) });
+		}
+		const skipping = player.nowPlaying;
 		const message = await interaction.deferReply({ withResponse: true });
-		if (
-			botVoiceChannel?.members &&
-			!force &&
-			botVoiceChannel.members.size > 2
-		) {
-			const requiredAmount = Math.ceil(botVoiceChannel.members.size / 2);
+		if (botVoiceChannel?.members && plan.kind === "vote") {
+			const requiredAmount = plan.needed;
 			const skipAmount = Math.min(player.queue.length + 1, amount);
 			const playCount = player.playCounter;
 			const voteRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -99,7 +114,8 @@ export default {
 				components: [voteRow],
 			});
 			if (!message.resource?.message) throw new Error("No message found");
-			const voters = new Set<string>();
+			// Asking to skip is the asker's own vote
+			const voters = new Set<string>([interaction.user.id]);
 			try {
 				const collector =
 					message.resource.message.createMessageComponentCollector({
@@ -164,12 +180,24 @@ export default {
 				await interaction.followUp(
 					languageText("skip_vote_success", language),
 				);
+				modLog(guildId, "vote_skipped", {
+					title: skipping?.title,
+					url: skipping?.url,
+					detail: `${voters.size}/${listeners}`,
+				});
 			} catch {
 				return await interaction.editReply({
 					content: languageText("skip_vote_fail", language),
 					components: [],
 				});
 			}
+		} else {
+			modLog(guildId, "skipped", {
+				userId: interaction.user.id,
+				by: interaction.user.username,
+				title: skipping?.title,
+				url: skipping?.url,
+			});
 		}
 		player.stop();
 		const queueSize = player.queue.length;

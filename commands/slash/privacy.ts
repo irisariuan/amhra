@@ -1,4 +1,13 @@
-import { AttachmentBuilder, MessageFlags, SlashCommandBuilder } from "discord.js";
+import {
+	ActionRowBuilder,
+	AttachmentBuilder,
+	ButtonBuilder,
+	ButtonStyle,
+	ComponentType,
+	MessageFlags,
+	SlashCommandBuilder,
+} from "discord.js";
+import { deleteAccount } from "../../lib/deleteAccount";
 import { type Command, type Language } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { exportUserData, FORGET_TARGETS, type ForgetTarget, forget, privacyReport, setPrivacy } from "../../lib/privacy";
@@ -6,6 +15,7 @@ import { isPrivacyOption, PRIVACY_OPTIONS, type PrivacyOption } from "../../lib/
 
 /** The English names of the choices, as the command offers them. */
 const OPTION_NAMES: Record<PrivacyOption, string> = {
+	voiceCommands: "Voice commands (I listen for my name when you speak)",
 	listenHistory: "Listen history (radio learns your taste)",
 	usageHistory: "Usage history (your command stats)",
 	wakeClips: "Voice clips (help me hear my name)",
@@ -13,6 +23,9 @@ const OPTION_NAMES: Record<PrivacyOption, string> = {
 	voiceMemory: "Follow-ups (remember what you asked, by voice or tag, for a minute)",
 	chatContext: "Chat context (your recent messages when someone tags me)",
 };
+
+/** How long the delete-account buttons wait for a press. */
+const DELETE_CONFIRM_MS = 60_000;
 
 const FORGET_NAMES: Record<ForgetTarget, string> = {
 	listenHistory: "Listen history",
@@ -39,8 +52,14 @@ export function privacyText(userId: string, language: Language) {
 				: languageText("privacy_stored_clips_always", language, { count: report.stored.clips }),
 	};
 	const lines = PRIVACY_OPTIONS.map((option) => {
-		const mark = report.choices[option] ? "✅" : "⬜";
-		const unavailable = report.available[option] ? "" : ` ${languageText("privacy_unavailable", language)}`;
+		// Voice commands are off for someone who has not agreed, whatever they chose.
+		const waiting = option === "voiceCommands" && report.available[option] && !report.agreed;
+		const mark = report.choices[option] && !waiting ? "✅" : "⬜";
+		const unavailable = !report.available[option]
+			? ` ${languageText("privacy_unavailable", language)}`
+			: waiting
+				? ` ${languageText("privacy_not_agreed", language)}`
+				: "";
 		const kept = stored[option] ? ` · ${stored[option]}` : "";
 		return `${mark} **${optionLabel(option, language)}**${unavailable}${kept}\n-# ${languageText(`privacy_desc_${option}`, language)}`;
 	});
@@ -93,7 +112,12 @@ export default {
 						.addChoices(...FORGET_TARGETS.map((value) => ({ name: FORGET_NAMES[value], value }))),
 				),
 		)
-		.addSubcommand((sub) => sub.setName("export").setDescription("Download everything I keep about you")),
+		.addSubcommand((sub) => sub.setName("export").setDescription("Download everything I keep about you"))
+		.addSubcommand((sub) =>
+			sub
+				.setName("delete-account")
+				.setDescription("Delete your Amhra account: everything I keep, your settings and your dashboard account"),
+		),
 	async execute({ interaction, language }) {
 		// Anyone's own choice, about their own data, wherever they are.
 		const userId = interaction.user.id;
@@ -120,9 +144,65 @@ export default {
 			if (!FORGET_TARGETS.includes(what)) return;
 			const deleted = forget(userId, what);
 			await interaction.reply({
-				content: languageText("privacy_forgot", language, { ...deleted }),
+				content:
+					languageText("privacy_forgot", language, { ...deleted }) +
+					(deleted.modLog ? `\n${languageText("privacy_forgot_modlog", language, { count: deleted.modLog })}` : ""),
 				flags: MessageFlags.Ephemeral,
 			});
+			return;
+		}
+		if (sub === "delete-account") {
+			const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+				new ButtonBuilder()
+					.setCustomId("privacy-delete-yes")
+					.setLabel(languageText("privacy_delete_confirm", language))
+					.setStyle(ButtonStyle.Danger),
+				new ButtonBuilder()
+					.setCustomId("privacy-delete-no")
+					.setLabel(languageText("privacy_delete_cancel", language))
+					.setStyle(ButtonStyle.Secondary),
+			);
+			const reply = await interaction.reply({
+				content: languageText("privacy_delete_ask", language),
+				components: [row],
+				flags: MessageFlags.Ephemeral,
+				withResponse: true,
+			});
+			const press = await reply.resource?.message
+				?.awaitMessageComponent({
+					componentType: ComponentType.Button,
+					time: DELETE_CONFIRM_MS,
+					filter: (button) => button.user.id === userId,
+				})
+				.catch(() => null);
+			if (!press || press.customId !== "privacy-delete-yes") {
+				await interaction
+					.editReply({ content: languageText("privacy_delete_kept", language), components: [] })
+					.catch(() => {});
+				if (press) await press.deferUpdate().catch(() => {});
+				return;
+			}
+			await press.deferUpdate().catch(() => {});
+			const deleted = await deleteAccount(userId);
+			await interaction
+				.editReply({
+					content: deleted.lastAdmin
+						? languageText("privacy_delete_last_admin", language)
+						: languageText(
+								deleted.dashboardAccount === "failed"
+									? "privacy_deleted_account_failed"
+									: deleted.dashboardAccount
+										? "privacy_deleted_account_dashboard"
+										: "privacy_deleted_account",
+								language,
+								{ listens: deleted.listens, uses: deleted.uses, clips: deleted.clips },
+							) +
+							(deleted.modLog
+								? `\n${languageText("privacy_forgot_modlog", language, { count: deleted.modLog })}`
+								: ""),
+					components: [],
+				})
+				.catch(() => {});
 			return;
 		}
 		if (sub === "export") {

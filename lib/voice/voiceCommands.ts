@@ -1,10 +1,12 @@
 import { loadingEmoji } from "../loadingEmoji";
+import { commandRefusal, logBlockRefused } from "../moderation";
 import { serverValue } from "../serverSetting";
 import {
 	escapeMarkdown,
 	type Guild,
 	type GuildMember,
 	type Message,
+	MessageFlags,
 	type SendableChannels,
 	type SlashCommandBuilder,
 	type VoiceState,
@@ -26,12 +28,21 @@ import { type Fleet, runningFleet } from "../fleet/fleet";
 import { helperPlayers } from "../fleet/players";
 import { withVoiceScope } from "../fleet/scope";
 import { getNativeConnection, helperConnectionIn, helperKey } from "./native";
-import { alsoSendSettingsTo, type SidecarCommand, type SidecarEvent, sidecar, syncVoiceTimings } from "./sidecar";
+import {
+	alsoSendSettingsTo,
+	sendVoiceUsers,
+	type SidecarCommand,
+	type SidecarEvent,
+	sidecar,
+	syncVoiceTimings,
+} from "./sidecar";
 import { type TranscriptStage, TranscriptStatus } from "./transcriptStatus";
 import { describePlayback, playbackState } from "./voiceContext";
 import { abandonReply, voiceInteraction } from "./voiceInteraction";
 import { REMEMBER_FOR_MS, VoiceMemory } from "./voiceMemory";
 import { syncClipConsent } from "./wakeClips";
+import { hearsVoice, isAmhraUser, onVoiceUsersChange, voiceUsers } from "../agreement";
+import { legalNames, voiceAgreeRow } from "../agreementNotice";
 import {
 	collectsWakeClips,
 	guildListens,
@@ -83,7 +94,7 @@ export function bindVoiceCommands(client: CustomClient, lookup: Lookup) {
 	for (const type of Object.keys(handle) as (keyof typeof handle)[]) {
 		const on = handle[type] as (payload: SidecarEvent, ear: Ear) => void;
 		bus.on(type, (payload: SidecarEvent) => {
-			if (helperHearsMainChannel(payload)) return;
+			if (helperHearsMainChannel(payload) || fromSomeoneUnheard(payload)) return;
 			on(payload, mainEar);
 		});
 	}
@@ -96,10 +107,12 @@ export function bindVoiceCommands(client: CustomClient, lookup: Lookup) {
 	bus.on("hello", prepare);
 	if (bus.running) prepare();
 
-	// Whose wake clips to keep: a new sidecar keeps nobody's until told.
-	bus.on("hello", syncClipConsent);
-	bus.on("retired", syncClipConsent);
-	if (bus.running) syncClipConsent();
+	// Whose voice to hear, and whose wake clips to keep: a new sidecar hears
+	// and keeps nobody's until told.
+	onVoiceUsersChange(syncVoiceUsers);
+	bus.on("hello", syncVoiceUsers);
+	bus.on("retired", syncVoiceUsers);
+	if (bus.running) syncVoiceUsers();
 
 	client.on("voiceStateUpdate", (before, after) => newcomer(before, after));
 	boundLookup = lookup;
@@ -123,6 +136,25 @@ function helperHearsMainChannel(payload: SidecarEvent) {
 	return !!channelId && !!helperConnectionIn(guildId, channelId);
 }
 
+/**
+ * Tell every sidecar whose voice it may hear, and whose clips it may keep:
+ * Amhra users only (lib/agreement.ts).
+ */
+export function syncVoiceUsers() {
+	sendVoiceUsers(voiceUsers());
+	syncClipConsent();
+}
+
+/**
+ * Heard from someone who is not an Amhra user, or turned voice commands off.
+ * A sidecar told who to hear never sends these; an older one does, and they
+ * go no further.
+ */
+function fromSomeoneUnheard(payload: SidecarEvent) {
+	if (!HEARD_FROM_PEOPLE.has(payload.type) || !("userId" in payload)) return false;
+	return !hearsVoice(payload.userId);
+}
+
 let boundLookup: Lookup | null = null;
 const boundFleets = new WeakSet<Fleet>();
 
@@ -142,10 +174,11 @@ export function bindHelperVoiceCommands(fleet: Fleet) {
 		if (event.type === "hello") {
 			// A new sidecar for this helper: it knows none of the settings yet.
 			if (speaksAnswers()) ear.send({ type: "prepareSpeech", phrases: prepared() });
-			syncClipConsent();
+			syncVoiceUsers();
 			syncVoiceTimings();
 			return;
 		}
+		if (fromSomeoneUnheard(event)) return;
 		const on = handle[event.type as keyof typeof handle] as ((payload: SidecarEvent, ear: Ear) => void) | undefined;
 		on?.(event, ear);
 	});
@@ -542,6 +575,15 @@ async function handleUtterance(
 	// acts on what the earlier ones did.
 	for (const [index, intent] of intents.entries()) {
 		const last = index === intents.length - 1;
+		// Someone blocked from the bot is not obeyed by voice either, nor
+		// answered aloud (lib/moderation.ts)
+		const refusal = commandRefusal(guildId, userId, intent.command, intent.language, null, member);
+		if (refusal) {
+			logBlockRefused(guildId, userId, intent.command);
+			await channel?.send({ content: refusal, allowedMentions: { parse: [] } }).catch(() => {});
+			if (message) await waitingStatus?.settle();
+			return answered;
+		}
 		if (isSpoken(intent)) {
 			// Only a question at the end is listened back to: the bot has more
 			// to do after one in the middle.
@@ -682,12 +724,16 @@ export async function announceListening(guild: Guild, channelId: string, force =
 	const channel = guild.channels.cache.get(channelId);
 	if (!channel?.isSendable()) return;
 	announced.set(key, { channelId, at: Date.now() });
+	const language = guildLanguage(guild);
 	await channel.send({
 		content: languageText(
 			collectsWakeClips() ? "voice_listening_notice_clips" : "voice_listening_notice",
-			guildLanguage(guild),
+			language,
+			legalNames(language),
 		),
+		components: [voiceAgreeRow(language)],
 		allowedMentions: { parse: [] },
+		flags: MessageFlags.SuppressEmbeds,
 	});
 }
 
@@ -699,6 +745,9 @@ function newcomer(before: VoiceState, after: VoiceState) {
 	const guildId = after.guild.id;
 	if (!after.channelId || before.channelId === after.channelId) return;
 	if (after.member?.user.bot) return;
+	// Amhra users already know: heard, or they turned voice commands off and
+	// need not be asked again every time they join.
+	if (isAmhraUser(after.id)) return;
 	// The main bot's channel, or one a helper listens in.
 	if (getNativeConnection(guildId)?.channelId !== after.channelId && !helperConnectionIn(guildId, after.channelId)) {
 		return;
@@ -719,17 +768,24 @@ function newcomer(before: VoiceState, after: VoiceState) {
 		const channel = after.guild.channels.cache.get(channelId);
 		if (!channel?.isSendable()) return;
 		toldNewcomers.set(key, Date.now());
+		// Any who pressed the button while they waited need not be told.
+		const untold = [...members].filter((id) => !isAmhraUser(id));
+		if (!untold.length) return;
+		const language = guildLanguage(after.guild);
 		channel
 			.send({
 				content: languageText(
 					// Say clips are kept, as the first notice does: newcomers never saw it.
 					collectsWakeClips() ? "voice_listening_newcomer_clips" : "voice_listening_newcomer",
-					guildLanguage(after.guild),
+					language,
 					{
-						users: [...members].map((id) => `<@${id}>`).join(", "),
+						users: untold.map((id) => `<@${id}>`).join(", "),
+						...legalNames(language),
 					},
 				),
+				components: [voiceAgreeRow(language)],
 				allowedMentions: { parse: [] },
+				flags: MessageFlags.SuppressEmbeds,
 			})
 			.catch(() => {});
 	}, NEWCOMER_BATCH_MS);

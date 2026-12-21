@@ -7,6 +7,7 @@ import { languageText } from "../../lib/language";
 import { indexChoices } from "../../lib/autocompletePlan";
 import { queueOf, queueOption, respondQueues, typingQueue } from "../../lib/voice/queueOption";
 import { findQueue } from "../../lib/voice/queues";
+import { djRefused, guildMemberOf } from "../../lib/moderation";
 
 export default {
 	data: new SlashCommandBuilder()
@@ -64,10 +65,19 @@ export default {
 			});
 			return;
 		}
-		if (index > player.queue.length)
+		// Voice and @mentions pass the number as said, without the slash option's minimum
+		if (index < 1 || index > player.queue.length)
 			return await interaction.reply({
 				content: languageText("queue_index_overflow", language),
 			});
+		// Where only DJs manage the queue, others take out only their own songs
+		const target = player.queue[index - 1];
+		if (
+			target.by !== interaction.user.id &&
+			djRefused(interaction.guildId, guildMemberOf(interaction.guild, interaction.user))
+		) {
+			return interaction.reply({ content: languageText("dj_only_remove", language) });
+		}
 		const removed = player.queue.splice(index - 1, 1)[0];
 		const videoDetail = client.cache.getUrl(removed.url)?.value;
 		if (videoDetail?.title)

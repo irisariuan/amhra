@@ -248,3 +248,34 @@ describe("guildSetting.json from before the rework", () => {
 		expect(JSON.parse(readFileSync(file, "utf8"))["100"]).toBeUndefined();
 	});
 });
+
+describe("24/7 channel", () => {
+	test("takes a channel id and nothing else", () => {
+		expect(applyServerPatch({}, { values: { alwaysOnChannel: "123456789012345678" } }, admin, "server", {})).toEqual({
+			next: { alwaysOnChannel: "123456789012345678" },
+		});
+		for (const bad of ["general", 123456789012345678, "", "12"]) {
+			expect(applyServerPatch({}, { values: { alwaysOnChannel: bad } }, admin, "server", {})).toMatchObject({
+				status: 400,
+			});
+		}
+	});
+
+	test("is one server's own: never set for every server", () => {
+		expect(
+			applyServerPatch({}, { values: { alwaysOnChannel: "123456789012345678" } }, webAdmin, "global", {}),
+		).toMatchObject({ status: 400 });
+		// Turning the mode on for every server is fine
+		expect(applyServerPatch({}, { values: { alwaysOn: true } }, webAdmin, "global", {})).toEqual({
+			next: { alwaysOn: true },
+		});
+	});
+
+	test("belongs to the voice chunk", () => {
+		expect(SERVER_SETTINGS.alwaysOn.chunk).toBe("voice");
+		expect(SERVER_SETTINGS.alwaysOnChannel.chunk).toBe("voice");
+		expect(
+			applyServerPatch({}, { values: { alwaysOn: true } }, withFlags("playback"), "server", {}),
+		).toMatchObject({ status: 403 });
+	});
+});
