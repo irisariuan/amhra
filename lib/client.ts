@@ -16,6 +16,7 @@ import { languageText, parseLocale } from "./language";
 import { recordUsage } from "./usageHistory";
 import { scopeOf, withVoiceScope } from "./fleet/scope";
 import { applyMainPresence } from "./botProfile";
+import { onVoiceAgree, VOICE_AGREE_ID, welcomeAfter } from "./agreementNotice";
 
 export const client = new CustomClient({
 	// Every confirmation goes through message components, so no reaction
@@ -59,6 +60,11 @@ client.on(Events.ShardResume, restorePresence);
 
 client.on(Events.InteractionCreate, async (interaction) => {
 	const language = memberLanguage(interaction.locale, interaction.guildId, interaction.user.id);
+	// The voice channel notice's button: agreeing to the terms, for voice commands
+	if (interaction.isButton() && interaction.customId === VOICE_AGREE_ID) {
+		await onVoiceAgree(interaction, language);
+		return;
+	}
 	if (interaction.isAutocomplete()) {
 		const command = commands.get(interaction.commandName);
 		try {
@@ -100,6 +106,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
 					language,
 				}),
 			);
+			// Their first command: they agreed to the terms, and are told so once.
+			await welcomeAfter(interaction, language);
 		} catch (e) {
 			globalApp.err(e);
 			await interaction
@@ -144,6 +152,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
 					language,
 				}),
 			);
+			// Their first command: they agreed to the terms, and are told so once.
+			await welcomeAfter(interaction, language);
 		} catch (e) {
 			globalApp.err(e);
 			await interaction

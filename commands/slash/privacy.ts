@@ -6,6 +6,7 @@ import { isPrivacyOption, PRIVACY_OPTIONS, type PrivacyOption } from "../../lib/
 
 /** The English names of the choices, as the command offers them. */
 const OPTION_NAMES: Record<PrivacyOption, string> = {
+	voiceCommands: "Voice commands (I listen for my name when you speak)",
 	listenHistory: "Listen history (radio learns your taste)",
 	usageHistory: "Usage history (your command stats)",
 	wakeClips: "Voice clips (help me hear my name)",

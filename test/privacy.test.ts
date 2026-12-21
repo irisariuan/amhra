@@ -33,6 +33,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 describe("privacy choices", () => {
 	test("listen history, usage history and voice clips are on by default; log words are off", () => {
 		expect(PRIVACY_DEFAULTS).toEqual({
+			voiceCommands: true,
 			listenHistory: true,
 			usageHistory: true,
 			wakeClips: true,
