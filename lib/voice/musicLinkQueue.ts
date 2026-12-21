@@ -17,6 +17,14 @@ import {
 import { matchTrack, matchTracks } from "../musicLinks";
 import type { YouTubeVideo } from "../youtube";
 
+/**
+ * A service's playlist or album title, safe inside a Markdown link's text:
+ * anyone can name a playlist, and a `]` would end the link early.
+ */
+export function linkTitle(title: string): string {
+	return escapeMarkdown(title).replace(/[[\]]/g, "\\$&");
+}
+
 /** How many songs from the top are tried before a link counts as unplayable. */
 const FIRST_TRIES = 5;
 
@@ -36,8 +44,9 @@ export async function firstMatch(
 
 /**
  * Find the link's other songs and queue them, in order, behind the first.
- * Stops when the player is stopped meanwhile, so a /stop is not undone by
- * songs arriving afterwards. Ends with a message saying how many were found.
+ * Stops when the player is reset meanwhile (/stop, leaving), so a /stop is
+ * not undone by songs arriving afterwards, even into a session started
+ * since. Ends with a message saying how many were found.
  */
 export async function queueRestOfLink({
 	interaction,
@@ -64,9 +73,12 @@ export async function queueRestOfLink({
 	const missed: MusicTrack[] = listing.tracks.slice(0, first.index);
 	let found = 1;
 	let lastUrl: string | null = first.video.url;
+	// A queue that merely ran dry (a short first song) is not a stop: the
+	// rest still goes in
+	const generation = player.generation;
 	let stopped = false;
 	const stillWanted = () => {
-		if (!player.isPlaying && player.queue.length === 0) stopped = true;
+		if (player.generation !== generation) stopped = true;
 		return !stopped;
 	};
 
@@ -102,7 +114,7 @@ export async function queueRestOfLink({
 	let content = languageText("music_link_done", language, {
 		found,
 		total: listing.tracks.length,
-		title: escapeMarkdown(listing.title),
+		title: linkTitle(listing.title),
 		url: listing.link.url,
 	});
 	if (missed.length) {

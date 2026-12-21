@@ -3,6 +3,8 @@ import { Language } from "../lib/interaction";
 import {
 	insertIndexAfter,
 	isMusicLink,
+	isSpotifyHost,
+	limiter,
 	isoDuration,
 	missedList,
 	type MusicTrack,
@@ -15,8 +17,8 @@ import {
 	scoreCandidate,
 	searchQueryFor,
 } from "../lib/musicLinkPlan";
-import { forgetMusicLinks, matchTracks, readMusicLink } from "../lib/musicLinks";
-import { queueRestOfLink } from "../lib/voice/musicLinkQueue";
+import { forgetMusicLinks, matchTracks, readMusicLink, resolveMusicLink } from "../lib/musicLinks";
+import { linkTitle, queueRestOfLink } from "../lib/voice/musicLinkQueue";
 import type { YouTubeVideo } from "../lib/youtube";
 
 /**
@@ -267,6 +269,33 @@ describe("queueing in order", () => {
 		expect(insertIndexAfter(queue, "x", false)).toBeUndefined();
 		expect(insertIndexAfter(queue, "x", true)).toBe(1);
 		expect(insertIndexAfter(queue, "gone", true)).toBe(0);
+		// The link's own copy is the last one, not one queued earlier by hand
+		expect(insertIndexAfter([{ url: "x" }, { url: "y" }, { url: "x" }, { url: "z" }], "x", true)).toBe(3);
+	});
+
+	test("linkTitle keeps a playlist title inside its Markdown link", () => {
+		expect(linkTitle("x](https://evil.example) [y")).toBe("x\\](https://evil.example) \\[y");
+		expect(linkTitle("a_b")).toBe("a\\_b");
+	});
+
+	test("limiter runs at most so many at once, in order", async () => {
+		const slot = limiter(2);
+		let running = 0;
+		let most = 0;
+		const started: number[] = [];
+		await Promise.all(
+			[0, 1, 2, 3, 4].map((n) =>
+				slot(async () => {
+					started.push(n);
+					running++;
+					most = Math.max(most, running);
+					await Bun.sleep(5);
+					running--;
+				}),
+			),
+		);
+		expect(most).toBe(2);
+		expect(started).toEqual([0, 1, 2, 3, 4]);
 	});
 
 	test("missedList", () => {
@@ -298,6 +327,7 @@ describe("queueing in order", () => {
 		const queue: { url: string }[] = [];
 		return {
 			isPlaying: true,
+			generation: 0,
 			queue,
 			bulkAddToQueue(urls: string[], _repeating: boolean, at?: number) {
 				const items = urls.map((url) => ({ url }));
@@ -359,8 +389,31 @@ describe("queueing in order", () => {
 		]);
 	});
 
-	test("stops when the player is stopped meanwhile", async () => {
+	test("stops when the player is stopped meanwhile, even once it plays again", async () => {
 		const player = fakePlayer();
+		const posted: string[] = [];
+		await queueRestOfLink({
+			interaction: { followUp: (async (body: { content: string }) => posted.push(body.content)) as never },
+			player: player as never,
+			listing,
+			first,
+			next: false,
+			language: Language.English,
+			match: async (song) => {
+				// A /stop, then someone else's /play, before the first match lands
+				player.generation++;
+				player.queue.length = 0;
+				player.queue.push({ url: "new-session" });
+				return video(song.title);
+			},
+		});
+		expect(player.queue.map((item) => item.url)).toEqual(["new-session"]);
+		expect(posted).toEqual([]);
+	});
+
+	test("a queue that ran dry still gets the rest", async () => {
+		const player = fakePlayer();
+		// The first song was short and has already ended
 		player.isPlaying = false;
 		const posted: string[] = [];
 		await queueRestOfLink({
@@ -372,7 +425,83 @@ describe("queueing in order", () => {
 			language: Language.English,
 			match: async (song) => video(song.title),
 		});
-		expect(player.queue).toEqual([]);
-		expect(posted).toEqual([]);
+		expect(player.queue).toHaveLength(3);
+		expect(posted).toHaveLength(1);
+	});
+});
+
+describe("following short links", () => {
+	const SHORT = "https://spotify.link/abc";
+	function redirect(to: string) {
+		return new Response(null, { status: 302, headers: { location: to } });
+	}
+
+	test("isSpotifyHost", () => {
+		expect(isSpotifyHost("spotify.app.link")).toBe(true);
+		expect(isSpotifyHost("open.spotify.com")).toBe(true);
+		expect(isSpotifyHost("evilspotify.com")).toBe(false);
+		expect(isSpotifyHost("spotify.com.evil.example")).toBe(false);
+	});
+
+	test("follows Spotify's redirects to the real link", async () => {
+		const asked: string[] = [];
+		globalThis.fetch = (async (url: string, init: RequestInit) => {
+			asked.push(String(url));
+			expect(init.redirect).toBe("manual");
+			return url === SHORT ? redirect("https://spotify.app.link/x") : redirect(`https://open.spotify.com/playlist/${SP_ID}?si=1`);
+		}) as unknown as typeof fetch;
+		expect((await resolveMusicLink(SHORT))?.id).toBe(SP_ID);
+		expect(asked).toEqual([SHORT, "https://spotify.app.link/x"]);
+	});
+
+	test("does not follow a redirect off Spotify or off https", async () => {
+		for (const away of ["http://169.254.169.254/latest", "https://localhost:8080/", "http://open.spotify.com/x"]) {
+			const asked: string[] = [];
+			globalThis.fetch = (async (url: string) => {
+				asked.push(String(url));
+				return redirect(away);
+			}) as unknown as typeof fetch;
+			expect(await resolveMusicLink(SHORT)).toBeNull();
+			expect(asked).toEqual([SHORT]);
+		}
+	});
+
+	test("gives up after a few redirects", async () => {
+		let asked = 0;
+		globalThis.fetch = (async () => {
+			asked++;
+			return redirect(`https://spotify.link/hop${asked}`);
+		}) as unknown as typeof fetch;
+		expect(await resolveMusicLink(SHORT)).toBeNull();
+		expect(asked).toBe(6);
+	});
+
+	test("reads the link from a landing page", async () => {
+		globalThis.fetch = (async () =>
+			new Response(`<a href="https://open.spotify.com/album/${SP_ID}?a=1&amp;b=2">`)) as unknown as typeof fetch;
+		expect((await resolveMusicLink(SHORT))?.kind).toBe("album");
+	});
+});
+
+describe("the Spotify API", () => {
+	const saved = { id: process.env.SPOTIFY_CLIENT_ID, secret: process.env.SPOTIFY_CLIENT_SECRET };
+	afterEach(() => {
+		process.env.SPOTIFY_CLIENT_ID = saved.id ?? "";
+		process.env.SPOTIFY_CLIENT_SECRET = saved.secret ?? "";
+	});
+
+	test("stops paging after a few pages of rows that are not songs", async () => {
+		process.env.SPOTIFY_CLIENT_ID = "id";
+		process.env.SPOTIFY_CLIENT_SECRET = "secret";
+		let pages = 0;
+		globalThis.fetch = (async (url: string) => {
+			if (String(url).includes("accounts.spotify.com")) return Response.json({ access_token: "t", expires_in: 3600 });
+			if (String(url).includes("/embed/")) return new Response(nextData({ name: "Pods", trackList: [] }));
+			pages++;
+			const page = { items: [{ track: null }, { track: { type: "episode" } }], next: "https://api.spotify.com/v1/more" };
+			return Response.json(pages === 1 ? { name: "Pods", tracks: page } : page);
+		}) as unknown as typeof fetch;
+		await readMusicLink(parseMusicLink(`https://open.spotify.com/playlist/${SP_ID}`)!).catch(() => null);
+		expect(pages).toBe(10);
 	});
 });

@@ -35,7 +35,7 @@ import { readSetting } from "../../lib/setting";
 import { reportFound } from "../../lib/voice/voiceInteraction";
 import { queueOf, queueOption, queueRefusal, respondQueues } from "../../lib/voice/queueOption";
 import { isMusicLink, readMusicLink, resolveMusicLink } from "../../lib/musicLinks";
-import { firstMatch, queueRestOfLink } from "../../lib/voice/musicLinkQueue";
+import { firstMatch, linkTitle, queueRestOfLink } from "../../lib/voice/musicLinkQueue";
 
 const setting = readSetting();
 
@@ -211,7 +211,7 @@ export default {
 				} else {
 					queuedList = true;
 					resultUrl = listing.link.url;
-					resultTitle = listing.title || first.video.title;
+					resultTitle = linkTitle(listing.title || first.video.title);
 					const rest = listing.tracks.length - first.index - 1;
 					if (rest > 0) {
 						musicNote = `\n${languageText("music_link_matching", language, { count: rest })}`;

@@ -12,7 +12,9 @@
 import { Memo } from "./memo";
 import { globalApp } from "./misc";
 import {
+	isSpotifyHost,
 	isSpotifyShortLink,
+	limiter,
 	MAX_LINK_TRACKS,
 	type MusicLink,
 	type MusicListing,
@@ -32,6 +34,13 @@ export { isMusicLink, parseMusicLink } from "./musicLinkPlan";
 export type { MusicListing, MusicTrack } from "./musicLinkPlan";
 
 const TIMEOUT_MS = 10_000;
+/** Most pages of an album or playlist read from the Spotify API. */
+const MAX_API_PAGES = 10;
+/**
+ * Most YouTube searches at once, across every link being matched, so several
+ * long links do not get the bot throttled by YouTube in every server.
+ */
+const searchSlot = limiter(8);
 /** A browser's, since both sites serve a bare page to clients they don't know. */
 const USER_AGENT =
 	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -66,25 +75,72 @@ async function get(url: string, init: RequestInit = {}): Promise<Response> {
 	return response;
 }
 
+/** Most redirects a short link is followed through. */
+const MAX_HOPS = 5;
+/** Most of a short link's landing page that is read, in bytes. */
+const MAX_PAGE_BYTES = 2 * 1024 * 1024;
+
 /**
  * The music link `input` points at, following a Spotify short link if it is
  * one. Null when it is not a link to a song, album or playlist.
+ *
+ * Redirects are followed one at a time, only over https and only through
+ * Spotify's hosts, so a short link cannot send the bot anywhere else.
  */
 export async function resolveMusicLink(input: string): Promise<MusicLink | null> {
 	const direct = parseMusicLink(input);
 	if (direct || !isSpotifyShortLink(input)) return direct;
 	try {
-		const response = await get(input.trim(), { redirect: "follow" });
-		const landed = parseMusicLink(response.url);
-		if (landed) return landed;
-		// Some short links land on a page that sends the browser on by script
-		const html = await response.text();
-		const inPage = /https:\/\/open\.spotify\.com\/[^"'\s<>]+/.exec(html)?.[0];
-		return inPage ? parseMusicLink(inPage.replace(/&amp;/g, "&")) : null;
+		const start = new URL(input.trim());
+		start.protocol = "https:";
+		let url = start.href;
+		for (let hop = 0; ; hop++) {
+			const at = new URL(url);
+			if (at.protocol !== "https:" || !isSpotifyHost(at.hostname)) {
+				throw new Error(`it leads off Spotify, to ${at.protocol}//${at.host}`);
+			}
+			const response = await fetch(url, {
+				headers: { "User-Agent": USER_AGENT, "Accept-Language": "en" },
+				redirect: "manual",
+				signal: AbortSignal.timeout(TIMEOUT_MS),
+			});
+			const location = response.headers.get("location");
+			if (response.status >= 300 && response.status < 400 && location) {
+				await response.body?.cancel().catch(() => {});
+				if (hop >= MAX_HOPS) throw new Error("it redirects too many times");
+				url = new URL(location, url).href;
+				const landed = parseMusicLink(url);
+				if (landed) return landed;
+				continue;
+			}
+			if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+			// Some short links land on a page that sends the browser on by script
+			const html = await readCapped(response, MAX_PAGE_BYTES);
+			const inPage = /https:\/\/open\.spotify\.com\/[^"'\s<>]+/.exec(html)?.[0];
+			return inPage ? parseMusicLink(inPage.replace(/&amp;/g, "&")) : null;
+		}
 	} catch (error) {
 		globalApp.warn(`Could not follow ${input}: ${(error as Error).message}`);
 		return null;
 	}
+}
+
+/** The first `limit` bytes of a response's body, as text. */
+async function readCapped(response: Response, limit: number): Promise<string> {
+	if (!response.body) return "";
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	let text = "";
+	let read = 0;
+	while (read < limit) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		const chunk = value.subarray(0, limit - read);
+		read += chunk.length;
+		text += decoder.decode(chunk, { stream: true });
+	}
+	await reader.cancel().catch(() => {});
+	return text + decoder.decode();
 }
 
 /** What the link lists. Throws when the service could not be read. */
@@ -169,12 +225,14 @@ async function readSpotifyApi(link: MusicLink): Promise<MusicListing | null> {
 	const title = typeof body.name === "string" ? body.name : "";
 	const tracks: MusicTrack[] = [];
 	let page: { rows: unknown[]; next: string | null } = apiPage(body.items ?? body.tracks);
-	for (;;) {
+	// Rows that are not songs (episodes, removed tracks) are not counted, so
+	// pages are capped too
+	for (let pages = 1; ; pages++) {
 		for (const row of page.rows) {
 			const song = readSpotifyApiTrack(row);
 			if (song) tracks.push(song);
 		}
-		if (!page.next || tracks.length >= MAX_LINK_TRACKS) break;
+		if (!page.next || tracks.length >= MAX_LINK_TRACKS || pages >= MAX_API_PAGES) break;
 		page = apiPage(await spotifyApi(page.next));
 	}
 	return { link, title, tracks: tracks.slice(0, MAX_LINK_TRACKS) };
@@ -203,7 +261,7 @@ async function readApple(link: MusicLink): Promise<MusicListing | null> {
 export function matchTrack(song: MusicTrack): Promise<YouTubeVideo | null> {
 	const key = `${song.artists.join(",")}|${song.title}|${song.durationSec}`.toLowerCase();
 	return matches.get(key, async () => {
-		const hits = await searchYouTube(searchQueryFor(song));
+		const hits = await searchSlot(() => searchYouTube(searchQueryFor(song)));
 		return pickMatch(song, hits);
 	});
 }

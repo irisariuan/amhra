@@ -11,7 +11,7 @@ link ──► read the song list ──► search YouTube "Artist - Title" ─�
 | --- | --- | --- |
 | Spotify track / album / playlist | `open.spotify.com/embed/…` page | No |
 | Spotify, with `SPOTIFY_CLIENT_ID` + `SPOTIFY_CLIENT_SECRET` in `.env` | Spotify Web API first, embed page if it refuses | Optional |
-| Spotify short link (`spotify.link/…`) | followed to the real link first | No |
+| Spotify short link (`spotify.link/…`) | followed to the real link first (https, Spotify hosts only, at most 5 redirects) | No |
 | Apple Music song / album | `itunes.apple.com/lookup` | No |
 | Apple Music playlist | the `music.apple.com` page | No |
 
@@ -22,7 +22,9 @@ link ──► read the song list ──► search YouTube "Artist - Title" ─�
   that the song's own title does not have. A hit below the minimum score is no
   match, and the song is named in the "Not found on YouTube" line.
 - `/play` finds the first song and starts it; the rest are found 4 at a time
-  and queued in the link's order. A `/stop` while they are found stops it.
+  and queued in the link's order (at most 8 YouTube searches run at once
+  across all links). A `/stop` while they are found stops it, even if
+  someone plays something new meanwhile.
   With `next`, they go right behind the first song.
 - Matches are cached for a day, listings for 10 minutes.
 

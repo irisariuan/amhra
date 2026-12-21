@@ -60,6 +60,35 @@ const APPLE_HOSTS = new Set([
 ]);
 
 /**
+ * A Spotify host a short link may be followed through: the short-link hosts
+ * and spotify.com's own.
+ */
+export function isSpotifyHost(hostname: string): boolean {
+	return SPOTIFY_SHORT_HOSTS.has(hostname) || hostname === "spotify.com" || hostname.endsWith(".spotify.com");
+}
+
+/**
+ * A limit on how many of `run` go at once, across every caller: the rest
+ * wait their turn, first come first served.
+ */
+export function limiter(max: number) {
+	let running = 0;
+	const waiting: (() => void)[] = [];
+	return async <T>(run: () => Promise<T>): Promise<T> => {
+		if (running < max) running++;
+		else await new Promise<void>((resolve) => waiting.push(resolve));
+		try {
+			return await run();
+		} finally {
+			// The slot goes straight to the next in line, if any
+			const nextUp = waiting.shift();
+			if (nextUp) nextUp();
+			else running--;
+		}
+	};
+}
+
+/**
  * A Spotify short link (`spotify.link/…`), which has to be followed to learn
  * what it points at. Kept apart from {@link parseMusicLink} so that one stays
  * free of the network.
@@ -546,7 +575,9 @@ export function readyRun<T>(results: (T | undefined)[], from: number): { run: T[
 export function insertIndexAfter(queue: { url: string }[], lastUrl: string | null, next: boolean): number | undefined {
 	if (!next) return undefined;
 	if (!lastUrl) return 0;
-	const at = queue.findIndex((item) => item.url === lastUrl);
+	// The last copy: the same video may also be queued earlier, by hand or
+	// as another of the link's songs
+	const at = queue.findLastIndex((item) => item.url === lastUrl);
 	return at >= 0 ? at + 1 : 0;
 }
 

@@ -35,7 +35,7 @@
 	"MUSIC_LINK_UNREADABLE": "I couldn't read that link. The playlist may be private, or not available in this region.",
 	"MUSIC_LINK_NO_MATCH": "I couldn't find that song on YouTube.",
 	"MUSIC_LINK_NO_MATCHES": "I couldn't find the first songs of that link on YouTube.",
-	"MUSIC_LINK_MATCHING": "Finding the other {count} songs on YouTube…",
+	"MUSIC_LINK_MATCHING": "Finding {count} more on YouTube…",
 	"MUSIC_LINK_DONE": "Added {found} of {total} songs from **[{title}]({url})** to the queue.",
 	"MUSIC_LINK_MISSED": "Not found on YouTube: {songs}",
 	"MUSIC_LINK_MISSED_MORE": "and {count} more",
