@@ -7,6 +7,7 @@ import {
 	TooLargeToCacheError,
 	directStreamLimit,
 	markOversized,
+	oversizedBytes,
 	streamsDirect,
 } from "../lib/voice/cache";
 import { nativeFetch, nativeFetchReady } from "../lib/voice/nativeFetch";
@@ -87,6 +88,20 @@ describe("a track found too large", () => {
 		// so the sidecar must not be sent to read the cache.
 		provideSetting({ ...readSetting(), DIRECT_STREAM_OVER_MB: 10 });
 		expect(streamTrack(id)).toBe(true);
+		provideSetting({ ...readSetting(), DIRECT_STREAM_OVER_MB: 1 });
+	});
+
+	test("follows the new download once one is allowed, instead of streaming a second copy", async () => {
+		const id = "clearedLim1";
+		provideSetting({ ...readSetting(), DIRECT_STREAM_OVER_MB: 1 });
+		markOversized(id, 3 * 1024 * 1024);
+		expect(streamTrack(id)).toBe(true);
+		// Limit cleared: the fetch goes ahead (the stand-in then fails, which
+		// does not matter here), so the marker must not keep the track streamed.
+		provideSetting({ ...readSetting(), DIRECT_STREAM_OVER_MB: 0 });
+		await nativeFetchReady(id).catch(() => {});
+		expect(oversizedBytes(id)).toBeNull();
+		expect(streamTrack(id)).toBe(false);
 		provideSetting({ ...readSetting(), DIRECT_STREAM_OVER_MB: 1 });
 	});
 

@@ -6,6 +6,7 @@ import { readSetting } from "../setting";
 import {
 	TooLargeToCacheError,
 	cacheDir,
+	clearOversized,
 	directStreamLimit,
 	isCached,
 	markOversized,
@@ -210,6 +211,8 @@ export async function nativeFetchReady(
 	if (known !== null && limit !== null && known > limit) {
 		throw new TooLargeToCacheError(id, known, limit);
 	}
+	// Allowed to proceed: drop a stale marker so playback follows this download.
+	if (known !== null) clearOversized(id);
 
 	const promise = nativeFetch(id, force);
 	const temp = tempMusicPath(id);

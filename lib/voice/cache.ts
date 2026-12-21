@@ -62,6 +62,15 @@ export function markOversized(id: string, bytes: number) {
 	}
 }
 
+/**
+ * Forget that a track was too large, once a download of it is allowed to go
+ * ahead again (the limit was raised or cleared). Otherwise its partial file
+ * would be ignored and the track downloaded a second time to stream it.
+ */
+export function clearOversized(id: string) {
+	oversized.delete(id);
+}
+
 /** The size a track was found to be when it was too large to cache, if it was */
 export function oversizedBytes(id: string) {
 	return oversized.get(id) ?? null;

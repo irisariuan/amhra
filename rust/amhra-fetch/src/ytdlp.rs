@@ -26,6 +26,10 @@ pub enum FallbackError {
 	Io(#[from] std::io::Error),
 	#[error("cannot write to {path}: {source}")]
 	Cache { path: String, source: std::io::Error },
+	/// More than the size limit came through; the download was stopped and
+	/// nothing was kept. `bytes` is how much had arrived, so at least the limit.
+	#[error("yt-dlp output passed {limit} bytes, the cache limit")]
+	TooLarge { bytes: u64, limit: u64 },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -67,7 +71,25 @@ fn ytdlp_command() -> String {
 }
 
 /// Download through yt-dlp into the same cache layout the native path uses.
-pub async fn download(url: &str, paths: &CachePaths) -> Result<FallbackSummary, FallbackError> {
+///
+/// yt-dlp cannot say how big a track is before sending it, so with `max_bytes`
+/// the output is counted as it arrives: once it passes the limit yt-dlp is
+/// stopped, the partial files are removed, and [`FallbackError::TooLarge`] is
+/// returned so the caller can stream the track instead.
+pub async fn download(
+	url: &str,
+	paths: &CachePaths,
+	max_bytes: Option<u64>,
+) -> Result<FallbackSummary, FallbackError> {
+	download_with(&ytdlp_command(), url, paths, max_bytes).await
+}
+
+async fn download_with(
+	program: &str,
+	url: &str,
+	paths: &CachePaths,
+	max_bytes: Option<u64>,
+) -> Result<FallbackSummary, FallbackError> {
 	// Opus first, in that order, so the fallback still produces a file the
 	// player can pass through untouched whenever one exists.
 	let args = [
@@ -81,7 +103,7 @@ pub async fn download(url: &str, paths: &CachePaths) -> Result<FallbackSummary, 
 		"-",
 	];
 
-	let mut child = match Command::new(ytdlp_command())
+	let mut child = match Command::new(program)
 		.args(args)
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
@@ -125,6 +147,18 @@ pub async fn download(url: &str, paths: &CachePaths) -> Result<FallbackSummary, 
 		use tokio::io::AsyncWriteExt;
 		file.write_all(&buffer[..read]).await?;
 		written += read as u64;
+
+		if let Some(limit) = max_bytes
+			&& written > limit
+		{
+			let _ = child.start_kill();
+			let _ = child.wait().await;
+			drop(file);
+			drop(indexer);
+			let _ = tokio::fs::remove_file(&paths.temp_music).await;
+			let _ = tokio::fs::remove_file(&paths.temp_index).await;
+			return Err(FallbackError::TooLarge { bytes: written, limit });
+		}
 
 		// A non-WebM container is a normal outcome here, not an error: keep the
 		// audio, drop the index, let the caller fall back to a decoding path.
@@ -219,5 +253,51 @@ pub async fn backfill_index(music: &Path, index: &Path) -> std::io::Result<bool>
 			let _ = tokio::fs::remove_file(&temp).await;
 			Ok(false)
 		}
+	}
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use super::*;
+
+	/// A stand-in for yt-dlp that sends `bytes` of output and then hangs, the
+	/// way a real download of a long track would keep going.
+	fn fake_ytdlp(dir: &Path, bytes: usize) -> String {
+		use std::os::unix::fs::PermissionsExt;
+		let script = dir.join("fake-yt-dlp");
+		std::fs::write(&script, format!("#!/bin/sh\nhead -c {bytes} /dev/zero\nexec sleep 30\n"))
+			.unwrap();
+		std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+		script.display().to_string()
+	}
+
+	fn scratch(name: &str) -> std::path::PathBuf {
+		let dir = std::env::temp_dir().join(format!("amhra-ytdlp-{name}-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		dir
+	}
+
+	#[tokio::test]
+	async fn output_past_the_limit_is_stopped_and_discarded() {
+		let dir = scratch("limit");
+		let program = fake_ytdlp(&dir, 3 * 256 * 1024);
+		let paths = CachePaths::new(&dir, "tooBigTrack");
+
+		let started = std::time::Instant::now();
+		let error = download_with(&program, "https://example.invalid/x", &paths, Some(1024))
+			.await
+			.expect_err("the output is over the limit");
+
+		assert!(
+			matches!(error, FallbackError::TooLarge { bytes, limit: 1024 } if bytes > 1024),
+			"got {error}"
+		);
+		// The fake hangs after its output; returning promptly means it was killed.
+		assert!(started.elapsed() < std::time::Duration::from_secs(20));
+		assert!(!paths.temp_music.exists(), "the partial file should be removed");
+		assert!(!paths.temp_index.exists());
+		assert!(!paths.music.exists(), "nothing should be cached");
+
+		std::fs::remove_dir_all(&dir).ok();
 	}
 }

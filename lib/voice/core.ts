@@ -134,7 +134,7 @@ async function advance(player: CustomAudioPlayer) {
 }
 
 /** Take the head of a queue and play it. */
-async function playNext(player: CustomAudioPlayer) {
+export async function playNext(player: CustomAudioPlayer) {
 	try {
 		const next = player.shiftQueue();
 		const nextUrl = next?.url;
@@ -152,9 +152,10 @@ async function playNext(player: CustomAudioPlayer) {
 			if (player.queue.length) player.wait = { from: Date.now(), after: "skip" };
 			return;
 		}
-		event.emit("songInfo", nextUrl);
 		if (next.resumed) resource.resumed = true;
-		player.playResource(resource);
+		// Refused (banned, AI review, a play limit): it has already moved on
+		if (!player.playResource(resource)) return;
+		event.emit("songInfo", nextUrl);
 		dcb.log(`Playing next music on queue ${player.queueId}`);
 		if (resource.segments && player.customSetting.autoSkipSegment) {
 			await player.skipCurrentSegment();

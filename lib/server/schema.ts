@@ -485,6 +485,7 @@ export const GlobalSettingSchema = z
 /** A change to someone's privacy choices from the dashboard. */
 export const PrivacyUploadSchema = z
 	.object({
+		voiceCommands: z.boolean(),
 		listenHistory: z.boolean(),
 		usageHistory: z.boolean(),
 		wakeClips: z.boolean(),
@@ -492,7 +493,7 @@ export const PrivacyUploadSchema = z
 		voiceMemory: z.boolean(),
 		chatContext: z.boolean(),
 		/** Back to the default, as if never chosen. */
-		$unset: z.array(z.enum(["listenHistory", "usageHistory", "wakeClips", "transcriptLogs", "voiceMemory", "chatContext"])),
+		$unset: z.array(z.enum(["voiceCommands", "listenHistory", "usageHistory", "wakeClips", "transcriptLogs", "voiceMemory", "chatContext"])),
 	})
 	.partial()
 	.strict();

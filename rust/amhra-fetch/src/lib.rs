@@ -60,8 +60,9 @@ pub struct FetchOptions {
 	/// Refuse to cache a track larger than this many bytes. The size is read
 	/// from the chosen format before anything is downloaded, and the fetch
 	/// ends with [`FetchError::TooLarge`] so the caller can stream it instead.
-	/// A track already on disk is still served whatever its size, and the
-	/// yt-dlp fallback, which cannot tell the size up front, is not limited.
+	/// A track already on disk is still served whatever its size. The yt-dlp
+	/// fallback cannot tell the size up front, so it counts the bytes as they
+	/// arrive and stops once they pass the limit, with the same error.
 	pub max_bytes: Option<u64>,
 }
 
@@ -77,7 +78,8 @@ pub enum FetchError {
 	BothPathsFailed { native: String, fallback: String },
 	#[error("i/o: {0}")]
 	Io(#[from] std::io::Error),
-	/// Over [`FetchOptions::max_bytes`]; nothing was downloaded.
+	/// Over [`FetchOptions::max_bytes`]; nothing was kept. From the yt-dlp
+	/// fallback, `bytes` is how much arrived before it was stopped.
 	#[error("track is {bytes} bytes, over the {limit} byte cache limit")]
 	TooLarge { bytes: u64, limit: u64 },
 }
@@ -128,7 +130,7 @@ pub async fn fetch(
 		});
 	}
 
-	match ytdlp::download(&url, &paths).await {
+	match ytdlp::download(&url, &paths, options.max_bytes).await {
 		Ok(summary) => Ok(FetchResult {
 			video_id,
 			title: None,
@@ -143,6 +145,10 @@ pub async fn fetch(
 			elapsed_ms: started.elapsed().as_millis() as u64,
 			fallback_reason: Some(native),
 		}),
+		// Same outcome as the native size check, so the bot streams it instead.
+		Err(ytdlp::FallbackError::TooLarge { bytes, limit }) => {
+			Err(FetchError::TooLarge { bytes, limit })
+		}
 		Err(error) => {
 			Err(FetchError::BothPathsFailed { native, fallback: error.to_string() })
 		}

@@ -86,6 +86,9 @@ import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
 import { registerPipelineRoutes } from "./pipelineRoutes";
 import { registerServerRoutes } from "./serverRoutes";
+import { registerSongBanRoutes } from "./songBanRoutes";
+import { registerAiReviewRoutes } from "./aiReviewRoutes";
+import { registerPlayLimitRoutes } from "./playLimitRoutes";
 import { helpersIn, registerHelperRoutes } from "./helperRoutes";
 import { registerBotProfileRoutes } from "./botProfileRoutes";
 
@@ -497,6 +500,9 @@ export async function initServer(client: CustomClient) {
 
 	registerPipelineRoutes(app);
 	registerServerRoutes(app, client);
+	registerSongBanRoutes(app, client);
+	registerAiReviewRoutes(app, client);
+	registerPlayLimitRoutes(app, client);
 	registerHelperRoutes(app, client);
 	registerBotProfileRoutes(app, client);
 

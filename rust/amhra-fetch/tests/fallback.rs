@@ -188,7 +188,7 @@ async fn the_fallback_creates_the_cache_directory() {
 	let paths = CachePaths::new(&dir, "whateverId1");
 	// Any yt-dlp invocation fails here (the id is not a video), but it must
 	// fail on yt-dlp's terms rather than on a missing directory.
-	let error = amhra_fetch::ytdlp::download("https://example.invalid/x", &paths)
+	let error = amhra_fetch::ytdlp::download("https://example.invalid/x", &paths, None)
 		.await
 		.expect_err("this cannot succeed");
 

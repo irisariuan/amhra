@@ -162,7 +162,10 @@ export async function topUpRadio(
 		player.helper ||
 		player.queueId !== 1 ||
 		!player.customSetting.autoSuggest ||
-		player.queue.length > 0
+		player.queue.length > 0 ||
+		// Nobody in the channel to play to: 24/7 mode starts it again once
+		// someone joins
+		listenersOf(player).length === 0
 	)
 		return null;
 	const busy = picking.get(player);
