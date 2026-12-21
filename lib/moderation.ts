@@ -1,13 +1,13 @@
-import type { Guild, GuildMember, User } from "discord.js";
+import { PermissionFlagsBits, type Guild, type GuildMember, type User } from "discord.js";
 import type { CustomAudioPlayer } from "./custom";
 import type { Language } from "./interaction";
 import { languageText } from "./language";
 import { memberBlockFor } from "./memberBlock";
 import { modLog } from "./modLog";
 import { capVolume, channelAllowed, cooldownLeft, queueRoom, tooLong } from "./moderationPlan";
-import { memberActor } from "./serverAccess";
+import { guildSetting } from "./guildSetting";
 import { serverValue } from "./serverSetting";
-import { isDj } from "./serverSettingPlan";
+import { flagsFor, isDj, type ServerActor } from "./serverSettingPlan";
 import { cachedVideoDetails } from "./youtube";
 
 /**
@@ -15,6 +15,19 @@ import { cachedVideoDetails } from "./youtube";
  * rules) where members use the bot: slash commands, @mentions and voice
  * commands, which all end in the same command code, and playback.
  */
+
+/**
+ * Who a member is to their server's settings, as lib/serverAccess.ts's
+ * memberActor works it out. Not imported from there: that file reaches the
+ * database, and playback, which comes through here, must not.
+ */
+function memberActor(member: GuildMember): ServerActor {
+	return {
+		webAdmin: false,
+		admin: member.permissions.has(PermissionFlagsBits.Administrator),
+		flags: flagsFor(member.roles.cache.keys(), guildSetting(member.guild.id).roles),
+	};
+}
 
 /** The member behind a command, from the server's cache; null when it is not to hand. */
 export function guildMemberOf(guild: Guild | null | undefined, user: User | { id: string }): GuildMember | null {
