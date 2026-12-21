@@ -184,4 +184,20 @@ describe("helper banners", () => {
 		expect(await helperBanner("hb3", "tok", refused, 100_000)).toBe("kept");
 		expect(await helperBanner("hb4", null, down, 1_000)).toBeNull();
 	});
+
+	test("a read that raced a change is not cached", async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const slow = (async () => {
+			await gate;
+			return new Response(JSON.stringify({ banner: "stale" }), { status: 200 });
+		}) as unknown as typeof fetch;
+		const pending = helperBanner("hb5", "tok", slow, 1_000);
+		forgetHelperBanner("hb5");
+		release();
+		expect(await pending).toBe("stale");
+		expect(await helperBanner("hb5", "tok", reply("fresh"), 2_000)).toBe("fresh");
+	});
 });

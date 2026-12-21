@@ -202,6 +202,8 @@ export function refusal(status: number, body: Record<string, unknown>): ProfileR
  */
 const BANNER_TTL_MS = 60_000;
 const helperBanners = new Map<string, { hash: string | null; at: number }>();
+// Bumped on every forget, so a read that raced a change is not cached
+const bannerGenerations = new Map<string, number>();
 
 export async function helperBanner(
 	id: string,
@@ -212,6 +214,7 @@ export async function helperBanner(
 	const cached = helperBanners.get(id);
 	if (cached && now - cached.at < BANNER_TTL_MS) return cached.hash;
 	if (!token) return null;
+	const generation = bannerGenerations.get(id) ?? 0;
 	try {
 		const response = await fetcher("https://discord.com/api/v10/users/@me", {
 			headers: { Authorization: `Bot ${token}` },
@@ -220,7 +223,7 @@ export async function helperBanner(
 		if (!response.ok) return cached?.hash ?? null;
 		const body = (await response.json()) as { banner?: string | null };
 		const hash = body.banner ?? null;
-		helperBanners.set(id, { hash, at: now });
+		if ((bannerGenerations.get(id) ?? 0) === generation) helperBanners.set(id, { hash, at: now });
 		return hash;
 	} catch {
 		// The page still loads; the banner just isn't shown this time
@@ -231,4 +234,5 @@ export async function helperBanner(
 /** Forget a helper's cached banner, after a change or on removal. */
 export function forgetHelperBanner(id: string) {
 	helperBanners.delete(id);
+	bannerGenerations.set(id, (bannerGenerations.get(id) ?? 0) + 1);
 }
