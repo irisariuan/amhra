@@ -24,6 +24,8 @@ export const Permission = {
 	BotProfile: 1 << 8,
 	/** Let servers use AI song review, and set the rules every server's review follows */
 	AiReview: 1 << 9,
+	/** Read and answer everyone's help tickets */
+	Tickets: 1 << 10,
 } as const;
 
 /** The pieces of web admin, which `Admin` holds all of. */
@@ -35,6 +37,7 @@ export const ADMIN_FLAGS = {
 	manageAdmins: Permission.ManageAdmins,
 	botProfile: Permission.BotProfile,
 	aiReview: Permission.AiReview,
+	tickets: Permission.Tickets,
 } as const;
 export type AdminFlag = keyof typeof ADMIN_FLAGS;
 
