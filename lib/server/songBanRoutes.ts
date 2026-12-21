@@ -13,6 +13,7 @@ import { checkBanRequest, MAX_BANS_PER_LEVEL, type BanRequest } from "../songBan
 import { getVideoInfo } from "../voice/core";
 import { getYouTubeVideoId } from "../youtube";
 import { auth, getRequestAccount } from "./auth";
+import { modLog } from "../modLog";
 import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
 
 /**
@@ -80,6 +81,15 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 			});
 			if (!ban) return res.status(409).json({ error: "full" });
 			exp.log(`Song ban ${ban.id} (${ban.kind}) added to ${id} by account ${account?.id}`);
+			if (id !== "global") {
+				modLog(id, "ban_added", {
+					by: byName(account),
+					...(ban.kind === "video"
+						? { title: ban.title ?? ban.value, url: `https://www.youtube.com/watch?v=${ban.value}` }
+						: { detail: ban.value }),
+					...(ban.reason ? { detail: ban.kind === "video" ? ban.reason : `${ban.value} · ${ban.reason}` } : {}),
+				});
+			}
 			skipNowBanned(allPlayers(), storeId(id));
 			return res.json(bansView(id, actor));
 		} catch (error) {
@@ -105,6 +115,14 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 			if (!edited) return res.sendStatus(404);
 			if ("error" in edited) return res.status(edited.error === "full" ? 409 : 400).json(edited);
 			exp.log(`Song ban ${banId} in ${id} changed by account ${account?.id}`);
+			if (id !== "global") {
+				modLog(id, "ban_changed", {
+					by: byName(account),
+					...(edited.kind === "video"
+						? { title: edited.title ?? edited.value, url: `https://www.youtube.com/watch?v=${edited.value}` }
+						: { detail: edited.value }),
+				});
+			}
 			skipNowBanned(allPlayers(), storeId(id));
 			return res.json(bansView(id, actor));
 		} catch (error) {
@@ -120,8 +138,19 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 		const actor = await serverActorFor(client, res, id);
 		if (!actor || !mayEditBans(actor)) return res.sendStatus(403);
 		try {
+			const lifted = levelBans(storeId(id)).find((ban) => ban.id === banId);
 			if (!removeBan(storeId(id), banId)) return res.sendStatus(404);
 			exp.log(`Song ban ${banId} lifted in ${id} by account ${getRequestAccount(res)?.id}`);
+			if (id !== "global") {
+				modLog(id, "ban_lifted", {
+					by: byName(getRequestAccount(res)),
+					...(lifted?.kind === "video"
+						? { title: lifted.title ?? lifted.value, url: `https://www.youtube.com/watch?v=${lifted.value}` }
+						: lifted
+							? { detail: lifted.value }
+							: {}),
+				});
+			}
 			return res.json(bansView(id, actor));
 		} catch (error) {
 			exp.error(`Failed to lift a song ban: ${error}`);

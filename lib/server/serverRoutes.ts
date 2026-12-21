@@ -119,6 +119,13 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 					.sort((a, b) => b.position - a.position)
 					.map((role) => ({ id: role.id, name: role.name, color: role.hexColor }))
 			: [],
+		// The server's text channels, for the channel settings
+		guildChannels: guild
+			? guild.channels.cache
+					.filter((channel) => channel.isTextBased() && !channel.isThread() && !channel.isVoiceBased())
+					.sort((a, b) => ("position" in a && "position" in b ? a.position - b.position : 0))
+					.map((channel) => ({ id: channel.id, name: channel.name }))
+			: [],
 	};
 }
 

@@ -67,6 +67,7 @@ import {
 	PersonalSettingUploadSchema,
 } from "./schema";
 import { handleSongInterruption } from "./songEdit";
+import { dashboardMember, registerModerationRoutes } from "./moderationRoutes";
 import { Language } from "../interaction";
 import { getAccountSetting } from "../db/accountSetting";
 import { applyPersonalPatch, fromAccountSetting, type PersonalPatch, personalReport } from "../personalSettings";
@@ -396,8 +397,12 @@ export async function initServer(client: CustomClient) {
 				);
 				return res.sendStatus(400);
 			}
+			const account = getRequestAccount(res);
+			const who = account
+				? await dashboardMember(client, account, parsed.data.guildId)
+				: undefined;
 			return res.sendStatus(
-				await handleSongInterruption(client, parsed.data),
+				await handleSongInterruption(client, parsed.data, who),
 			);
 		},
 	);
@@ -503,6 +508,7 @@ export async function initServer(client: CustomClient) {
 	registerSongBanRoutes(app, client);
 	registerAiReviewRoutes(app, client);
 	registerPlayLimitRoutes(app, client);
+	registerModerationRoutes(app, client);
 	registerHelperRoutes(app, client);
 	registerBotProfileRoutes(app, client);
 

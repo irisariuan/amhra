@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { modLog } from "./modLog";
 import type { CustomAudioPlayer, Resource } from "./custom";
 import { GLOBAL_SERVER_ID } from "./guildSetting";
 import { languageText } from "./language";
@@ -243,6 +244,11 @@ export function reviewAfterStart(player: CustomAudioPlayer, resource: Resource) 
 		if (!verdict || verdict.allow) return;
 		if (player.nowPlaying !== resource || !player.isPlaying) return;
 		dcb.log(`AI review refused ${resource.url} in ${player.guildId}: ${verdict.reason ?? "no reason"}`);
+		modLog(player.guildId, "ai_refused", {
+			title: resource.title,
+			url: resource.url,
+			...(verdict.reason ? { detail: verdict.reason } : {}),
+		});
 		announceRefused(player, resource.title, verdict);
 		player.stop();
 	});

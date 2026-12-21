@@ -29,6 +29,9 @@ data/playLimits.json
 data/playLimits.json.tmp
 data/playLimitLog.json
 data/playLimitLog.json.tmp
+data/memberBlocks.json
+data/memberBlocks.json.tmp
+data/modLog/
 data/userSetting.json
 data/userSetting.json.tmp
 data/botPresence.json

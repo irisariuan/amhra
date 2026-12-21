@@ -8,6 +8,8 @@ import {
 import { type Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
+import { djRefused, guildMemberOf } from "../../lib/moderation";
+import { modLog } from "../../lib/modLog";
 
 export default {
 	data: new SlashCommandBuilder()
@@ -41,6 +43,9 @@ export default {
 				content: languageText("not_same_voice", language),
 			});
 		}
+		if (djRefused(interaction.guild.id, guildMemberOf(interaction.guild, interaction.user))) {
+			return interaction.reply({ content: languageText("dj_only_command", language) });
+		}
 		const queue = queueOf(interaction);
 		const player = getAudioPlayer(client, interaction.guild.id, interaction.channel, language, {
 			createPlayer: false,
@@ -57,6 +62,7 @@ export default {
 			player.cleanStop();
 		}
 		if (stopped) {
+			modLog(interaction.guild.id, "stopped", { userId: interaction.user.id, by: interaction.user.username });
 			return interaction.reply({
 				content: languageText("stop", language),
 			});

@@ -50,7 +50,7 @@ servers their linked Discord account is in, like any other member.
 
 ### Server settings
 
-What a server can set for itself comes in four chunks (`lib/serverSettingPlan.ts`):
+What a server can set for itself comes in five chunks (`lib/serverSettingPlan.ts`):
 
 | Chunk | Settings |
 | --- | --- |
@@ -58,6 +58,7 @@ What a server can set for itself comes in four chunks (`lib/serverSettingPlan.ts
 | `chat` | @mention commands, language |
 | `playback` | volume modifier, crossfade, skip fade, schedule premieres |
 | `starting` | loop, auto-skip non-music, radio: what a session starts with |
+| `moderation` | queue limit, longest song, DJ only, vote-skip share, wait between songs, music channels, volume cap, log channel, age-restricted filter (see [MODERATION.md](MODERATION.md)) |
 
 Each can be set at two levels, and the most specific wins:
 
@@ -70,8 +71,9 @@ on top of that. A web admin can **lock** a setting, for every server or for one.
 every server makes all of them run the every-server value; either lock stops everyone below
 a web admin from changing it, members' commands included.
 
-A server admin gives roles flags: one per chunk, plus `roles`, which lets the role change
-the role table itself. This is done on the dashboard's Server settings page; there are no
+A server admin gives roles flags: one per chunk, plus `dj` (skip, stop and set the volume
+where the server keeps those to DJs) and `roles`, which lets the role change the role table
+itself. This is done on the dashboard's Server settings page; there are no
 Discord commands for server settings.
 
 | Endpoint | Method | Purpose |

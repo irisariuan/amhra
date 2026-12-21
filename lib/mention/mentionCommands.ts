@@ -1,4 +1,6 @@
 import { loadingEmoji } from "../loadingEmoji";
+import { commandRefusal, logBlockRefused } from "../moderation";
+import { memberBlockFor } from "../memberBlock";
 import { serverValue } from "../serverSetting";
 import {
 	escapeMarkdown,
@@ -126,6 +128,21 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	// Somewhere they could not type a command, they cannot ask for one.
 	if (!mayUse(channel.permissionsFor(member), null)) return;
 	const language = recogniserLanguage(typedLanguage(text)) ?? Language.English;
+	// Blocked from the bot, or outside the server's music channels (lib/moderation.ts)
+	const refusal = commandRefusal(
+		message.guildId,
+		member.id,
+		"mention",
+		language,
+		{ id: channel.id, parentId: "parentId" in channel ? channel.parentId : null },
+		member,
+	);
+	if (refusal) {
+		if (memberBlockFor(message.guildId, member.id)) logBlockRefused(message.guildId, member.id, "mention");
+		// Untagged chatter that names the bot is let be
+		if (!named) await message.reply({ content: refusal, ...QUIET }).catch(() => {});
+		return;
+	}
 
 	const verdict = limiter.take(message.guildId, member.id);
 	if (verdict !== "ok") {

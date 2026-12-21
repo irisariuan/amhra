@@ -4,6 +4,7 @@ import {
 	type ContextMenuCommandBuilder,
 	Events,
 	GatewayIntentBits,
+	MessageFlags,
 	type GuildMember,
 	type SlashCommandBuilder,
 } from "discord.js";
@@ -16,6 +17,9 @@ import { languageText, parseLocale } from "./language";
 import { recordUsage } from "./usageHistory";
 import { scopeOf, withVoiceScope } from "./fleet/scope";
 import { applyMainPresence } from "./botProfile";
+import { commandRefusal, guildMemberOf, logBlockRefused } from "./moderation";
+import { bindModLog } from "./modLog";
+import { memberBlockFor } from "./memberBlock";
 
 export const client = new CustomClient({
 	// Every confirmation goes through message components, so no reaction
@@ -36,6 +40,7 @@ let commands = loadCommands<SlashCommandBuilder>("slash");
 let contextCommands = loadCommands<ContextMenuCommandBuilder>("context");
 
 client.on(Events.ClientReady, (ready) => {
+	bindModLog(ready);
 	dcb.log(`Logged in as ${client.user?.tag}!`);
 	void findLoadingEmojis(ready);
 	dcb.log(`Loaded commands ${Array.from(commands.keys()).join(", ")}`);
@@ -72,6 +77,27 @@ client.on(Events.InteractionCreate, async (interaction) => {
 		// failed or was never given still gets an empty list.
 		if (!interaction.responded) await interaction.respond([]).catch(() => {});
 		return;
+	}
+	// A member blocked from the bot, or a command outside the server's music
+	// channels, is turned away here, before any command runs (lib/moderation.ts)
+	if (interaction.isUserContextMenuCommand() || interaction.isChatInputCommand()) {
+		const refusal = commandRefusal(
+			interaction.guildId,
+			interaction.user.id,
+			interaction.commandName,
+			language,
+			interaction.channel ? { id: interaction.channel.id, parentId: "parentId" in interaction.channel ? interaction.channel.parentId : null } : null,
+			guildMemberOf(interaction.guild, interaction.user),
+		);
+		if (refusal) {
+			if (memberBlockFor(interaction.guildId, interaction.user.id)) {
+				logBlockRefused(interaction.guildId, interaction.user.id, interaction.commandName);
+			}
+			await interaction
+				.reply({ content: refusal, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } })
+				.catch(() => {});
+			return;
+		}
 	}
 	if (interaction.isUserContextMenuCommand()) {
 		const command = contextCommands.get(interaction.commandName);

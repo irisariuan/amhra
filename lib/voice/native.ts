@@ -10,6 +10,7 @@ import { planArm } from "./nativePlan";
 import { mayArm } from "../songBan";
 import { knownRefused } from "../aiReview";
 import { limitHit } from "../playLimit";
+import { mayArmModerated } from "../moderation";
 import { gapBefore } from "./queuePlan";
 import { dropExtraQueues, findQueue } from "./queues";
 import { JoinRefused, runningFleet, type HelperSeat } from "../fleet/fleet";
@@ -553,7 +554,8 @@ export function armNext(player: CustomAudioPlayer) {
 		!limitHit(
 			{ guildId: player.guildId, channelId: voiceChannelOf(player) },
 			{ videoId: getYouTubeVideoId(next.url), title: cachedVideoTitle(next.url) ?? "" },
-		);
+		) &&
+		mayArmModerated(player.guildId, next.url);
 	const plan = planArm(armable ? armableTrackId(next.url) : null, playback.armed);
 	const guildId = player.guildId;
 	const key = player.voiceKey;

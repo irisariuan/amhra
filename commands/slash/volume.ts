@@ -7,6 +7,8 @@ import {
 import { type Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
+import { cappedVolume, djRefused, guildMemberOf } from "../../lib/moderation";
+import { modLog } from "../../lib/modLog";
 
 export default {
 	data: new SlashCommandBuilder()
@@ -48,7 +50,20 @@ export default {
 				content: languageText("not_same_voice", language),
 			});
 		}
-		const volume = interaction.options.getNumber("volume", true);
+		if (djRefused(interaction.guild.id, guildMemberOf(interaction.guild, interaction.user))) {
+			return interaction.reply({ content: languageText("dj_only_command", language) });
+		}
+		const asked = interaction.options.getNumber("volume", true);
+		// Held under the server's cap, if it has one
+		const volume = cappedVolume(interaction.guild.id, asked);
+		if (volume < asked) {
+			modLog(interaction.guild.id, "volume_capped", {
+				userId: interaction.user.id,
+				by: interaction.user.username,
+				detail: `${asked}% → ${volume}%`,
+			});
+		}
+		const capNote = volume < asked ? `\n${languageText("volume_capped", language, { volume })}` : "";
 		const player = getAudioPlayer(
 			client,
 			interaction.guild.id,
@@ -72,9 +87,9 @@ export default {
 		else player.setVolume(volume / 100);
 		await interaction.reply({
 			content:
-				queue === null
+				(queue === null
 					? languageText("set_volume", language, { volume })
-					: languageText("set_queue_volume", language, { volume, queue }),
+					: languageText("set_queue_volume", language, { volume, queue })) + capNote,
 		});
 	},
 } as Command<SlashCommandBuilder>;

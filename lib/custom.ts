@@ -50,6 +50,9 @@ import { topUpRadio } from "./voice/suggest";
 import { announceBanned, songBanFor, songFacts } from "./songBan";
 import { announceRefused, cachedVerdict, reviewAfterStart, reviewSongOf, reviewSongOfUrl } from "./aiReview";
 import { announceLimited, countPlay, limitHit, prejudgeTopics } from "./playLimit";
+import { tooLongHere } from "./moderation";
+import { announceModerated } from "./moderationNotice";
+import { modLog } from "./modLog";
 
 const setting = readSetting();
 
@@ -205,6 +208,8 @@ export interface QueueItem {
 	title?: string;
 	/** Milliseconds; absent or null when the length was not known. */
 	durationMs?: number | null;
+	/** The Discord id of who added it, for the per-person queue limit. */
+	by?: string;
 }
 
 export interface AudioPlayerSetting {
@@ -729,16 +734,45 @@ export class CustomAudioPlayer extends AudioPlayer {
 		// interrupted, is not another play
 		const again = replay || !!resource.resumed;
 		const limited = banned || refused?.allow === false || again ? null : limitHit(place, song);
+		// The server's own limits on length and on age-restricted songs
+		const aiNo = refused?.allow === false;
+		const long = !banned && !aiNo && !limited && !again && tooLongHere(this.guildId, resource.details?.durationInSec);
+		const adult =
+			!banned && !aiNo && !limited && !long && !again &&
+			resource.details?.ageRestricted === true &&
+			serverValue(this.guildId, "blockAgeRestricted") === true;
 		const notice = banned
 			? announceBanned(this, resource.title, banned, announce)
 			: refused?.allow === false
 				? announceRefused(this, resource.title, refused, announce)
 				: limited
 					? announceLimited(this, resource.title, limited, announce)
-					: null;
+					: long
+						? announceModerated(this, resource.title, "too_long", announce)
+						: adult
+							? announceModerated(this, resource.title, "age_restricted", announce)
+							: null;
 		this.lastRefusal = notice;
 		if (notice) {
-			dcb.log(`Not playing ${resource.url} in ${this.guildId}: ${banned ? "banned" : refused ? "refused by AI review" : "over a play limit"}`);
+			const why = banned
+				? "song_banned"
+				: refused?.allow === false
+					? "ai_refused"
+					: limited
+						? "play_limited"
+						: long
+							? "too_long"
+							: "age_restricted";
+			modLog(this.guildId, why, {
+				title: resource.title,
+				url: resource.url,
+				...(banned
+					? { detail: banned.ban.kind === "name" ? `${banned.scope}: ${banned.ban.value}` : banned.scope }
+					: refused?.allow === false && refused.reason
+						? { detail: refused.reason }
+						: {}),
+			});
+			dcb.log(`Not playing ${resource.url} in ${this.guildId}: ${why}`);
 			// Opened for nothing: let the download and decode behind it go
 			resource.stream?.stream.destroy();
 			this.endPlayback();
@@ -791,6 +825,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			countPlay(place, song, (hit) => {
 				// A topic judged late: this play is one too many
 				if (this.nowPlaying !== resource || !this.isPlaying) return;
+				modLog(this.guildId, "play_limited", { title: resource.title, url: resource.url });
 				announceLimited(this, resource.title, hit);
 				this.stop();
 			});
@@ -1151,6 +1186,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		repeating = false,
 		insertIndex?: number,
 		maxPrefetch = 5,
+		by?: string,
 	) {
 		insertIndex = this.appendIndex(insertIndex);
 		if (
@@ -1166,6 +1202,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		const items = links.map((link) => ({
 			repeating,
 			url: link,
+			...(by ? { by } : {}),
 		}));
 		if (
 			insertIndex !== undefined &&
@@ -1183,6 +1220,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		repeating = false,
 		insertIndex?: number,
 		allowPrefetch = true,
+		by?: string,
 	) {
 		insertIndex = this.appendIndex(insertIndex);
 		if (
@@ -1197,12 +1235,13 @@ export class CustomAudioPlayer extends AudioPlayer {
 			insertIndex >= 0 &&
 			insertIndex <= this.queue.length
 		) {
-			this.queue.splice(insertIndex, 0, { repeating, url: link });
+			this.queue.splice(insertIndex, 0, { repeating, url: link, ...(by ? { by } : {}) });
 			return;
 		}
 		this.queue.push({
 			repeating,
 			url: link,
+			...(by ? { by } : {}),
 		});
 	}
 	updateSongTimeouts() {

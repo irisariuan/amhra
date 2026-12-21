@@ -1,4 +1,5 @@
 import { loadingEmoji } from "../loadingEmoji";
+import { commandRefusal, logBlockRefused } from "../moderation";
 import { serverValue } from "../serverSetting";
 import {
 	escapeMarkdown,
@@ -561,6 +562,14 @@ async function handleUtterance(
 		if (!command) continue;
 		if (!channel) {
 			globalApp.warn(`(Guild ID: ${guildId}) Nowhere to answer a voice command`);
+			if (message) await waitingStatus?.settle();
+			return answered;
+		}
+		// Someone blocked from the bot is not obeyed by voice either (lib/moderation.ts)
+		const refusal = commandRefusal(guildId, userId, intent.command, intent.language, null, member);
+		if (refusal) {
+			logBlockRefused(guildId, userId, intent.command);
+			await channel.send({ content: refusal, allowedMentions: { parse: [] } }).catch(() => {});
 			if (message) await waitingStatus?.settle();
 			return answered;
 		}
