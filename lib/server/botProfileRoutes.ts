@@ -12,6 +12,8 @@ import {
 	savePresence,
 	storedPresence,
 	type ProfileChange,
+	forgetHelperBanner,
+	helperBanner,
 } from "../botProfile";
 import type { CustomClient } from "../custom";
 import { Permission } from "../db/account";
@@ -76,6 +78,16 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 				exp.error(`Could not list helpers for the bot profile page: ${error}`);
 				return [];
 			});
+			// Only a logged-in helper's banner is asked for; the rest show none
+			const banners = new Map(
+				await Promise.all(
+					records.map(async (record) => {
+						if (status.get(record.id)?.state !== "online") return [record.id, null] as const;
+						const token = await helperToken(record.id).catch(() => null);
+						return [record.id, await helperBanner(record.id, token)] as const;
+					}),
+				),
+			);
 			return res.json({
 				main: {
 					userId: me?.id ?? null,
@@ -96,6 +108,7 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 						userId,
 						username: bot?.username ?? null,
 						avatarUrl: avatarUrl(userId, bot?.avatar),
+						bannerUrl: bannerUrl(userId, banners.get(record.id)),
 						/** Its own entry; null means it shows the shared one. */
 						presence: overrides[record.id] ?? null,
 					};
@@ -145,7 +158,12 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 			} else {
 				const token = await helperToken(target);
 				if (!token) return res.sendStatus(404);
-				await editHelperProfile(token, change);
+				try {
+					await editHelperProfile(token, change);
+				} finally {
+					// Read the banner again next time, whether this worked or not
+					forgetHelperBanner(target);
+				}
 			}
 			globalApp.important(
 				`Profile of ${target} (${Object.keys(change).join(", ")}) changed from the dashboard by account ${account?.id}`,
@@ -166,4 +184,5 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 /** Forget a removed helper's own presence. */
 export function forgetHelperPresence(id: string) {
 	if (storedPresence(id)) savePresence(id, null);
+	forgetHelperBanner(id);
 }

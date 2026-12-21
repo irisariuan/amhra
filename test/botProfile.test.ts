@@ -6,6 +6,8 @@ import { join } from "node:path";
 import {
 	discordPresence,
 	editHelperProfile,
+	forgetHelperBanner,
+	helperBanner,
 	helperOverrides,
 	helperPresence,
 	presenceSchema,
@@ -146,5 +148,56 @@ describe("bot profile", () => {
 		}) as unknown as typeof fetch;
 		const error = await editHelperProfile("tok", { username: "Late" }, fake).catch((e) => e);
 		expect(error).toBeInstanceOf(ProfileTimedOut);
+	});
+});
+
+describe("helper banners", () => {
+	const reply = (banner: string | null) =>
+		(async () => new Response(JSON.stringify({ id: "u", banner }), { status: 200 })) as unknown as typeof fetch;
+
+	test("read with the helper's token, kept a minute, then read again", async () => {
+		let calls = 0;
+		const fetcher = (async (_url: string, init: RequestInit) => {
+			calls++;
+			expect((init.headers as Record<string, string>).Authorization).toBe("Bot tok");
+			return new Response(JSON.stringify({ banner: `b${calls}` }), { status: 200 });
+		}) as unknown as typeof fetch;
+		expect(await helperBanner("hb1", "tok", fetcher, 1_000)).toBe("b1");
+		expect(await helperBanner("hb1", "tok", fetcher, 30_000)).toBe("b1");
+		expect(await helperBanner("hb1", "tok", fetcher, 62_000)).toBe("b2");
+		expect(calls).toBe(2);
+	});
+
+	test("a change forgets the cached banner", async () => {
+		expect(await helperBanner("hb2", "tok", reply("old"), 1_000)).toBe("old");
+		forgetHelperBanner("hb2");
+		expect(await helperBanner("hb2", "tok", reply(null), 2_000)).toBeNull();
+	});
+
+	test("a failed read keeps the last known banner and does not throw", async () => {
+		expect(await helperBanner("hb3", "tok", reply("kept"), 1_000)).toBe("kept");
+		const down = (async () => {
+			throw new Error("offline");
+		}) as unknown as typeof fetch;
+		expect(await helperBanner("hb3", "tok", down, 100_000)).toBe("kept");
+		const refused = (async () => new Response("{}", { status: 401 })) as unknown as typeof fetch;
+		expect(await helperBanner("hb3", "tok", refused, 100_000)).toBe("kept");
+		expect(await helperBanner("hb4", null, down, 1_000)).toBeNull();
+	});
+
+	test("a read that raced a change is not cached", async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const slow = (async () => {
+			await gate;
+			return new Response(JSON.stringify({ banner: "stale" }), { status: 200 });
+		}) as unknown as typeof fetch;
+		const pending = helperBanner("hb5", "tok", slow, 1_000);
+		forgetHelperBanner("hb5");
+		release();
+		expect(await pending).toBe("stale");
+		expect(await helperBanner("hb5", "tok", reply("fresh"), 2_000)).toBe("fresh");
 	});
 });
