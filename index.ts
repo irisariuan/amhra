@@ -18,6 +18,7 @@ import { bindVoiceCommands } from "./lib/voice/voiceCommands";
 import { startPrivacySweeps } from "./lib/privacy";
 import { voiceCommandsAllowed } from "./lib/voice/voiceSetting";
 import { bindMentionCommands } from "./lib/mention/mentionCommands";
+import { enableContentIntent } from "./lib/mention/messageContent";
 import { startAutoUpgrade, supervised } from "./lib/autoUpgrade";
 import { startMaintenance } from "./lib/maintenance";
 
@@ -93,7 +94,11 @@ const setting = readSetting();
 		}
 	}
 	// "@Amhra play some lofi": on unless the owner turned it off.
-	if (setting.MENTION_COMMANDS !== false) bindMentionCommands(client, slashCommand);
+	if (setting.MENTION_COMMANDS !== false) {
+		// "Amhra, what is playing?" without a tag: read where the portal lets it.
+		await enableContentIntent(client, token, (text) => globalApp.warn(text));
+		bindMentionCommands(client, slashCommand);
+	}
 	// Ends the gaps queues leave between songs, on either backend.
 	bindQueueWaits(client);
 	// Watches for players to go idle and for channels to empty out. Started

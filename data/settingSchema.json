@@ -228,8 +228,8 @@
   },
   "MENTION_BY_NAME": {
    "type": "boolean",
-   "default": false,
-   "description": "Also read plain messages that name the bot without tagging it (\"amhra skip\", \"Amhra, can you play something calm?\"), answering only those the model reads as a command or as talking to the bot. Needs VOICE_INTENT_MODEL_URL, since only the model can tell, and the Message Content Intent turned on for the bot in the Discord developer portal first, or Discord refuses the login. Default off. Restart to apply"
+   "default": true,
+   "description": "The default for each server's \"Hear its name\" switch (Server settings, Chat): also answer plain messages that name the bot without tagging it (\"amhra skip\", \"Amhra, what is playing?\"), only those the model reads as a command or as talking to the bot. A server's own choice wins. Needs VOICE_INTENT_MODEL_URL, and Message Content Intent turned on under Bot in the Discord developer portal; the bot checks the portal at start and asks for the intent only when it is on. Default on. Restart to apply a portal change"
   },
   "MENTION_NATURAL_REPLIES": {
    "type": "boolean",

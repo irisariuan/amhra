@@ -34,8 +34,10 @@ import {
 	SERVER_SETTING_KEYS,
 	SERVER_SETTINGS,
 	type ServerActor,
+	type ServerSettingKey,
 	type StoredLevel,
 } from "../serverSettingPlan";
+import { namesUnreadReason } from "../mention/messageContent";
 import { readSetting } from "../setting";
 import { applyGuildListening } from "../voice/voiceCommands";
 import { guildListens } from "../voice/voiceSetting";
@@ -89,6 +91,8 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 				min: spec.min ?? null,
 				max: spec.max ?? null,
 				options: spec.options ?? null,
+				// Why the setting cannot work as things stand, whatever it is set to
+				note: settingNote(client, key),
 				value: stored[key] ?? null,
 				inherited: (fromGlobal ? global[key] : base) ?? null,
 				inheritedFrom: fromGlobal ? "global" : "default",
@@ -116,6 +120,18 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 					.map((role) => ({ id: role.id, name: role.name, color: role.hexColor }))
 			: [],
 	};
+}
+
+/** What stops a setting from working on this bot: a code for translations, and its English. */
+function settingNote(client: CustomClient, key: ServerSettingKey): { code: string; text: string } | null {
+	if (key !== "mentionByName") return null;
+	if (settingJson().MENTION_COMMANDS === false) {
+		return { code: "mentionsOff", text: "Not working: mention commands are off for the whole bot (MENTION_COMMANDS)." };
+	}
+	if (!settingJson().VOICE_INTENT_MODEL_URL) {
+		return { code: "noModel", text: "Not working: it needs the model (VOICE_INTENT_MODEL_URL) to tell which messages are meant for the bot." };
+	}
+	return namesUnreadReason(client);
 }
 
 /** Push a saved change to what is running, where it would otherwise wait. */

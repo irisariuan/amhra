@@ -223,6 +223,11 @@ describe("guildSetting.json from before the rework", () => {
 		// A server that never chose anything acts as it always did
 		expect(serverValue("300", "voiceCommands", {} as never)).toBe(false);
 		expect(serverValue("300", "mentionCommands", {} as never)).toBe(true);
+		// Hearing the bot's name: on by default, MENTION_BY_NAME the default, a server's own choice wins
+		expect(serverValue("300", "mentionByName", {} as never)).toBe(true);
+		expect(serverValue("300", "mentionByName", { MENTION_BY_NAME: false } as never)).toBe(false);
+		expect(resolveServerValue("mentionByName", {}, { mentionByName: true }, { MENTION_BY_NAME: false })).toBe(true);
+		expect(resolveServerValue("mentionByName", {}, { mentionByName: false }, {})).toBe(false);
 		expect(serverValue("300", "autoLeaveMs", { AUTO_LEAVE: 1234 } as never)).toBe(1234);
 		expect(serverLocked("100", "voiceCommands")).toBe(false);
 	});
