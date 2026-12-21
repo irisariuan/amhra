@@ -433,6 +433,7 @@ export const GlobalSettingSchema = z
 		NATIVE_FETCH_BIN: z.string().optional(),
 		USE_RUST_VOICE: z.boolean().optional(),
 		NATIVE_NO_CACHE: z.boolean().optional(),
+		DIRECT_STREAM_OVER_MB: z.number().min(0).optional(),
 		NATIVE_VOICE_BIN: z.string().optional(),
 		AUTO_SCHEDULE_PREMIERES: z.boolean().optional(),
 		LYRICS_DELAY_MS: z.number().int().min(-10_000).max(10_000).optional(),

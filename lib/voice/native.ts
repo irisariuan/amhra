@@ -4,7 +4,7 @@ import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { dcb, globalApp } from "../misc";
 import { readSetting } from "../setting";
 import { cachedVideoTitle, getYouTubeVideoId } from "../youtube";
-import { isCached } from "./cache";
+import { isCached, oversizedBytes, streamsDirect } from "./cache";
 import { nativeFetchBin } from "./nativeFetch";
 import { planArm } from "./nativePlan";
 import { mayArm } from "../songBan";
@@ -439,6 +439,23 @@ function route(key: string, command: SidecarCommand) {
  */
 type QueueName = string;
 
+/**
+ * Whether the sidecar should stream `trackId` itself rather than read it from
+ * the cache: always with caching off, otherwise only for a track too large to
+ * cache.
+ *
+ * A track found too large is streamed for as long as it has no cache file,
+ * whatever the limit is now: if the limit was raised between the fetch that
+ * refused it and this play, there is still nothing on disk to read.
+ */
+export function streamTrack(trackId: string) {
+	return (
+		nativeNoCache() ||
+		streamsDirect(trackId) ||
+		(oversizedBytes(trackId) !== null && !isCached(trackId))
+	);
+}
+
 /** Start a track on a queue. Its own pause ends with it; other queues' do not. */
 export function nativePlay(key: string, queueId: QueueName, trackId: string, startMs = 0) {
 	send(key, {
@@ -447,7 +464,7 @@ export function nativePlay(key: string, queueId: QueueName, trackId: string, sta
 		queueId,
 		trackId,
 		startMs: Math.max(0, Math.round(startMs)),
-		stream: nativeNoCache(),
+		stream: streamTrack(trackId),
 	});
 }
 
@@ -522,10 +539,14 @@ export function cachedTrackId(url: string) {
  * file would play and then starve at the seam, which is worse than the small
  * gap of arming nothing — and the queue's own prefetch is what fills the cache.
  * Streaming, arming is what starts the download, which lands long before the
- * seam it is for.
+ * seam it is for. That includes a track too large to cache, once its size is
+ * known.
  */
 function armableTrackId(url: string) {
-	return nativeNoCache() ? getYouTubeVideoId(url) : cachedTrackId(url);
+	if (nativeNoCache()) return getYouTubeVideoId(url);
+	const id = getYouTubeVideoId(url);
+	if (id && streamsDirect(id)) return id;
+	return cachedTrackId(url);
 }
 
 /**
@@ -568,7 +589,7 @@ export function armNext(player: CustomAudioPlayer) {
 				guildId,
 				queueId: player.sidecarQueue,
 				trackId: plan.trackId,
-				stream: nativeNoCache(),
+				stream: streamTrack(plan.trackId),
 			});
 			break;
 		case "clear":

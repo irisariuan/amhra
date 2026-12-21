@@ -264,6 +264,23 @@ What that costs:
 - A track already whole in the cache is still played from there, since that
   costs nothing. A partial `.temp.music` is not trusted, because nothing is
   downloading it.
+
+### Only the large ones
+
+```json
+{ "USE_NATIVE_FETCH": true, "DIRECT_STREAM_OVER_MB": 200 }
+```
+
+Everything is cached as usual except tracks whose file is bigger than the
+limit. The bot runs `amhra-fetch --max-bytes`, which reads the size of the
+chosen format and stops before downloading anything when it is over, printing
+`{"ok":false,"tooLarge":true,"bytes":N,"limit":N}`. The bot remembers the
+track and, with `USE_RUST_VOICE`, asks the sidecar to stream it as above. On
+the discord.js path it plays from a yt-dlp pipe instead. With yt-dlp only, the
+size is not known up front, so the download stops being saved once it passes
+the limit and carries on as a plain stream. A track already in the cache
+plays from there whatever its size.
+
 ## Receiving
 
 The first step towards voice commands: hearing the channel. Off unless the

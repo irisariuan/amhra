@@ -1209,7 +1209,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			for (const link of maxPrefetch >= 0
 				? links.slice(0, maxPrefetch)
 				: links) {
-				prefetch(link);
+				prefetch(link, false, true);
 			}
 		}
 		const items = links.map((link) => ({
@@ -1241,7 +1241,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			(this.queue.length > 0 || this.isPlaying) &&
 			allowPrefetch
 		) {
-			prefetch(link);
+			prefetch(link, false, true);
 		}
 		if (
 			insertIndex !== undefined &&

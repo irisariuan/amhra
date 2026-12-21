@@ -7,6 +7,8 @@ pub mod innertube;
 pub mod ytdlp;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use download::{CachePaths, DownloadOptions};
 pub use innertube::Extractor;
@@ -57,6 +59,20 @@ pub struct FetchOptions {
 	pub allow_fallback: bool,
 	/// Re-download even when the cache already has the track.
 	pub force: bool,
+	/// Refuse to cache a track larger than this many bytes. The size is read
+	/// from the chosen format before anything is downloaded, and the fetch
+	/// ends with [`FetchError::TooLarge`] so the caller can stream it instead.
+	/// A track already on disk is still served whatever its size. The yt-dlp
+	/// fallback cannot tell the size up front, so it applies the limit only to
+	/// a [`FetchOptions::background`] fetch, see there.
+	pub max_bytes: Option<u64>,
+	/// Set for a queue-ahead prefetch nobody is playing yet; the flag inside is
+	/// raised when a player joins it. Only while the flag is down does the
+	/// yt-dlp fallback count bytes against `max_bytes` and stop once they pass
+	/// it, with [`FetchError::TooLarge`]. A player follows the partial file, so
+	/// a fetch for playback, or a background one a player has joined, is never
+	/// stopped there: it runs to the end and is cached.
+	pub background: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -71,6 +87,10 @@ pub enum FetchError {
 	BothPathsFailed { native: String, fallback: String },
 	#[error("i/o: {0}")]
 	Io(#[from] std::io::Error),
+	/// Over [`FetchOptions::max_bytes`]; nothing was kept. From the yt-dlp
+	/// fallback, `bytes` is how much arrived before it was stopped.
+	#[error("track is {bytes} bytes, over the {limit} byte cache limit")]
+	TooLarge { bytes: u64, limit: u64 },
 }
 
 /// Fetch a track into the cache, returning where it landed.
@@ -105,7 +125,11 @@ pub async fn fetch(
 			result.elapsed_ms = started.elapsed().as_millis() as u64;
 			return Ok(result);
 		}
-		Err(reason) => reason,
+		// Known to be too big: the fallback would only download it anyway.
+		Err(NativeFailure::TooLarge { bytes, limit }) => {
+			return Err(FetchError::TooLarge { bytes, limit });
+		}
+		Err(NativeFailure::Failed(reason)) => reason,
 	};
 
 	if !options.allow_fallback {
@@ -115,7 +139,13 @@ pub async fn fetch(
 		});
 	}
 
-	match ytdlp::download(&url, &paths).await {
+	let limit = match (&options.background, options.max_bytes) {
+		(Some(joined), Some(bytes)) => {
+			Some(ytdlp::FallbackLimit { bytes, lifted: Arc::clone(joined) })
+		}
+		_ => None,
+	};
+	match ytdlp::download(&url, &paths, limit.as_ref()).await {
 		Ok(summary) => Ok(FetchResult {
 			video_id,
 			title: None,
@@ -130,6 +160,10 @@ pub async fn fetch(
 			elapsed_ms: started.elapsed().as_millis() as u64,
 			fallback_reason: Some(native),
 		}),
+		// Same outcome as the native size check, so the bot streams it instead.
+		Err(ytdlp::FallbackError::TooLarge { bytes, limit }) => {
+			Err(FetchError::TooLarge { bytes, limit })
+		}
 		Err(error) => {
 			Err(FetchError::BothPathsFailed { native, fallback: error.to_string() })
 		}
@@ -149,10 +183,10 @@ async fn native_fetch(
 	paths: &CachePaths,
 	options: &FetchOptions,
 	on_progress: &mut impl FnMut(u64, u64),
-) -> Result<FetchResult, String> {
-	let profiles =
-		innertube::load_profiles(options.profiles.as_deref()).map_err(|e| e.to_string())?;
-	let extractor = Extractor::new(profiles).map_err(|e| e.to_string())?;
+) -> Result<FetchResult, NativeFailure> {
+	let profiles = innertube::load_profiles(options.profiles.as_deref())
+		.map_err(|e| NativeFailure::Failed(e.to_string()))?;
+	let extractor = Extractor::new(profiles).map_err(|e| NativeFailure::Failed(e.to_string()))?;
 
 	let mut reasons: Vec<String> = Vec::new();
 	let mut next = 0usize;
@@ -180,6 +214,10 @@ async fn native_fetch(
 			&extraction.user_agent,
 			paths,
 			options.download,
+			// The size limit is enforced inside the download, against the same
+			// size (declared, or probed when not) that it fetches by, and before
+			// any of the file is fetched. A failed probe fails the download.
+			options.max_bytes,
 			&mut *on_progress,
 		)
 		.await
@@ -204,15 +242,27 @@ async fn native_fetch(
 					fallback_reason: None,
 				});
 			}
+			Err(download::DownloadError::TooLarge { bytes, limit }) => {
+				return Err(NativeFailure::TooLarge { bytes, limit });
+			}
 			Err(error) => reasons.push(format!("{}: {error}", extraction.profile)),
 		}
 	}
 
-	Err(if reasons.is_empty() {
+	Err(NativeFailure::Failed(if reasons.is_empty() {
 		"no client profile was usable".to_owned()
 	} else {
 		reasons.join("; ")
-	})
+	}))
+}
+
+/// Why the native half of [`fetch`] did not produce a file.
+enum NativeFailure {
+	/// Over the size limit. Not a failure to work around: yt-dlp would find
+	/// the same file.
+	TooLarge { bytes: u64, limit: u64 },
+	/// Every profile failed; the reasons, joined, for the fallback's log line.
+	Failed(String),
 }
 
 /// What a finished stream came from.

@@ -42,6 +42,9 @@ pub enum DownloadError {
 	/// A stream's listener went away, so the rest is not worth fetching.
 	#[error("nobody is listening any more")]
 	Abandoned,
+	/// Bigger than the caller's size limit; checked before anything is fetched.
+	#[error("{bytes} bytes is over the {limit} byte limit")]
+	TooLarge { bytes: u64, limit: u64 },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -100,16 +103,20 @@ pub struct DownloadSummary {
 /// A failure leaves nothing behind: the temporary files are removed rather than
 /// promoted, so a killed or errored download can never be mistaken for a cache
 /// hit on the next play.
+///
+/// With `max_bytes`, a file over it ends in [`DownloadError::TooLarge`] before
+/// a byte of it is fetched.
 pub async fn download(
 	client: &reqwest::Client,
 	format: &AudioFormat,
 	user_agent: &str,
 	paths: &CachePaths,
 	options: DownloadOptions,
+	max_bytes: Option<u64>,
 	mut on_progress: impl FnMut(u64, u64),
 ) -> Result<DownloadSummary, DownloadError> {
 	let started = Instant::now();
-	match run(client, format, user_agent, paths, options, &mut on_progress).await {
+	match run(client, format, user_agent, paths, options, max_bytes, &mut on_progress).await {
 		Ok(mut summary) => {
 			summary.elapsed = started.elapsed();
 			Ok(summary)
@@ -127,13 +134,21 @@ async fn run(
 	user_agent: &str,
 	paths: &CachePaths,
 	options: DownloadOptions,
+	max_bytes: Option<u64>,
 	on_progress: &mut impl FnMut(u64, u64),
 ) -> Result<DownloadSummary, DownloadError> {
+	// Checked against the same size the chunks are cut from, so the limit holds
+	// whether that size was declared or had to be probed.
+	let total = content_length(client, format, user_agent).await?;
+	if let Some(limit) = max_bytes
+		&& total > limit
+	{
+		return Err(DownloadError::TooLarge { bytes: total, limit });
+	}
+
 	if let Some(parent) = paths.temp_music.parent() {
 		tokio::fs::create_dir_all(parent).await?;
 	}
-
-	let total = content_length(client, format, user_agent).await?;
 
 	let mut file = tokio::fs::File::create(&paths.temp_music).await?;
 	let mut indexer = CacheIndexer::create(&paths.temp_index)?;
@@ -345,6 +360,35 @@ mod tests {
 		assert!(paths.index.ends_with("dQw4w9WgXcQ.idx"));
 		assert!(paths.temp_music.ends_with("dQw4w9WgXcQ.temp.music"));
 		assert!(paths.temp_index.ends_with("dQw4w9WgXcQ.temp.idx"));
+	}
+
+	#[tokio::test]
+	async fn a_format_over_the_limit_is_refused_before_any_request() {
+		let dir = std::env::temp_dir().join(format!("amhra-fetch-limit-{}", std::process::id()));
+		let paths = CachePaths::new(&dir, "oversized00");
+		// The URL goes nowhere: reaching the network at all would fail the test
+		// with an http error instead of TooLarge.
+		let format = AudioFormat {
+			itag: 251,
+			url: "http://127.0.0.1:9/never".to_owned(),
+			mime_type: "audio/webm; codecs=\"opus\"".to_owned(),
+			bitrate: 128_000,
+			content_length: 2048,
+			duration_ms: 1000,
+		};
+		let _ = rustls::crypto::ring::default_provider().install_default();
+		let result = download(
+			&reqwest::Client::new(),
+			&format,
+			"test",
+			&paths,
+			DownloadOptions::default(),
+			Some(1024),
+			|_, _| {},
+		)
+		.await;
+		assert!(matches!(result, Err(DownloadError::TooLarge { bytes: 2048, limit: 1024 })));
+		assert!(!paths.temp_music.exists() && !paths.music.exists());
 	}
 
 	#[test]
