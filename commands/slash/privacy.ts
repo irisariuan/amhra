@@ -40,8 +40,14 @@ export function privacyText(userId: string, language: Language) {
 				: languageText("privacy_stored_clips_always", language, { count: report.stored.clips }),
 	};
 	const lines = PRIVACY_OPTIONS.map((option) => {
-		const mark = report.choices[option] ? "✅" : "⬜";
-		const unavailable = report.available[option] ? "" : ` ${languageText("privacy_unavailable", language)}`;
+		// Voice commands are off for someone who has not agreed, whatever they chose.
+		const waiting = option === "voiceCommands" && report.available[option] && !report.agreed;
+		const mark = report.choices[option] && !waiting ? "✅" : "⬜";
+		const unavailable = !report.available[option]
+			? ` ${languageText("privacy_unavailable", language)}`
+			: waiting
+				? ` ${languageText("privacy_not_agreed", language)}`
+				: "";
 		const kept = stored[option] ? ` · ${stored[option]}` : "";
 		return `${mark} **${optionLabel(option, language)}**${unavailable}${kept}\n-# ${languageText(`privacy_desc_${option}`, language)}`;
 	});

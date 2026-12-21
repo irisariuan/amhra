@@ -40,7 +40,7 @@ import { describePlayback, playbackState } from "./voiceContext";
 import { abandonReply, voiceInteraction } from "./voiceInteraction";
 import { REMEMBER_FOR_MS, VoiceMemory } from "./voiceMemory";
 import { syncClipConsent } from "./wakeClips";
-import { hearsVoice, onVoiceUsersChange, voiceUsers } from "../agreement";
+import { hearsVoice, isAmhraUser, onVoiceUsersChange, voiceUsers } from "../agreement";
 import { legalNames, voiceAgreeRow } from "../agreementNotice";
 import {
 	collectsWakeClips,
@@ -735,8 +735,9 @@ function newcomer(before: VoiceState, after: VoiceState) {
 	const guildId = after.guild.id;
 	if (!after.channelId || before.channelId === after.channelId) return;
 	if (after.member?.user.bot) return;
-	// Amhra users already know, and are heard.
-	if (hearsVoice(after.id)) return;
+	// Amhra users already know: heard, or they turned voice commands off and
+	// need not be asked again every time they join.
+	if (isAmhraUser(after.id)) return;
 	// The main bot's channel, or one a helper listens in.
 	if (getNativeConnection(guildId)?.channelId !== after.channelId && !helperConnectionIn(guildId, after.channelId)) {
 		return;
@@ -758,7 +759,7 @@ function newcomer(before: VoiceState, after: VoiceState) {
 		if (!channel?.isSendable()) return;
 		toldNewcomers.set(key, Date.now());
 		// Any who pressed the button while they waited need not be told.
-		const untold = [...members].filter((id) => !hearsVoice(id));
+		const untold = [...members].filter((id) => !isAmhraUser(id));
 		if (!untold.length) return;
 		const language = guildLanguage(after.guild);
 		channel

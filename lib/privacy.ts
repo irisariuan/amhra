@@ -15,7 +15,7 @@ import { forgetListens, listensOf } from "./voice/listenHistory";
 import { forgetVoiceMemory } from "./voice/voiceCommands";
 import { clipKeepDays, clipsOf, forgetClips, sweepClips, syncClipConsent } from "./voice/wakeClips";
 import { collectsWakeClips, voiceCommandsAllowed } from "./voice/voiceSetting";
-import { voiceUsersChanged } from "./agreement";
+import { isAmhraUser, voiceUsersChanged } from "./agreement";
 import { readSetting } from "./setting";
 
 /**
@@ -93,6 +93,8 @@ export function privacyReport(userId: string) {
 		/** The choices they made; the rest show the default. */
 		chosen: PRIVACY_OPTIONS.filter((option) => typeof userSetting(userId).privacy?.[option] === "boolean"),
 		defaults: PRIVACY_DEFAULTS,
+		/** Whether they agreed to the terms; until they do, voice commands are off whatever their choice. */
+		agreed: isAmhraUser(userId),
 		/** Whether the owner allows each at all; off means the choice does nothing. */
 		available: {
 			voiceCommands: voiceCommandsAllowed(setting),

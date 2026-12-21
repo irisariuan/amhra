@@ -446,13 +446,15 @@ export function sendWakeClipUsers(userIds: string[], allExcept: boolean) {
  * Tell the running sidecar whose voice it may hear: the Amhra users who did
  * not turn voice commands off (lib/agreement.ts). It drops everyone else's
  * audio before the spotter, so nobody else is listened to or has clips kept.
- * Does nothing when it is not running: it is told again on its `hello`. A
- * sidecar older than protocol 4 does not know the command; the bot drops what
- * it hears from anyone else, and keeps nobody else's clips, itself.
+ * Does nothing when it is not running: it is told again on its `hello`. It is
+ * sent whatever the oldest protocol, so a new sidecar hears of agreements
+ * while an old one drains: a sidecar older than protocol 4 does not know the
+ * command, reports a bad frame and keeps reading. The bot drops what such a
+ * sidecar hears from anyone else, and keeps nobody else's clips, itself.
  */
 export function sendVoiceUsers(userIds: string[]) {
 	alsoSettings?.({ type: "setVoiceUsers", userIds });
-	if (!shared?.running || shared.oldestProtocol < 4) return;
+	if (!shared?.running) return;
 	shared.send({ type: "setVoiceUsers", userIds });
 }
 
