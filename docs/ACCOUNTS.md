@@ -36,10 +36,11 @@ keep exactly what they had and nothing is migrated.
 | `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/api/admin/helpers` (helper bots) |
 | `ManageAdmins` | 128 | `/api/admin/accounts`: give and take these flags on other accounts |
 | `BotProfile` | 256 | `/api/admin/botProfile`: the main bot's and helpers' status, activity, name, avatar and banner |
+| `Tickets` | 512 | `/api/admin/tickets`: read and answer everyone's help tickets |
 
 Any one of them opens `/api/admin/status`. `GET /api/admin/accounts` lists web accounts with
 their flags; `POST /api/admin/accounts/:id/flags` with `{ "flags": ["logs", "operate"] }` sets
-them (all six are stored as `Admin`). Nobody changes their own flags, so whoever manages
+them (all seven are stored as `Admin`). Nobody changes their own flags, so whoever manages
 admins stays one. `tools/grantAdmin.ts` still makes the first admin.
 
 Opening the player of a server you are not a member of (`accountCanAccessGuild` in
@@ -161,3 +162,23 @@ flag enable radio mode: when a
 player's queue empties, a suggested track is auto-appended (source: YouTube search,
 excluding recent history). The dashboard also lists clickable suggestions from
 `/api/suggestions/:guildId`. Toggle radio from the dashboard (`autoSuggest` song action).
+
+## Help tickets
+
+The dashboard's `/help` page. Any signed-in web account (not a visitor link) opens tickets
+and sees its own; `Tickets` admins see everyone's and answer them. Kept in
+`data/tickets.json` (lib/tickets.ts, rules in lib/ticketPlan.ts), not the database, so no
+`prisma db push` is needed. Kinds: `help`, `bug`, `privacy` (data requests), `other`.
+A ticket is `open` (waits on the team), `answered` (the team wrote last) or `closed`;
+anyone writing in a closed ticket opens it again. Closed tickets are deleted a year after
+closing. Limits: 5 not-closed tickets and 10 new a day per account, 100 messages a ticket,
+4000 characters a message. The person sees answers as from the team, not who wrote them.
+
+| Route | Who | Does |
+| --- | --- | --- |
+| `GET /api/tickets` | signed in | own tickets; `staff` and `waiting` (count of open) for Tickets admins |
+| `POST /api/tickets` | signed in | `{ category, subject, body }`; 429 `too-many-open` / `too-many-today` |
+| `GET /api/tickets/:id` | owner or staff | the ticket with its messages |
+| `POST /api/tickets/:id/reply` | owner or staff | `{ body }` |
+| `POST /api/tickets/:id/status` | owner or staff | `{ status: "open" \| "closed" }` |
+| `GET /api/admin/tickets` | Tickets | every ticket, `?status=` to narrow, waiting on the team first |

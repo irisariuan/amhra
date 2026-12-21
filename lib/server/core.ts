@@ -88,6 +88,9 @@ import { registerPipelineRoutes } from "./pipelineRoutes";
 import { registerServerRoutes } from "./serverRoutes";
 import { helpersIn, registerHelperRoutes } from "./helperRoutes";
 import { registerBotProfileRoutes } from "./botProfileRoutes";
+import { registerTicketRoutes } from "./ticketRoutes";
+import { ticketsOf } from "../tickets";
+import { forOwner } from "../ticketPlan";
 
 const setting = readSetting(`${process.cwd()}/data/setting.json`);
 /**
@@ -499,6 +502,7 @@ export async function initServer(client: CustomClient) {
 	registerServerRoutes(app, client);
 	registerHelperRoutes(app, client);
 	registerBotProfileRoutes(app, client);
+	registerTicketRoutes(app);
 
 	// One-off maintenance windows, scheduled from the Overview. Only under
 	// the supervisor: nothing else would start the bot again afterwards.
@@ -986,7 +990,9 @@ export async function initServer(client: CustomClient) {
 			const userId = await privacyUser(res);
 			if (!userId) return;
 			res.setHeader("Content-Disposition", `attachment; filename="amhra-data-${userId}.json"`);
-			res.json(exportUserData(userId));
+			// Help tickets are kept by dashboard account, not Discord user
+			const tickets = ticketsOf(getRequestAccount(res)!.id).map(forOwner);
+			res.json({ ...exportUserData(userId), helpTickets: tickets });
 		},
 	);
 
