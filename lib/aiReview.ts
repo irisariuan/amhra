@@ -1,10 +1,8 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { CustomAudioPlayer, Resource } from "./custom";
 import { GLOBAL_SERVER_ID } from "./guildSetting";
-import { Language } from "./interaction";
-import { languageText, parseLocale } from "./language";
+import { languageText } from "./language";
 import { dcb, globalApp } from "./misc";
-import { serverValue } from "./serverSetting";
 import { readSetting } from "./setting";
 import { settingStore } from "./settingStore";
 import {
@@ -25,6 +23,7 @@ import {
 import { writeWithModel } from "./voice/intentModel";
 import { defaultIntentModel, modelEndpoint } from "./voice/intentServer";
 import { lyricsForQuery, lyricsForTrack } from "./lyrics";
+import { notify, playerLanguage } from "./songBan";
 import { cachedVideoTitle, getYouTubeVideoId, getYouTubeVideoInfo } from "./youtube";
 
 /**
@@ -200,7 +199,7 @@ export function reviewSongOf(resource: Resource): ReviewSong {
 }
 
 /** A queued link as review needs it, looking its details up (cached) if need be. */
-async function reviewSongOfUrl(url: string): Promise<ReviewSong | null> {
+export async function reviewSongOfUrl(url: string): Promise<ReviewSong | null> {
 	const videoId = getYouTubeVideoId(url);
 	const info = await getYouTubeVideoInfo(url).catch(() => null);
 	const title = info?.video_details.title ?? cachedVideoTitle(url);
@@ -223,26 +222,14 @@ export function knownRefused(guildId: string, url: string): boolean {
 
 // ---- At play time ----
 
-function guildLanguageOf(player: CustomAudioPlayer): Language {
-	const channel = player.channel;
-	const guild = channel && "guild" in channel ? channel.guild : null;
-	const chosen = serverValue(player.guildId, "language") as Language | undefined;
-	const language = chosen ?? (guild ? parseLocale(guild.preferredLocale) : Language.English);
-	return language === Language.Unsupported ? Language.English : language;
-}
-
-/** Say in the player's channel that review stopped a song. */
-export function announceRefused(player: CustomAudioPlayer, title: string, verdict: AiVerdict) {
-	const channel = player.channel;
-	if (!channel?.isSendable()) return;
-	const language = guildLanguageOf(player);
-	const content = languageText(verdict.reason ? "ai_review_skipped_reason" : "ai_review_skipped", language, {
+/** The notice that review stopped a song; posted unless `send` is false. */
+export function announceRefused(player: CustomAudioPlayer, title: string, verdict: AiVerdict, send = true) {
+	const content = languageText(verdict.reason ? "ai_review_skipped_reason" : "ai_review_skipped", playerLanguage(player), {
 		title,
 		reason: verdict.reason ?? "",
 	});
-	channel
-		.send({ content, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } })
-		.catch((error) => globalApp.warn(`Could not announce an AI review skip: ${error}`));
+	if (send) notify(player, content);
+	return content;
 }
 
 /**

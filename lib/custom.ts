@@ -16,6 +16,7 @@ import { Segment, sendSkipMessage } from "./voice/segment";
 import { segmentAt, upcomingSegments } from "./voice/segmentTiming";
 import {
 	armNext,
+	voiceChannelOf,
 	nativePause,
 	nativePlay,
 	nativeRemoveQueue,
@@ -47,7 +48,8 @@ import { Language } from "./interaction";
 import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHistory";
 import { topUpRadio } from "./voice/suggest";
 import { announceBanned, songBanFor, songFacts } from "./songBan";
-import { announceRefused, cachedVerdict, reviewAfterStart, reviewSongOf } from "./aiReview";
+import { announceRefused, cachedVerdict, reviewAfterStart, reviewSongOf, reviewSongOfUrl } from "./aiReview";
+import { announceLimited, countPlay, limitHit, prejudgeTopics } from "./playLimit";
 
 const setting = readSetting();
 
@@ -708,26 +710,35 @@ export class CustomAudioPlayer extends AudioPlayer {
 		return resumed;
 	}
 
+	/** Why the last track handed to playResource was not started, as shown to people. */
+	lastRefusal: string | null = null;
+
 	/**
-	 * Start a track on this queue. A song banned here (lib/songBan.ts) is not
-	 * started: the queue moves on as it does after a track that failed to
-	 * load, and the channel is told why. Returns whether it started.
+	 * Start a track on this queue. A song banned here (lib/songBan.ts), one AI
+	 * review already refused (lib/aiReview.ts), or one over a play limit
+	 * (lib/playLimit.ts) is not started: the queue moves on as it does after
+	 * a track that failed to load, and the channel is told why unless
+	 * `announce` is false. Returns whether it started.
 	 */
-	playResource(resource: Resource, replay = false): boolean {
-		const banned = songBanFor(
-			this.guildId,
-			songFacts(resource.url, resource.title, resource.videoId ?? resource.details?.id),
-		);
-		// AI review already found it breaks this server's rules (lib/aiReview.ts)
-		const refused = banned ? null : cachedVerdict(this.guildId, reviewSongOf(resource));
-		if (banned || refused?.allow === false) {
-			if (banned) {
-				dcb.log(`Not playing ${resource.url} in ${this.guildId}: banned (${banned.scope} ${banned.ban.id})`);
-				announceBanned(this, resource.title, banned);
-			} else if (refused) {
-				dcb.log(`Not playing ${resource.url} in ${this.guildId}: refused by AI review`);
-				announceRefused(this, resource.title, refused);
-			}
+	playResource(resource: Resource, replay = false, announce = true): boolean {
+		const song = reviewSongOf(resource);
+		const place = { guildId: this.guildId, channelId: voiceChannelOf(this) };
+		const banned = songBanFor(this.guildId, songFacts(resource.url, resource.title, song.videoId));
+		const refused = banned ? null : cachedVerdict(this.guildId, song);
+		// Going back within the same song (a seek), or the rest of one a cut-in
+		// interrupted, is not another play
+		const again = replay || !!resource.resumed;
+		const limited = banned || refused?.allow === false || again ? null : limitHit(place, song);
+		const notice = banned
+			? announceBanned(this, resource.title, banned, announce)
+			: refused?.allow === false
+				? announceRefused(this, resource.title, refused, announce)
+				: limited
+					? announceLimited(this, resource.title, limited, announce)
+					: null;
+		this.lastRefusal = notice;
+		if (notice) {
+			dcb.log(`Not playing ${resource.url} in ${this.guildId}: ${banned ? "banned" : refused ? "refused by AI review" : "over a play limit"}`);
 			// Opened for nothing: let the download and decode behind it go
 			resource.stream?.stream.destroy();
 			this.endPlayback();
@@ -768,8 +779,22 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 		this.clearSongTimeouts();
 		this.updateSongTimeouts();
-		// Reviewed while it plays, never before: nothing waits on the model
-		if (!replay) reviewAfterStart(this, resource);
+		if (!replay) {
+			// Reviewed while it plays, never before: nothing waits on the model
+			reviewAfterStart(this, resource);
+			const next = this.queue.at(0);
+			if (next) {
+				void reviewSongOfUrl(next.url).then((nextSong) => nextSong && prejudgeTopics(this.guildId, nextSong));
+			}
+		}
+		if (!again) {
+			countPlay(place, song, (hit) => {
+				// A topic judged late: this play is one too many
+				if (this.nowPlaying !== resource || !this.isPlaying) return;
+				announceLimited(this, resource.title, hit);
+				this.stop();
+			});
+		}
 		return true;
 	}
 

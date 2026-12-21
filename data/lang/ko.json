@@ -837,5 +837,12 @@
 	"SONG_BAN_PLAYLIST_ALL": "이 재생 목록의 모든 곡이 재생 금지라 아무것도 추가하지 않았습니다",
 	"SONG_BAN_PLAYLIST_SOME": "재생 금지 곡 {count}개를 제외했습니다",
 	"AI_REVIEW_SKIPPED": "**{title}** 은(는) AI 검토 결과 이 서버의 곡 규칙에 어긋나 건너뛰었습니다",
-	"AI_REVIEW_SKIPPED_REASON": "**{title}** 은(는) AI 검토 결과 이 서버의 곡 규칙에 어긋나 건너뛰었습니다 ({reason})"
+	"AI_REVIEW_SKIPPED_REASON": "**{title}** 은(는) AI 검토 결과 이 서버의 곡 규칙에 어긋나 건너뛰었습니다 ({reason})",
+	"PLAY_LIMIT_SKIPPED": "**{title}** 을(를) 건너뛰었습니다: {where} {period}마다 {max}번까지만 재생할 수 있습니다. {next} 다시 재생할 수 있습니다",
+	"PLAY_LIMIT_WHERE_CHANNEL": "이 채널에서는",
+	"PLAY_LIMIT_WHERE_SERVER": "이 서버에서는",
+	"PLAY_LIMIT_WHERE_GLOBAL": "모든 서버 합쳐서",
+	"PERIOD_MINUTES": "{n}분",
+	"PERIOD_HOURS": "{n}시간",
+	"PERIOD_DAYS": "{n}일"
 }

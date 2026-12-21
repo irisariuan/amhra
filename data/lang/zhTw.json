@@ -854,5 +854,12 @@
 	"SONG_BAN_PLAYLIST_ALL": "此歌單的歌曲全部被禁止播放，沒有加入任何歌曲",
 	"SONG_BAN_PLAYLIST_SOME": "已略過 {count} 首被禁止播放的歌曲",
 	"AI_REVIEW_SKIPPED": "AI 審查認為 **{title}** 違反此伺服器的歌曲規則，已跳過",
-	"AI_REVIEW_SKIPPED_REASON": "AI 審查認為 **{title}** 違反此伺服器的歌曲規則，已跳過（{reason}）"
+	"AI_REVIEW_SKIPPED_REASON": "AI 審查認為 **{title}** 違反此伺服器的歌曲規則，已跳過（{reason}）",
+	"PLAY_LIMIT_SKIPPED": "已跳過 **{title}**：{where}每 {period} 只能播放 {max} 次，{next}可再播放",
+	"PLAY_LIMIT_WHERE_CHANNEL": "在此頻道",
+	"PLAY_LIMIT_WHERE_SERVER": "在此伺服器",
+	"PLAY_LIMIT_WHERE_GLOBAL": "所有伺服器合計",
+	"PERIOD_MINUTES": "{n} 分鐘",
+	"PERIOD_HOURS": "{n} 小時",
+	"PERIOD_DAYS": "{n} 天"
 }

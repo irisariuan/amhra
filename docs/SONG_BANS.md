@@ -39,3 +39,25 @@ through and caches nothing.
 
 API: `GET/POST /api/servers/:id/ai-review` (`{ allowed?, enabled?, rules? }`),
 `POST /api/servers/:id/ai-review/test` (`{ title, channel? }`, not cached).
+
+AI review (and topic limits below) also gets the song's lyrics from LRCLIB when they
+can be found within 5 s, marked to the model as a reference only that may be wrong.
+They are only looked up when the model is about to be asked.
+
+## Play limits (`lib/playLimitPlan.ts`, `lib/playLimit.ts`)
+
+"At most N plays every period", for one server or for all servers. A limit counts:
+
+- a **video**, a **name** pattern (as bans match), or a **topic** ("christmas songs"),
+  which the AI model judges per song, cached like review verdicts. Until a song is
+  judged it plays, and it is counted (or skipped, if already over) once the answer comes.
+  Topic limits on a server need AI review allowed there.
+- **in** each voice channel, the whole server, or (all-servers limits only) every
+  server together.
+
+Checked in `playResource` (a seek or the rest of a cut-in is not a new play), and the
+sidecar is not armed with a track over a limit. Plays are kept in
+`data/playLimitLog.json`; limits in `data/playLimits.json`.
+
+API: `GET/POST /api/servers/:id/limits`, `POST/DELETE /api/servers/:id/limits/:limitId`
+(POST edits). Body: `{ kind, value, max, periodMs, countIn, reason? }`.

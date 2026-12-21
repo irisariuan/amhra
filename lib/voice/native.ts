@@ -1,13 +1,15 @@
 import type { VoiceBasedChannel } from "discord.js";
+import { getVoiceConnection } from "@discordjs/voice";
 import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { dcb, globalApp } from "../misc";
 import { readSetting } from "../setting";
-import { getYouTubeVideoId } from "../youtube";
+import { cachedVideoTitle, getYouTubeVideoId } from "../youtube";
 import { isCached } from "./cache";
 import { nativeFetchBin } from "./nativeFetch";
 import { planArm } from "./nativePlan";
 import { mayArm } from "../songBan";
 import { knownRefused } from "../aiReview";
+import { limitHit } from "../playLimit";
 import { gapBefore } from "./queuePlan";
 import { dropExtraQueues, findQueue } from "./queues";
 import { JoinRefused, runningFleet, type HelperSeat } from "../fleet/fleet";
@@ -258,6 +260,15 @@ function dropHelperPlayer(key: string) {
 }
 
 /** The main bot's connection in a server. */
+/** The voice channel a queue plays in, on either backend; null if not known. */
+export function voiceChannelOf(player: CustomAudioPlayer): string | null {
+	return (
+		connections.get(player.voiceKey)?.channelId ??
+		getVoiceConnection(player.guildId)?.joinConfig.channelId ??
+		null
+	);
+}
+
 export function getNativeConnection(guildId: string) {
 	return connections.get(guildId);
 }
@@ -538,7 +549,11 @@ export function armNext(player: CustomAudioPlayer) {
 	const armable =
 		next && !next.seek && !gapBefore("song", player.gapMs, next) &&
 		mayArm(player.guildId, next.url) &&
-		!knownRefused(player.guildId, next.url);
+		!knownRefused(player.guildId, next.url) &&
+		!limitHit(
+			{ guildId: player.guildId, channelId: voiceChannelOf(player) },
+			{ videoId: getYouTubeVideoId(next.url), title: cachedVideoTitle(next.url) ?? "" },
+		);
 	const plan = planArm(armable ? armableTrackId(next.url) : null, playback.armed);
 	const guildId = player.guildId;
 	const key = player.voiceKey;

@@ -320,11 +320,16 @@ export default {
 							misc.errorMessageObj(language),
 						);
 					}
-					if (!player.playResource(data)) {
-						// Banned since it was queued; playResource told the channel
+					// Not announced in the channel: the reply below says why
+					if (!player.playResource(data, false, false)) {
 						const found = bannedFor(videoUrl, data.title);
 						if (found) return refuseBanned(found, data.title);
-						return interaction.editReply(misc.errorMessageObj(language));
+						player.startFailed(interaction.user.id);
+						return interaction.editReply(
+							player.lastRefusal
+								? { content: player.lastRefusal, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } }
+								: misc.errorMessageObj(language),
+						);
 					}
 					if (!resultTitle) {
 						reportFound(interaction, { title: data.title, queued: false, next });

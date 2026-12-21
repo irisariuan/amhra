@@ -149,22 +149,34 @@ export function banUntilText(found: FoundBan, language: Language): string {
 		: languageText("song_ban_until", language, { time: `<t:${Math.floor(found.ban.until / 1000)}:R>` });
 }
 
-/** Say in the player's channel that a song was passed over for a ban. */
-export function announceBanned(player: CustomAudioPlayer, title: string, found: FoundBan) {
+/** The language notices in a player's channel are in. */
+export function playerLanguage(player: CustomAudioPlayer): Language {
+	const channel = player.channel;
+	const guild = channel && "guild" in channel ? channel.guild : null;
+	const chosen = serverValue(player.guildId, "language") as Language | undefined;
+	const language = chosen ?? (guild ? parseLocale(guild.preferredLocale) : Language.English);
+	return language === Language.Unsupported ? Language.English : language;
+}
+
+/** Post a notice in the player's channel, mentioning nobody. */
+export function notify(player: CustomAudioPlayer, content: string) {
 	const channel = player.channel;
 	if (!channel?.isSendable()) return;
-	const guild = "guild" in channel ? channel.guild : null;
-	const chosen = serverValue(player.guildId, "language") as Language | undefined;
-	let language = chosen ?? (guild ? parseLocale(guild.preferredLocale) : Language.English);
-	if (language === Language.Unsupported) language = Language.English;
+	channel
+		.send({ content, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } })
+		.catch((error) => globalApp.warn(`Could not post a notice: ${error}`));
+}
+
+/** The notice that a song was passed over for a ban; posted unless `send` is false. */
+export function announceBanned(player: CustomAudioPlayer, title: string, found: FoundBan, send = true) {
+	const language = playerLanguage(player);
 	const content = languageText(
 		found.scope === "global" ? "song_ban_skipped_global" : "song_ban_skipped",
 		language,
 		{ title, until: banUntilText(found, language) },
 	);
-	channel
-		.send({ content, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } })
-		.catch((error) => globalApp.warn(`Could not announce a banned song: ${error}`));
+	if (send) notify(player, content);
+	return content;
 }
 
 /**
