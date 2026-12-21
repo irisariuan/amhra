@@ -1,38 +1,37 @@
-import { confirm, input } from "@inquirer/prompts";
+import { confirm, input, password } from "@inquirer/prompts";
 import chalk from "chalk";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { LogFile, Setting } from "../lib/setting";
 import { writeJsonSync } from "../lib/setting";
+import {
+	isHost,
+	isHttpUrl,
+	isSnowflake,
+	parseLogFiles,
+	parsePositive,
+	parseWholeNumber,
+	runTool,
+	writeEnv,
+} from "./shared";
 
 /**
- * Merge credentials into `.env`, leaving anything already there alone.
+ * First-time setup: asks for the bot's credentials and basic settings.
  *
- * Rewritten rather than appended so running setup twice does not leave two
- * definitions of the same variable, where which one wins depends on the loader.
+ *   bun tools/setting.ts
+ *
+ * Credentials go to `.env` (owner-only), everything else to data/setting.json.
+ * Run again on a configured bot, it keeps every setting it does not ask about,
+ * such as the ones changed from the dashboard since.
  */
-function writeEnv(values: Record<string, string>) {
-	const path = `${process.cwd()}/.env`;
-	const lines = existsSync(path)
-		? readFileSync(path, "utf8").split("\n")
-		: [];
 
-	for (const [key, value] of Object.entries(values)) {
-		if (!value) continue;
-		const line = `${key}=${value}`;
-		const at = lines.findIndex((existing) =>
-			existing.trimStart().startsWith(`${key}=`),
-		);
-		if (at === -1) lines.push(line);
-		else lines[at] = line;
-	}
+const SNOWFLAKE_HINT = "A Discord id is 17 to 20 digits";
 
-	writeFileSync(path, `${lines.filter((line, index, all) =>
-		line.trim().length > 0 || index < all.length - 1
-	).join("\n").replace(/\n+$/, "")}\n`);
-	return path;
-}
+runTool(async () => {
+	const dataDir = join(process.cwd(), "data");
+	const settingPath = join(dataDir, "setting.json");
+	const envPath = join(process.cwd(), ".env");
 
-(async () => {
 	// Credentials are collected here but written to .env, never to
 	// data/setting.json, which the dashboard can read and edit.
 	const secrets: Record<string, string> = {};
@@ -61,190 +60,222 @@ function writeEnv(values: Record<string, string>) {
 		MAX_STREAM_BUFFER_IN_MB: 34,
 	};
 
-	secrets.TOKEN = await input({ message: "Bot Token" });
-	const id = await input({
-		message: "Bot ID",
-		validate: (v) => /[0-9]+/.test(v),
+	// Tokens are typed into a masked prompt so they do not stay on screen or
+	// in a terminal recording.
+	secrets.TOKEN = await password({
+		message: "Bot token",
+		mask: "*",
+		validate: (v) => v.trim().length > 0 || "The bot token is required",
 	});
-	setting.CLIENT_ID = id;
+	setting.CLIENT_ID = (
+		await input({
+			message: "Bot application id",
+			validate: (v) => isSnowflake(v) || SNOWFLAKE_HINT,
+		})
+	).trim();
 
-	if (await confirm({ message: "Set up development bot?", default: false })) {
-		secrets.TESTING_TOKEN = await input({ message: "Development Bot Token" });
-		const testId = await input({
-			message: "Development Bot ID",
-			validate: (v) => /[0-9]+/.test(v),
+	if (await confirm({ message: "Set up a development bot?", default: false })) {
+		secrets.TESTING_TOKEN = await password({
+			message: "Development bot token",
+			mask: "*",
+			validate: (v) => v.trim().length > 0 || "The token is required",
 		});
-		setting.TEST_CLIENT_ID = testId;
+		setting.TEST_CLIENT_ID = (
+			await input({
+				message: "Development bot application id",
+				validate: (v) => isSnowflake(v) || SNOWFLAKE_HINT,
+			})
+		).trim();
 	}
 
-	if (await confirm({ message: "Set up custom port?", default: false })) {
-		const port = Number.parseInt(
+	if (await confirm({ message: "Use a port other than 3000?", default: false })) {
+		setting.PORT = parseWholeNumber(
 			await input({
 				message: "Port",
-				validate: (v) => /[1-65535]/.test(v),
+				validate: (v) =>
+					parseWholeNumber(v, 1, 65535) !== undefined ||
+					"A whole number from 1 to 65535",
 			}),
-		);
-		setting.PORT = port;
+			1,
+			65535,
+		) as number;
 	}
 	if (await confirm({ message: "Enable rate limit?", default: true })) {
-		const rateLimit = await input({
-			message: "Rate limit (per 15 minute)",
-			validate: (v) => Number.parseInt(v) > 0,
-		});
-		setting.RATE_LIMIT = Number.parseInt(rateLimit);
-	}
-	if (
-		await confirm({
-			message: "Will your bot use detailed logging?",
-			default: false,
-		})
-	) {
-		setting.DETAIL_LOGGING = true;
-	}
-	if (
-		await confirm({
-			message: "Do you have a custom website?",
-			default: false,
-		})
-	) {
-		const website = await input({
-			message: "Website URL",
-			validate: (v) =>
-				/[a-zA-Z0-9]+\.[a-zA-Z0-9]+(\.[a-zA-Z0-9]+)?/.test(v),
-		});
-		setting.WEBSITE = website;
-		if (
-			await confirm({
-				message: "Would you use HTTPS over HTTP?",
-				default: true,
-			})
-		) {
-			setting.HTTPS = true;
-		}
-	}
-	const maxCacheSize = await input({
-		message: "Set up your maximum cache size in GB",
-		validate: (v) => !Number.isNaN(Number(v)) && Number(v) > 0,
-		default: "1",
-	});
-	setting.MAX_CACHE_IN_GB = Number(maxCacheSize);
-	if (
-		await confirm({
-			message: "Would you like to limit logs cache size?",
-			default: false,
-		})
-	) {
-		setting.QUEUE_SIZE = Number(
+		setting.RATE_LIMIT = parseWholeNumber(
 			await input({
-				message: "Set up your cache size for logs",
-				validate: (v) => !isNaN(Number(v)) && Number(v) > 0,
-				default: "4000",
+				message: "Requests allowed per 15 minutes",
+				default: "100",
+				validate: (v) =>
+					parseWholeNumber(v, 1) !== undefined || "A whole number above 0",
 			}),
-		);
+			1,
+		) as number;
+	}
+	setting.DETAIL_LOGGING = await confirm({
+		message: "Use detailed logging?",
+		default: false,
+	});
+	if (
+		await confirm({
+			message: "Is the dashboard on its own website?",
+			default: false,
+		})
+	) {
+		setting.WEBSITE = (
+			await input({
+				message: "Website host, without https:// (e.g. amhra.example.com)",
+				validate: (v) =>
+					isHost(v) || "Just the host, such as amhra.example.com",
+			})
+		).trim();
+		setting.HTTPS = await confirm({
+			message: "Is it served over HTTPS?",
+			default: true,
+		});
+	}
+	setting.MAX_CACHE_IN_GB = parsePositive(
+		await input({
+			message: "Maximum audio cache size, in GB",
+			default: "1",
+			validate: (v) => parsePositive(v) !== undefined || "A number above 0",
+		}),
+	) as number;
+	if (
+		await confirm({
+			message: "Limit how many log lines are kept in memory?",
+			default: false,
+		})
+	) {
+		setting.QUEUE_SIZE = parseWholeNumber(
+			await input({
+				message: "Log lines to keep",
+				default: "4000",
+				validate: (v) =>
+					parseWholeNumber(v, 1) !== undefined || "A whole number above 0",
+			}),
+			1,
+		) as number;
 	}
 	setting.USE_YOUTUBE_DL = await confirm({
-		message: "Would you like to use youtube-dl?",
+		message: "Download with yt-dlp?",
 		default: true,
 	});
 	setting.SEEK = await confirm({
-		message: "Would you like to enable audio seeking?",
+		message: "Allow seeking within a song?",
 		default: true,
 	});
-	setting.VOLUME_MODIFIER = Number(
+	setting.VOLUME_MODIFIER = parsePositive(
 		await input({
-			message: "Set up your volume modifier",
-			validate: (v) => !Number.isNaN(Number(v)) && Number(v) > 0,
+			message: "Volume multiplier",
 			default: "1",
+			validate: (v) => parsePositive(v) !== undefined || "A number above 0",
 		}),
-	);
+	) as number;
 	setting.AUTO_LEAVE =
-		Number(
+		(parsePositive(
 			await input({
-				message: "Set up your auto leave time in minutes",
-				validate: (v) => !Number.isNaN(Number(v)) && Number(v) > 0,
+				message: "Leave after this many minutes without playing",
 				default: "15",
+				validate: (v) => parsePositive(v) !== undefined || "A number above 0",
 			}),
-		) *
+		) as number) *
 		60 *
 		1000;
 	setting.AUTO_LEAVE_ALONE =
-		Number(
+		(parseWholeNumber(
 			await input({
-				message:
-					"Set up how long to stay in an empty voice channel, in seconds",
-				validate: (v) => !Number.isNaN(Number(v)) && Number(v) >= 0,
+				message: "Seconds to stay in an empty voice channel",
 				default: "60",
+				validate: (v) =>
+					parseWholeNumber(v, 0) !== undefined || "A whole number, 0 or more",
 			}),
-		) * 1000;
+			0,
+		) as number) * 1000;
 	setting.PREFIX = await input({
-		message: "Set up your command prefix",
+		message: "Command prefix",
 		default: "!",
-		validate: (v) => v.length > 0,
+		validate: (v) => v.trim().length > 0 || "The prefix cannot be empty",
 	});
-	setting.REDIRECT_URI = await input({
-		message: "Set up your redirect URI",
-		default: "http://localhost:3000/callback",
-		validate: (v) =>
-			/^https?:\/\/[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*(:\d+)?(\/.*)?$/.test(
-				v,
-			),
-	});
-	setting.PRELOAD = (
+	setting.REDIRECT_URI = (
 		await input({
-			message: "Set up your preload log files (comma separated)",
-			default: "errim,error,errwn,express,main,message",
-			validate: (value) =>
-				[
-					"errim",
-					"error",
-					"errwn",
-					"express",
-					"main",
-					"message",
-				].includes(value),
+			message: "OAuth2 redirect URI",
+			default: `http://localhost:${setting.PORT}/callback`,
+			validate: (v) => isHttpUrl(v) || "A full http:// or https:// address",
 		})
-	)
-		.split(",")
-		.map((v) => v.trim())
-		.filter((v) => v.length > 0) as LogFile[];
+	).trim();
+	setting.PRELOAD = parseLogFiles(
+		await input({
+			message: "Log files to load at start (comma separated)",
+			default: "errim,error,errwn,express,main",
+			validate: (v) => {
+				const parsed = parseLogFiles(v);
+				return typeof parsed === "string" ? parsed : true;
+			},
+		}),
+	) as LogFile[];
 
-	secrets.OAUTH_TOKEN = await input({
-		message: "OAuth2 client secret (blank to skip the dashboard login)",
-		default: "",
+	secrets.OAUTH_TOKEN = await password({
+		message: "OAuth2 client secret (leave blank to skip the dashboard login)",
+		mask: "*",
 	});
 
-	if (await confirm({ message: "Write to setting.json?", default: true })) {
-		writeJsonSync(`${process.cwd()}/data/setting.json`, setting);
-		const path = writeEnv(secrets);
-		console.log(`Done! Credentials went to ${path}, everything else to data/setting.json.`);
-	} else {
-		console.log(JSON.stringify(setting, null, 4));
+	const cookiesPath = join(dataDir, "cookies.json");
+	const newCookies = !existsSync(cookiesPath);
+	setting.USE_COOKIES = await confirm({
+		message: "Use YouTube cookies (from data/cookies.json)?",
+		default: false,
+	});
+
+	// A bot set up before keeps what this setup does not ask about, such as
+	// voice and crossfade settings changed from the dashboard since.
+	const existing: Partial<Setting> = existsSync(settingPath)
+		? JSON.parse(readFileSync(settingPath, "utf8"))
+		: {};
+	// Defaults for what was not asked go in only where nothing is saved yet:
+	// a rerun must not empty the ban list or forget the development bot.
+	const unasked: (keyof Setting)[] = [
+		"BANNED_IDS",
+		"MAX_REPLAY_BUFFER_IN_SEC",
+		"MAX_STREAM_BUFFER_IN_MB",
+	];
+	if (!secrets.TESTING_TOKEN) unasked.push("TEST_CLIENT_ID");
+	const merged: Setting = { ...existing, ...setting };
+	for (const key of unasked) {
+		if (existing[key] !== undefined) {
+			(merged as unknown as Record<string, unknown>)[key] = existing[key];
+		}
+	}
+
+	const write = await confirm({
+		message: existsSync(settingPath)
+			? "Update data/setting.json and .env? (settings not asked here are kept)"
+			: "Write data/setting.json and .env?",
+		default: true,
+	});
+	if (!write) {
+		console.log(JSON.stringify(merged, null, 4));
 		console.log(
 			`Credentials for .env:\n${Object.entries(secrets)
 				.filter(([, value]) => value)
 				.map(([key]) => `${key}=<set>`)
 				.join("\n")}`,
 		);
+		return;
 	}
 
-	if (!existsSync(`${process.cwd()}/data/cookies.json`)) {
-		writeFileSync(`${process.cwd()}/data/cookies.json`, '{"cookies": []}');
-		if (
-			await confirm({
-				message: "Would you like to use cookies?",
-				default: false,
-			})
-		) {
-			setting.USE_COOKIES = true;
-		}
-		console.log(
-			"Created cookies.json, please fill it with your cookies if you want to use cookies",
-		);
+	mkdirSync(dataDir, { recursive: true });
+	writeJsonSync(settingPath, merged);
+	writeEnv(envPath, secrets);
+	if (newCookies) {
+		writeFileSync(cookiesPath, '{"cookies": []}\n');
+		console.log("Created data/cookies.json; fill it in to use cookies.");
 	}
-
+	console.log(
+		`Done! Credentials went to ${envPath} (owner-only), everything else to ${settingPath}.`,
+	);
 	console.log(
 		chalk.bold(
-			`Use ${chalk.bgGrey.whiteBright("tool/register.ts")} to register commands`,
+			`Run ${chalk.bgGrey.whiteBright("bun tools/register.ts")} to register the slash commands.`,
 		),
 	);
-})();
+});
