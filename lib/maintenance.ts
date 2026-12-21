@@ -161,7 +161,15 @@ export function startMaintenance(
 				// Already offline for it once and started again anyway: the
 				// supervisor running is too old to keep the bot off. Going
 				// down again would only repeat that every sweep.
-				const until = Date.parse(readDeployState()?.maintenanceUntil ?? "");
+				const state = readDeployState();
+				// Ended early from the host (tools/maintenance.ts): the window
+				// is over for this bot, though its time has not run out.
+				const endedEarly = Date.parse(state?.maintenanceEndedEarly ?? "");
+				if (endedEarly > now) {
+					dcb.log("Maintenance window was ended early by an admin; staying online");
+					return;
+				}
+				const until = Date.parse(state?.maintenanceUntil ?? "");
 				if (until > now) {
 					globalApp.warn("Started again inside a maintenance window; the supervisor needs a restart to keep it");
 					return;
