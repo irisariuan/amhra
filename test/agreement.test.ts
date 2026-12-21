@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agree, hearsVoice, hearsVoiceIn, isAmhraUser, onVoiceUsersChange, voiceUsers } from "../lib/agreement";
+import { needsAgreement } from "../lib/agreementNotice";
 import { setPrivacy } from "../lib/privacy";
 import { useUserSettingFile } from "../lib/userSetting";
 
@@ -44,5 +45,12 @@ describe("Amhra users", () => {
 		setPrivacy("4", { voiceCommands: true });
 		expect(hearsVoice("4")).toBe(false);
 		expect(voiceUsers()).not.toContain("4");
+	});
+
+	test("commands wait for agreement, but /privacy never does", () => {
+		expect(needsAgreement("5", "play")).toBe(true);
+		expect(needsAgreement("5", "privacy")).toBe(false);
+		agree("5");
+		expect(needsAgreement("5", "play")).toBe(false);
 	});
 });

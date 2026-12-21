@@ -4,9 +4,8 @@ import {
 	type ButtonInteraction,
 	ButtonStyle,
 	MessageFlags,
-	type RepliableInteraction,
 } from "discord.js";
-import { agree, hearsVoice, legalLinks, voiceUsersChanged } from "./agreement";
+import { agree, hearsVoice, isAmhraUser, legalLinks, voiceUsersChanged } from "./agreement";
 import type { Language } from "./interaction";
 import { languageText } from "./language";
 import { privacyChoices } from "./privacyChoices";
@@ -14,9 +13,9 @@ import { setUserSetting, userSetting } from "./userSetting";
 import { globalApp } from "./misc";
 
 /**
- * What people are told about agreeing to the terms, in Discord: the button
- * under the voice channel's notice, and the one-time "you are now an Amhra
- * user" message after their first command. lib/agreement.ts keeps the record.
+ * Agreeing to the terms, in Discord: the Agree button shown instead of
+ * someone's first command, and the button under the voice channel's notice.
+ * lib/agreement.ts keeps the record.
  */
 
 /** The custom id of the button under the voice channel's notice. */
@@ -66,20 +65,39 @@ export async function onVoiceAgree(interaction: ButtonInteraction, language: Lan
 		.catch(() => {});
 }
 
-/**
- * Their first command: record that they agreed, and the one-time notice to
- * send them, or null when they had already agreed.
- */
-export function welcomeIfNew(userId: string, language: Language): string | null {
-	if (!agree(userId)) return null;
-	return languageText("terms_agreed_notice", language, legalNames(language));
+/** The custom id of the Agree button shown before someone's first command. */
+export const TERMS_AGREE_ID = "amhra:agree";
+
+/** Commands anyone may use without agreeing: seeing and deleting their own data. */
+const OPEN_COMMANDS = new Set(["privacy"]);
+
+/** Whether this command must wait until they agree to the terms. */
+export function needsAgreement(userId: string, commandName: string) {
+	return !OPEN_COMMANDS.has(commandName) && !isAmhraUser(userId);
 }
 
-/** Their first command was this interaction: tell them, only them. */
-export async function welcomeAfter(interaction: RepliableInteraction, language: Language) {
-	const notice = welcomeIfNew(interaction.user.id, language);
-	if (!notice) return;
-	const payload = { content: notice, flags: MessageFlags.Ephemeral } as const;
-	const sent = interaction.replied || interaction.deferred ? interaction.followUp(payload) : interaction.reply(payload);
-	await sent.catch(() => {});
+/**
+ * What someone who has not agreed sees instead of their command: the Terms
+ * and Privacy Policy, and an Agree button. The command does not run.
+ */
+export function termsGate(language: Language) {
+	return {
+		content: languageText("terms_gate", language, legalNames(language)),
+		components: [
+			new ActionRowBuilder<ButtonBuilder>().addComponents(
+				new ButtonBuilder()
+					.setCustomId(TERMS_AGREE_ID)
+					.setLabel(languageText("agree_button", language))
+					.setStyle(ButtonStyle.Success),
+			),
+		],
+	};
+}
+
+/** They pressed Agree: they are an Amhra user from now on, and run their command again. */
+export async function onTermsAgree(interaction: ButtonInteraction, language: Language) {
+	const newlyAgreed = agree(interaction.user.id);
+	if (newlyAgreed) globalApp.important(`${interaction.user.username} agreed to the terms`);
+	const content = languageText(newlyAgreed ? "terms_agreed_reply" : "terms_already_agreed", language);
+	await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
 }

@@ -36,7 +36,7 @@ import type {
  */
 
 /** Kept in step with PROTOCOL_VERSION in the Rust protocol module. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 /** Restart backoff bounds after an unexpected exit. */
 const MIN_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 30_000;

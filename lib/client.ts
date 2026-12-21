@@ -5,6 +5,7 @@ import {
 	Events,
 	GatewayIntentBits,
 	type GuildMember,
+	MessageFlags,
 	type SlashCommandBuilder,
 } from "discord.js";
 import { loadCommands } from "./core";
@@ -16,7 +17,7 @@ import { languageText, parseLocale } from "./language";
 import { recordUsage } from "./usageHistory";
 import { scopeOf, withVoiceScope } from "./fleet/scope";
 import { applyMainPresence } from "./botProfile";
-import { onVoiceAgree, VOICE_AGREE_ID, welcomeAfter } from "./agreementNotice";
+import { needsAgreement, onTermsAgree, onVoiceAgree, TERMS_AGREE_ID, termsGate, VOICE_AGREE_ID } from "./agreementNotice";
 
 export const client = new CustomClient({
 	// Every confirmation goes through message components, so no reaction
@@ -65,6 +66,18 @@ client.on(Events.InteractionCreate, async (interaction) => {
 		await onVoiceAgree(interaction, language);
 		return;
 	}
+	if (interaction.isButton() && interaction.customId === TERMS_AGREE_ID) {
+		await onTermsAgree(interaction, language);
+		return;
+	}
+	// Their first command waits until they agree to the terms
+	if (
+		(interaction.isChatInputCommand() || interaction.isUserContextMenuCommand()) &&
+		needsAgreement(interaction.user.id, interaction.commandName)
+	) {
+		await interaction.reply({ ...termsGate(language), flags: MessageFlags.Ephemeral }).catch(() => {});
+		return;
+	}
 	if (interaction.isAutocomplete()) {
 		const command = commands.get(interaction.commandName);
 		try {
@@ -106,8 +119,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
 					language,
 				}),
 			);
-			// Their first command: they agreed to the terms, and are told so once.
-			await welcomeAfter(interaction, language);
 		} catch (e) {
 			globalApp.err(e);
 			await interaction
@@ -152,8 +163,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
 					language,
 				}),
 			);
-			// Their first command: they agreed to the terms, and are told so once.
-			await welcomeAfter(interaction, language);
 		} catch (e) {
 			globalApp.err(e);
 			await interaction

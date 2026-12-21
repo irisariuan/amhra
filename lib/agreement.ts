@@ -4,13 +4,14 @@ import { resolveChoices } from "./privacyPlan";
 
 /**
  * Who is an Amhra user: someone who agreed to the Terms of Service and the
- * Privacy Policy, by using one of the bot's commands or by pressing the
- * button under the voice channel's notice. The first time, they are told so
- * (`TERMS_AGREED_NOTICE`). The bot listens to voice commands only from them,
- * and only while their `voiceCommands` privacy choice is on.
+ * Privacy Policy, by pressing Agree when their first command asked them to
+ * (lib/agreementNotice.ts), or "Use voice commands" under the voice channel's
+ * notice. Commands, but `/privacy`, wait until they do. The bot listens to
+ * voice commands only from them, and only while their `voiceCommands`
+ * privacy choice is on.
  *
- * Using a command before this existed does not count: they agree, and are
- * told, the next time they use one.
+ * Using a command before this existed does not count: they are asked the
+ * next time they use one.
  */
 
 /** Whether they agreed to the terms. */
@@ -52,8 +53,7 @@ export function voiceUsersChanged() {
 }
 
 /**
- * Record that they agreed. True only the first time, when they should be told
- * they are now an Amhra user.
+ * Record that they agreed. True only the first time.
  */
 export function agree(userId: string, now = Date.now()) {
 	if (isAmhraUser(userId)) return false;
