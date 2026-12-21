@@ -11,6 +11,7 @@ import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
 import { helperConnections } from "./native";
 import { helperPlayers } from "../fleet/players";
+import { quietRadio, returnAfterLeave, staysInVoice, sweepAlwaysOn } from "./alwaysOn";
 
 /**
  * Asks every player whether the bot should still be in its voice channel.
@@ -56,6 +57,8 @@ export function listenersIn(
 }
 
 function leave(client: CustomClient, guildId: string, reason: LeaveReason) {
+	// A session away from the 24/7 channel is over: go back to it
+	returnAfterLeave(guildId);
 	dcb.log(
 		`Leaving ${guildId}: ${
 			reason === "alone" ? "nobody left in the channel" : "inactive"
@@ -71,6 +74,8 @@ function leave(client: CustomClient, guildId: string, reason: LeaveReason) {
 /** One pass over every live player. Exported for tests and manual triggering. */
 export function sweepLeave(client: CustomClient, now = Date.now()) {
 	for (const [guildId, player] of client.player) {
+		// 24/7 mode: the clocks still run, but they never send it away
+		const stays = staysInVoice(client, guildId);
 		const plan = planLeave(
 			{
 				// A paused player is not producing audio, and that is exactly
@@ -92,10 +97,16 @@ export function sweepLeave(client: CustomClient, now = Date.now()) {
 			player.aloneSince = plan.aloneSince;
 			continue;
 		}
+		if (stays) {
+			// Left alone: stop the radio rather than play to nobody
+			quietRadio(player);
+			continue;
+		}
 		leave(client, guildId, plan.reason);
 	}
 	sweepHelpers(client, now);
 	sweepOrphans(client, now);
+	sweepAlwaysOn(client, now);
 }
 
 /** Idle and alone times of helpers seated with no player yet. */
@@ -165,6 +176,8 @@ function sweepOrphans(client: CustomClient, now: number) {
 	for (const [guildId, guild] of client.guilds.cache) {
 		if (!guild.members.me?.voice.channelId) continue;
 		if (client.player.has(guildId) || getConnection(guildId)) continue;
+		// 24/7 mode joins it again on this same sweep; leaving first would only flap
+		if (staysInVoice(client, guildId)) continue;
 		seen.add(guildId);
 		const carried = orphans.get(guildId);
 		const plan = planLeave(
@@ -183,6 +196,7 @@ function sweepOrphans(client: CustomClient, now: number) {
 		}
 		dcb.log(`Leaving ${guildId}: seated in voice with nothing playing`);
 		orphans.delete(guildId);
+		returnAfterLeave(guildId);
 		guild.shard.send({
 			op: 4,
 			d: { guild_id: guildId, channel_id: null, self_mute: false, self_deaf: false },
