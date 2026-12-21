@@ -53,6 +53,7 @@ async fn a_track_over_the_size_limit_is_refused_before_downloading() {
 		allow_fallback: false,
 		force: true,
 		max_bytes: Some(1024),
+		background: None,
 	};
 	let error = amhra_fetch::fetch(VIDEO, &options, |_, _| {}).await.expect_err("over the limit");
 	assert!(
@@ -78,6 +79,7 @@ async fn a_full_fetch_produces_a_playable_indexed_file() {
 		allow_fallback: false,
 		force: true,
 		max_bytes: None,
+		background: None,
 	};
 	let result = amhra_fetch::fetch(VIDEO, &options, |_, _| {}).await.expect("fetch succeeds");
 
@@ -123,6 +125,7 @@ async fn two_fetches_of_one_track_do_not_trip_over_each_other() {
 		allow_fallback: false,
 		force: true,
 		max_bytes: None,
+		background: None,
 	};
 	let (first, second) = tokio::join!(
 		amhra_fetch::fetch(VIDEO, &options, |_, _| {}),

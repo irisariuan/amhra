@@ -147,3 +147,47 @@ describe("a track found too large", () => {
 		}
 	}, 15_000);
 });
+
+describe("the yt-dlp fallback's size limit", () => {
+	let fake: string;
+	beforeAll(() => {
+		fake = join(dir, "fake-fetch-bg");
+		// Reports whether it was started as a background prefetch and, if so,
+		// what arrived on stdin: amhra-fetch lifts its fallback limit on "play".
+		writeFileSync(
+			fake,
+			`#!/bin/sh
+case " $* " in
+  *" --background "*) read -r line; echo "{\\"ok\\":false,\\"error\\":\\"background:$line\\"}"; exit 1 ;;
+  *) echo '{"ok":false,"error":"playback"}'; exit 1 ;;
+esac
+`,
+		);
+		chmodSync(fake, 0o755);
+	});
+
+	test("is not applied to a fetch for playback", async () => {
+		provideSetting({ ...readSetting(), NATIVE_FETCH_BIN: fake, DIRECT_STREAM_OVER_MB: 1 });
+		try {
+			const error = await nativeFetch("playFetch01").catch((e) => e);
+			expect(String(error)).toContain("playback");
+		} finally {
+			provideSetting({ ...readSetting(), NATIVE_FETCH_BIN: join(dir, "fake-fetch") });
+		}
+	});
+
+	test("is lifted when playback joins a background prefetch", async () => {
+		provideSetting({ ...readSetting(), NATIVE_FETCH_BIN: fake, DIRECT_STREAM_OVER_MB: 1 });
+		try {
+			const id = "joinedBg001";
+			const background = nativeFetch(id, false, true);
+			// The play shares the running process and tells it a player follows.
+			const joined = nativeFetch(id);
+			expect(joined).toBe(background);
+			const error = await joined.catch((e) => e);
+			expect(String(error)).toContain("background:play");
+		} finally {
+			provideSetting({ ...readSetting(), NATIVE_FETCH_BIN: join(dir, "fake-fetch") });
+		}
+	});
+});

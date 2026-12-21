@@ -57,6 +57,10 @@ interface InFlight {
 	/** Resolves when the download finishes and the file is renamed into place */
 	promise: Promise<NativeFetchResult>;
 	kill(): void;
+	/** A queue-ahead prefetch no player has joined yet */
+	background: boolean;
+	/** Tell a background fetch a player now follows its file */
+	join(): void;
 }
 
 const inFlight = new Map<string, InFlight>();
@@ -85,12 +89,21 @@ export function killNativeFetches() {
  *
  * Concurrent callers share one process: the second `play` of a track already
  * being fetched waits on the first rather than downloading it twice.
+ *
+ * `background` is a queue-ahead prefetch nobody plays yet. Only that kind lets
+ * the yt-dlp fallback stop past the size limit: playback follows the partial
+ * file, so stopping a download it reads would cut the track off partway. A
+ * player joining a background fetch lifts the limit for it.
  */
 export function nativeFetch(
 	id: string,
 	force = false,
+	background = false,
 ): Promise<NativeFetchResult> {
 	const existing = inFlight.get(id);
+	// Even a forced play waits on the running fetch's claim, and takes what it
+	// leaves, so that fetch must not be stopped either.
+	if (existing && !background) existing.join();
 	if (existing && !force) return existing.promise;
 
 	const binary = nativeFetchBin.path();
@@ -100,6 +113,7 @@ export function nativeFetch(
 	// the track can be streamed instead of filling the cache.
 	const limit = directStreamLimit();
 	if (limit !== null) args.push("--max-bytes", String(limit));
+	if (background) args.push("--background");
 	// The client ladder is compiled into the binary, so a client YouTube
 	// retires would otherwise need a rebuild to replace. Handing the fetcher an
 	// operator file when one exists makes that a JSON edit and a restart, which
@@ -108,7 +122,13 @@ export function nativeFetch(
 	if (existsSync(clients)) args.push("--profiles", clients);
 
 	dcb.log(`Native fetch: ${id}`);
-	const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+	// stdin is how a background fetch hears that a player joined it; any
+	// other fetch has nothing to hear, so it is closed straight away.
+	const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"] });
+	// Writing `play` after the fetcher has exited is harmless; don't let the
+	// broken pipe surface as an error.
+	child.stdin.on("error", () => {});
+	if (!background) child.stdin.end();
 
 	let stdout = "";
 	let stderr = "";
@@ -189,7 +209,18 @@ export function nativeFetch(
 		})
 		.catch(() => {});
 
-	inFlight.set(id, { promise, kill: () => child.kill("SIGTERM") });
+	const entry: InFlight = {
+		promise,
+		kill: () => child.kill("SIGTERM"),
+		background,
+		join() {
+			if (!entry.background) return;
+			entry.background = false;
+			dcb.log(`Native fetch: a player joined the prefetch of ${id}`);
+			child.stdin.end("play\n");
+		},
+	};
+	inFlight.set(id, entry);
 	return promise;
 }
 

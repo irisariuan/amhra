@@ -150,7 +150,7 @@ export async function prefetch(url: string, force = false, background = false) {
 	// The native fetcher owns its own de-duplication and writes straight to the
 	// cache, so a prefetch is only a nudge: nothing here holds the audio.
 	if (useNativeFetch()) {
-		nativeFetch(id, force).then(
+		nativeFetch(id, force, background).then(
 			() => markUsed(id).then(() => reviewCaches(activeIds())),
 			() => {},
 		);

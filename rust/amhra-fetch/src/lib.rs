@@ -7,6 +7,8 @@ pub mod innertube;
 pub mod ytdlp;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use download::{CachePaths, DownloadOptions};
 pub use innertube::Extractor;
@@ -61,9 +63,16 @@ pub struct FetchOptions {
 	/// from the chosen format before anything is downloaded, and the fetch
 	/// ends with [`FetchError::TooLarge`] so the caller can stream it instead.
 	/// A track already on disk is still served whatever its size. The yt-dlp
-	/// fallback cannot tell the size up front, so it counts the bytes as they
-	/// arrive and stops once they pass the limit, with the same error.
+	/// fallback cannot tell the size up front, so it applies the limit only to
+	/// a [`FetchOptions::background`] fetch, see there.
 	pub max_bytes: Option<u64>,
+	/// Set for a queue-ahead prefetch nobody is playing yet; the flag inside is
+	/// raised when a player joins it. Only while the flag is down does the
+	/// yt-dlp fallback count bytes against `max_bytes` and stop once they pass
+	/// it, with [`FetchError::TooLarge`]. A player follows the partial file, so
+	/// a fetch for playback, or a background one a player has joined, is never
+	/// stopped there: it runs to the end and is cached.
+	pub background: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -130,7 +139,13 @@ pub async fn fetch(
 		});
 	}
 
-	match ytdlp::download(&url, &paths, options.max_bytes).await {
+	let limit = match (&options.background, options.max_bytes) {
+		(Some(joined), Some(bytes)) => {
+			Some(ytdlp::FallbackLimit { bytes, lifted: Arc::clone(joined) })
+		}
+		_ => None,
+	};
+	match ytdlp::download(&url, &paths, limit.as_ref()).await {
 		Ok(summary) => Ok(FetchResult {
 			video_id,
 			title: None,

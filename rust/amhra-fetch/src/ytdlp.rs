@@ -9,6 +9,8 @@
 
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use amhra_audio::CacheIndexer;
 use tokio::io::AsyncReadExt;
@@ -30,6 +32,19 @@ pub enum FallbackError {
 	/// nothing was kept. `bytes` is how much had arrived, so at least the limit.
 	#[error("yt-dlp output passed {limit} bytes, the cache limit")]
 	TooLarge { bytes: u64, limit: u64 },
+}
+
+/// A size limit for the fallback, for a background prefetch only.
+///
+/// The fallback sees the size only as the bytes land, and playback may already
+/// be following the partial file by then. Stopping a download someone is
+/// listening to cuts the track off partway, so the limit holds only until
+/// `lifted` is set, which happens when a player joins the download. After
+/// that the track is fetched to the end and cached like any other.
+#[derive(Debug, Clone)]
+pub struct FallbackLimit {
+	pub bytes: u64,
+	pub lifted: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -72,23 +87,24 @@ fn ytdlp_command() -> String {
 
 /// Download through yt-dlp into the same cache layout the native path uses.
 ///
-/// yt-dlp cannot say how big a track is before sending it, so with `max_bytes`
-/// the output is counted as it arrives: once it passes the limit yt-dlp is
-/// stopped, the partial files are removed, and [`FallbackError::TooLarge`] is
-/// returned so the caller can stream the track instead.
+/// yt-dlp cannot say how big a track is before sending it, so with a `limit`
+/// the output is counted as it arrives: once it passes the limit, and no player
+/// has lifted it, yt-dlp is stopped, the partial files are removed, and
+/// [`FallbackError::TooLarge`] is returned so the caller can stream the track
+/// instead.
 pub async fn download(
 	url: &str,
 	paths: &CachePaths,
-	max_bytes: Option<u64>,
+	limit: Option<&FallbackLimit>,
 ) -> Result<FallbackSummary, FallbackError> {
-	download_with(&ytdlp_command(), url, paths, max_bytes).await
+	download_with(&ytdlp_command(), url, paths, limit).await
 }
 
 async fn download_with(
 	program: &str,
 	url: &str,
 	paths: &CachePaths,
-	max_bytes: Option<u64>,
+	limit: Option<&FallbackLimit>,
 ) -> Result<FallbackSummary, FallbackError> {
 	// Opus first, in that order, so the fallback still produces a file the
 	// player can pass through untouched whenever one exists.
@@ -148,8 +164,9 @@ async fn download_with(
 		file.write_all(&buffer[..read]).await?;
 		written += read as u64;
 
-		if let Some(limit) = max_bytes
-			&& written > limit
+		if let Some(limit) = limit
+			&& written > limit.bytes
+			&& !limit.lifted.load(Ordering::SeqCst)
 		{
 			let _ = child.start_kill();
 			let _ = child.wait().await;
@@ -157,7 +174,7 @@ async fn download_with(
 			drop(indexer);
 			let _ = tokio::fs::remove_file(&paths.temp_music).await;
 			let _ = tokio::fs::remove_file(&paths.temp_index).await;
-			return Err(FallbackError::TooLarge { bytes: written, limit });
+			return Err(FallbackError::TooLarge { bytes: written, limit: limit.bytes });
 		}
 
 		// A non-WebM container is a normal outcome here, not an error: keep the
@@ -260,6 +277,11 @@ pub async fn backfill_index(music: &Path, index: &Path) -> std::io::Result<bool>
 mod tests {
 	use super::*;
 
+	/// Writing a script while another test forks can leave the write handle
+	/// open in that child for an instant, and exec then fails with "text file
+	/// busy". Tests that write and run a fake yt-dlp take turns.
+	static FAKE_YTDLP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 	/// A stand-in for yt-dlp that sends `bytes` of output and then hangs, the
 	/// way a real download of a long track would keep going.
 	fn fake_ytdlp(dir: &Path, bytes: usize) -> String {
@@ -279,12 +301,14 @@ mod tests {
 
 	#[tokio::test]
 	async fn output_past_the_limit_is_stopped_and_discarded() {
+		let _turn = FAKE_YTDLP.lock().await;
 		let dir = scratch("limit");
 		let program = fake_ytdlp(&dir, 3 * 256 * 1024);
 		let paths = CachePaths::new(&dir, "tooBigTrack");
 
 		let started = std::time::Instant::now();
-		let error = download_with(&program, "https://example.invalid/x", &paths, Some(1024))
+		let limit = FallbackLimit { bytes: 1024, lifted: Arc::new(AtomicBool::new(false)) };
+		let error = download_with(&program, "https://example.invalid/x", &paths, Some(&limit))
 			.await
 			.expect_err("the output is over the limit");
 
@@ -297,6 +321,36 @@ mod tests {
 		assert!(!paths.temp_music.exists(), "the partial file should be removed");
 		assert!(!paths.temp_index.exists());
 		assert!(!paths.music.exists(), "nothing should be cached");
+
+		std::fs::remove_dir_all(&dir).ok();
+	}
+
+	/// A stand-in for yt-dlp that sends `bytes` of output and exits cleanly.
+	fn finite_ytdlp(dir: &Path, bytes: usize) -> String {
+		use std::os::unix::fs::PermissionsExt;
+		let script = dir.join("finite-yt-dlp");
+		std::fs::write(&script, format!("#!/bin/sh\nhead -c {bytes} /dev/zero\n")).unwrap();
+		std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+		script.display().to_string()
+	}
+
+	/// Playback follows the partial file, so once a player has joined, the
+	/// download must not be stopped and deleted under it.
+	#[tokio::test]
+	async fn a_lifted_limit_lets_the_download_finish() {
+		let _turn = FAKE_YTDLP.lock().await;
+		let dir = scratch("lifted");
+		let program = finite_ytdlp(&dir, 3 * 256 * 1024);
+		let paths = CachePaths::new(&dir, "joinedTrack");
+
+		let limit = FallbackLimit { bytes: 1024, lifted: Arc::new(AtomicBool::new(true)) };
+		let summary = download_with(&program, "https://example.invalid/x", &paths, Some(&limit))
+			.await
+			.expect("a joined download runs to the end");
+
+		assert_eq!(summary.bytes, 3 * 256 * 1024);
+		assert!(paths.music.exists(), "the whole track should be cached");
+		assert!(!paths.temp_music.exists());
 
 		std::fs::remove_dir_all(&dir).ok();
 	}

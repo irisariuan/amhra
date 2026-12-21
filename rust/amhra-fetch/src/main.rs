@@ -7,15 +7,22 @@
 //! ```text
 //! amhra-fetch <url|video-id> [--cache-dir DIR] [--profiles FILE]
 //!                            [--chunk-size BYTES] [--concurrency N]
-//!                            [--max-bytes BYTES] [--no-fallback] [--force]
-//!                            [--quiet]
+//!                            [--max-bytes BYTES] [--background]
+//!                            [--no-fallback] [--force] [--quiet]
 //!
 //! With `--max-bytes`, a track larger than that is not downloaded: the result
 //! is `{"ok":false,"tooLarge":true,"bytes":N,"limit":N,"error":"..."}`.
+//!
+//! The yt-dlp fallback only learns the size as the bytes arrive, while a
+//! player may already be following the partial file, so it applies
+//! `--max-bytes` only with `--background` (a queue-ahead prefetch). A line
+//! `play` on stdin then says a player has joined, and lifts the limit.
 //! ```
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use amhra_fetch::{FetchOptions, FetchResult, download::DownloadOptions};
 
@@ -23,7 +30,7 @@ fn usage() -> ! {
 	eprintln!(
 		"usage: amhra-fetch <url|video-id> [--cache-dir DIR] [--profiles FILE]\n\
 		 \x20                  [--chunk-size BYTES] [--concurrency N] [--max-bytes BYTES]\n\
-		 \x20                  [--no-fallback] [--force] [--quiet]"
+		 \x20                  [--background] [--no-fallback] [--force] [--quiet]"
 	);
 	std::process::exit(2)
 }
@@ -43,6 +50,7 @@ fn parse_args() -> Args {
 	let mut force = false;
 	let mut quiet = false;
 	let mut max_bytes: Option<u64> = None;
+	let mut background = false;
 
 	let mut args = std::env::args().skip(1);
 	while let Some(arg) = args.next() {
@@ -65,6 +73,7 @@ fn parse_args() -> Args {
 			"--max-bytes" => {
 				max_bytes = Some(value("--max-bytes").parse().unwrap_or_else(|_| usage()))
 			}
+			"--background" => background = true,
 			"--no-fallback" => allow_fallback = false,
 			"--force" => force = true,
 			"--quiet" | "-q" => quiet = true,
@@ -82,9 +91,34 @@ fn parse_args() -> Args {
 		usage()
 	}
 
+	let background = background.then(|| {
+		let joined = Arc::new(AtomicBool::new(false));
+		let flag = Arc::clone(&joined);
+		// A blocking reader on its own thread: it never holds up exit, and the
+		// pipe buffers a `play` sent before this starts reading.
+		std::thread::spawn(move || {
+			for line in std::io::stdin().lines() {
+				match line {
+					Ok(line) if line.trim() == "play" => flag.store(true, Ordering::SeqCst),
+					Ok(_) => {}
+					Err(_) => break,
+				}
+			}
+		});
+		joined
+	});
+
 	Args {
 		input: input.unwrap_or_else(|| usage()),
-		options: FetchOptions { cache_dir, profiles, download, allow_fallback, force, max_bytes },
+		options: FetchOptions {
+			cache_dir,
+			profiles,
+			download,
+			allow_fallback,
+			force,
+			max_bytes,
+			background,
+		},
 		quiet,
 	}
 }

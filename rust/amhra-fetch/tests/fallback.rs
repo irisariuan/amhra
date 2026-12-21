@@ -90,6 +90,7 @@ async fn a_webm_entry_is_a_hit_and_gains_an_index() {
 		allow_fallback: false,
 		force: false,
 		max_bytes: None,
+		background: None,
 	};
 	let result = amhra_fetch::fetch("abcdefghijk", &options, |_, _| {}).await.expect("cache hit");
 
@@ -119,6 +120,7 @@ async fn an_unindexable_entry_is_still_a_hit() {
 		allow_fallback: false,
 		force: false,
 		max_bytes: None,
+		background: None,
 	};
 	let result = amhra_fetch::fetch("aacOnlyVid1", &options, |_, _| {})
 		.await
@@ -148,6 +150,7 @@ async fn a_cached_track_over_the_size_limit_is_still_a_hit() {
 		allow_fallback: false,
 		force: false,
 		max_bytes: Some(1),
+		background: None,
 	};
 	let result = amhra_fetch::fetch("bigCachedV1", &options, |_, _| {})
 		.await
@@ -171,6 +174,7 @@ async fn an_empty_cache_file_is_not_a_hit() {
 		allow_fallback: false,
 		force: false,
 		max_bytes: None,
+		background: None,
 	};
 	// A zero-byte file is a download that died, not a track.
 	assert!(amhra_fetch::fetch("emptyFile01", &options, |_, _| {}).await.is_err());
