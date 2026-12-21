@@ -3,7 +3,6 @@ import { serverValue } from "../serverSetting";
 import {
 	escapeMarkdown,
 	Events,
-	GatewayIntentBits,
 	type GuildMember,
 	type Message,
 	MessageFlags,
@@ -27,6 +26,7 @@ import { CHAT_FETCH, type ChatMessage, chatContext } from "./chatContext";
 import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typedLanguage } from "./mentionPlan";
 import { type Outcome, replyFrom, replyPrompt, withoutLinks } from "./naturalReply";
 import { ReplyStream } from "./replyStream";
+import { canReadNames, namesUnreadReason } from "./messageContent";
 
 /**
  * Commands typed in plain words to the bot by mentioning it: "@Amhra play
@@ -54,8 +54,8 @@ import { ReplyStream } from "./replyStream";
  *
  * The model is also shown the channel's last few messages, so it can follow
  * the conversation (`chatContext.ts`), leaving out anyone whose /privacy
- * choices say no. Where the owner turns on MENTION_BY_NAME, a message that
- * only names the bot ("amhra skip") is read too, by the model alone, and
+ * choices say no. Where a server's "Hear its name" switch is on (the
+ * default), a message that only names the bot ("amhra skip") is read too, by the model alone, and
  * answered only when it reads as a command or as talking to the bot; any
  * other such message gets no answer, not even a ⏳. The model may also answer
  * with an emoji reaction on their message, instead of words or as well.
@@ -83,7 +83,7 @@ const limiter = new RequestLimiter();
 const QUIET = { allowedMentions: { parse: [], repliedUser: false }, flags: MessageFlags.SuppressEmbeds } as const;
 
 let bound: CustomClient | null = null;
-/** Said once that MENTION_BY_NAME cannot work without the Message Content Intent. */
+/** Said once that hearing the bot's name cannot work without the Message Content Intent. */
 let warnedNoContent = false;
 
 /** Answer messages that mention the bot. Idempotent; call before login. */
@@ -104,15 +104,16 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	if (serverValue(message.guildId, "mentionCommands") === false) return;
 	// @everyone and role pings are not for the bot; a reply to it is.
 	const tagged = message.mentions.users.has(me.id) || message.mentions.repliedUser?.id === me.id;
-	// Switched on while running, without the intent: untagged text comes empty
-	if (!tagged && readSetting().MENTION_BY_NAME === true && !warnedNoContent && !client.options.intents.has(GatewayIntentBits.MessageContent)) {
+	// The server's switch for hearing the bot's name without a tag
+	const byName = !tagged && serverValue(message.guildId, "mentionByName") === true;
+	// Without the intent untagged text comes empty, so say why once
+	if (byName && !warnedNoContent && !canReadNames(client)) {
 		warnedNoContent = true;
-		globalApp.warn("MENTION_BY_NAME is on, but the bot logged in without the Message Content Intent: restart it to hear its name");
+		globalApp.warn(`Hearing the bot's name is on, but it cannot read plain messages. ${namesUnreadReason(client)?.text}`);
 	}
 	// Named without a tag: only with the model, which decides if it was for the bot.
 	const named =
-		!tagged &&
-		readSetting().MENTION_BY_NAME === true &&
+		byName &&
 		!!readSetting().VOICE_INTENT_MODEL_URL &&
 		namesBot(message.content, ["Amhra", me.username, message.guild.members.me?.displayName]);
 	if (!tagged && !named) return;
@@ -449,20 +450,17 @@ async function recentChat(message: Message<true>): Promise<string | null> {
 /**
  * Say at start why hearing the bot's name in plain messages cannot work,
  * since a message it cannot read gets no answer and leaves no other trace.
+ * Each server has its own switch (mentionByName); MENTION_BY_NAME is only the
+ * default for those that never chose.
  */
 function warnByName(client: CustomClient) {
 	const setting = readSetting();
 	const wanted = setting.MENTION_BY_NAME as unknown;
-	if (wanted !== true) {
-		if (wanted !== undefined && wanted !== false) {
-			globalApp.warn(`MENTION_BY_NAME is ${JSON.stringify(wanted)}; it must be true (not in quotes) to hear the bot's name`);
-		}
-		return;
+	if (wanted !== undefined && wanted !== false && wanted !== true) {
+		globalApp.warn(`MENTION_BY_NAME is ${JSON.stringify(wanted)}; it must be true or false (not in quotes)`);
 	}
-	if (!setting.VOICE_INTENT_MODEL_URL) {
-		globalApp.warn("MENTION_BY_NAME is on, but VOICE_INTENT_MODEL_URL is not set: only the model can tell a message naming the bot is for it, so none are answered");
+	if (wanted !== false && !setting.VOICE_INTENT_MODEL_URL) {
+		globalApp.warn("VOICE_INTENT_MODEL_URL is not set: only the model can tell a plain message naming the bot is for it, so none are answered (tagging still works)");
 	}
-	if (!client.options.intents.has(GatewayIntentBits.MessageContent)) {
-		globalApp.warn("MENTION_BY_NAME is on, but the bot logged in without the Message Content Intent: restart it to hear its name");
-	}
+	// enableContentIntent already said why the intent is missing
 }

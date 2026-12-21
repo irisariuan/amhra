@@ -28,6 +28,8 @@ export interface ServerValues {
 	autoJoin?: boolean;
 	/** Answer members who @mention the bot. */
 	mentionCommands?: boolean;
+	/** Also answer plain messages that name the bot without tagging it. */
+	mentionByName?: boolean;
 	/** Leave after this long with nothing playing, in milliseconds. */
 	autoLeaveMs?: number;
 	/** Leave after this long alone in the channel, in milliseconds. */
@@ -63,7 +65,7 @@ export const SERVER_CHUNKS = {
 	},
 	chat: {
 		label: "Chat",
-		description: "Answering @mentions, and the language answers come in.",
+		description: "Answering @mentions and the bot's name, and the language answers come in.",
 	},
 	playback: {
 		label: "Playback",
@@ -124,6 +126,14 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		label: "@mention commands",
 		description: "Answer members who @mention the bot. Only where the bot's owner allows mention commands at all.",
 		builtin: true,
+	},
+	mentionByName: {
+		type: "boolean",
+		chunk: "chat",
+		label: "Hear its name",
+		description: "Also answer plain messages that name the bot without tagging it (\"Amhra, what is playing?\"), when they read as meant for it. Needs @mention commands on.",
+		builtin: true,
+		settingKey: "MENTION_BY_NAME",
 	},
 	autoLeaveMs: {
 		type: "integer",

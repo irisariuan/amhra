@@ -198,9 +198,10 @@ export interface Setting {
 	/**
 	 * Also read plain messages that name the bot without tagging it ("amhra
 	 * skip"), answering only those the model reads as a command; never
-	 * without the model. Off unless set to true: it needs the Message Content
-	 * Intent turned on in the Discord developer portal first, or Discord
-	 * refuses the login. Read at start.
+	 * without the model. Only the default for each server's mentionByName
+	 * switch, which wins; on unless false. Works only where the Message
+	 * Content Intent is on in the Discord developer portal, which the bot
+	 * checks at start (lib/mention/messageContent.ts).
 	 */
 	MENTION_BY_NAME?: boolean;
 	/** The fine-tuned wake model; defaults to models/voice/kws-emhara */
