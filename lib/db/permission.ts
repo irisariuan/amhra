@@ -23,7 +23,7 @@ export const Permission = {
 	/** Change how the bot and its helpers look in Discord: status, activity, name, avatar */
 	BotProfile: 1 << 8,
 	/** Read and answer everyone's help tickets */
-	Tickets: 1 << 9,
+	Tickets: 1 << 10,
 } as const;
 
 /** The pieces of web admin, which `Admin` holds all of. */

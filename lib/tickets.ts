@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import {
+	canHaveAnotherOpen,
 	canOpen,
+	canWrite,
 	expired,
 	withReply,
 	withStatus,
@@ -88,6 +90,12 @@ export function replyTo(
 ): Ticket | Refusal {
 	const before = ticket(id);
 	if (!before) return "not-found";
+	if (message.from === "user") {
+		// The owner writing opens a closed ticket again, which counts toward their open ones
+		const mine = ticketsOf(before.accountId);
+		const refused = canWrite(mine, before.accountId, now) ?? (before.status === "closed" ? canHaveAnotherOpen(mine) : null);
+		if (refused) return refused;
+	}
 	const after = withReply(before, { ...message, id: newId(), at: now });
 	if (typeof after === "string") return after;
 	all()[id] = after;
@@ -95,9 +103,19 @@ export function replyTo(
 	return after;
 }
 
-export function setTicketStatus(id: string, status: "open" | "closed", now = Date.now()): Ticket | Refusal {
+/** `by`: the owner reopening counts toward their open tickets; the team reopening does not. */
+export function setTicketStatus(
+	id: string,
+	status: "open" | "closed",
+	now = Date.now(),
+	by: "user" | "staff" = "user",
+): Ticket | Refusal {
 	const before = ticket(id);
 	if (!before) return "not-found";
+	if (by === "user" && status === "open" && before.status === "closed") {
+		const refused = canHaveAnotherOpen(ticketsOf(before.accountId));
+		if (refused) return refused;
+	}
 	const after = withStatus(before, status, now);
 	if (after !== before) {
 		all()[id] = after;

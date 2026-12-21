@@ -25,6 +25,8 @@ export const OPEN_PER_ACCOUNT = 5;
 export const NEW_PER_DAY = 10;
 /** Messages in one ticket, so one thread cannot fill the file */
 export const MESSAGES_PER_TICKET = 100;
+/** Messages one account may write in its own tickets in a day */
+export const MESSAGES_PER_DAY = 50;
 /** Closed tickets are deleted this long after closing */
 export const CLOSED_KEEP_MS = 365 * 24 * 60 * 60 * 1000;
 
@@ -67,7 +69,8 @@ const text = (max: number) =>
 
 export const NewTicketSchema = z.object({
 	category: z.enum(TICKET_CATEGORIES),
-	subject: text(SUBJECT_MAX),
+	// One line: the subject goes into the important log
+	subject: text(SUBJECT_MAX).transform((s) => s.replace(/\s+/g, " ")),
 	body: text(BODY_MAX),
 });
 export const ReplySchema = z.object({ body: text(BODY_MAX) });
@@ -77,14 +80,31 @@ export type Refusal =
 	| "too-many-open"
 	| "too-many-today"
 	| "too-many-messages"
+	| "too-many-messages-today"
 	| "not-found";
+
+/** Whether this account may have one more ticket not closed: a new one, or a closed one opened again. */
+export function canHaveAnotherOpen(mine: readonly Ticket[]): Refusal | null {
+	return mine.filter((t) => t.status !== "closed").length >= OPEN_PER_ACCOUNT ? "too-many-open" : null;
+}
 
 /** Whether this account may open another ticket now, and if not, why. */
 export function canOpen(mine: readonly Ticket[], now: number): Refusal | null {
-	if (mine.filter((t) => t.status !== "closed").length >= OPEN_PER_ACCOUNT) return "too-many-open";
+	const open = canHaveAnotherOpen(mine);
+	if (open) return open;
 	const dayAgo = now - 24 * 60 * 60 * 1000;
 	if (mine.filter((t) => t.createdAt > dayAgo).length >= NEW_PER_DAY) return "too-many-today";
 	return null;
+}
+
+/** Whether this account may write another message in its own tickets today. */
+export function canWrite(mine: readonly Ticket[], accountId: string, now: number): Refusal | null {
+	const dayAgo = now - 24 * 60 * 60 * 1000;
+	const today = mine.reduce(
+		(n, t) => n + t.messages.filter((m) => m.from === "user" && m.accountId === accountId && m.at > dayAgo).length,
+		0,
+	);
+	return today >= MESSAGES_PER_DAY ? "too-many-messages-today" : null;
 }
 
 /**

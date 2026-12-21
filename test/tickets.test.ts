@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	CLOSED_KEEP_MS,
+	MESSAGES_PER_DAY,
 	MESSAGES_PER_TICKET,
 	NEW_PER_DAY,
 	NewTicketSchema,
 	OPEN_PER_ACCOUNT,
 	canOpen,
+	canWrite,
 	forOwner,
 	sortTickets,
 	summary,
@@ -59,6 +61,10 @@ describe("ticket rules", () => {
 			body: "y\nz",
 		});
 		expect(NewTicketSchema.safeParse({ category: "bug", subject: "   ", body: "y" }).success).toBe(false);
+		// Subjects are one line, so they cannot add lines to the important log
+		expect(NewTicketSchema.safeParse({ category: "bug", subject: "a\n[ERROR] fake\r\n\tb", body: "y" }).data?.subject).toBe(
+			"a [ERROR] fake b",
+		);
 		expect(NewTicketSchema.safeParse({ category: "nope", subject: "x", body: "y" }).success).toBe(false);
 		expect(NewTicketSchema.safeParse({ category: "bug", subject: "x", body: "y".repeat(4001) }).success).toBe(false);
 	});
@@ -71,6 +77,26 @@ describe("ticket rules", () => {
 		const today = Array.from({ length: NEW_PER_DAY }, (_, i) => make({ id: `c${i}`, status: "closed", createdAt: now - 1000 }));
 		expect(canOpen(today, now)).toBe("too-many-today");
 		expect(canOpen(today, now + DAY)).toBeNull();
+	});
+
+	test("an account may write only so many messages a day in its own tickets", () => {
+		const now = 10 * DAY;
+		const msg = (i: number, over: Partial<Ticket["messages"][number]> = {}) => ({
+			id: `m${i}`,
+			from: "user" as const,
+			accountId: "a1",
+			authorName: "Ann",
+			body: "x",
+			at: now - 1000,
+			...over,
+		});
+		const full = [
+			make({ id: "x", messages: Array.from({ length: MESSAGES_PER_DAY - 1 }, (_, i) => msg(i)) }),
+			make({ id: "y", messages: [msg(99), msg(100, { from: "staff", accountId: "s" }), msg(101, { at: 0 })] }),
+		];
+		expect(canWrite(full, "a1", now)).toBe("too-many-messages-today");
+		expect(canWrite([full[0]], "a1", now)).toBeNull();
+		expect(canWrite(full, "a1", now + DAY)).toBeNull();
 	});
 
 	test("the team answering marks it answered; the person writing opens it again", () => {
@@ -150,5 +176,47 @@ describe("ticket file", () => {
 		expect(sweepTickets(3000 + CLOSED_KEEP_MS)).toBe(0);
 		expect(sweepTickets(3001 + CLOSED_KEEP_MS)).toBe(1);
 		expect(ticketsOf("acc").map((t) => t.id)).toEqual([kept.id]);
+	});
+
+	test("the owner opening a closed ticket again counts toward their open ones", () => {
+		const who = { accountId: "lim", displayName: null, discordId: null, discordName: null };
+		const made = Array.from({ length: OPEN_PER_ACCOUNT + 1 }, (_, i) => {
+			const t = openTicket(who, { category: "help", subject: `s${i}`, body: "b" }, 1000 + i);
+			if (typeof t === "string") throw new Error(t);
+			if (i === 0) setTicketStatus(t.id, "closed", 1000);
+			return t;
+		});
+		const closed = made[0].id;
+		expect(setTicketStatus(closed, "open", 2000)).toBe("too-many-open");
+		expect(replyTo(closed, { from: "user", accountId: "lim", authorName: null, body: "again" }, 2000)).toBe("too-many-open");
+		expect(ticket(closed)).toMatchObject({ status: "closed" });
+		// The team is not held to the owner's limit: it may still answer or open it again
+		expect(replyTo(closed, { from: "staff", accountId: "admin", authorName: null, body: "hi" }, 2000)).toMatchObject({
+			status: "answered",
+		});
+		setTicketStatus(closed, "closed", 2001);
+		expect(setTicketStatus(closed, "open", 2002, "staff")).toMatchObject({ status: "open" });
+		// Below the limit the owner may open it again
+		setTicketStatus(closed, "closed", 2003);
+		setTicketStatus(made[1].id, "closed", 2003);
+		expect(setTicketStatus(closed, "open", 2004)).toMatchObject({ status: "open" });
+	});
+
+	test("the owner's messages stop at the daily limit", () => {
+		const who = { accountId: "chatty", displayName: null, discordId: null, discordName: null };
+		const t = openTicket(who, { category: "help", subject: "s", body: "b" }, 5000);
+		if (typeof t === "string") throw new Error(t);
+		for (let i = 1; i < MESSAGES_PER_DAY; i++) {
+			expect(replyTo(t.id, { from: "user", accountId: "chatty", authorName: null, body: `${i}` }, 5000 + i)).not.toBeString();
+		}
+		expect(replyTo(t.id, { from: "user", accountId: "chatty", authorName: null, body: "one more" }, 6000)).toBe(
+			"too-many-messages-today",
+		);
+		expect(replyTo(t.id, { from: "staff", accountId: "admin", authorName: null, body: "ok" }, 6000)).toMatchObject({
+			status: "answered",
+		});
+		expect(replyTo(t.id, { from: "user", accountId: "chatty", authorName: null, body: "next day" }, 6000 + DAY)).toMatchObject({
+			status: "open",
+		});
 	});
 });

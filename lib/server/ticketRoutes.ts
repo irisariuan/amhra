@@ -39,6 +39,7 @@ const STATUS_OF: Record<Refusal, number> = {
 	"too-many-open": 429,
 	"too-many-today": 429,
 	"too-many-messages": 409,
+	"too-many-messages-today": 429,
 	"not-found": 404,
 };
 
@@ -134,8 +135,11 @@ export function registerTicketRoutes(app: Express) {
 		if (!parsed.success) return res.status(400).json({ error: "invalid" });
 		const account = getRequestAccount(res)!;
 		const id = String(req.params.id);
-		if (!visible(account, ticket(id))) return res.sendStatus(404);
-		const after = setTicketStatus(id, parsed.data.status);
+		const found = ticket(id);
+		if (!visible(account, found)) return res.sendStatus(404);
+		// As in replies: staff in someone else's ticket act as the team, in their own as its owner
+		const by = found!.accountId === account.id ? "user" : "staff";
+		const after = setTicketStatus(id, parsed.data.status, undefined, by);
 		if (typeof after === "string") return refuse(res, after);
 		res.json(visible(account, after));
 	});

@@ -987,11 +987,17 @@ export async function initServer(client: CustomClient) {
 		"/api/privacy/export",
 		auth(Permission.User, false),
 		async (_req, res) => {
-			const userId = await privacyUser(res);
-			if (!userId) return;
+			const account = getRequestAccount(res);
+			if (!account) return res.sendStatus(401);
+			// Help tickets are kept by dashboard account, not Discord user, so they
+			// are exported even without a linked Discord account
+			const tickets = ticketsOf(account.id).map(forOwner);
+			const userId = await getLinkedDiscordId(account.id);
+			if (!userId) {
+				res.setHeader("Content-Disposition", `attachment; filename="amhra-help-tickets.json"`);
+				return res.json({ helpTickets: tickets });
+			}
 			res.setHeader("Content-Disposition", `attachment; filename="amhra-data-${userId}.json"`);
-			// Help tickets are kept by dashboard account, not Discord user
-			const tickets = ticketsOf(getRequestAccount(res)!.id).map(forOwner);
 			res.json({ ...exportUserData(userId), helpTickets: tickets });
 		},
 	);
