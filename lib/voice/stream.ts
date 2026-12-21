@@ -51,6 +51,8 @@ interface YtDlpStream {
 	rawStream?: Readable;
 	promise: Promise<void>;
 	data: (string | Buffer)[];
+	/** A player has started reading this download */
+	joined?: boolean;
 }
 
 const streams = new Map<string, YtDlpStream>();
@@ -122,8 +124,11 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 /**
  * Return the streams from yt-dlp, pre-streamed to file
  * Used for prefetching earlier or get the prefetching/fetched stream
+ *
+ * `background` is a queue-ahead prefetch whose stream nobody reads: if it turns
+ * out too large to cache before a player joins it, the download is stopped.
  */
-export async function prefetch(url: string, force = false) {
+export async function prefetch(url: string, force = false, background = false) {
 	const id = getYouTubeVideoId(url);
 	if (!id) throw new Error(`Invalid YouTube video URL: ${url}`);
 	const processedUrl = `https://www.youtube.com/watch?v=${id}`;
@@ -207,7 +212,14 @@ export async function prefetch(url: string, force = false) {
 			data.length = 0;
 			// Later plays start their own stream rather than joining this one,
 			// which no longer has the start of the track to hand them.
-			if (streams.get(id)?.rawStream === rawOutputStream) streams.delete(id);
+			const entry = streams.get(id);
+			if (entry?.rawStream === rawOutputStream) streams.delete(id);
+			// Nobody is listening, and the play streams it afresh anyway: the
+			// rest would only be held in memory until yt-dlp finished.
+			if (background && !entry?.joined) {
+				dcb.log(`Stopping the prefetch of ${id}: nobody is playing it`);
+				spawnedProcess.kill("SIGTERM");
+			}
 			return;
 		}
 		data.push(chunk);
@@ -621,6 +633,7 @@ export async function createYtDlpStream(
 	if (fetchedStream && !force) {
 		// it is still being fetched or already fetched in current process
 		dcb.log(`Stream hit memory: ${id}`);
+		fetchedStream.joined = true;
 		const readable = new Readable();
 		for (const chunk of fetchedStream.data) {
 			readable.push(chunk);
@@ -651,6 +664,7 @@ export async function createYtDlpStream(
 		);
 		const resultStream = streams.get(id);
 		if (resultStream?.rawStream) {
+			resultStream.joined = true;
 			return copyStreamSafe(
 				"createYtDlpStream (Cached or downloading)",
 				resultStream.rawStream,

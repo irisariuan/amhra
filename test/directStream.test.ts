@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { provideSetting, readSetting } from "../lib/setting";
@@ -10,6 +10,8 @@ import {
 	streamsDirect,
 } from "../lib/voice/cache";
 import { nativeFetch, nativeFetchReady } from "../lib/voice/nativeFetch";
+import { streamTrack } from "../lib/voice/native";
+import { prefetch } from "../lib/voice/stream";
 
 /**
  * DIRECT_STREAM_OVER_MB: a track over the limit is not cached, and is played
@@ -73,4 +75,60 @@ describe("direct stream limit", () => {
 		provideSetting({ ...readSetting(), DIRECT_STREAM_OVER_MB: 0 });
 		expect(streamsDirect("midSizeV01")).toBe(false);
 	});
+});
+
+describe("a track found too large", () => {
+	test("is still streamed after the limit is raised, while it has no cache file", () => {
+		const id = "raisedLim01";
+		provideSetting({ ...readSetting(), DIRECT_STREAM_OVER_MB: 1 });
+		markOversized(id, 3 * 1024 * 1024);
+		expect(streamTrack(id)).toBe(true);
+		// Raised between the refused fetch and the play: nothing was written,
+		// so the sidecar must not be sent to read the cache.
+		provideSetting({ ...readSetting(), DIRECT_STREAM_OVER_MB: 10 });
+		expect(streamTrack(id)).toBe(true);
+		provideSetting({ ...readSetting(), DIRECT_STREAM_OVER_MB: 1 });
+	});
+
+	test("a background yt-dlp prefetch over the limit stops the download", async () => {
+		const cwd = process.cwd();
+		const path = process.env.PATH;
+		const work = mkdtempSync(join(tmpdir(), "amhra-prefetch-"));
+		mkdirSync(join(work, "cache"));
+		mkdirSync(join(work, "bin"));
+		// The bot logs relative to its working directory.
+		mkdirSync(join(work, "data", "log"), { recursive: true });
+		// Sends 3 MB, then hangs as if the rest of a long track were coming.
+		// exec, so the signal reaches the process holding stdout open.
+		writeFileSync(
+			join(work, "bin", "yt-dlp"),
+			"#!/bin/sh\nhead -c 3145728 /dev/zero\nexec sleep 30\n",
+		);
+		chmodSync(join(work, "bin", "yt-dlp"), 0o755);
+		try {
+			process.chdir(work);
+			process.env.PATH = `${join(work, "bin")}:${path}`;
+			provideSetting({
+				...readSetting(),
+				USE_NATIVE_FETCH: false,
+				USE_RUST_VOICE: false,
+				DIRECT_STREAM_OVER_MB: 1,
+			});
+			const id = "bgTooBig001";
+			const started = Date.now();
+			const result = await prefetch(`https://www.youtube.com/watch?v=${id}`, false, true);
+			expect(result).toBeDefined();
+			await new Promise<void>((resolve) => {
+				if (result!.rawOutputStream.closed) return resolve();
+				result!.rawOutputStream.once("close", () => resolve());
+			});
+			expect(Date.now() - started).toBeLessThan(10_000);
+			expect(streamsDirect(id)).toBe(true);
+		} finally {
+			process.chdir(cwd);
+			process.env.PATH = path;
+			provideSetting({ ...readSetting(), NATIVE_FETCH_BIN: join(dir, "fake-fetch"), DIRECT_STREAM_OVER_MB: 1 });
+			rmSync(work, { recursive: true, force: true });
+		}
+	}, 15_000);
 });

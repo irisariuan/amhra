@@ -3,7 +3,7 @@ import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { dcb, globalApp } from "../misc";
 import { readSetting } from "../setting";
 import { getYouTubeVideoId } from "../youtube";
-import { isCached, streamsDirect } from "./cache";
+import { isCached, oversizedBytes, streamsDirect } from "./cache";
 import { nativeFetchBin } from "./nativeFetch";
 import { planArm } from "./nativePlan";
 import { gapBefore } from "./queuePlan";
@@ -429,9 +429,17 @@ type QueueName = string;
  * Whether the sidecar should stream `trackId` itself rather than read it from
  * the cache: always with caching off, otherwise only for a track too large to
  * cache.
+ *
+ * A track found too large is streamed for as long as it has no cache file,
+ * whatever the limit is now: if the limit was raised between the fetch that
+ * refused it and this play, there is still nothing on disk to read.
  */
-function streamTrack(trackId: string) {
-	return nativeNoCache() || streamsDirect(trackId);
+export function streamTrack(trackId: string) {
+	return (
+		nativeNoCache() ||
+		streamsDirect(trackId) ||
+		(oversizedBytes(trackId) !== null && !isCached(trackId))
+	);
 }
 
 /** Start a track on a queue. Its own pause ends with it; other queues' do not. */

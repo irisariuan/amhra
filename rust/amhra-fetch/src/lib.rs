@@ -187,23 +187,16 @@ async fn native_fetch(
 		next = attempt.next;
 		let extraction = attempt.extraction;
 
-		if let Some(limit) = options.max_bytes {
-			// Usually declared; probed when not. A failed probe is left to the
-			// download, which would hit the same refusal and say so.
-			if let Ok(bytes) =
-				download::content_length(extractor.client(), &extraction.format, &extraction.user_agent)
-					.await && bytes > limit
-			{
-				return Err(NativeFailure::TooLarge { bytes, limit });
-			}
-		}
-
 		match download::download(
 			extractor.client(),
 			&extraction.format,
 			&extraction.user_agent,
 			paths,
 			options.download,
+			// The size limit is enforced inside the download, against the same
+			// size (declared, or probed when not) that it fetches by, and before
+			// any of the file is fetched. A failed probe fails the download.
+			options.max_bytes,
 			&mut *on_progress,
 		)
 		.await
@@ -227,6 +220,9 @@ async fn native_fetch(
 					elapsed_ms: 0,
 					fallback_reason: None,
 				});
+			}
+			Err(download::DownloadError::TooLarge { bytes, limit }) => {
+				return Err(NativeFailure::TooLarge { bytes, limit });
 			}
 			Err(error) => reasons.push(format!("{}: {error}", extraction.profile)),
 		}
