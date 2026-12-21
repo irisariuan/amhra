@@ -11,7 +11,7 @@ import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
 import { helperConnections } from "./native";
 import { helperPlayers } from "../fleet/players";
-import { returnAfterLeave, staysInVoice, sweepAlwaysOn } from "./alwaysOn";
+import { quietRadio, returnAfterLeave, staysInVoice, sweepAlwaysOn } from "./alwaysOn";
 
 /**
  * Asks every player whether the bot should still be in its voice channel.
@@ -97,7 +97,11 @@ export function sweepLeave(client: CustomClient, now = Date.now()) {
 			player.aloneSince = plan.aloneSince;
 			continue;
 		}
-		if (stays) continue;
+		if (stays) {
+			// Left alone: stop the radio rather than play to nobody
+			quietRadio(player);
+			continue;
+		}
 		leave(client, guildId, plan.reason);
 	}
 	sweepHelpers(client, now);

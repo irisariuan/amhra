@@ -36,6 +36,8 @@ export interface SeatState {
 	connected: boolean;
 	/** Where Discord shows the main bot seated, connection or not */
 	seatedIn: string | null;
+	/** The seat the last sweep saw with no connection behind it, if any */
+	strandedIn: string | null;
 }
 
 export interface SeatPlan {
@@ -45,27 +47,33 @@ export interface SeatPlan {
 	join: string | null;
 	/** The mode was just switched on or moved: turn the radio on */
 	arm: boolean;
+	/** The seat seen with no connection behind it, carried to the next sweep */
+	strandedIn: string | null;
 }
 
 export function planSeat(state: SeatState): SeatPlan {
-	if (!state.on) return { seen: null, pending: false, join: null, arm: false };
+	if (!state.on) return { seen: null, pending: false, join: null, arm: false, strandedIn: null };
 	const now = state.channelId ?? "";
 	const changed = state.seen !== now;
 	const pending = state.pending || changed;
 	// Seated with no connection behind it (a restart, or a session that
 	// dropped): sit down properly again where it is meant to be.
-	const stranded = !state.connected && !!state.seatedIn;
+	const strandedIn = !state.connected ? state.seatedIn : null;
+	// Right after /leave or Disconnect, Discord may still show the old seat
+	// until its voice state update arrives: only a seat seen stranded on two
+	// sweeps in a row is sat down in again, so a leave is never undone.
+	const stranded = !!strandedIn && strandedIn === state.strandedIn;
 	let join: string | null = null;
 	if (!state.connected) {
 		if (state.channelId) {
 			// Only when the bot is free: a session in another channel ends
 			// first, under the normal leave rules, and then it comes back.
-			if (pending || state.seatedIn === state.channelId) join = state.channelId;
+			if (pending || (stranded && state.seatedIn === state.channelId)) join = state.channelId;
 		} else if (stranded) {
 			join = state.seatedIn;
 		}
 	}
-	return { seen: now, pending: pending && !join, join, arm: changed };
+	return { seen: now, pending: pending && !join, join, arm: changed, strandedIn: join ? null : strandedIn };
 }
 
 export interface RadioState {
@@ -94,6 +102,25 @@ export function shouldStartRadio(state: RadioState) {
 		(state.listeners ?? 0) > 0 &&
 		state.now >= state.retryAt
 	);
+}
+
+export interface QuietState {
+	/** The radio is on for this session */
+	radio: boolean;
+	/** Something is playing, not paused */
+	playing: boolean;
+	/** Every song waiting in the queue is one the radio picked */
+	onlyRadioQueued: boolean;
+}
+
+/**
+ * 24/7 mode keeps the bot in a channel nobody is in: whether to stop the
+ * radio there rather than stream to nobody (and write it all into the
+ * server's listening history). It starts again once someone joins. Songs a
+ * person queued are left to play out.
+ */
+export function shouldQuietRadio(state: QuietState) {
+	return state.radio && state.playing && state.onlyRadioQueued;
 }
 
 /** How long to wait after the radio found nothing to play (no listening history yet). */

@@ -1,3 +1,4 @@
+import { ChannelType } from "discord.js";
 import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { dcb, globalApp } from "../misc";
 import { serverValue } from "../serverSetting";
@@ -5,9 +6,11 @@ import {
 	keepsSeat,
 	planSeat,
 	RADIO_RETRY_MS,
+	shouldQuietRadio,
 	shouldStartRadio,
 } from "./alwaysOnPlan";
 import { getAudioPlayer, getConnection, joinVoice, playNext } from "./core";
+import { clearRadioPicks, isRadioPick } from "./listenHistory";
 import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
 import { topUpRadio } from "./suggest";
@@ -23,6 +26,8 @@ interface GuildState {
 	pending: boolean;
 	starting: boolean;
 	retryAt: number;
+	/** A seat seen with no connection behind it on the last sweep */
+	strandedIn: string | null;
 	/** The last channel we could not join, so the log says it once */
 	warned: string | null;
 }
@@ -32,7 +37,7 @@ const states = new Map<string, GuildState>();
 function stateOf(guildId: string): GuildState {
 	let state = states.get(guildId);
 	if (!state) {
-		state = { seen: null, pending: false, starting: false, retryAt: 0, warned: null };
+		state = { seen: null, pending: false, starting: false, retryAt: 0, strandedIn: null, warned: null };
 		states.set(guildId, state);
 	}
 	return state;
@@ -76,8 +81,10 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 			pending: current.pending,
 			connected: !!getConnection(guildId),
 			seatedIn: seatOf(client, guildId),
+			strandedIn: current.strandedIn,
 		});
 		current.seen = plan.seen;
+		current.strandedIn = plan.strandedIn;
 		current.pending = plan.pending;
 		if (!on) {
 			states.delete(guildId);
@@ -104,7 +111,8 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 function join(client: CustomClient, guildId: string, channelId: string, state: GuildState) {
 	const guild = client.guilds.cache.get(guildId);
 	const channel = guild?.channels.cache.get(channelId);
-	if (!guild || !channel?.isVoiceBased() || !channel.joinable) {
+	// A stage would take the bot in as audience, where nobody hears it
+	if (!guild || channel?.type !== ChannelType.GuildVoice || !channel.joinable) {
 		if (state.warned !== channelId) {
 			state.warned = channelId;
 			globalApp.warn(`24/7 mode in ${guildId}: cannot join channel ${channelId}`);
@@ -153,6 +161,9 @@ function startRadio(client: CustomClient, guildId: string, state: GuildState, no
 			if (player.closed || active(player) || !player.queue.length) return;
 			dcb.log(`(Guild ID: ${guildId}) 24/7 mode: starting the radio`);
 			await playNext(player);
+			// A pick that failed to load, or was refused, left nothing playing:
+			// wait before the next try rather than going again every sweep
+			if (!player.isPlaying) state.retryAt = Date.now() + RADIO_RETRY_MS;
 		} catch (error) {
 			globalApp.warn(`24/7 mode could not start the radio in ${guildId}: ${error}`);
 			state.retryAt = Date.now() + RADIO_RETRY_MS;
@@ -160,4 +171,26 @@ function startRadio(client: CustomClient, guildId: string, state: GuildState, no
 			state.starting = false;
 		}
 	})();
+}
+
+/**
+ * The leave sweep would have left for an empty channel, but 24/7 mode keeps
+ * the bot there: stop the radio instead of playing to nobody. A song a person
+ * queued plays out. The radio starts again once someone joins (startRadio).
+ */
+export function quietRadio(player: CustomAudioPlayer) {
+	if (
+		!shouldQuietRadio({
+			radio: player.customSetting.autoSuggest === true,
+			playing: player.isPlaying && !player.isPaused,
+			onlyRadioQueued: player.queue.every((item) => isRadioPick(player.guildId, item.url)),
+		})
+	) {
+		return;
+	}
+	dcb.log(`(Guild ID: ${player.guildId}) 24/7 mode: nobody is listening, stopping the radio`);
+	player.queue = [];
+	clearRadioPicks(player.guildId);
+	// Ended outright: a skip would tell the radio the song was not liked
+	player.endPlayback();
 }

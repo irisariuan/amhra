@@ -4,6 +4,7 @@ import {
 	planSeat,
 	type RadioState,
 	type SeatState,
+	shouldQuietRadio,
 	shouldStartRadio,
 } from "../lib/voice/alwaysOnPlan";
 
@@ -16,6 +17,7 @@ const seat = (over: Partial<SeatState> = {}): SeatState => ({
 	pending: false,
 	connected: true,
 	seatedIn: "c1",
+	strandedIn: null,
 	...over,
 });
 
@@ -33,7 +35,7 @@ describe("keeping its seat", () => {
 describe("going to the 24/7 channel", () => {
 	test("on start-up, or when the mode is switched on", () => {
 		const plan = planSeat(seat({ seen: null, connected: false, seatedIn: null }));
-		expect(plan).toEqual({ seen: "c1", pending: false, join: "c1", arm: true });
+		expect(plan).toEqual({ seen: "c1", pending: false, join: "c1", arm: true, strandedIn: null });
 	});
 
 	test("when the channel is changed, once the bot is free", () => {
@@ -47,12 +49,29 @@ describe("going to the 24/7 channel", () => {
 		expect(planSeat(seat({ connected: false, seatedIn: null })).join).toBeNull();
 	});
 
-	test("again when seated there with no connection behind it", () => {
-		expect(planSeat(seat({ connected: false, seatedIn: "c1" })).join).toBe("c1");
+	test("again when seated there with no connection behind it, on a second sweep", () => {
+		const first = planSeat(seat({ connected: false, seatedIn: "c1" }));
+		expect(first).toMatchObject({ join: null, strandedIn: "c1" });
+		const second = planSeat(seat({ connected: false, seatedIn: "c1", strandedIn: first.strandedIn }));
+		expect(second).toMatchObject({ join: "c1", strandedIn: null });
+	});
+
+	test("not right after /leave, while Discord still shows the old seat", () => {
+		// The connection is gone, the voice state update has not arrived yet
+		const stale = planSeat(seat({ connected: false, seatedIn: "c1" }));
+		expect(stale.join).toBeNull();
+		// It arrives before the next sweep: the bot stays out
+		const gone = planSeat(seat({ connected: false, seatedIn: null, strandedIn: stale.strandedIn }));
+		expect(gone).toMatchObject({ join: null, strandedIn: null });
+		// The same with no channel picked
+		const anywhere = planSeat(seat({ channelId: null, seen: "", connected: false, seatedIn: "c5" }));
+		expect(anywhere.join).toBeNull();
 	});
 
 	test("with no channel picked, only to sit down properly where it is", () => {
-		expect(planSeat(seat({ channelId: null, seen: "", connected: false, seatedIn: "c5" })).join).toBe("c5");
+		expect(
+			planSeat(seat({ channelId: null, seen: "", connected: false, seatedIn: "c5", strandedIn: "c5" })).join,
+		).toBe("c5");
 		expect(planSeat(seat({ channelId: null, seen: "", connected: false, seatedIn: null })).join).toBeNull();
 	});
 
@@ -62,6 +81,7 @@ describe("going to the 24/7 channel", () => {
 			pending: false,
 			join: null,
 			arm: false,
+			strandedIn: null,
 		});
 	});
 });
@@ -99,5 +119,20 @@ describe("starting the radio by itself", () => {
 	test("not twice at once, and not before a retry is due", () => {
 		expect(shouldStartRadio(radio({ starting: true }))).toBe(false);
 		expect(shouldStartRadio(radio({ retryAt: 5000 }))).toBe(false);
+	});
+});
+
+describe("stopping the radio in an empty 24/7 channel", () => {
+	test("while the radio plays with only its own picks waiting", () => {
+		expect(shouldQuietRadio({ radio: true, playing: true, onlyRadioQueued: true })).toBe(true);
+	});
+
+	test("not over a song a person queued, or with the radio off", () => {
+		expect(shouldQuietRadio({ radio: true, playing: true, onlyRadioQueued: false })).toBe(false);
+		expect(shouldQuietRadio({ radio: false, playing: true, onlyRadioQueued: true })).toBe(false);
+	});
+
+	test("not when nothing plays (already stopped, or paused)", () => {
+		expect(shouldQuietRadio({ radio: true, playing: false, onlyRadioQueued: true })).toBe(false);
 	});
 });
