@@ -527,6 +527,10 @@
 				"export": {
 					"name": "下載",
 					"description": "下載我保存的你的所有資料"
+				},
+				"delete-account": {
+					"name": "刪除帳戶",
+					"description": "刪除你的 Amhra 帳戶：保存的資料、設定及控制台帳戶"
 				}
 			}
 		},

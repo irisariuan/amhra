@@ -527,6 +527,10 @@
 				"export": {
 					"name": "내려받기",
 					"description": "저장된 당신의 데이터를 모두 내려받습니다"
+				},
+				"delete-account": {
+					"name": "계정삭제",
+					"description": "Amhra 계정 삭제: 보관된 데이터, 설정, 대시보드 계정"
 				}
 			}
 		},
