@@ -136,6 +136,58 @@ export const profileSchema = z
 	});
 export type ProfileChange = z.infer<typeof profileSchema>;
 
+/** As the dashboard may send it: "main" copies the main bot's picture to a helper. */
+const imageOrMain = z.union([z.literal("main"), z.string().max(MAX_IMAGE_CHARS).regex(IMAGE_DATA_URL)]).nullable().optional();
+export const profileRequestSchema = z
+	.object({
+		username: z.string().trim().min(2).max(32).optional(),
+		avatar: imageOrMain,
+		banner: imageOrMain,
+	})
+	.refine((value) => value.username !== undefined || value.avatar !== undefined || value.banner !== undefined, {
+		message: "nothing-to-change",
+	});
+export type ProfileRequest = z.infer<typeof profileRequestSchema>;
+
+/** The main bot's picture hashes, for copying them to a helper. */
+export interface MainPictures {
+	userId: string;
+	avatar: string | null;
+	banner: string | null;
+}
+
+/**
+ * Turn "main" in a change into the main bot's own picture, as a data URL, or
+ * null where the main bot has none (so the helper goes back to Discord's).
+ */
+export async function resolveFromMain(
+	change: ProfileRequest,
+	main: MainPictures,
+	fetcher: typeof fetch = fetch,
+): Promise<ProfileChange> {
+	const out: ProfileChange = { ...change } as ProfileChange;
+	for (const field of ["avatar", "banner"] as const) {
+		if (change[field] !== "main") continue;
+		const hash = main[field];
+		out[field] = hash ? await downloadPicture(field, main.userId, hash, fetcher) : null;
+	}
+	return out;
+}
+
+async function downloadPicture(field: "avatar" | "banner", userId: string, hash: string, fetcher: typeof fetch) {
+	const ext = hash.startsWith("a_") ? "gif" : "png";
+	const url = `https://cdn.discordapp.com/${field}s/${userId}/${hash}.${ext}?size=1024`;
+	const response = await fetcher(url, { signal: AbortSignal.timeout(15_000) });
+	if (!response.ok) throw new Error(`Could not download the main bot's ${field} (${response.status})`);
+	const type = response.headers.get("content-type")?.split(";")[0] ?? `image/${ext}`;
+	const bytes = Buffer.from(await response.arrayBuffer());
+	const dataUrl = `data:${type};base64,${bytes.toString("base64")}`;
+	if (!IMAGE_DATA_URL.test(dataUrl) || dataUrl.length > MAX_IMAGE_CHARS) {
+		throw new Error(`The main bot's ${field} is not a picture Discord takes`);
+	}
+	return dataUrl;
+}
+
 /** Why Discord refused a profile change, for the dashboard to show. */
 export class ProfileRefused extends Error {
 	constructor(
