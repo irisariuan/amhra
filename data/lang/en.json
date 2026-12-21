@@ -485,6 +485,8 @@
 	"PRIVACY_DELETE_KEPT": "Nothing was deleted.",
 	"PRIVACY_DELETED_ACCOUNT": "🗑️ Your Amhra account is deleted: {listens} songs, {uses} command uses, {clips} voice clips and all your settings. Lines in my log go within 30 days. To use Amhra again, press Agree on your next command.",
 	"PRIVACY_DELETED_ACCOUNT_DASHBOARD": "🗑️ Your Amhra account is deleted: {listens} songs, {uses} command uses, {clips} voice clips, all your settings, and your dashboard account with its passkeys. Lines in my log go within 30 days. To use Amhra again, press Agree on your next command.",
+	"PRIVACY_DELETE_LAST_ADMIN": "⚠️ Nothing was deleted: your dashboard account is the only one that can manage admins, so deleting it would leave the dashboard with no admin. Give another account the \"Manage admins\" permission on the dashboard first, or have the bot's owner run `bun tools/grantAdmin.ts` for someone else.",
+	"PRIVACY_DELETED_ACCOUNT_FAILED": "⚠️ I deleted what I keep about you: {listens} songs, {uses} command uses, {clips} voice clips and all your settings. But I couldn't delete your dashboard account. Run `/privacy delete-account` again later, or ask the bot's owner to delete it.",
 	"PRIVACY_EXPORT": "📦 Here is everything I keep about you.",
 	"PRIVACY_FORGOT": "🗑️ Deleted {listens} songs, {uses} command uses and {clips} voice clips. Your choices are unchanged.",
 	"PRIVACY_SET_OFF_DELETED": "⬜ **{option}** is off, and the {count} items it kept are deleted.",

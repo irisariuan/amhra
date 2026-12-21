@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pruneLogs, useLogDir } from "../lib/log/prune";
@@ -26,15 +26,29 @@ describe("trimLog", () => {
 
 describe("pruneLogs", () => {
 	const dir = mkdtempSync(join(tmpdir(), "logs-"));
-	afterAll(() => rmSync(dir, { recursive: true, force: true }));
-	test("rewrites only the files that had old lines", () => {
+	afterAll(() => {
+		useLogDir();
+		rmSync(dir, { recursive: true, force: true });
+	});
+	test("rewrites only the files that had old lines", async () => {
 		writeFileSync(join(dir, "dcblog.log"), `T${old}: old\nT${fresh}: new\n`);
 		writeFileSync(join(dir, "error.log"), `T${fresh}: kept\n`);
 		writeFileSync(join(dir, "notes.txt"), `T${old}: not a log\n`);
 		useLogDir(dir);
-		expect(pruneLogs(now, 30)).toBe(1);
+		expect(await pruneLogs(now, 30)).toBe(1);
 		expect(readFileSync(join(dir, "dcblog.log"), "utf8")).toBe(`T${fresh}: new\n`);
 		expect(readFileSync(join(dir, "error.log"), "utf8")).toBe(`T${fresh}: kept\n`);
 		expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe(`T${old}: not a log\n`);
+		expect(readdirSync(dir).sort()).toEqual(["dcblog.log", "error.log", "notes.txt"]);
+	});
+
+	test("trims a log bigger than one read, the same as trimLog", async () => {
+		const lines: string[] = [];
+		for (let i = 0; i < 20_000; i++) lines.push(`T${i < 12_000 ? old : fresh}: line ${i}`, `more ${i}`);
+		const text = `${lines.join("\n")}\n`;
+		writeFileSync(join(dir, "big.log"), text);
+		useLogDir(dir);
+		await pruneLogs(now, 30);
+		expect(readFileSync(join(dir, "big.log"), "utf8")).toBe(trimLog(text, now, 30) as string);
 	});
 });

@@ -208,4 +208,16 @@ describe("forgetPerson", () => {
 		expect(listensOf("del-1")).toHaveLength(0);
 		expect(userSetting("del-1")).toEqual({});
 	});
+
+	test("keeps what they turned off, so deleting never turns collection back on", async () => {
+		const { forgetPerson } = await import("../lib/privacy");
+		const { userSetting } = await import("../lib/userSetting");
+		setPrivacy("del-2", { wakeClips: false, listenHistory: false, usageHistory: true });
+		forgetPerson("del-2");
+		expect(userSetting("del-2")).toEqual({ privacy: { wakeClips: false, listenHistory: false } });
+		const { choices } = privacyReport("del-2");
+		expect(choices.wakeClips).toBe(false);
+		expect(choices.listenHistory).toBe(false);
+		expect(everyoneRefusing("wakeClips")).toContain("del-2");
+	});
 });

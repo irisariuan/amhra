@@ -46,15 +46,19 @@ export function forget(userId: string, what: ForgetTarget): Forgotten {
 }
 
 /**
- * Forget everything about them and their choices too: what `/privacy
- * delete-account` does on the bot's side. Their settings go, so they count
- * as someone who never chose. Lines in the bot's log go within 30 days.
+ * Forget everything about them and their other choices too: what `/privacy
+ * delete-account` does on the bot's side. Their settings go, except what they
+ * turned off: deleting an account must never turn collection back on. Lines
+ * in the bot's log go within 30 days.
  */
 export function forgetPerson(userId: string): Forgotten {
 	const deleted = forget(userId, "all");
 	forgetVoiceMemory(userId);
-	replaceUserSetting(userId, {});
-	// They may have refused clips before; with the refusal gone, tell the sidecar
+	const off = Object.fromEntries(
+		Object.entries(userSetting(userId)?.privacy ?? {}).filter(([, on]) => on === false),
+	);
+	replaceUserSetting(userId, Object.keys(off).length ? { privacy: off } : {});
+	// Their clip choice may have changed with the rest; tell the sidecar
 	syncClipConsent();
 	return deleted;
 }
@@ -153,7 +157,7 @@ export function startPrivacySweeps() {
 			const deleted = sweepClips();
 			if (deleted) dcb.log(`Deleted ${deleted} wake clip(s) past their keep or no longer agreed to`);
 			pruneUsage();
-			pruneLogs();
+			pruneLogs().catch((error) => globalApp.warn(`Log sweep failed: ${error}`));
 		} catch (error) {
 			globalApp.warn(`Privacy sweep failed: ${error}`);
 		}

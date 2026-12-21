@@ -197,22 +197,33 @@ export function topCommands(events: { name: string }[], limit = 5) {
 }
 
 /**
+ * Whether to keep each line of a log, fed the lines in order: the rule of
+ * `trimLog`, one line at a time, for files too big to read whole.
+ */
+export function logLineKeeper(now: number, keepDays = LOG_KEEP_DAYS): (line: string) => boolean {
+	const since = now - keepDays * DAY_MS;
+	let keep = true;
+	return (line) => {
+		const stamp = /^T(\d{13}): /.exec(line);
+		if (stamp) keep = Number(stamp[1]) >= since;
+		return keep;
+	};
+}
+
+/**
  * A log file's text without the lines older than `keepDays`. Each line starts
  * `T<ms>: `; a line without that stamp (a message that held a newline) goes
  * with the stamped line before it. Returns null when nothing is dropped.
  */
 export function trimLog(text: string, now: number, keepDays = LOG_KEEP_DAYS): string | null {
-	const since = now - keepDays * DAY_MS;
+	const keeps = logLineKeeper(now, keepDays);
 	const lines = text.split("\n");
 	const kept: string[] = [];
-	let keep = true;
 	let dropped = false;
 	for (const [index, line] of lines.entries()) {
 		// The empty string after the last newline
 		if (index === lines.length - 1 && line === "") break;
-		const stamp = /^T(\d{13}): /.exec(line);
-		if (stamp) keep = Number(stamp[1]) >= since;
-		if (keep) kept.push(line);
+		if (keeps(line)) kept.push(line);
 		else dropped = true;
 	}
 	if (!dropped) return null;

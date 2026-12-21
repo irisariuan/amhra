@@ -177,11 +177,17 @@ export default {
 			const deleted = await deleteAccount(userId);
 			await interaction
 				.editReply({
-					content: languageText(
-						deleted.dashboardAccount ? "privacy_deleted_account_dashboard" : "privacy_deleted_account",
-						language,
-						{ listens: deleted.listens, uses: deleted.uses, clips: deleted.clips },
-					),
+					content: deleted.lastAdmin
+						? languageText("privacy_delete_last_admin", language)
+						: languageText(
+								deleted.dashboardAccount === "failed"
+									? "privacy_deleted_account_failed"
+									: deleted.dashboardAccount
+										? "privacy_deleted_account_dashboard"
+										: "privacy_deleted_account",
+								language,
+								{ listens: deleted.listens, uses: deleted.uses, clips: deleted.clips },
+							),
 					components: [],
 				})
 				.catch(() => {});
