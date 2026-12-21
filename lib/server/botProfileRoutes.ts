@@ -8,11 +8,13 @@ import {
 	presenceSchema,
 	ProfileRefused,
 	ProfileTimedOut,
-	profileSchema,
 	savePresence,
 	storedPresence,
 	type ProfileChange,
 	forgetHelperBanner,
+	profileRequestSchema,
+	resolveFromMain,
+	type ProfileRequest,
 	helperBanner,
 } from "../botProfile";
 import type { CustomClient } from "../custom";
@@ -37,7 +39,7 @@ const PresenceBody = z.object({
 	presence: presenceSchema.nullable(),
 });
 
-const ProfileBody = z.object({ target: z.string().min(1).max(64) }).and(profileSchema);
+const ProfileBody = z.object({ target: z.string().min(1).max(64) }).and(profileRequestSchema);
 
 function avatarUrl(userId: string | null, hash: string | null | undefined, size = 128) {
 	if (!userId || !hash) return null;
@@ -146,9 +148,28 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 	app.post("/api/admin/botProfile/profile", auth(Permission.BotProfile, false), imageParser, async (req, res) => {
 		const parsed = ProfileBody.safeParse(req.body);
 		if (!parsed.success) return res.status(400).json({ error: "bad-request", issues: parsed.error.issues });
-		const { target, ...change } = parsed.data as ProfileChange & { target: string };
+		const { target, ...request } = parsed.data as ProfileRequest & { target: string };
 		const account = getRequestAccount(res);
+		const fromMain = request.avatar === "main" || request.banner === "main";
+		// The main bot cannot copy itself
+		if (target === "main" && fromMain) return res.status(400).json({ error: "bad-request" });
 		try {
+			let change: ProfileChange;
+			if (fromMain) {
+				if (!client.user) return res.status(503).json({ error: "not-logged-in" });
+				// Banners are only sent on a fetched user
+				const me = await client.user.fetch().catch(() => client.user!);
+				try {
+					change = await resolveFromMain(request, {
+						userId: me.id,
+						avatar: me.avatar ?? null,
+						banner: me.banner ?? null,
+					});
+				} catch (error) {
+					exp.error(`Could not copy the main bot's picture: ${error}`);
+					return res.status(502).json({ error: "main-picture-failed" });
+				}
+			} else change = request as ProfileChange;
 			if (target === "main") {
 				if (!client.user) return res.status(503).json({ error: "not-logged-in" });
 				// Sent directly, as for a helper: discord.js would wait out a 429

@@ -8,6 +8,8 @@ import {
 	editHelperProfile,
 	forgetHelperBanner,
 	helperBanner,
+	profileRequestSchema,
+	resolveFromMain,
 	helperOverrides,
 	helperPresence,
 	presenceSchema,
@@ -199,5 +201,52 @@ describe("helper banners", () => {
 		release();
 		expect(await pending).toBe("stale");
 		expect(await helperBanner("hb5", "tok", reply("fresh"), 2_000)).toBe("fresh");
+	});
+});
+
+describe("copying the main bot's pictures to a helper", () => {
+	const main = { userId: "42", avatar: "av", banner: "a_bn" };
+
+	test("\"main\" is taken for pictures only", () => {
+		expect(profileRequestSchema.safeParse({ banner: "main" }).success).toBe(true);
+		expect(profileRequestSchema.safeParse({ avatar: "main", banner: null }).success).toBe(true);
+		expect(profileRequestSchema.safeParse({ banner: "mainx" }).success).toBe(false);
+		expect(profileRequestSchema.safeParse({}).success).toBe(false);
+	});
+
+	test("downloads the main bot's picture as a data URL, animated kept", async () => {
+		const asked: string[] = [];
+		const fetcher = (async (url: string) => {
+			asked.push(url);
+			return new Response(new Uint8Array([1, 2, 3]), {
+				status: 200,
+				headers: { "content-type": url.includes(".gif") ? "image/gif" : "image/png" },
+			});
+		}) as unknown as typeof fetch;
+		const change = await resolveFromMain({ avatar: "main", banner: "main", username: "Helper" }, main, fetcher);
+		expect(asked).toEqual([
+			"https://cdn.discordapp.com/avatars/42/av.png?size=1024",
+			"https://cdn.discordapp.com/banners/42/a_bn.gif?size=1024",
+		]);
+		expect(change).toEqual({
+			avatar: "data:image/png;base64,AQID",
+			banner: "data:image/gif;base64,AQID",
+			username: "Helper",
+		});
+	});
+
+	test("a main bot with no banner clears the helper's", async () => {
+		const never = (async () => {
+			throw new Error("should not download");
+		}) as unknown as typeof fetch;
+		expect(await resolveFromMain({ banner: "main" }, { ...main, banner: null }, never)).toEqual({ banner: null });
+	});
+
+	test("a failed download or a non-picture is an error", async () => {
+		const missing = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+		await expect(resolveFromMain({ avatar: "main" }, main, missing)).rejects.toThrow();
+		const html = (async () =>
+			new Response("<b>", { status: 200, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+		await expect(resolveFromMain({ avatar: "main" }, main, html)).rejects.toThrow();
 	});
 });
