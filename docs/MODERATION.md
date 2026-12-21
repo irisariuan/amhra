@@ -9,7 +9,7 @@ built-in), locks and role flags. The rules are in `lib/moderationPlan.ts` (pure,
 | --- | --- | --- |
 | `queueLimit` | Songs one person may have waiting at once. A playlist is cut to fit. | 0 (none) |
 | `maxSongMinutes` | Longer songs are refused by `/play`, left out of playlists and passed over by `playResource`. | 0 (none) |
-| `djOnly` | Only DJs stop, change the volume, remove others' songs or skip at once. Others vote. | off |
+| `djOnly` | Only DJs stop, disconnect, change the volume, reorder the queue, remove others' songs, change mix tracks or skip at once. Others vote. | off |
 | `voteSkipPercent` | Share of listeners whose votes skip a song. The asker's own vote counts, but with others listening at least two votes are needed. With DJ only on, 0 means only DJs skip. | 50 |
 | `playCooldownSec` | Wait between one person's song adds. | 0 (none) |
 | `musicChannels` | Commands and @mentions work only in these text channels (and their threads). Admins are not held to it. One server at a time. | all |
