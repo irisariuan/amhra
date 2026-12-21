@@ -29,6 +29,8 @@ import {
 import { SongEditType } from "./event";
 import { SongEditRequest } from "./schema";
 import { topUpRadio } from "../voice/suggest";
+import { isMusicLink, readMusicLink, resolveMusicLink } from "../musicLinks";
+import { firstMatch, queueRestOfLink, serverLinkRules } from "../voice/musicLinkQueue";
 import { addAllowance, addLimitsApply, cappedVolume, noteAdded, tooLongHere } from "../moderation";
 import { modLog } from "../modLog";
 import { carryOwners } from "../moderationPlan";
@@ -194,6 +196,51 @@ export async function handleSongInterruption(
 			break;
 		}
 		case SongEditType.AddPlaylist: {
+			if (isMusicLink(data.detail.url)) {
+				// Spotify or Apple Music: the first song is found on YouTube
+				// now, the rest in order once it plays (lib/voice/musicLinkQueue.ts)
+				const link = await resolveMusicLink(data.detail.url);
+				const listing = link
+					? await readMusicLink(link).catch((error) => {
+							globalApp.err(`Failed to read ${link.url} from dashboard: `, error);
+							return null;
+						})
+					: null;
+				if (!listing) return 502;
+				if (!listing.tracks.length) return 400;
+				// The server's rules hold for the songs found, as for a
+				// YouTube playlist: bans, the longest song, their share of the queue
+				const rules = serverLinkRules(guildId, by, room);
+				const { first, missed } = await firstMatch(listing.tracks, rules);
+				if (!first) return 404;
+				player.addToQueue(first.video.url, false, data.detail.next ? 0 : undefined, true, by);
+				if (by) noteAdded(guildId, by);
+				dcb.log(`Added ${listing.link.url} (${listing.tracks.length} songs) from dashboard to queue`);
+				if (!player.isPlaying) {
+					const next = player.shiftQueue();
+					if (!next) return 400;
+					const res = await createResource(next.url, next.seek, data.detail.force);
+					if (!res) {
+						globalApp.err("Failed to create resource");
+						return 500;
+					}
+					if (next.resumed) res.resumed = true;
+					// Turned down (a ban, its length): the rest is not queued
+					// behind a song that never started
+					if (!player.playResource(res)) return 400;
+					dcb.log("Started playing song from queue");
+				}
+				void queueRestOfLink({
+					player,
+					listing,
+					first,
+					next: !!data.detail.next,
+					language: player.currentLanguage,
+					rules,
+					missedBefore: missed,
+				}).catch((error) => globalApp.err("Failed to queue the rest of a music link: ", error));
+				break;
+			}
 			let playlist: Awaited<ReturnType<typeof getYouTubePlaylist>>;
 			try {
 				playlist = await getYouTubePlaylist(data.detail.url);

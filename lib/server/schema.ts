@@ -1,6 +1,7 @@
 import z from "zod";
 import { SongEditType } from "./event";
 import { isYouTubePlaylist, isYouTubeVideo } from "../youtube";
+import { isMusicLink } from "../musicLinkPlan";
 import { Language } from "../interaction";
 import { MAX_GAP_MS, MAX_LEAD_IN_MS, MAX_QUEUES } from "../voice/queuePlan";
 import { MAX_SPEED, MIN_SPEED } from "../voice/nativePlan";
@@ -84,7 +85,8 @@ const AddSongSchema = z.object({
 });
 
 /**
- * AddPlaylist: queue every video of a YouTube playlist.
+ * AddPlaylist: queue every video of a YouTube playlist, or every song of a
+ * Spotify or Apple Music link, each found on YouTube by the bot.
  *
  * `next` puts the set at the head of the queue, the dashboard's equivalent of
  * `/play next:true`. The videos are resolved server-side, so the dashboard only
@@ -97,8 +99,8 @@ const AddPlaylistSchema = z.object({
 		url: z
 			.string()
 			.refine(
-				(u) => isYouTubePlaylist(u),
-				"Must be a valid YouTube playlist URL",
+				(u) => isYouTubePlaylist(u) || isMusicLink(u),
+				"Must be a YouTube playlist, Spotify or Apple Music URL",
 			),
 		next: z.boolean().default(false),
 		force: z.boolean().default(false),

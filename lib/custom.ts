@@ -240,6 +240,12 @@ export class CustomAudioPlayer extends AudioPlayer {
 	/** Set once the queue has been dropped, so a fetch still running for it plays nothing. */
 	closed: boolean;
 	/**
+	 * Counts the times the player was reset (stopped, left, dropped). Work
+	 * that outlives a reply, such as queueing a music link's songs, notes it
+	 * when it starts and stops once it has changed.
+	 */
+	generation: number;
+	/**
 	 * Queue 1's own level in percent, under `volume`, which on queue 1 is the
 	 * whole guild's. On the other queues `volume` is their own level already.
 	 */
@@ -368,6 +374,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.wait = null;
 		this.skipping = false;
 		this.closed = false;
+		this.generation = 0;
 		this.mainVolume = 100;
 		this.nativePlayback = nativeVoiceActive() ? new NativePlayback() : null;
 
@@ -494,6 +501,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	}
 
 	reset() {
+		this.generation++;
 		if (this.queueId === 1 && !this.helper) clearRadioPicks(this.guildId);
 		this.pauseCounter = 0;
 		this.pauseTimestamp = 0;

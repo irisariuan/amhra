@@ -36,6 +36,14 @@ import { banUntilText, songBanFor, songFacts } from "../../lib/songBan";
 import type { FoundBan } from "../../lib/songBanPlan";
 import { reportFound } from "../../lib/voice/voiceInteraction";
 import { queueOf, queueOption, queueRefusal, respondQueues } from "../../lib/voice/queueOption";
+import { isMusicLink, readMusicLink, resolveMusicLink } from "../../lib/musicLinks";
+import {
+	firstMatch,
+	leftOutNote,
+	linkTitle,
+	queueRestOfLink,
+	serverLinkRules,
+} from "../../lib/voice/musicLinkQueue";
 import { addAllowance, guildMemberOf, memberIsDj, noteAdded, tooLongHere } from "../../lib/moderation";
 import { modLog } from "../../lib/modLog";
 import { guildQueues } from "../../lib/voice/core";
@@ -194,6 +202,12 @@ export default {
 				results: YouTubeVideo[];
 				chosenUrl: string;
 			} | null = null;
+			// Whether a whole set was queued, for the wording of the reply
+			let queuedList = false;
+			// Spotify or Apple Music: the songs still to be found on YouTube, and
+			// the line telling the user they are on their way
+			let laterSongs: (() => void) | null = null;
+			let musicNote = "";
 			// Songs banned in this server (lib/songBan.ts) are refused here, so
 			// the person is told, rather than passed over once they come up
 			const guildId = interaction.guild.id;
@@ -228,7 +242,79 @@ export default {
 			// Checked before the video case: a link shared from an open playlist is a
 			// watch URL carrying `list=`, and reading it as a single video would
 			// queue one song where the whole set was asked for
-			if (isPlaylist(input)) {
+			if (isMusicLink(input)) {
+				// Neither service can be streamed, so each song is found on
+				// YouTube. The first is found now, to start playing; the rest
+				// are found and queued in order once the reply is out.
+				const link = await resolveMusicLink(input);
+				const listing = link ? await readMusicLink(link).catch((error) => {
+					globalApp.err(`Failed to read ${link.url}: `, error);
+					return null;
+				}) : null;
+				if (!listing) {
+					player.startFailed(interaction.user.id);
+					return interaction.editReply(languageText("music_link_unreadable", language));
+				}
+				if (!listing.tracks.length) {
+					player.startFailed(interaction.user.id);
+					return interaction.editReply(languageText("empty_playlist", language));
+				}
+				// The server's rules hold for the songs found as for YouTube's:
+				// bans, the longest song, their share of the queue, credited to them
+				const rules = serverLinkRules(guildId, by, allowance.room);
+				const { first, leftOut, missed, refused } = await firstMatch(listing.tracks, rules);
+				banNote += leftOutNote(leftOut, rules, language);
+				if (!first) {
+					if (listing.link.kind === "track" && (leftOut.banned || leftOut.long)) {
+						const title = refused?.title ?? listing.title;
+						const url = refused?.url ?? listing.link.url;
+						const found = refused ? bannedFor(refused.url, refused.title) : null;
+						return found ? refuseBanned(found, title) : refuseLong(title, url);
+					}
+					player.startFailed(interaction.user.id);
+					// Every song tried was found but may not be played here
+					const key = !missed.length && (leftOut.banned || leftOut.long)
+						? "music_link_none_allowed"
+						: listing.tracks.length > 1
+							? "music_link_no_matches"
+							: "music_link_no_match";
+					return interaction.editReply({
+						content: languageText(key, language) + banNote,
+						flags: ["SuppressEmbeds"],
+					});
+				}
+				player.addToQueue(first.video.url, false, next ? 0 : undefined, true, by);
+				if (listing.link.kind === "track") {
+					resultUrl = first.video.url;
+					resultTitle = first.video.title;
+				} else {
+					queuedList = true;
+					resultUrl = listing.link.url;
+					resultTitle = linkTitle(listing.title || first.video.title);
+					const rest = listing.tracks.length - first.index - 1;
+					if (rest > 0 && allowance.room <= 1) {
+						// Their share of the queue holds the first song only
+						banNote += leftOutNote(
+							{ banned: 0, long: 0, limited: rest },
+							rules,
+							language,
+						);
+					} else if (rest > 0) {
+						musicNote = `\n${languageText("music_link_matching", language, { count: rest })}`;
+						laterSongs = () =>
+							void queueRestOfLink({
+								interaction,
+								player,
+								listing,
+								first,
+								next,
+								language,
+								rules,
+								missedBefore: missed,
+							}).catch((error) => globalApp.err("Failed to queue the rest of a music link: ", error));
+					}
+				}
+			} else if (isPlaylist(input)) {
 				let playlist: YouTubePlaylist;
 				const cached = client.cache.get(input);
 				if (cached?.isPlaylist()) {
@@ -279,6 +365,7 @@ export default {
 					undefined,
 					by,
 				);
+				queuedList = true;
 				resultUrl = playlist.url;
 				resultTitle = playlist.title;
 			} else if (isVideo(input)) {
@@ -404,9 +491,10 @@ export default {
 							languageText("playing_display", language, {
 								title: data.title,
 								url: videoUrl,
-							}) + banNote,
+							}) + banNote + musicNote,
 						flags: ["SuppressEmbeds"],
 					});
+					laterSongs?.();
 					if (alternatives) {
 						await offerQueueAlternatives({
 							interaction,
@@ -438,7 +526,7 @@ export default {
 
 			// respond to interaction
 			dcb.log("Searched URL and added URL to queue");
-			const baseText = isPlaylist(input)
+			const baseText = queuedList
 				? "playlist_add_to_queue"
 				: "add_to_queue";
 			const title =
@@ -454,9 +542,10 @@ export default {
 						title,
 						url: resultUrl,
 					},
-				) + banNote,
+				) + banNote + musicNote,
 				flags: ["SuppressEmbeds"],
 			});
+			laterSongs?.();
 			if (alternatives) {
 				await offerQueueAlternatives({
 					interaction,

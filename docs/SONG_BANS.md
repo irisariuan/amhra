@@ -8,7 +8,7 @@ case, full-width letters and extra spaces are ignored, and `*` stands for
 anything (`never gonna*up`). With no `*`, the pattern only has to appear in
 the title. A ban runs until a time, or for good.
 
-- `/play` refuses a banned song (and leaves banned songs out of a playlist).
+- `/play` refuses a banned song (and leaves banned songs out of a playlist, including the YouTube matches of a Spotify or Apple Music link).
 - `playResource` passes over a banned song when it comes up, and the sidecar
   is never armed with one.
 - Adding a ban stops it where it is playing now.
