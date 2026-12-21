@@ -371,7 +371,8 @@ export async function handleSongInterruption(
 			if (!player.native) return 501;
 			const track = addTrack(guildId, player.channel, {
 				...data.detail,
-				volume: data.detail.volume === undefined ? undefined : percent(data.detail.volume),
+				// Held under the server's cap, as every other volume is
+				volume: data.detail.volume === undefined ? undefined : cappedVolume(guildId, percent(data.detail.volume)),
 			});
 			if (!track) return 422;
 			dcb.log(`Added queue ${track.queueId} in ${guildId} from dashboard`);
@@ -425,7 +426,8 @@ export async function handleSongInterruption(
 			const result = await queueOnTrack(guildId, url, {
 				track,
 				index,
-				volume: volume === undefined ? undefined : percent(volume),
+				// Only used for a new queue; held under the server's cap
+				volume: volume === undefined ? undefined : cappedVolume(guildId, percent(volume)),
 				gapMs,
 				loop,
 				channel: player.channel,
