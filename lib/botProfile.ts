@@ -194,3 +194,41 @@ export function refusal(status: number, body: Record<string, unknown>): ProfileR
 	const message = fieldMessage || (typeof body.message === "string" ? body.message : `HTTP ${status}`);
 	return new ProfileRefused(status, message, retryAfter);
 }
+
+/**
+ * Helpers' banner hashes, read over REST with each helper's own token: the
+ * gateway does not reliably carry banners. Kept a minute, and dropped as soon
+ * as the dashboard changes that helper's profile.
+ */
+const BANNER_TTL_MS = 60_000;
+const helperBanners = new Map<string, { hash: string | null; at: number }>();
+
+export async function helperBanner(
+	id: string,
+	token: string | null,
+	fetcher: typeof fetch = fetch,
+	now = Date.now(),
+): Promise<string | null> {
+	const cached = helperBanners.get(id);
+	if (cached && now - cached.at < BANNER_TTL_MS) return cached.hash;
+	if (!token) return null;
+	try {
+		const response = await fetcher("https://discord.com/api/v10/users/@me", {
+			headers: { Authorization: `Bot ${token}` },
+			signal: AbortSignal.timeout(5_000),
+		});
+		if (!response.ok) return cached?.hash ?? null;
+		const body = (await response.json()) as { banner?: string | null };
+		const hash = body.banner ?? null;
+		helperBanners.set(id, { hash, at: now });
+		return hash;
+	} catch {
+		// The page still loads; the banner just isn't shown this time
+		return cached?.hash ?? null;
+	}
+}
+
+/** Forget a helper's cached banner, after a change or on removal. */
+export function forgetHelperBanner(id: string) {
+	helperBanners.delete(id);
+}
