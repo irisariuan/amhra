@@ -26,6 +26,8 @@ export interface YouTubeVideo {
 	thumbnails: YouTubeThumbnail[];
 	/** How long ago it was uploaded, as search shows it ("3 weeks ago"). */
 	ago?: string;
+	/** YouTube marks it as for adults; only known from a video's own details, not from search. */
+	ageRestricted?: boolean;
 }
 
 export interface YouTubePlaylist {
@@ -197,6 +199,12 @@ export function cachedVideoTitle(url: string): string | null {
 	return videoInfos.peek(id)?.video_details.title ?? null;
 }
 
+/** A video's details if they were looked up lately, without asking YouTube. */
+export function cachedVideoDetails(url: string): YouTubeVideo | null {
+	const id = parseVideoId(url) ?? url;
+	return videoInfos.peek(id)?.video_details ?? null;
+}
+
 async function fetchVideoInfo(url: string): Promise<YouTubeVideoInfo> {
 	const info = await getYtdl().getInfo(url);
 	const details = info.videoDetails;
@@ -207,6 +215,7 @@ async function fetchVideoInfo(url: string): Promise<YouTubeVideoInfo> {
 			url: `${WATCH_URL}${details.id}`,
 			title: details.title,
 			durationInSec: details.lengthSeconds,
+			ageRestricted: details.isAgeRestricted === true,
 			channel: {
 				name: details.author.name,
 				url:

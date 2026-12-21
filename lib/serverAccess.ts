@@ -10,6 +10,7 @@ import { flagsFor, NO_FLAGS, type ServerActor } from "./serverSettingPlan";
  * Who a member is to their server's settings: an admin if Discord says they
  * are an Administrator (the owner always is), and whatever flags their roles
  * were given besides. Never a web admin: that is on the dashboard account.
+ * lib/moderation.ts keeps a copy, to stay off the database: change both.
  */
 export function memberActor(member: GuildMember): ServerActor {
 	return {
@@ -39,18 +40,20 @@ export async function accountActor(
 	return member ? memberActor(member) : { webAdmin: false, admin: false, flags: NO_FLAGS };
 }
 
-/** The server member a dashboard account is, through its linked Discord account. */
+/**
+ * The Discord member behind a dashboard account in a server, through its
+ * linked Discord account; null when there is none, or the bot is not there.
+ */
 export async function accountMember(
 	client: CustomClient,
 	account: Account,
 	guildId: string,
 ): Promise<GuildMember | null> {
 	if (account.type !== "web") return null;
-	const discordId = await getLinkedDiscordId(account.id);
-	if (!discordId) return null;
-	const guild = client.guilds.cache.get(guildId);
-	if (!guild) return null;
-	return guild.members.fetch(discordId).catch(() => null);
+	const discordId = await getLinkedDiscordId(account.id).catch(() => null);
+	const guild = discordId ? client.guilds.cache.get(guildId) : undefined;
+	if (!discordId || !guild) return null;
+	return guild.members.cache.get(discordId) ?? (await guild.members.fetch(discordId).catch(() => null));
 }
 
 /** The promise's value, or null once `ms` has passed without one. */

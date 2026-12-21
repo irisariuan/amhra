@@ -50,6 +50,24 @@ export interface ServerValues {
 	autoSkip?: boolean;
 	/** Start with radio on: suggest songs when the queue runs out. */
 	radio?: boolean;
+	/** Songs one person may have waiting in the queue at once; 0 for no limit. */
+	queueLimit?: number;
+	/** Longest song that may play, in minutes; 0 for no limit. */
+	maxSongMinutes?: number;
+	/** Only DJs skip, stop, disconnect, reorder, remove others' songs, change mix tracks or the volume; others vote to skip. */
+	djOnly?: boolean;
+	/** Share of listeners, in percent, whose votes skip a song; 0 skips at once. */
+	voteSkipPercent?: number;
+	/** Seconds one person waits between adding songs; 0 for none. */
+	playCooldownSec?: number;
+	/** The text channels commands work in; empty or unset, every channel. */
+	musicChannels?: string[];
+	/** Highest volume, in percent, anyone may set; unset for none. */
+	maxVolume?: number;
+	/** The text channel moderation events are posted in; unset, none. */
+	modLogChannel?: string;
+	/** Pass over songs YouTube marks as age-restricted. */
+	blockAgeRestricted?: boolean;
 	/** 24/7 mode: stay in voice and keep the radio going when nobody queues. */
 	alwaysOn?: boolean;
 	/** The voice channel 24/7 mode stays in; unset, wherever the bot is. */
@@ -79,15 +97,20 @@ export const SERVER_CHUNKS = {
 		label: "Starting choices",
 		description: "What every session starts with. Members can change these while they listen.",
 	},
+	moderation: {
+		label: "Moderation",
+		description: "Limits on what members queue, DJ rules, vote-skip, where commands work, blocking members and the moderation log.",
+	},
 } as const;
 export type ServerChunk = keyof typeof SERVER_CHUNKS;
 export const SERVER_CHUNK_KEYS = Object.keys(SERVER_CHUNKS) as ServerChunk[];
 
 /**
  * What a role can be given in a server: one flag per chunk, to change its
- * settings, and "roles", to change which roles hold which flags.
+ * settings; "dj", to skip, stop and set the volume when only DJs may; and
+ * "roles", to change which roles hold which flags.
  */
-export const ROLE_FLAGS = [...SERVER_CHUNK_KEYS, "roles"] as const;
+export const ROLE_FLAGS = [...SERVER_CHUNK_KEYS, "dj", "roles"] as const;
 export type RoleFlag = (typeof ROLE_FLAGS)[number];
 
 export function isRoleFlag(flag: unknown): flag is RoleFlag {
@@ -95,8 +118,13 @@ export function isRoleFlag(flag: unknown): flag is RoleFlag {
 }
 
 interface Spec {
-	/** "channel" is one of the server's voice channels, by id: a server's own level only. */
-	type: "boolean" | "integer" | "number" | "enum" | "channel";
+	/**
+	 * "channel" is one of the server's voice channels, by id; "textChannel" is one
+	 * text channel's id, "textChannels" a list of them. All belong to one server.
+	 */
+	type: "boolean" | "integer" | "number" | "enum" | "channel" | "textChannel" | "textChannels";
+	/** Means something only in one server, such as a channel: not set for every server. */
+	serverOnly?: boolean;
 	/** The chunk it is shown and permitted under */
 	chunk: ServerChunk;
 	label: string;
@@ -226,6 +254,78 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		description: "Start with radio on: suggest songs when the queue runs out. Members can still change it unless it is locked.",
 		builtin: false,
 	},
+	queueLimit: {
+		type: "integer",
+		chunk: "moderation",
+		label: "Songs per person in the queue",
+		description: "How many songs one person may have waiting at once. 0 is no limit. DJs are not limited.",
+		builtin: 0,
+		min: 0,
+		max: 500,
+	},
+	maxSongMinutes: {
+		type: "integer",
+		chunk: "moderation",
+		label: "Longest song (minutes)",
+		description: "Songs longer than this are not added, and are passed over if they come up. 0 is no limit.",
+		builtin: 0,
+		min: 0,
+		max: 1440,
+	},
+	djOnly: {
+		type: "boolean",
+		chunk: "moderation",
+		label: "DJ only",
+		description: "Only DJs (roles given the DJ flag, and administrators) may stop, disconnect, change the volume, reorder the queue, remove others' songs, change the extra queues or skip at once. Others vote to skip.",
+		builtin: false,
+	},
+	voteSkipPercent: {
+		type: "integer",
+		chunk: "moderation",
+		label: "Vote-skip share (%)",
+		description: "How many of the listeners must vote before a song is skipped. 0 skips at once. Someone listening alone always skips at once. With others listening, at least two votes are needed.",
+		builtin: 50,
+		min: 0,
+		max: 100,
+	},
+	playCooldownSec: {
+		type: "integer",
+		chunk: "moderation",
+		label: "Wait between songs (seconds)",
+		description: "How long one person waits after adding a song before adding another. 0 is no wait. DJs do not wait.",
+		builtin: 0,
+		min: 0,
+		max: 3600,
+	},
+	musicChannels: {
+		type: "textChannels",
+		chunk: "moderation",
+		label: "Music channels",
+		description: "Commands and @mentions only work in these text channels. None chosen, they work everywhere. Administrators are not held to it.",
+		serverOnly: true,
+	},
+	maxVolume: {
+		type: "integer",
+		chunk: "moderation",
+		label: "Volume cap (%)",
+		description: "The highest volume anyone may set. Higher asks are turned down to it. Unset, there is no cap.",
+		min: 1,
+		max: 500,
+	},
+	modLogChannel: {
+		type: "textChannel",
+		chunk: "moderation",
+		label: "Moderation log channel",
+		description: "Where bans, blocks, refused songs, skips and AI decisions are posted. The dashboard keeps the log either way.",
+		serverOnly: true,
+	},
+	blockAgeRestricted: {
+		type: "boolean",
+		chunk: "moderation",
+		label: "Skip age-restricted songs",
+		description: "Pass over songs YouTube marks as age-restricted.",
+		builtin: false,
+	},
 	alwaysOn: {
 		type: "boolean",
 		chunk: "voice",
@@ -299,14 +399,26 @@ export interface ServerActor {
 
 export const NO_FLAGS: ReadonlySet<RoleFlag> = new Set();
 
-/** Whether they may change anything at all in the server. */
+/**
+ * Whether they may change anything at all in the server. The DJ flag alone
+ * does not count: it is for the player, and is often given widely.
+ */
 export function managesServer(actor: ServerActor) {
-	return actor.webAdmin || actor.admin || actor.flags.size > 0;
+	return actor.webAdmin || actor.admin || [...actor.flags].some((flag) => flag !== "dj");
 }
 
 /** Whether they may change the settings of a chunk, locks aside. */
 export function holdsChunk(actor: ServerActor, chunk: ServerChunk) {
 	return actor.webAdmin || actor.admin || actor.flags.has(chunk);
+}
+
+/**
+ * Whether they count as a DJ: skip, stop and set the volume when the server
+ * keeps those to DJs, and skip the queue limit and the wait between songs.
+ * Those who may change the server's moderation are DJs too.
+ */
+export function isDj(actor: ServerActor) {
+	return actor.webAdmin || actor.admin || actor.flags.has("dj") || actor.flags.has("moderation");
 }
 
 /** Whether they may change which roles hold which flags. */
@@ -332,6 +444,12 @@ export function mayChange(
 export function parseServerValue(key: ServerSettingKey, value: unknown) {
 	const spec = SERVER_SETTINGS[key];
 	if (spec.type === "boolean") return typeof value === "boolean" ? value : undefined;
+	if (spec.type === "textChannel") return typeof value === "string" && SNOWFLAKE.test(value) ? value : undefined;
+	if (spec.type === "textChannels") {
+		if (!Array.isArray(value) || value.length > MAX_CHANNELS) return undefined;
+		if (!value.every((id) => typeof id === "string" && SNOWFLAKE.test(id))) return undefined;
+		return [...new Set(value as string[])];
+	}
 	if (spec.type === "enum") {
 		return typeof value === "string" && spec.options?.includes(value) ? value : undefined;
 	}
@@ -363,6 +481,9 @@ export interface ServerPatch {
 /** A Discord id: digits only. Keeps anything else out of the stored lists. */
 const SNOWFLAKE = /^\d{5,25}$/;
 
+/** The most music channels a server may choose. */
+export const MAX_CHANNELS = 25;
+
 /**
  * The next stored level after `patch`, or why it may not be made.
  *
@@ -387,8 +508,8 @@ export function applyServerPatch(
 	for (const key of [...Object.keys(values), ...unset]) {
 		if (!isServerSettingKey(key)) return { error: `${key} is not a server setting`, status: 400 };
 		// Channels are one server's own: no id means the same channel in two servers
-		if (scope === "global" && SERVER_SETTINGS[key].type === "channel" && key in values) {
-			return { error: `${key} belongs to one server`, status: 400 };
+		if (scope === "global" && (SERVER_SETTINGS[key].serverOnly || SERVER_SETTINGS[key].type === "channel") && key in values) {
+			return { error: `${key} is set one server at a time`, status: 400 };
 		}
 		if (actor.webAdmin) continue;
 		if (!holdsChunk(actor, SERVER_SETTINGS[key].chunk)) {

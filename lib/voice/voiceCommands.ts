@@ -1,4 +1,5 @@
 import { loadingEmoji } from "../loadingEmoji";
+import { commandRefusal, logBlockRefused } from "../moderation";
 import { serverValue } from "../serverSetting";
 import {
 	escapeMarkdown,
@@ -574,6 +575,15 @@ async function handleUtterance(
 	// acts on what the earlier ones did.
 	for (const [index, intent] of intents.entries()) {
 		const last = index === intents.length - 1;
+		// Someone blocked from the bot is not obeyed by voice either, nor
+		// answered aloud (lib/moderation.ts)
+		const refusal = commandRefusal(guildId, userId, intent.command, intent.language, null, member);
+		if (refusal) {
+			logBlockRefused(guildId, userId, intent.command);
+			await channel?.send({ content: refusal, allowedMentions: { parse: [] } }).catch(() => {});
+			if (message) await waitingStatus?.settle();
+			return answered;
+		}
 		if (isSpoken(intent)) {
 			// Only a question at the end is listened back to: the bot has more
 			// to do after one in the middle.

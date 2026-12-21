@@ -67,6 +67,7 @@ import {
 	PersonalSettingUploadSchema,
 } from "./schema";
 import { handleSongInterruption } from "./songEdit";
+import { dashboardMember, registerModerationRoutes } from "./moderationRoutes";
 import { Language } from "../interaction";
 import { getAccountSetting } from "../db/accountSetting";
 import { applyPersonalPatch, fromAccountSetting, type PersonalPatch, personalReport } from "../personalSettings";
@@ -399,9 +400,14 @@ export async function initServer(client: CustomClient) {
 				);
 				return res.sendStatus(400);
 			}
-			return res.sendStatus(
-				await handleSongInterruption(client, parsed.data),
-			);
+			const account = getRequestAccount(res);
+			const who = account
+				? await dashboardMember(client, account, parsed.data.guildId)
+				: undefined;
+			const result = await handleSongInterruption(client, parsed.data, who);
+			// A moderation refusal says why, for the dashboard to show
+			if (typeof result !== "number") return res.status(result.status).json({ error: result.error });
+			return res.sendStatus(result);
 		},
 	);
 
@@ -506,6 +512,7 @@ export async function initServer(client: CustomClient) {
 	registerSongBanRoutes(app, client);
 	registerAiReviewRoutes(app, client);
 	registerPlayLimitRoutes(app, client);
+	registerModerationRoutes(app, client);
 	registerHelperRoutes(app, client);
 	registerBotProfileRoutes(app, client);
 	registerTicketRoutes(app);

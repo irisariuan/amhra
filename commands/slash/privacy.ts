@@ -144,7 +144,9 @@ export default {
 			if (!FORGET_TARGETS.includes(what)) return;
 			const deleted = forget(userId, what);
 			await interaction.reply({
-				content: languageText("privacy_forgot", language, { ...deleted }),
+				content:
+					languageText("privacy_forgot", language, { ...deleted }) +
+					(deleted.modLog ? `\n${languageText("privacy_forgot_modlog", language, { count: deleted.modLog })}` : ""),
 				flags: MessageFlags.Ephemeral,
 			});
 			return;
@@ -194,7 +196,10 @@ export default {
 										: "privacy_deleted_account",
 								language,
 								{ listens: deleted.listens, uses: deleted.uses, clips: deleted.clips },
-							),
+							) +
+							(deleted.modLog
+								? `\n${languageText("privacy_forgot_modlog", language, { count: deleted.modLog })}`
+								: ""),
 					components: [],
 				})
 				.catch(() => {});

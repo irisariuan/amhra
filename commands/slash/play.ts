@@ -36,6 +36,9 @@ import { banUntilText, songBanFor, songFacts } from "../../lib/songBan";
 import type { FoundBan } from "../../lib/songBanPlan";
 import { reportFound } from "../../lib/voice/voiceInteraction";
 import { queueOf, queueOption, queueRefusal, respondQueues } from "../../lib/voice/queueOption";
+import { addAllowance, guildMemberOf, memberIsDj, noteAdded, tooLongHere } from "../../lib/moderation";
+import { modLog } from "../../lib/modLog";
+import { guildQueues } from "../../lib/voice/core";
 
 const setting = readSetting();
 
@@ -112,11 +115,29 @@ export default {
 		if ((wantsHelper || scopedHelper(interaction.guild.id)) && queue !== null && queue !== 1) {
 			return interaction.reply({ content: languageText("helper_one_queue", language) });
 		}
+		// The server's limits on how much one person queues, and how often
+		// (lib/moderation.ts). DJs are held to neither.
+		const dj = memberIsDj(guildMemberOf(interaction.guild, interaction.user));
+		const allowance = addAllowance(
+			interaction.guild.id,
+			interaction.user.id,
+			dj,
+			guildQueues(client, interaction.guild.id),
+			language,
+		);
+		if ("refusal" in allowance) {
+			return interaction.reply({ content: allowance.refusal, allowedMentions: { parse: [] } });
+		}
+		// Marked now, before the search, so /play sent several times at once
+		// does not get past the wait; taken back if nothing is added
+		const unmark = noteAdded(interaction.guild.id, interaction.user.id);
+		let added = false;
 		//prevent error caused by long response time
 
 		await interaction.deferReply();
 
 		if (!interaction.member || !("voice" in interaction.member)) {
+			unmark();
 			return interaction.editReply(misc.errorMessageObj(language));
 		}
 
@@ -129,6 +150,7 @@ export default {
 				await joinHelperVoice(voiceChannel);
 			} catch (error) {
 				globalApp.warn(`No helper could join ${voiceChannel.id}: ${(error as Error).message}`);
+				unmark();
 				return interaction.editReply(languageText("no_free_helper", language));
 			}
 		}
@@ -147,6 +169,7 @@ export default {
 		);
 
 		if (!player || !connection) {
+			unmark();
 			throw new Error("Execution Error");
 		}
 		connection.subscribe(player);
@@ -190,6 +213,18 @@ export default {
 			};
 			// Said under the reply when a playlist had banned songs left out
 			let banNote = "";
+			const by = interaction.user.id;
+			const maxMinutes = serverValue(guildId, "maxSongMinutes") ?? 0;
+			const longFor = (seconds: number | null | undefined) => tooLongHere(guildId, seconds);
+			const refuseLong = (title: string, url: string) => {
+				player.startFailed(interaction.user.id);
+				modLog(guildId, "too_long", { userId: by, title, url });
+				return interaction.editReply({
+					content: languageText("song_too_long", language, { title, max: maxMinutes }),
+					flags: ["SuppressEmbeds"],
+					allowedMentions: { parse: [] },
+				});
+			};
 			// Checked before the video case: a link shared from an open playlist is a
 			// watch URL carrying `list=`, and reading it as a single video would
 			// queue one song where the whole set was asked for
@@ -224,10 +259,25 @@ export default {
 					return interaction.editReply(languageText("song_ban_playlist_all", language));
 				}
 				if (leftOut) banNote = `\n${languageText("song_ban_playlist_some", language, { count: leftOut })}`;
+				// Too long for the server, then more than their share of the queue
+				const short = allowed.filter((v) => !longFor(v.durationInSec));
+				if (!short.length) {
+					player.startFailed(interaction.user.id);
+					return interaction.editReply(languageText("song_too_long_playlist_all", language, { max: maxMinutes }));
+				}
+				if (short.length < allowed.length) {
+					banNote += `\n${languageText("song_too_long_playlist_some", language, { count: allowed.length - short.length, max: maxMinutes })}`;
+				}
+				const taken = Number.isFinite(allowance.room) ? short.slice(0, allowance.room) : short;
+				if (taken.length < short.length) {
+					banNote += `\n${languageText("queue_limit_playlist_some", language, { count: short.length - taken.length, max: serverValue(guildId, "queueLimit") ?? 0 })}`;
+				}
 				player.bulkAddToQueue(
-					allowed.map((v) => v.url),
+					taken.map((v) => v.url),
 					false,
 					next ? 0 : undefined,
+					undefined,
+					by,
 				);
 				resultUrl = playlist.url;
 				resultTitle = playlist.title;
@@ -264,8 +314,9 @@ export default {
 				const info = await getVideoInfo(input).catch(() => null);
 				const found = bannedFor(input, info?.video_details.title);
 				if (found) return refuseBanned(found, info?.video_details.title ?? input);
+				if (longFor(info?.video_details.durationInSec)) return refuseLong(info?.video_details.title ?? input, input);
 				resultUrl = input;
-				player.addToQueue(resultUrl, false, next ? 0 : undefined);
+				player.addToQueue(resultUrl, false, next ? 0 : undefined, true, by);
 
 				// searching on YouTube
 			} else {
@@ -276,6 +327,7 @@ export default {
 				if (cached?.isVideo()) {
 					const found = bannedFor(cached.value.url, cached.value.title);
 					if (found) return refuseBanned(found, cached.value.title);
+					if (longFor(cached.value.durationInSec)) return refuseLong(cached.value.title, cached.value.url);
 					resultUrl = cached.value.url;
 					resultTitle = cached.value.title;
 				} else {
@@ -287,17 +339,22 @@ export default {
 						);
 					}
 					// The best hit that may be played here
-					const pick = query.find((video) => !bannedFor(video.url, video.title));
-					if (!pick) return refuseBanned(bannedFor(query[0].url, query[0].title)!, query[0].title);
+					const playable = (video: YouTubeVideo) => !bannedFor(video.url, video.title) && !longFor(video.durationInSec);
+					const pick = query.find(playable);
+					if (!pick) {
+						const banned = bannedFor(query[0].url, query[0].title);
+						return banned ? refuseBanned(banned, query[0].title) : refuseLong(query[0].title, query[0].url);
+					}
 					client.cache.set(input, pick, "video");
 					resultUrl = pick.url;
 					resultTitle = pick.title;
-					searchResults = query.filter((video) => !bannedFor(video.url, video.title));
+					searchResults = query.filter(playable);
 				}
-				player.addToQueue(resultUrl, false, next ? 0 : undefined);
+				player.addToQueue(resultUrl, false, next ? 0 : undefined, true, by);
 				alternatives = { results: searchResults, chosenUrl: resultUrl };
 			}
 
+			added = true;
 			if (resultTitle) {
 				reportFound(interaction, { title: resultTitle, queued: player.isPlaying, next });
 			}
@@ -411,6 +468,8 @@ export default {
 		} catch (e) {
 			player.startFailed(interaction.user.id);
 			throw e;
+		} finally {
+			if (!added) unmark();
 		}
 	},
 } as Command<SlashCommandBuilder>;

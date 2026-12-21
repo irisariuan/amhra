@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agree } from "../lib/agreement";
 import { exportUserData, forget, privacyReport, setPrivacy } from "../lib/privacy";
+import { flushModLog, modLog, useModLogDir } from "../lib/modLog";
 import {
 	clipOwner,
 	clipsToDrop,
@@ -29,6 +30,7 @@ useUserSettingFile(join(dir, "users.json"));
 useUsageFile(join(dir, "usage.json"));
 useHistoryFile(join(dir, "listens.json"));
 useClipsDir(clips);
+useModLogDir(join(dir, "modLog"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("privacy choices", () => {
@@ -187,14 +189,18 @@ describe("report, export and forget", () => {
 	});
 
 	test("the export holds everything", () => {
+		modLog("1000001", "skipped", { userId: "300" });
+		flushModLog();
 		const data = exportUserData("300");
+		expect(data.moderationLog.map((entry) => entry.kind)).toEqual(["skipped"]);
 		expect(data.userId).toBe("300");
 		expect(data.listenHistory).toHaveLength(1);
 		expect(data.usageHistory).toHaveLength(1);
 	});
 
 	test("forgetting all deletes it and keeps the choices", () => {
-		expect(forget("300", "all")).toEqual({ listens: 1, uses: 1, clips: 0 });
+		expect(forget("300", "all")).toEqual({ listens: 1, uses: 1, clips: 0, modLog: 1 });
+		expect(exportUserData("300").moderationLog).toEqual([]);
 		expect(listensOf("300")).toEqual([]);
 		expect(privacyReport("300").choices.usageHistory).toBe(true);
 	});
@@ -216,6 +222,16 @@ describe("forgetPerson", () => {
 		expect(deleted.listens).toBeGreaterThan(0);
 		expect(listensOf("del-1")).toHaveLength(0);
 		expect(userSetting("del-1")).toEqual({});
+	});
+
+	test("deletes the moderation log entries about them, like forget everything", async () => {
+		const { forgetPerson } = await import("../lib/privacy");
+		const { modLogOf } = await import("../lib/modLog");
+		modLog("1000002", "skipped", { userId: "del-3" });
+		flushModLog();
+		expect(modLogOf("del-3")).toHaveLength(1);
+		expect(forgetPerson("del-3").modLog).toBe(1);
+		expect(modLogOf("del-3")).toHaveLength(0);
 	});
 
 	test("keeps what they turned off, so deleting never turns collection back on", async () => {

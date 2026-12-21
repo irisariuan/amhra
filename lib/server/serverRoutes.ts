@@ -66,6 +66,22 @@ export const storeId = (id: string) => (id === "global" ? GLOBAL_SERVER_ID : id)
 
 const settingJson = () => readSetting() as unknown as Record<string, unknown>;
 
+/**
+ * The server's text channels, for the channel settings: only to those who may
+ * change them, and of those only the channels they can see themselves.
+ * `viewer` is the member behind the account; administrators see every channel.
+ */
+function textChannelsFor(guild: Guild | undefined, actor: ServerActor, viewer: GuildMember | null) {
+	if (!guild || !holdsChunk(actor, "moderation")) return [];
+	const everything = actor.webAdmin || actor.admin;
+	if (!everything && !viewer) return [];
+	return guild.channels.cache
+		.filter((channel) => channel.isTextBased() && !channel.isThread() && !channel.isVoiceBased())
+		.filter((channel) => everything || !!channel.permissionsFor(viewer!)?.has(PermissionFlagsBits.ViewChannel))
+		.sort((a, b) => ("position" in a && "position" in b ? a.position - b.position : 0))
+		.map((channel) => ({ id: channel.id, name: channel.name }));
+}
+
 /** Everything the dashboard draws one server's settings page from. */
 function serverView(client: CustomClient, id: string, actor: ServerActor, viewer: GuildMember | null) {
 	const scope = id === "global" ? "global" : "server";
@@ -127,6 +143,8 @@ function serverView(client: CustomClient, id: string, actor: ServerActor, viewer
 					.sort((a, b) => b.position - a.position)
 					.map((role) => ({ id: role.id, name: role.name, color: role.hexColor }))
 			: [],
+		// The server's text channels, for the channel settings
+		guildChannels: textChannelsFor(guild, actor, viewer),
 		// The voice channels this person may pick from, for settings that pick one (24/7 mode)
 		voiceChannels: guild
 			? guild.channels.cache
@@ -220,12 +238,13 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 	const jsonParser = bodyParser.json();
 
 	const actorFor = (res: Response, id: string) => serverActorFor(client, res, id);
-
 	// Who the account is in the server, where the actor alone does not say
-	// enough: which channels a member who is no admin may see
+	// enough: which channels (text for moderation, voice for 24/7) a member
+	// who is no admin may see. Holding neither chunk, no channel list is drawn.
 	const viewerFor = async (res: Response, id: string, actor: ServerActor) => {
 		const account = getRequestAccount(res);
 		if (!account || id === "global" || actor.webAdmin || actor.admin) return null;
+		if (!holdsChunk(actor, "moderation") && !holdsChunk(actor, "voice")) return null;
 		return accountMember(client, account, id);
 	};
 

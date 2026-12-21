@@ -17,6 +17,7 @@ import { clipKeepDays, clipsOf, forgetClips, sweepClips, syncClipConsent } from 
 import { collectsWakeClips, voiceCommandsAllowed } from "./voice/voiceSetting";
 import { isAmhraUser, voiceUsersChanged } from "./agreement";
 import { readSetting } from "./setting";
+import { forgetModLog, modLogOf } from "./modLog";
 import { pruneLogs } from "./log/prune";
 
 /**
@@ -34,6 +35,8 @@ export interface Forgotten {
 	listens: number;
 	uses: number;
 	clips: number;
+	/** Moderation log entries about them, deleted with everything else */
+	modLog?: number;
 }
 
 /** Delete what was kept about them. Their choices stay as they are. */
@@ -43,14 +46,16 @@ export function forget(userId: string, what: ForgetTarget): Forgotten {
 		listens: all || what === "listenHistory" ? forgetListens(userId) : 0,
 		uses: all || what === "usageHistory" ? forgetUsage(userId) : 0,
 		clips: all || what === "wakeClips" ? forgetClips(userId) : 0,
+		...(all ? { modLog: forgetModLog(userId) } : {}),
 	};
 }
 
 /**
  * Forget everything about them and their other choices too: what `/privacy
  * delete-account` does on the bot's side. Their settings go, except what they
- * turned off: deleting an account must never turn collection back on. Lines
- * in the bot's log go within 30 days.
+ * turned off: deleting an account must never turn collection back on. Like
+ * `forget(userId, "all")`, it deletes the moderation log entries about them.
+ * Lines in the bot's log go within 30 days.
  */
 export function forgetPerson(userId: string): Forgotten {
 	const deleted = forget(userId, "all");
@@ -147,6 +152,8 @@ export function exportUserData(userId: string, now = Date.now()) {
 		listenHistory: listensOf(userId),
 		usageHistory: usageOf(userId, now),
 		wakeClips: clipsOf(userId),
+		/** What the servers' moderation logs note about them (lib/modLog.ts), kept 30 days */
+		moderationLog: modLogOf(userId, now),
 	};
 }
 
