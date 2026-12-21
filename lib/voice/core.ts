@@ -68,7 +68,7 @@ import {
 import { nativeFetchReady } from "./nativeFetch";
 import { helperPlayers } from "../fleet/players";
 import { scopedChannel } from "../fleet/scope";
-import { markUsed } from "./cache";
+import { TooLargeToCacheError, markUsed } from "./cache";
 
 const setting = readSetting();
 
@@ -414,8 +414,9 @@ export async function getVideoInfo(
  * The sidecar reads the cache file itself, so there is no stream to build, no
  * demuxer to run and no buffer to hold here — only the track's details, the
  * segments, and the cache id it should be asked to play. What this does do is
- * make sure the file exists first, unless caching is off: then the sidecar
- * downloads the track itself, and nothing touches the cache.
+ * make sure the file exists first, unless caching is off or the track is over
+ * `DIRECT_STREAM_OVER_MB`: then the sidecar downloads the track itself, and
+ * nothing touches the cache.
  */
 async function createNativeResource(
 	url: string,
@@ -426,8 +427,13 @@ async function createNativeResource(
 	const id = getYouTubeVideoId(url);
 	if (!id) return null;
 	if (!nativeNoCache()) {
-		await nativeFetchReady(id, skipCache);
-		await markUsed(id);
+		try {
+			await nativeFetchReady(id, skipCache);
+			await markUsed(id);
+		} catch (error) {
+			// Too big to cache: the sidecar streams it instead, see nativePlay.
+			if (!(error instanceof TooLargeToCacheError)) throw error;
+		}
 	}
 
 	const segments = await getSegments(id, [SegmentCategory.MusicOffTopic]);

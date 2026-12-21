@@ -3,7 +3,15 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dcb, globalApp } from "../misc";
 import { readSetting } from "../setting";
-import { cacheDir, isCached, tempMusicPath } from "./cache";
+import {
+	TooLargeToCacheError,
+	cacheDir,
+	directStreamLimit,
+	isCached,
+	markOversized,
+	oversizedBytes,
+	tempMusicPath,
+} from "./cache";
 import { nativeBinary } from "./nativeBinary";
 
 /**
@@ -87,6 +95,10 @@ export function nativeFetch(
 	const binary = nativeFetchBin.path();
 	const args = [id, "--cache-dir", cacheDir()];
 	if (force) args.push("--force");
+	// Over this, the fetcher checks the size and stops before downloading, so
+	// the track can be streamed instead of filling the cache.
+	const limit = directStreamLimit();
+	if (limit !== null) args.push("--max-bytes", String(limit));
 	// The client ladder is compiled into the binary, so a client YouTube
 	// retires would otherwise need a rebuild to replace. Handing the fetcher an
 	// operator file when one exists makes that a JSON edit and a restart, which
@@ -122,12 +134,28 @@ export function nativeFetch(
 			// The last line of stdout is the result object; anything before it
 			// is not ours to interpret.
 			const line = stdout.trim().split("\n").at(-1) ?? "";
-			let parsed: (NativeFetchResult & { ok: boolean; error?: string }) | null =
-				null;
+			let parsed:
+				| (NativeFetchResult & {
+						ok: boolean;
+						error?: string;
+						tooLarge?: boolean;
+						limit?: number;
+				  })
+				| null = null;
 			try {
 				parsed = JSON.parse(line);
 			} catch {
 				parsed = null;
+			}
+
+			if (parsed?.tooLarge && typeof parsed.bytes === "number") {
+				markOversized(id, parsed.bytes);
+				dcb.log(
+					`Native fetch: ${id} is ${parsed.bytes} bytes, over the cache limit; it will be streamed`,
+				);
+				return reject(
+					new TooLargeToCacheError(id, parsed.bytes, parsed.limit ?? limit ?? 0),
+				);
 			}
 
 			if (code !== 0 || !parsed?.ok) {
@@ -152,9 +180,13 @@ export function nativeFetch(
 	// Failures are reported by whoever awaits the promise; this keeps an
 	// unawaited prefetch from surfacing as an unhandled rejection.
 	promise.catch(() => {});
-	promise.finally(() => {
-		if (inFlight.get(id)?.promise === promise) inFlight.delete(id);
-	});
+	// `finally` hands back a promise of its own that rejects with the same
+	// error; a too-large track now makes that routine, so it is handled too.
+	promise
+		.finally(() => {
+			if (inFlight.get(id)?.promise === promise) inFlight.delete(id);
+		})
+		.catch(() => {});
 
 	inFlight.set(id, { promise, kill: () => child.kill("SIGTERM") });
 	return promise;
@@ -172,6 +204,12 @@ export async function nativeFetchReady(
 	force = false,
 ): Promise<NativeFetchResult | null> {
 	if (!force && isCached(id)) return null;
+	// Already known to be too big: asking again would only repeat the check.
+	const known = oversizedBytes(id);
+	const limit = directStreamLimit();
+	if (known !== null && limit !== null && known > limit) {
+		throw new TooLargeToCacheError(id, known, limit);
+	}
 
 	const promise = nativeFetch(id, force);
 	const temp = tempMusicPath(id);

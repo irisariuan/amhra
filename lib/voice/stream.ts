@@ -16,8 +16,12 @@ import { pipeline } from "node:stream/promises";
 import { getYouTubeVideoId } from "../youtube";
 import { dcb, globalApp } from "../misc";
 import {
+	TooLargeToCacheError,
+	directStreamLimit,
 	dropCached,
 	isCached,
+	markOversized,
+	streamsDirect,
 	markUsed,
 	migrateLastUsedRecord,
 	musicPath,
@@ -135,6 +139,8 @@ export async function prefetch(url: string, force = false) {
 	// played; filling the cache ahead of it would be the one thing asked not
 	// to happen.
 	if (nativeVoiceActive() && nativeNoCache()) return;
+	// Too large to cache: it is streamed when it plays, and not before.
+	if (streamsDirect(id) && !force) return;
 
 	// The native fetcher owns its own de-duplication and writes straight to the
 	// cache, so a prefetch is only a nudge: nothing here holds the audio.
@@ -181,7 +187,29 @@ export async function prefetch(url: string, force = false) {
 	// Collect data chunks for in-memory caching
 	const data: (string | Buffer)[] = [];
 	rawOutputStream.pipe(writeStream);
-	rawOutputStream.on("data", (chunk) => {
+	// yt-dlp does not say how big the file is before it sends it, so the
+	// cache limit is applied as the bytes arrive: past it, the copy on disk and
+	// in memory are dropped and the track carries on playing as a plain stream.
+	const limit = directStreamLimit();
+	let received = 0;
+	let uncached = false;
+	rawOutputStream.on("data", (chunk: Buffer) => {
+		if (uncached) return;
+		received += chunk.length;
+		if (limit !== null && received > limit) {
+			uncached = true;
+			dcb.log(
+				`Download of ${id} passed the ${limit} byte cache limit; streaming it without caching`,
+			);
+			markOversized(id, received);
+			rawOutputStream.unpipe(writeStream);
+			writeStream.end();
+			data.length = 0;
+			// Later plays start their own stream rather than joining this one,
+			// which no longer has the start of the track to hand them.
+			if (streams.get(id)?.rawStream === rawOutputStream) streams.delete(id);
+			return;
+		}
 		data.push(chunk);
 	});
 	
@@ -209,6 +237,10 @@ export async function prefetch(url: string, force = false) {
 			err(error);
 		};
 		writeStream.on("close", async () => {
+			if (uncached) {
+				await unlink(tempMusicPath(id)).catch(() => {});
+				return resolve();
+			}
 			streams.delete(id);
 			const temp = tempMusicPath(id);
 			if (!existsSync(temp)) {
@@ -564,11 +596,21 @@ export async function createYtDlpStream(
 	const id = getYouTubeVideoId(url);
 	if (!id) throw new Error(`Invalid YouTube video URL: ${url}`);
 
+	// Known to be too large to cache: straight from YouTube, nothing kept.
+	if (streamsDirect(id)) return await directYtDlpStream(id);
+
 	// The native path never keeps audio in memory. The download writes the
 	// cache file and playback follows it, so a second listener joining mid
 	// download reads the same file rather than a second copy of the bytes.
 	if (useNativeFetch()) {
-		await nativeFetchReady(id, force);
+		try {
+			await nativeFetchReady(id, force);
+		} catch (error) {
+			if (error instanceof TooLargeToCacheError) {
+				return await directYtDlpStream(id);
+			}
+			throw error;
+		}
 		await markUsed(id);
 		const stream = openCacheStream(id, true);
 		if (!stream) throw new Error(`No cache file to play for ${id}`);
@@ -628,6 +670,50 @@ export async function createYtDlpStream(
 		throw new Error(`Stream not found or not readable: ${id}`);
 	}
 	return copiedStream;
+}
+
+/**
+ * Stream a track from yt-dlp straight to the player, for one too large to
+ * cache. Nothing is written to disk and nothing is kept in memory for a second
+ * listener: each play is its own download.
+ */
+async function directYtDlpStream(id: string): Promise<Readable> {
+	dcb.log(`Streaming without caching: ${id}`);
+	const child = spawn(
+		"yt-dlp",
+		[
+			`https://www.youtube.com/watch?v=${id}`,
+			"--format",
+			"bestaudio",
+			"-q",
+			"--no-playlist",
+			"--force-ipv4",
+			"-o",
+			"-",
+		],
+		{ stdio: ["ignore", "pipe", "pipe"] },
+	);
+	let stderr = "";
+	child.stderr.on("data", (chunk: Buffer) => {
+		stderr += chunk.toString();
+	});
+	child.on("error", (error) =>
+		globalApp.err(`Failed to run yt-dlp for ${id}`, error),
+	);
+	child.on("close", (code) => {
+		if (code !== 0 && code !== null) {
+			globalApp.err(
+				`Direct stream of ${id} ended with exit ${code}${
+					stderr.trim() ? `: ${stderr.trim().split("\n").at(-1)}` : ""
+				}`,
+			);
+		}
+	});
+	// Stopping playback destroys the stream; the download goes with it.
+	child.stdout.on("close", () => {
+		if (child.exitCode === null && !child.killed) child.kill("SIGTERM");
+	});
+	return child.stdout;
 }
 
 async function getFileCachedStream(id: string) {

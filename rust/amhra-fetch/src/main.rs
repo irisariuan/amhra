@@ -7,7 +7,11 @@
 //! ```text
 //! amhra-fetch <url|video-id> [--cache-dir DIR] [--profiles FILE]
 //!                            [--chunk-size BYTES] [--concurrency N]
-//!                            [--no-fallback] [--force] [--quiet]
+//!                            [--max-bytes BYTES] [--no-fallback] [--force]
+//!                            [--quiet]
+//!
+//! With `--max-bytes`, a track larger than that is not downloaded: the result
+//! is `{"ok":false,"tooLarge":true,"bytes":N,"limit":N,"error":"..."}`.
 //! ```
 
 use std::path::PathBuf;
@@ -18,8 +22,8 @@ use amhra_fetch::{FetchOptions, FetchResult, download::DownloadOptions};
 fn usage() -> ! {
 	eprintln!(
 		"usage: amhra-fetch <url|video-id> [--cache-dir DIR] [--profiles FILE]\n\
-		 \x20                  [--chunk-size BYTES] [--concurrency N] [--no-fallback]\n\
-		 \x20                  [--force] [--quiet]"
+		 \x20                  [--chunk-size BYTES] [--concurrency N] [--max-bytes BYTES]\n\
+		 \x20                  [--no-fallback] [--force] [--quiet]"
 	);
 	std::process::exit(2)
 }
@@ -38,6 +42,7 @@ fn parse_args() -> Args {
 	let mut allow_fallback = true;
 	let mut force = false;
 	let mut quiet = false;
+	let mut max_bytes: Option<u64> = None;
 
 	let mut args = std::env::args().skip(1);
 	while let Some(arg) = args.next() {
@@ -56,6 +61,9 @@ fn parse_args() -> Args {
 			}
 			"--attempts" => {
 				download.attempts = value("--attempts").parse().unwrap_or_else(|_| usage())
+			}
+			"--max-bytes" => {
+				max_bytes = Some(value("--max-bytes").parse().unwrap_or_else(|_| usage()))
 			}
 			"--no-fallback" => allow_fallback = false,
 			"--force" => force = true,
@@ -76,7 +84,7 @@ fn parse_args() -> Args {
 
 	Args {
 		input: input.unwrap_or_else(|| usage()),
-		options: FetchOptions { cache_dir, profiles, download, allow_fallback, force },
+		options: FetchOptions { cache_dir, profiles, download, allow_fallback, force, max_bytes },
 		quiet,
 	}
 }
@@ -148,6 +156,15 @@ async fn main() -> ExitCode {
 			}
 			println!("{}", as_json(&result));
 			ExitCode::SUCCESS
+		}
+		Err(amhra_fetch::FetchError::TooLarge { bytes, limit }) => {
+			if !args.quiet {
+				eprintln!("too large to cache: {bytes} bytes, limit {limit}");
+			}
+			println!(
+				"{{\"ok\":false,\"tooLarge\":true,\"bytes\":{bytes},\"limit\":{limit},\"error\":\"too large to cache\"}}"
+			);
+			ExitCode::FAILURE
 		}
 		Err(error) => {
 			let message = serde_json::to_string(&error.to_string())

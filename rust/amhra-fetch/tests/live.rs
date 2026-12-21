@@ -42,6 +42,31 @@ async fn a_profile_still_yields_a_direct_opus_url() {
 
 #[tokio::test]
 #[ignore = "talks to YouTube"]
+async fn a_track_over_the_size_limit_is_refused_before_downloading() {
+	let cache = scratch_dir("too-large");
+	tokio::fs::create_dir_all(&cache).await.expect("scratch dir");
+
+	let options = amhra_fetch::FetchOptions {
+		cache_dir: cache.clone(),
+		profiles: None,
+		download: Default::default(),
+		allow_fallback: false,
+		force: true,
+		max_bytes: Some(1024),
+	};
+	let error = amhra_fetch::fetch(VIDEO, &options, |_, _| {}).await.expect_err("over the limit");
+	assert!(
+		matches!(error, amhra_fetch::FetchError::TooLarge { bytes, limit: 1024 } if bytes > 1024),
+		"{error}"
+	);
+	let paths = amhra_fetch::download::CachePaths::new(&cache, VIDEO);
+	assert!(!paths.music.exists() && !paths.temp_music.exists(), "nothing written");
+
+	tokio::fs::remove_dir_all(&cache).await.ok();
+}
+
+#[tokio::test]
+#[ignore = "talks to YouTube"]
 async fn a_full_fetch_produces_a_playable_indexed_file() {
 	let cache = scratch_dir("fetch");
 	tokio::fs::create_dir_all(&cache).await.expect("scratch dir");
@@ -52,6 +77,7 @@ async fn a_full_fetch_produces_a_playable_indexed_file() {
 		download: Default::default(),
 		allow_fallback: false,
 		force: true,
+		max_bytes: None,
 	};
 	let result = amhra_fetch::fetch(VIDEO, &options, |_, _| {}).await.expect("fetch succeeds");
 
@@ -96,6 +122,7 @@ async fn two_fetches_of_one_track_do_not_trip_over_each_other() {
 		download: Default::default(),
 		allow_fallback: false,
 		force: true,
+		max_bytes: None,
 	};
 	let (first, second) = tokio::join!(
 		amhra_fetch::fetch(VIDEO, &options, |_, _| {}),

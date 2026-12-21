@@ -92,6 +92,12 @@ export interface Setting {
 	 */
 	NATIVE_NO_CACHE?: boolean;
 	/**
+	 * Play a track without caching it when its file is larger than this many
+	 * MB: it streams straight into voice and nothing is written to disk. A
+	 * track already in the cache still plays from there. 0 or unset is off.
+	 */
+	DIRECT_STREAM_OVER_MB?: number;
+	/**
 	 * Overlap between one track and the next, in milliseconds. Zero is a hard
 	 * cut. Only the Rust voice path can blend; the legacy path ignores it.
 	 */
