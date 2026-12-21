@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { parse } from "dotenv";
 import {
 	envValue,
+	envValueProblem,
 	isHost,
 	isHttpUrl,
 	isSnowflake,
@@ -88,6 +89,34 @@ describe(".env writing", () => {
 		}
 	});
 
+	test("values that cannot read back the same are refused, not written", () => {
+		// Bun expands `$` even inside single quotes, and dotenv keeps its `\$`
+		// escape as written, so no form reads back the same under both.
+		for (const value of ["c$d", "'$x'", "a${b}c", `it's "a" \`b\``]) {
+			expect(envValueProblem(value)).toBeString();
+			expect(() => envValue(value)).toThrow();
+			expect(() => mergeEnv("", { TOKEN: value })).toThrow();
+		}
+		expect(envValueProblem(`say "hi" it's`)).toBeUndefined();
+		expect(envValueProblem("plain.token-value_1")).toBeUndefined();
+	});
+
+	test("written values read back the same under Bun's own .env loader", () => {
+		const cwd = mkdtempSync(join(dir, "bun-env-"));
+		const values = ["a b", "x#y", "it's", `say "hi" it's`, "back\\slash"];
+		writeFileSync(
+			join(cwd, ".env"),
+			values.map((value, i) => `K${i}=${envValue(value)}`).join("\n"),
+		);
+		const script = join(cwd, "print.ts");
+		writeFileSync(
+			script,
+			`console.log(JSON.stringify(${JSON.stringify(values.map((_, i) => `K${i}`))}.map((k) => process.env[k])));`,
+		);
+		const result = Bun.spawnSync([process.execPath, script], { cwd, env: {} });
+		expect(JSON.parse(result.stdout.toString())).toEqual(values);
+	});
+
 	test("the file is readable by its owner only, also when it existed", () => {
 		if (process.platform === "win32") return;
 		const path = join(dir, ".env");
@@ -95,5 +124,34 @@ describe(".env writing", () => {
 		writeEnv(path, { TOKEN: "t" });
 		expect(statSync(path).mode & 0o777).toBe(0o600);
 		expect(readFileSync(path, "utf8")).toBe("OTHER=1\nTOKEN=t\n");
+	});
+});
+
+describe("tool exit codes", () => {
+	const dir = mkdtempSync(join(tmpdir(), "amhra-runtool-"));
+	afterAll(() => rmSync(dir, { recursive: true, force: true }));
+	const shared = join(import.meta.dir, "..", "tools", "shared.ts");
+
+	// lib/voice/stream.ts, which the commands load, ends the process with 64
+	// from `beforeExit`; the tools must still exit with their own code.
+	function exitCodeOf(body: string) {
+		const script = join(dir, `tool-${Math.random().toString(36).slice(2)}.ts`);
+		writeFileSync(
+			script,
+			`import { runTool } from ${JSON.stringify(shared)};
+process.on("beforeExit", () => process.exit(64));
+runTool(async () => { ${body} });`,
+		);
+		return Bun.spawnSync([process.execPath, script], { cwd: dir }).exitCode;
+	}
+
+	test("0 when the tool finishes, 1 on an error, 130 on Ctrl+C", () => {
+		expect(exitCodeOf("")).toBe(0);
+		expect(exitCodeOf(`throw new Error("no");`)).toBe(1);
+		expect(
+			exitCodeOf(
+				`const e = new Error("x"); e.name = "ExitPromptError"; throw e;`,
+			),
+		).toBe(130);
 	});
 });

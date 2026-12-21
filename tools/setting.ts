@@ -8,6 +8,7 @@ import {
 	isHost,
 	isHttpUrl,
 	isSnowflake,
+	envValueProblem,
 	parseLogFiles,
 	parsePositive,
 	parseWholeNumber,
@@ -62,11 +63,16 @@ runTool(async () => {
 
 	// Tokens are typed into a masked prompt so they do not stay on screen or
 	// in a terminal recording.
-	secrets.TOKEN = await password({
-		message: "Bot token",
-		mask: "*",
-		validate: (v) => v.trim().length > 0 || "The bot token is required",
-	});
+	secrets.TOKEN = (
+		await password({
+			message: "Bot token",
+			mask: "*",
+			validate: (v) =>
+				v.trim().length > 0
+					? (envValueProblem(v.trim()) ?? true)
+					: "The bot token is required",
+		})
+	).trim();
 	setting.CLIENT_ID = (
 		await input({
 			message: "Bot application id",
@@ -75,11 +81,16 @@ runTool(async () => {
 	).trim();
 
 	if (await confirm({ message: "Set up a development bot?", default: false })) {
-		secrets.TESTING_TOKEN = await password({
-			message: "Development bot token",
-			mask: "*",
-			validate: (v) => v.trim().length > 0 || "The token is required",
-		});
+		secrets.TESTING_TOKEN = (
+			await password({
+				message: "Development bot token",
+				mask: "*",
+				validate: (v) =>
+					v.trim().length > 0
+						? (envValueProblem(v.trim()) ?? true)
+						: "The token is required",
+			})
+		).trim();
 		setting.TEST_CLIENT_ID = (
 			await input({
 				message: "Development bot application id",
@@ -214,10 +225,13 @@ runTool(async () => {
 		}),
 	) as LogFile[];
 
-	secrets.OAUTH_TOKEN = await password({
-		message: "OAuth2 client secret (leave blank to skip the dashboard login)",
-		mask: "*",
-	});
+	secrets.OAUTH_TOKEN = (
+		await password({
+			message: "OAuth2 client secret (leave blank to skip the dashboard login)",
+			mask: "*",
+			validate: (v) => envValueProblem(v.trim()) ?? true,
+		})
+	).trim();
 
 	const cookiesPath = join(dataDir, "cookies.json");
 	const newCookies = !existsSync(cookiesPath);

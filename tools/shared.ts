@@ -86,10 +86,30 @@ export function parseLogFiles(value: string): LogFile[] | string {
 }
 
 /**
+ * Why `value` cannot go into `.env` so that it reads back the same, or
+ * `undefined` when it can. Bun loads `.env` itself (its values win over
+ * dotenv's) and expands `$NAME` even inside single quotes; the only escape it
+ * knows, `\$`, dotenv keeps as written. And a value holding all three quote
+ * characters has no quote left to wrap it in.
+ */
+export function envValueProblem(value: string): string | undefined {
+	if (value.includes("$")) {
+		return "This value contains `$`, which cannot be written to .env so that it reads back the same; change it to one without `$`.";
+	}
+	if (/'/.test(value) && /"/.test(value) && /`/.test(value)) {
+		return "This value contains all three quote characters (' \" `), which cannot be written to .env so that it reads back the same.";
+	}
+	return undefined;
+}
+
+/**
  * Quote a value for `.env` only when dotenv would otherwise misread it:
- * spaces, `#` (a comment), quotes or a backslash.
+ * spaces, `#` (a comment), quotes or a backslash. Throws for a value
+ * `envValueProblem` turns away, rather than write one that reads back wrong.
  */
 export function envValue(value: string): string {
+	const problem = envValueProblem(value);
+	if (problem) throw new Error(problem);
 	if (!/[\s#"'`\\]/.test(value)) return value;
 	if (!value.includes("'")) return `'${value}'`;
 	if (!value.includes('"')) return `"${value}"`;
@@ -132,13 +152,18 @@ export function writeEnv(path: string, values: Record<string, string>) {
  * with the message rather than a stack trace from the prompt library.
  */
 export function runTool(main: () => Promise<void>) {
-	main().catch((error: unknown) => {
-		if (error instanceof Error && error.name === "ExitPromptError") {
-			console.error("\nCancelled.");
-			process.exitCode = 130;
-			return;
-		}
-		console.error(error instanceof Error ? error.message : error);
-		process.exitCode = 1;
-	});
+	// Exit explicitly: a module the tool loads (lib/voice/stream.ts) has a
+	// `beforeExit` handler that would otherwise end the process with its own
+	// code. `process.exit` skips `beforeExit`.
+	main().then(
+		() => process.exit(0),
+		(error: unknown) => {
+			if (error instanceof Error && error.name === "ExitPromptError") {
+				console.error("\nCancelled.");
+				process.exit(130);
+			}
+			console.error(error instanceof Error ? error.message : error);
+			process.exit(1);
+		},
+	);
 }

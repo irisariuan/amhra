@@ -133,7 +133,8 @@ verify() {
 	local sum=(sha256sum)
 	command -v sha256sum >/dev/null || sum=(shasum -a 256)
 	if ! (cd ".staging.$name" && printf '%s\n' "$@" | "${sum[@]}" -c -); then
-		echo "$name is not the files expected; left in .staging.$name" >&2
+		echo "$name is not the files expected; left in .staging.$name." >&2
+		echo "Delete .staging.$name before running this again, or the same files are reused." >&2
 		exit 1
 	fi
 }
