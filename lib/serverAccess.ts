@@ -35,14 +35,22 @@ export async function accountActor(
 	if (account.type === "web" && hasPermission(account, Permission.Servers)) {
 		return { webAdmin: true, admin: false, flags: NO_FLAGS };
 	}
-	const nobody: ServerActor = { webAdmin: false, admin: false, flags: NO_FLAGS };
-	if (account.type !== "web") return nobody;
+	const member = await accountMember(client, account, guildId);
+	return member ? memberActor(member) : { webAdmin: false, admin: false, flags: NO_FLAGS };
+}
+
+/** The server member a dashboard account is, through its linked Discord account. */
+export async function accountMember(
+	client: CustomClient,
+	account: Account,
+	guildId: string,
+): Promise<GuildMember | null> {
+	if (account.type !== "web") return null;
 	const discordId = await getLinkedDiscordId(account.id);
-	if (!discordId) return nobody;
+	if (!discordId) return null;
 	const guild = client.guilds.cache.get(guildId);
-	if (!guild) return nobody;
-	const member = await guild.members.fetch(discordId).catch(() => null);
-	return member ? memberActor(member) : nobody;
+	if (!guild) return null;
+	return guild.members.fetch(discordId).catch(() => null);
 }
 
 /** The promise's value, or null once `ms` has passed without one. */

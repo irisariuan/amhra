@@ -44,7 +44,7 @@ npx prisma generate && npx tsc
 #### Bun
 `bun tools/setting.ts`
 
-Follow instructions and finish setup
+Follow instructions and finish setup. Tokens are typed hidden and go to `.env`, which is made readable by its owner only. Running it again on a set-up bot keeps the settings it does not ask about.
 
 ---
 
@@ -55,7 +55,7 @@ Put `TOKEN` in `.env` (see `.env.example`) and set `PORT` in `data/setting.json`
 
 > Credentials live in `.env` only. `data/setting.json` is served to the dashboard, so nothing bearer-shaped belongs in it.
 
-Set `CLIENT_ID` to your bot application ID for command registration, then run `node tools/register.js` or `bun tools/register.js` to register commands
+Set `CLIENT_ID` to your bot application ID for command registration, then run `bun tools/register.ts` (or `node dist/tools/register.js` after a build) to register commands. Pass `--prod` or `--dev` to skip the question (needed where there is no terminal, such as a script), or `--dry-run` to list the commands without sending them
 
 Reference `data/settingSchema.json` for more options
 

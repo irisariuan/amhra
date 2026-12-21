@@ -13,6 +13,7 @@ import {
 	type Window,
 	nextWindow,
 	planMaintenance,
+	stayOnline,
 	windowFromSettings,
 } from "./maintenancePlan";
 import { dcb, globalApp } from "./misc";
@@ -158,11 +159,17 @@ export function startMaintenance(
 				return;
 			case "begin": {
 				handled.add(step.window.start);
+				// Ended early from the host (tools/maintenance.ts): the window
+				// is over for this bot, though its time has not run out.
+				const stay = stayOnline(readDeployState(), step.window, now);
+				if (stay === "ended") {
+					dcb.log("Maintenance window was ended early by an admin; staying online");
+					return;
+				}
 				// Already offline for it once and started again anyway: the
 				// supervisor running is too old to keep the bot off. Going
 				// down again would only repeat that every sweep.
-				const until = Date.parse(readDeployState()?.maintenanceUntil ?? "");
-				if (until > now) {
+				if (stay === "restarted") {
 					globalApp.warn("Started again inside a maintenance window; the supervisor needs a restart to keep it");
 					return;
 				}

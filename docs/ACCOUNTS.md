@@ -36,16 +36,17 @@ keep exactly what they had and nothing is migrated.
 | `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/api/admin/helpers` (helper bots) |
 | `ManageAdmins` | 128 | `/api/admin/accounts`: give and take these flags on other accounts |
 | `BotProfile` | 256 | `/api/admin/botProfile`: the main bot's and helpers' status, activity, name, avatar and banner |
+| `AiReview` | 512 | `/api/servers/:id/ai-review`: let a server (or every server) use AI song review, and set the every-server review rules |
 | `Tickets` | 1024 | `/api/admin/tickets`: read and answer everyone's help tickets |
 
 Any one of them opens `/api/admin/status`. `GET /api/admin/accounts` lists web accounts with
 their flags; `POST /api/admin/accounts/:id/flags` with `{ "flags": ["logs", "operate"] }` sets
-them (all seven are stored as `Admin`). Nobody changes their own flags, so whoever manages
+them (all eight are stored as `Admin`). Nobody changes their own flags, so whoever manages
 admins stays one. `tools/grantAdmin.ts` still makes the first admin.
 
 Opening the player of a server you are not a member of (`accountCanAccessGuild` in
 `lib/server/auth.ts`, and `/api/playingGuildIds`) still needs the full `Admin`, that is all
-five flags. A web admin with only some of them, `Servers` included, sees the players of the
+eight flags. A web admin with only some of them, `Servers` included, sees the players of the
 servers their linked Discord account is in, like any other member.
 
 ### Server settings

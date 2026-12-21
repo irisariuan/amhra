@@ -1,3 +1,10 @@
+import {
+	ChannelType,
+	PermissionFlagsBits,
+	type Guild,
+	type GuildBasedChannel,
+	type GuildMember,
+} from "discord.js";
 import type { Express, Response } from "express";
 import bodyParser from "body-parser";
 import { getLinkedDiscordId, getLinkedUserGuilds } from "../auth/discord";
@@ -18,12 +25,13 @@ import {
 	replaceGuildSetting,
 } from "../guildSetting";
 import { exp } from "../misc";
-import { accountActor, memberActor } from "../serverAccess";
+import { accountActor, accountMember, memberActor } from "../serverAccess";
 import { serverValue } from "../serverSetting";
 import {
 	applyServerPatch,
 	baseValue,
 	holdsChunk,
+	isServerSettingKey,
 	managesRoles,
 	managesServer,
 	mayChange,
@@ -52,14 +60,14 @@ import { auth, getRequestAccount } from "./auth";
  */
 
 /** A server id as the routes take it: a Discord id, or "global" for every server. */
-const SERVER_ID = /^(global|\d{5,25})$/;
+export const SERVER_ID = /^(global|\d{5,25})$/;
 
-const storeId = (id: string) => (id === "global" ? GLOBAL_SERVER_ID : id);
+export const storeId = (id: string) => (id === "global" ? GLOBAL_SERVER_ID : id);
 
 const settingJson = () => readSetting() as unknown as Record<string, unknown>;
 
 /** Everything the dashboard draws one server's settings page from. */
-function serverView(client: CustomClient, id: string, actor: ServerActor) {
+function serverView(client: CustomClient, id: string, actor: ServerActor, viewer: GuildMember | null) {
 	const scope = id === "global" ? "global" : "server";
 	const global = guildSetting(GLOBAL_SERVER_ID) as StoredLevel;
 	const stored = guildSetting(storeId(id)) as StoredLevel;
@@ -92,7 +100,7 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 				max: spec.max ?? null,
 				options: spec.options ?? null,
 				// Why the setting cannot work as things stand, whatever it is set to
-				note: settingNote(client, key),
+				note: settingNote(client, key, guild, scope === "server" ? (stored[key] ?? null) : null),
 				value: stored[key] ?? null,
 				inherited: (fromGlobal ? global[key] : base) ?? null,
 				inheritedFrom: fromGlobal ? "global" : "default",
@@ -119,11 +127,54 @@ function serverView(client: CustomClient, id: string, actor: ServerActor) {
 					.sort((a, b) => b.position - a.position)
 					.map((role) => ({ id: role.id, name: role.name, color: role.hexColor }))
 			: [],
+		// The voice channels this person may pick from, for settings that pick one (24/7 mode)
+		voiceChannels: guild
+			? guild.channels.cache
+					.filter((channel) => mayPick(channel, actor, viewer))
+					.sort((a, b) => ("position" in a && "position" in b ? a.position - b.position : 0))
+					.map((channel) => ({ id: channel.id, name: channel.name }))
+			: [],
 	};
 }
 
+/**
+ * Whether someone may see and pick this channel for a setting: a plain voice
+ * channel (a stage takes the bot in as audience, where nobody hears it), seen
+ * by admins whole, and by a voice-chunk holder only where Discord lets them
+ * see it. Nobody else gets the server's channel list.
+ */
+function mayPick(
+	channel: GuildBasedChannel,
+	actor: ServerActor,
+	viewer: GuildMember | null,
+) {
+	if (channel.type !== ChannelType.GuildVoice) return false;
+	if (actor.webAdmin || actor.admin) return true;
+	if (!holdsChunk(actor, "voice") || !viewer) return false;
+	return !!channel.permissionsFor(viewer)?.has(PermissionFlagsBits.ViewChannel);
+}
+
 /** What stops a setting from working on this bot: a code for translations, and its English. */
-function settingNote(client: CustomClient, key: ServerSettingKey): { code: string; text: string } | null {
+function settingNote(
+	client: CustomClient,
+	key: ServerSettingKey,
+	guild: Guild | undefined,
+	value: unknown,
+): { code: string; text: string } | null {
+	if (SERVER_SETTINGS[key].type === "channel") {
+		if (!guild || typeof value !== "string") return null;
+		const channel = guild.channels.cache.get(value);
+		if (!channel?.isVoiceBased()) {
+			return { code: "channelGone", text: "Not working: this channel no longer exists." };
+		}
+		if (channel.type !== ChannelType.GuildVoice) {
+			return { code: "channelStage", text: "Not working: the bot cannot play in a stage channel." };
+		}
+		if (!channel.joinable) {
+			return { code: "channelLocked", text: "Not working: the bot may not join this channel." };
+		}
+		return null;
+	}
 	if (key !== "mentionByName") return null;
 	if (settingJson().MENTION_COMMANDS === false) {
 		return { code: "mentionsOff", text: "Not working: mention commands are off for the whole bot (MENTION_COMMANDS)." };
@@ -147,20 +198,35 @@ function applyLive(client: CustomClient, id: string, before: Map<string, boolean
 	}
 }
 
+/** Who the signed-in account is to a server, or to "global"; null when signed out. */
+export async function serverActorFor(
+	client: CustomClient,
+	res: Response,
+	id: string,
+): Promise<ServerActor | null> {
+	const account = getRequestAccount(res);
+	if (!account) return null;
+	if (id === "global") {
+		return {
+			webAdmin: hasPermission(account, Permission.Servers),
+			admin: false,
+			flags: NO_FLAGS,
+		};
+	}
+	return accountActor(client, account, id);
+}
+
 export function registerServerRoutes(app: Express, client: CustomClient) {
 	const jsonParser = bodyParser.json();
 
-	const actorFor = async (res: Response, id: string): Promise<ServerActor | null> => {
+	const actorFor = (res: Response, id: string) => serverActorFor(client, res, id);
+
+	// Who the account is in the server, where the actor alone does not say
+	// enough: which channels a member who is no admin may see
+	const viewerFor = async (res: Response, id: string, actor: ServerActor) => {
 		const account = getRequestAccount(res);
-		if (!account) return null;
-		if (id === "global") {
-			return {
-				webAdmin: hasPermission(account, Permission.Servers),
-				admin: false,
-				flags: NO_FLAGS,
-			};
-		}
-		return accountActor(client, account, id);
+		if (!account || id === "global" || actor.webAdmin || actor.admin) return null;
+		return accountMember(client, account, id);
 	};
 
 	// The servers this account may change settings in
@@ -210,7 +276,7 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 		if (!SERVER_ID.test(id)) return res.sendStatus(400);
 		const actor = await actorFor(res, id);
 		if (!actor || !managesServer(actor)) return res.sendStatus(403);
-		return res.json(serverView(client, id, actor));
+		return res.json(serverView(client, id, actor, await viewerFor(res, id, actor)));
 	});
 
 	app.post(
@@ -261,6 +327,17 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 			if ("error" in patched) {
 				return res.status(patched.status).json({ error: patched.error });
 			}
+			// A channel setting takes one of this server's voice channels that
+			// this person may see
+			const viewer = await viewerFor(res, id, actor);
+			for (const [key, value] of Object.entries(values)) {
+				if (!isServerSettingKey(key) || SERVER_SETTINGS[key].type !== "channel") continue;
+				const channel =
+					typeof value === "string" ? client.guilds.cache.get(id)?.channels.cache.get(value) : undefined;
+				if (!channel || !mayPick(channel, actor, viewer)) {
+					return res.status(400).json({ error: `${key} must be a voice channel in this server` });
+				}
+			}
 			try {
 				const before = new Map(
 					[...client.guilds.cache.keys()].map((guildId) => [guildId, guildListens(guildId)]),
@@ -270,7 +347,7 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 				exp.log(
 					`Server settings for ${id} changed by account ${getRequestAccount(res)?.id}`,
 				);
-				return res.json(serverView(client, id, actor));
+				return res.json(serverView(client, id, actor, viewer));
 			} catch (error) {
 				exp.error(`Failed to save server settings: ${error}`);
 				return res.sendStatus(500);

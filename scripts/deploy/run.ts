@@ -227,8 +227,12 @@ async function main() {
 		}
 		if (stopping) break;
 		if (offlineUntil) {
-			while (!stopping && Date.now() < offlineUntil) {
-				await sleep(Math.min(10_000, offlineUntil - Date.now()));
+			// Read again each time round: `bun tools/maintenance.ts end`
+			// clears it (or an admin edits the file), which ends the window early.
+			let until: number | null = offlineUntil;
+			while (!stopping && until !== null) {
+				await sleep(Math.min(10_000, until - Date.now()));
+				until = maintenanceEnd();
 			}
 			updateDeployState((s) => ({ ...s, maintenanceUntil: undefined }));
 			log("Maintenance over");

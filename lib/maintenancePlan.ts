@@ -197,3 +197,20 @@ export function planMaintenance(
 	}
 	return { action: "none" };
 }
+
+/**
+ * Why the bot, at the start of `window`, stays online instead: "ended" when
+ * an admin ended this same window early from the host (tools/maintenance.ts),
+ * "restarted" when it already went offline for a window still running and was
+ * started again anyway. Only the window that was ended counts as ended, so a
+ * new window scheduled after it still goes ahead.
+ */
+export function stayOnline(
+	state: { maintenanceEndedEarly?: string; maintenanceUntil?: string } | null,
+	window: Window,
+	now: number,
+): "ended" | "restarted" | null {
+	if (Date.parse(state?.maintenanceEndedEarly ?? "") === window.end) return "ended";
+	if (Date.parse(state?.maintenanceUntil ?? "") > now) return "restarted";
+	return null;
+}
