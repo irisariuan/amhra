@@ -156,7 +156,8 @@ own name, such as `@Amhra skip`). On unless `MENTION_COMMANDS` is `false`.
 The model is shown the message a reply is about. After an answer, that person's next
 messages in the channel are read too for `MENTION_FOLLOW_UP_SECONDS` (60 unless set,
 0 for never), with no tag: only what the model reads as meant for the bot is
-answered, and two in a row that are not end it. This needs Message Content Intent,
+answered, and two in a row that are not end it. Each person is told once, under the bot's
+first answer to them, and nothing of theirs is read this way before that. This needs Message Content Intent,
 the server's "Hear its name" switch, and the person's "follow-ups" privacy choice.
 
 A message cannot make the bot do more than its sender could type:

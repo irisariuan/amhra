@@ -677,6 +677,7 @@
 	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "音楽のことだけお手伝いできます。例:{bot} lofiを流して、{bot} スキップ",
 	"MENTION_NOT_ALLOWED": "ここでは {command} を使えません",
+	"MENTION_FOLLOW_UPS": "-# {user} 新機能：チャットで返答した後の{seconds}秒間は、タグがなくても、そのチャンネルでのあなたの次のメッセージを読み、私宛てなら答えます。オフにするには `/privacy set` の「続きの指示」",
 	"MENTION_TOO_LONG": "長すぎて読めません。一、二文でお願いします",
 	"TRANSCRIPT_ON": "これからは、私の名前を呼ぶと、聞き取った内容をチャンネルに表示します(音声コマンドがオンのすべてのサーバーで)。`/transcript enabled:false` でオフにできます。",
 	"TRANSCRIPT_OFF": "あなたの発言の表示をやめます。",

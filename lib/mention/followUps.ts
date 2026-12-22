@@ -11,6 +11,9 @@
  * What others wrote in the channel is not shown to the model with such a
  * message, only with one that tags or names the bot.
  *
+ * Nobody's are read before the bot has told them so, once, under its first
+ * answer to them since this existed (`followUpsToldAt` in userSetting.ts).
+ *
  * Only ids and times are held, in memory; no message is.
  */
 

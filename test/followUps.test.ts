@@ -129,8 +129,9 @@ describe("messages in a channel", () => {
 
 	beforeAll(() => {
 		useUserSettingFile(join(dir, "userSetting.json"));
-		for (const id of ["1", "2", "3"]) setUserSetting(id, { agreedAt: 1 });
+		for (const id of ["1", "2", "3", "4"]) setUserSetting(id, { agreedAt: 1, followUpsToldAt: 1 });
 		setUserSetting("3", { privacy: { voiceMemory: false } });
+		setUserSetting("4", { followUpsToldAt: undefined });
 		bindMentionCommands(client as never, (name) => (name === "skip" ? (skip as never) : undefined));
 	});
 	beforeEach(() => {
@@ -341,6 +342,30 @@ describe("messages in a channel", () => {
 		others = "";
 		expect(asked[0]?.system).toContain("my flat number is 12");
 		expect(asked[1]?.system).not.toContain("my flat number is 12");
+	});
+
+	test("nobody's are read until they were told, once", async () => {
+		answers["what is this"] = SPEAK;
+		const from = { by: "4", guild: "19" };
+		let release = () => {};
+		hold = new Promise((resolve) => {
+			release = resolve;
+		});
+		send(`<@${BOT}> what is this`, from);
+		await settle();
+		// Written before they were told: not read
+		send("early words", from);
+		release();
+		await settle();
+		const notices = () => replies.filter((text) => text.includes("/privacy set"));
+		expect(notices()).toHaveLength(1);
+		expect(notices()[0]).toContain("60 seconds");
+		send("brb food", from);
+		await settle();
+		send(`<@${BOT}> what is this`, from);
+		await settle();
+		expect(notices()).toHaveLength(1);
+		expect(asked.map((each) => each.text)).toEqual(["what is this", "brb food", "what is this"]);
 	});
 
 	test("not for those whose follow-ups choice is off, nor with 0 seconds", async () => {

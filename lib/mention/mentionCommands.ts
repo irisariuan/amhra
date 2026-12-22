@@ -17,7 +17,7 @@ import { type Command, Language } from "../interaction";
 import { languageText } from "../language";
 import { logger } from "../log/logger";
 import { readSetting } from "../setting";
-import { userSetting } from "../userSetting";
+import { setUserSetting, userSetting } from "../userSetting";
 import { recogniserLanguage } from "../voice/intent";
 import { type IntentReading, isSpoken, quickIntent, readIntent, writeWithModel } from "../voice/intentModel";
 import { startIntentServer } from "../voice/intentServer";
@@ -148,6 +148,7 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 		readable &&
 		(followUps.isOpen(key) || active.has(key)) &&
 		allows(message.author.id, "voiceMemory") &&
+		toldOfFollowUps(message.author.id) &&
 		!forSomeoneElse({
 			content: message.content,
 			repliesToOther: !!message.reference,
@@ -225,6 +226,7 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	const run = Promise.resolve().then(async () => {
 		try {
 			const outcome = await handle(client, lookup, message, member, channel, text, heard);
+			if (outcome === "answered") await tellOfFollowUps(client, message, channel, language);
 			// From when it was answered, not when it was asked
 			followUps.after(key, outcome);
 		} finally {
@@ -234,6 +236,26 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	});
 	active.set(key, { heard, done: run.catch(() => {}) });
 	await run;
+}
+
+function toldOfFollowUps(userId: string) {
+	return userSetting(userId).followUpsToldAt !== undefined;
+}
+
+/**
+ * Tell someone, once ever, that their next messages here are read for a
+ * while after an answer, and how to say no. Only where that is so; if it
+ * cannot be posted, they are told next time, and nothing is read until then.
+ */
+async function tellOfFollowUps(client: CustomClient, message: Message<true>, channel: SendableChannels, language: Language) {
+	const { id } = message.author;
+	const setting = readSetting();
+	const seconds = setting.MENTION_FOLLOW_UP_SECONDS ?? FOLLOW_UP_SECONDS;
+	if (toldOfFollowUps(id) || !seconds || !setting.VOICE_INTENT_MODEL_URL || !canReadNames(client)) return;
+	if (serverValue(message.guildId, "mentionByName") !== true || !allows(id, "voiceMemory")) return;
+	const content = languageText("mention_follow_ups", language, { user: `<@${id}>`, seconds });
+	const sent = await channel.send({ content, ...QUIET }).catch(() => null);
+	if (sent) setUserSetting(id, { followUpsToldAt: Date.now() });
 }
 
 async function handle(
