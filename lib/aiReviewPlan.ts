@@ -19,6 +19,10 @@ import { createHash } from "node:crypto";
  * when it starts (and the next one in the queue too, ahead of time), and
  * skipped if the answer comes back that it breaks a rule. Answers are cached
  * by song and by the exact rules, so a song is asked about once per ruleset.
+ *
+ * **Overrides**: an admin may set one song (by video) to always play or never
+ * play, whatever the AI says. The model is not asked about such a song, and
+ * the choice stays when the rules or the model change.
  */
 
 export interface AiReviewLevel {
@@ -28,6 +32,19 @@ export interface AiReviewLevel {
 	enabled?: boolean;
 	/** The rules, one per entry. */
 	rules?: string[];
+	/** Songs an admin decided on, over the AI. */
+	overrides?: AiOverride[];
+}
+
+/** An admin's own answer for one song, used in place of the AI's. */
+export interface AiOverride {
+	videoId: string;
+	/** The song's title when it was set, to show which song it is */
+	title?: string;
+	/** True: always plays. False: never plays. */
+	allow: boolean;
+	by: string;
+	at: number;
 }
 
 export interface AiVerdict {
@@ -36,6 +53,8 @@ export interface AiVerdict {
 	rule?: number;
 	reason?: string;
 	at: number;
+	/** Whose override this is, when an admin decided and not the AI. Never cached. */
+	override?: "server" | "global";
 }
 
 export interface ReviewSong {
@@ -77,6 +96,10 @@ export const MAX_REASON_LENGTH = 200;
 /** How long a verdict is kept, if it is not pushed out by newer ones first. */
 export const VERDICT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_VERDICTS = 5000;
+/** The most overrides one level may hold. */
+export const MAX_OVERRIDES = 500;
+/** How many of a server's latest answers are kept in memory for the dashboard. */
+export const MAX_RECENT = 30;
 
 /** How often one account may try the rules on a made-up song from the dashboard. */
 export const TEST_COOLDOWN_MS = 3000;
@@ -112,6 +135,30 @@ export function rulesFor(server: AiReviewLevel, global: AiReviewLevel): string[]
 /** Whether songs in a server are reviewed at all. */
 export function reviewsOn(server: AiReviewLevel, global: AiReviewLevel): boolean {
 	return isAllowed(server, global) && server.enabled === true && rulesFor(server, global).length > 0;
+}
+
+/** Whether review is switched on in a server, with or without rules: overrides need no rules. */
+export function switchedOn(server: AiReviewLevel, global: AiReviewLevel): boolean {
+	return isAllowed(server, global) && server.enabled === true;
+}
+
+/**
+ * The override that decides a song in a server, as a verdict; null when the
+ * AI decides. A song blocked in every server stays blocked, as with bans;
+ * past that, the server's own choice comes before the every-server one.
+ */
+export function overrideFor(server: AiReviewLevel, global: AiReviewLevel, videoId?: string | null): AiVerdict | null {
+	if (!videoId) return null;
+	const own = server.overrides?.find((entry) => entry.videoId === videoId);
+	const all = global.overrides?.find((entry) => entry.videoId === videoId);
+	const found = all?.allow === false ? all : (own ?? all);
+	return found ? { allow: found.allow, at: found.at, override: found === all ? "global" : "server" } : null;
+}
+
+/** The overrides with `entry` set, in place of any for the same song; null when full. */
+export function withOverride(overrides: readonly AiOverride[], entry: AiOverride): AiOverride[] | null {
+	const kept = overrides.filter((old) => old.videoId !== entry.videoId);
+	return kept.length >= MAX_OVERRIDES ? null : [entry, ...kept];
 }
 
 /** Rules as sent: trimmed, empty ones dropped. An error when there are too many or one is too long. */

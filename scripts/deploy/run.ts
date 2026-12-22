@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { type LastCheck, readDeployState, updateDeployState } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
+import { versionLabel } from "../../lib/version";
 import { applyPending, rollBack } from "./apply";
 import { git, gitOk, killRunning, log, sleep } from "./shell";
 import { stageLatest } from "./stage";
@@ -204,7 +205,7 @@ async function main() {
 			// it, or in a terminal the launcher does (launch() below). The
 			// probation goes with it in the state file.
 			const before = readDeployState()?.previous?.sha;
-			const changed = sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts", "lib/deployHistory.ts"));
+			const changed = sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts", "lib/deployHistory.ts", "lib/version.ts", "lib/checkoutSha.ts"));
 			// In the queue, so no check starts staging between here and the exit.
 			if (changed) {
 				await exclusive(async () => {
@@ -248,7 +249,7 @@ async function main() {
 		if (probation && upFor >= PROBATION_MS) probation = null;
 		if (probation && !requested) {
 			probation.strikes += 1;
-			log(`${probation.sha.slice(0, 7)} fell over ${probation.strikes} time(s) after starting`);
+			log(`${versionLabel(probation.sha)} fell over ${probation.strikes} time(s) after starting`);
 			if (probation.strikes >= STRIKES) {
 				const broken = probation.sha;
 				if (!(await exclusive(() => rollBack(live)))) {

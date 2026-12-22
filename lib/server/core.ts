@@ -44,6 +44,7 @@ import {
 import { logger, recentLog } from "../log/logger";
 import { readSetting, reloadSetting, writeJsonSync } from "../setting";
 import { applySettingPatch, unsetKeysFrom } from "../settingPatch";
+import { versionLabel } from "../version";
 import {
 	accountCanAccessGuild,
 	auth,
@@ -617,7 +618,7 @@ export async function initServer(client: CustomClient) {
 					const apply = req.body.action === ActionType.ApplyUpdate;
 					const applied = apply ? requestApply() : (requestRestart(), null);
 					if (apply && !applied) return res.status(409).json({ error: "nothing-staged" });
-					log.info(`${applied ? `Applying ${applied.sha.slice(0, 7)}` : "Restarting"} from the dashboard ${who} (${client.player.size} playing)`);
+					log.info(`${applied ? `Applying ${versionLabel(applied.sha, applied.tag)}` : "Restarting"} from the dashboard ${who} (${client.player.size} playing)`);
 					res.json({ applied: applied?.sha ?? null });
 					setTimeout(() => exitCleanly(0), 1000);
 					return;

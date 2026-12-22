@@ -1,4 +1,3 @@
-import { checkoutSha } from "./checkoutSha";
 import { readDeployState } from "./deploy";
 import { readDeployHistory } from "./deployHistory";
 import {
@@ -9,6 +8,7 @@ import {
 	toReleases,
 	toRuns,
 } from "./pipelineSummary";
+import { deployBuilds, runningSha } from "./version";
 
 /**
  * What the dashboard's CI/CD page shows: recent CI runs and releases of the
@@ -165,16 +165,19 @@ export async function collectPipeline(
 		repoPipeline("dashboard", dashboardRepo(), force),
 	]);
 	const state = readDeployState();
+	const history = readDeployHistory(50);
 	return {
 		generatedAt: new Date().toISOString(),
 		githubToken: token() !== undefined,
 		repos: [bot, dashboard],
+		/** The release (`build-N`) of each commit named here, also ones older than `releases` reaches. */
+		builds: deployBuilds(state, history.flatMap((e) => [e.sha, e.from])),
 		deploy: botDeploy({
 			now: Date.now(),
 			state,
-			runningSha: state?.applied?.sha ?? checkoutSha(),
+			runningSha: runningSha(state),
 			releases: bot.releases,
-			history: readDeployHistory(50),
+			history,
 			supervised: flags.supervised,
 			autoUpgrade: flags.autoUpgrade,
 		}),

@@ -3,6 +3,7 @@ import { readDeployState, requestApply } from "./deploy";
 import { logger } from "./log/logger";
 import { sweepNativeUpgrade } from "./nativeUpgrade";
 import { readSetting } from "./setting";
+import { versionLabel } from "./version";
 import {
 	type GuildActivity,
 	type Hold,
@@ -128,7 +129,7 @@ export function startAutoUpgrade(
 				const pending = readDeployState()?.pending;
 				const note = `needs-admin ${pending?.sha}`;
 				if (note !== lastNote) {
-					log.warn(`Version ${pending?.sha.slice(0, 7)} is staged but needs an admin: ${pending?.manualReason}. Apply it from the dashboard's Overview.`);
+					log.warn(`Version ${versionLabel(pending?.sha, pending?.tag)} is staged but needs an admin: ${pending?.manualReason}. Apply it from the dashboard's Overview.`);
 					lastNote = note;
 				}
 			}
@@ -149,7 +150,7 @@ export function startAutoUpgrade(
 		const applied = requestApply();
 		if (!applied) return;
 		leaving = true;
-		log.info(`Upgrading to ${applied.sha.slice(0, 7)} (${applied.subject}) while no server is listening`);
+		log.info(`Upgrading to ${versionLabel(applied.sha, applied.tag)} (${applied.subject}) while no server is listening`);
 		// Long enough for the log write to leave the process.
 		setTimeout(() => exit(0), 1000);
 	};

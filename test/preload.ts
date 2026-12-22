@@ -8,3 +8,11 @@ import { provideSetting } from "../lib/setting";
  * they start from no settings: defaults are all they need.
  */
 if (!existsSync(`${process.cwd()}/data/setting.json`)) provideSetting({});
+
+/**
+ * The supervisor tests each release with the bot's .env loaded. With real
+ * Spotify keys in it, musicLinks.test.ts would ask the Web API rather than the
+ * embed page it expects, and fail a good release.
+ */
+delete process.env.SPOTIFY_CLIENT_ID;
+delete process.env.SPOTIFY_CLIENT_SECRET;

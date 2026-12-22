@@ -16,6 +16,7 @@ function server(over: Partial<ServerStatus> = {}): ServerStatus {
 		playing: false,
 		paused: false,
 		nowPlaying: null,
+		nowPlayingUrl: null,
 		queued: 0,
 		queues: 0,
 		scheduled: false,

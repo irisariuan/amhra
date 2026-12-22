@@ -23,6 +23,7 @@ const seat = (over: Partial<SeatState> = {}): SeatState => ({
 	seatedIn: "c1",
 	strandedIn: null,
 	helpersIn: [],
+	helpersGoing: [],
 	reachable: () => true,
 	...over,
 });

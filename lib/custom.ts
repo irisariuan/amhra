@@ -49,7 +49,7 @@ import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHist
 import { topUpRadio } from "./voice/suggest";
 import { keeps247Channel } from "./voice/alwaysOnSetting";
 import { announceBanned, songBanFor, songFacts } from "./songBan";
-import { announceRefused, cachedVerdict, reviewAfterStart, reviewSongOf, reviewSongOfUrl } from "./aiReview";
+import { announceRefused, cachedVerdict, refusalEntry, reviewAfterStart, reviewSongOf, reviewSongOfUrl } from "./aiReview";
 import { announceLimited, countPlay, limitHit, prejudgeTopics } from "./playLimit";
 import { tooLongHere } from "./moderation";
 import { announceModerated } from "./moderationNotice";
@@ -123,6 +123,8 @@ export interface SongDataPacket {
 	isMuting: boolean;
 	loop: boolean;
 	autoSuggest: boolean;
+	/** Whether non-music parts are skipped by themselves. */
+	autoSkip: boolean;
 	skipToTimestamp: number | null;
 	/**
 	 * Whether songs can be mixed in over the queue. Like fades, only the
@@ -782,7 +784,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			const why = banned
 				? "song_banned"
 				: refused?.allow === false
-					? "ai_refused"
+					? refusalEntry(refused).kind
 					: limited
 						? "play_limited"
 						: long
@@ -794,8 +796,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 				url: resource.url,
 				...(banned
 					? { scope: banned.scope, ...(banned.ban.kind === "name" ? { detail: banned.ban.value } : {}) }
-					: refused?.allow === false && refused.reason
-						? { detail: refused.reason }
+					: refused?.allow === false
+						? refusalEntry(refused).fields
 						: {}),
 			});
 			if (!repeat) log.info(`Not playing "${resource.title}" (${resource.videoId ?? resource.url}): ${why.replaceAll("_", " ")}`, { guild: this.guildId });
@@ -1047,6 +1049,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			canSpeed: this.native,
 			loop: this.customSetting.looping ?? false,
 			autoSuggest: this.customSetting.autoSuggest ?? false,
+			autoSkip: this.customSetting.autoSkipSegment ?? false,
 			skipToTimestamp: this.currentSegment()?.segment[1] ?? null,
 			canMix: this.native,
 			mix: this.mixData(),

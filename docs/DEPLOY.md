@@ -35,6 +35,10 @@ publishes a GitHub release called `build-<run number>`. It holds:
 
 A failing commit gets no release, so the host has no way to pick it up.
 
+A version is written the same way everywhere, `build-290 (3d416d2)`: the release and its
+commit, as GitHub titles it (`lib/version.ts`). That goes for `/version`, the log, the
+supervisor's messages and the dashboard. A commit without a release shows as `3d416d2`.
+
 ## 2. The supervisor on the host
 
 `scripts/deploy/run.ts` is what launchd (or systemd) runs instead of the bot.
@@ -47,7 +51,11 @@ It starts the bot and starts it again whenever it exits. Around that it:
    The running bot is not touched.
 2. **Applies** it when the bot exits asking for it (`apply.ts`): fast-forwards
    the live checkout and moves in `dist/`, `node_modules/` and the binaries.
-   `data/`, `.env`, the cache and models stay where they are.
+   `data/`, `.env`, the cache and models stay where they are. A tracked file
+   edited on the host that the release changes too (often `bun.lock`) is put
+   in a git stash first, and the deploy history says so; `git stash pop`
+   brings the edit back. Wait for the two minutes below before that: a rollback
+   refuses while such a file is edited.
 3. **Rolls back** if the new version exits on its own twice within two minutes
    of starting: the old commit and build go back, and the release is marked
    failed so it is not tried again. The next release gets a fresh try.

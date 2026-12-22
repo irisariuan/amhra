@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { readDeployState, updateDeployState } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
+import { versionLabel } from "../../lib/version";
 import {
 	type GithubRelease,
 	type ReleaseManifest,
@@ -212,13 +213,13 @@ export async function stageLatest(live = process.cwd()): Promise<StageResult> {
 	const liveSha = head ?? state?.applied?.sha ?? null;
 	// What the built code (and the running Rust binaries) came from.
 	const builtSha = state?.applied?.sha ?? liveSha;
-	log(`Staging ${manifest.tag} (${manifest.sha.slice(0, 7)}: ${manifest.subject})`);
+	log(`Staging ${versionLabel(manifest.sha, manifest.tag)}: ${manifest.subject}`);
 	// The release staged earlier is about to be overwritten in this directory,
 	// so it must not be applied while this one builds.
 	updateDeployState((s) => ({
 		...s,
 		pending: undefined,
-		staging: { sha: manifest.sha, startedAt: new Date().toISOString() },
+		staging: { sha: manifest.sha, tag: manifest.tag, startedAt: new Date().toISOString() },
 	}));
 	try {
 		await checkout(dir, manifest, liveSha);
@@ -246,7 +247,7 @@ export async function stageLatest(live = process.cwd()): Promise<StageResult> {
 				...(manual ? { manualReason: manual } : {}),
 			},
 		}));
-		log(`Staged ${manifest.sha.slice(0, 7)}${manual ? `; it needs an admin: ${manual}` : ""}`);
+		log(`Staged ${versionLabel(manifest.sha, manifest.tag)}${manual ? `; it needs an admin: ${manual}` : ""}`);
 		recordDeployEvent({
 			kind: "staged",
 			sha: manifest.sha,
@@ -259,7 +260,7 @@ export async function stageLatest(live = process.cwd()): Promise<StageResult> {
 		return { outcome: "built", sha: manifest.sha };
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "stage";
-		log(`Staging ${manifest.sha.slice(0, 7)} failed at ${step}: ${(error as Error).message}`);
+		log(`Staging ${versionLabel(manifest.sha, manifest.tag)} failed at ${step}: ${(error as Error).message}`);
 		// Network and install blips say nothing about the release: try it again
 		// next time rather than mark it failed for good.
 		const transient = ["clone", "fetch", "install", "download"].includes(step);

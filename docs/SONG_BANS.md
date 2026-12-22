@@ -41,6 +41,25 @@ API: `GET/POST /api/servers/:id/ai-review` (`{ allowed?, enabled?, rules? }`),
 `POST /api/servers/:id/ai-review/test` (`{ title, channel? }`, not cached; once every
 3 s per account, else 429 `too-soon`).
 
+**Overrides.** An admin can set one song (by video) to *always allow* or *always block*,
+whatever the AI says. The model is not asked about it, and the choice outlives changed
+rules, a new model and the cache. Who wins, first match first:
+
+1. the song is always blocked in every server
+2. this server's own choice
+3. the song is always allowed in every server
+4. the AI
+
+They apply only where review is switched on, and need the same rights as the rules.
+Song bans, play limits and the length and age limits still stop a song that is always allowed.
+Blocking a song stops it where it is playing now. Kept in `data/aiReview.json`, at most 500 a level.
+
+API: `POST /api/servers/:id/ai-review/overrides` (`{ video, allow }`, a link or video id),
+`DELETE /api/servers/:id/ai-review/overrides/:videoId`. The `ai-review` answer carries
+`overrides`, `globalOverrides` and `recent`: the AI's last 30 answers there, from memory,
+plus refused songs from the moderation log. `recent` is empty for
+those who may not open that log.
+
 AI review (and topic limits below) also gets the song's lyrics from LRCLIB when they
 can be found within 5 s, marked to the model as a reference only that may be wrong.
 They are only looked up when the model is about to be asked.

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { modLog } from "./modLog";
+import { modLog, readModLog } from "./modLog";
 import type { CustomAudioPlayer, Resource } from "./custom";
 import { GLOBAL_SERVER_ID } from "./guildSetting";
 import { languageText } from "./language";
@@ -8,7 +8,9 @@ import { readSetting } from "./setting";
 import { settingStore } from "./settingStore";
 import {
 	isFresh,
+	MAX_RECENT,
 	MAX_VERDICTS,
+	overrideFor,
 	parseTopic,
 	parseVerdict,
 	reviewPrompt,
@@ -16,7 +18,10 @@ import {
 	topicPrompt,
 	reviewsOn,
 	rulesFor,
+	switchedOn,
 	verdictKey,
+	withOverride,
+	type AiOverride,
 	type AiReviewLevel,
 	type AiVerdict,
 	type ReviewSong,
@@ -105,6 +110,83 @@ export function activeRules(guildId: string): string[] | null {
 	return reviewsOn(server, global) ? rulesFor(server, global) : null;
 }
 
+// ---- Overrides: an admin's answer in place of the AI's ----
+
+/** An admin's answer for a song in a guild; null when there is none, or review is off there. */
+export function overriddenVerdict(guildId: string, videoId?: string | null): AiVerdict | null {
+	const server = store.get(guildId);
+	const global = store.get(GLOBAL_SERVER_ID);
+	return switchedOn(server, global) ? overrideFor(server, global, videoId) : null;
+}
+
+/** Set a song to always or never play at a level (a guild id or "*"). False when the level is full. */
+export function setOverride(level: string, entry: AiOverride): boolean {
+	const current = store.get(level);
+	const overrides = withOverride(current.overrides ?? [], entry);
+	if (!overrides) return false;
+	store.replace(level, { ...current, overrides });
+	return true;
+}
+
+/** Let the AI decide a song again; the override removed, or null when there was none. */
+export function removeOverride(level: string, videoId: string): AiOverride | null {
+	const { overrides = [], ...rest } = store.get(level);
+	const removed = overrides.find((entry) => entry.videoId === videoId);
+	if (!removed) return null;
+	const kept = overrides.filter((entry) => entry !== removed);
+	store.replace(level, kept.length ? { ...rest, overrides: kept } : rest);
+	return removed;
+}
+
+/** One of the AI's latest answers in a server, for the dashboard. */
+export interface RecentReview {
+	videoId: string;
+	title: string;
+	allow: boolean;
+	reason?: string;
+	at: number;
+}
+
+/** The AI's answers on songs that played, newest first; in memory only. */
+const recent = new Map<string, RecentReview[]>();
+
+function noteReview(guildId: string, song: ReviewSong, verdict: AiVerdict) {
+	if (!song.videoId || verdict.override) return;
+	const { videoId, title } = song;
+	const entry: RecentReview = {
+		videoId,
+		title,
+		allow: verdict.allow,
+		...(verdict.reason ? { reason: verdict.reason } : {}),
+		at: Date.now(),
+	};
+	const others = (recent.get(guildId) ?? []).filter((old) => old.videoId !== videoId);
+	recent.set(guildId, [entry, ...others].slice(0, MAX_RECENT));
+}
+
+/**
+ * The AI's latest answers in a server, one per song, newest first. Refused
+ * songs also come from the moderation log, so those outlast a restart.
+ */
+export function recentReviews(guildId: string): RecentReview[] {
+	const refused = readModLog(guildId).flatMap((entry): RecentReview[] => {
+		const videoId = entry.kind === "ai_refused" && entry.url ? getYouTubeVideoId(entry.url) : null;
+		if (!videoId) return [];
+		return [{
+			videoId,
+			title: entry.title ?? videoId,
+			allow: false,
+			...(entry.detail ? { reason: entry.detail } : {}),
+			at: entry.at,
+		}];
+	});
+	const seen = new Set<string>();
+	return [...(recent.get(guildId) ?? []), ...refused]
+		.sort((a, b) => b.at - a.at)
+		.filter((entry) => !seen.has(entry.videoId) && seen.add(entry.videoId))
+		.slice(0, MAX_RECENT);
+}
+
 /** Whether there is a model to ask: without one, review lets everything through. */
 export function modelConfigured() {
 	return !!readSetting().VOICE_INTENT_MODEL_URL;
@@ -115,8 +197,10 @@ function modelName() {
 	return modelEndpoint()?.model ?? defaultIntentModel();
 }
 
-/** A verdict already reached for a song in a guild, without asking anything. */
+/** What is already decided for a song in a guild, by an admin or else the AI, without asking anything. */
 export function cachedVerdict(guildId: string, song: ReviewSong): AiVerdict | null {
+	const decided = overriddenVerdict(guildId, song.videoId);
+	if (decided) return decided;
 	const rules = activeRules(guildId);
 	if (!rules) return null;
 	const verdict = loadVerdicts().get(verdictKey(song, rules, modelName()));
@@ -184,10 +268,18 @@ export async function reviewWithRules(song: ReviewSong, rules: string[], useCach
 	return asking;
 }
 
-/** Review a song as a guild's rules stand; null when review is off there or had no answer. */
-export function reviewInGuild(guildId: string, song: ReviewSong): Promise<AiVerdict | null> {
+/**
+ * Review a song as a guild's rules stand, unless an admin decided on it; null
+ * when review is off there or had no answer.
+ */
+export async function reviewInGuild(guildId: string, song: ReviewSong): Promise<AiVerdict | null> {
+	const decided = overriddenVerdict(guildId, song.videoId);
+	if (decided) return decided;
 	const rules = activeRules(guildId);
-	return rules ? reviewWithRules(song, rules) : Promise.resolve(null);
+	if (!rules) return null;
+	const verdict = await reviewWithRules(song, rules);
+	// An admin may have decided while the model was thinking
+	return overriddenVerdict(guildId, song.videoId) ?? verdict;
 }
 
 /** What review needs from a resource. */
@@ -218,21 +310,59 @@ export async function reviewSongOfUrl(url: string): Promise<ReviewSong | null> {
 
 /** Whether a queued link is known to be refused, from what is cached; for arming. */
 export function knownRefused(guildId: string, url: string): boolean {
+	const videoId = getYouTubeVideoId(url);
+	const decided = overriddenVerdict(guildId, videoId);
+	if (decided) return !decided.allow;
 	const title = cachedVideoTitle(url);
 	if (!title) return false;
-	return cachedVerdict(guildId, { videoId: getYouTubeVideoId(url), title })?.allow === false;
+	return cachedVerdict(guildId, { videoId, title })?.allow === false;
 }
 
 // ---- At play time ----
 
 /** The notice that review stopped a song; posted unless `send` is false. */
 export function announceRefused(player: CustomAudioPlayer, title: string, verdict: AiVerdict, send = true) {
-	const content = languageText(verdict.reason ? "ai_review_skipped_reason" : "ai_review_skipped", playerLanguage(player), {
+	const key = verdict.override ? "ai_review_blocked" : verdict.reason ? "ai_review_skipped_reason" : "ai_review_skipped";
+	const content = languageText(key, playerLanguage(player), {
 		title,
 		reason: verdict.reason ?? "",
 	});
 	if (send) notify(player, content);
 	return content;
+}
+
+/** How a refused song is noted in the moderation log: one an admin blocked is not the AI's doing. */
+export function refusalEntry(verdict: AiVerdict) {
+	return verdict.override
+		? { kind: "review_stopped" as const, fields: {} }
+		: { kind: "ai_refused" as const, fields: verdict.reason ? { detail: verdict.reason } : {} };
+}
+
+/** Stop the track playing now, for a verdict against it, and say so. */
+function stopRefused(player: CustomAudioPlayer, playing: Resource, verdict: AiVerdict) {
+	// Already on its way out: it still counts as playing while it fades
+	if (player.skipping) return;
+	const why = verdict.override ? "An admin's block stopped" : "AI review stopped";
+	const reason = verdict.override ? "" : `: ${verdict.reason ?? "no reason given"}`;
+	log.info(`${why} "${playing.title}"${reason}`, { guild: player.guildId });
+	const { kind, fields } = refusalEntry(verdict);
+	modLog(player.guildId, kind, { title: playing.title, url: playing.url, ...fields });
+	announceRefused(player, playing.title, verdict);
+	player.stop();
+}
+
+/**
+ * After a song is set to never play: stop it where it is playing now. Queued
+ * copies are passed over as they come up, by the check in playResource.
+ */
+export function skipNowBlocked(players: Iterable<CustomAudioPlayer>, level: string, videoId: string) {
+	for (const player of players) {
+		if (level !== GLOBAL_SERVER_ID && player.guildId !== level) continue;
+		const playing = player.nowPlaying;
+		if (!playing || !player.isPlaying || reviewSongOf(playing).videoId !== videoId) continue;
+		const verdict = overriddenVerdict(player.guildId, videoId);
+		if (verdict?.allow === false) stopRefused(player, playing, verdict);
+	}
 }
 
 /**
@@ -242,17 +372,12 @@ export function announceRefused(player: CustomAudioPlayer, title: string, verdic
  */
 export function reviewAfterStart(player: CustomAudioPlayer, resource: Resource) {
 	if (!activeRules(player.guildId)) return;
-	void reviewInGuild(player.guildId, reviewSongOf(resource)).then((verdict) => {
-		if (!verdict || verdict.allow) return;
-		if (player.nowPlaying !== resource || !player.isPlaying) return;
-		log.info(`AI review stopped "${resource.title}": ${verdict.reason ?? "no reason given"}`, { guild: player.guildId });
-		modLog(player.guildId, "ai_refused", {
-			title: resource.title,
-			url: resource.url,
-			...(verdict.reason ? { detail: verdict.reason } : {}),
-		});
-		announceRefused(player, resource.title, verdict);
-		player.stop();
+	const song = reviewSongOf(resource);
+	void reviewInGuild(player.guildId, song).then((verdict) => {
+		if (!verdict) return;
+		noteReview(player.guildId, song, verdict);
+		if (verdict.allow || player.nowPlaying !== resource || !player.isPlaying) return;
+		stopRefused(player, resource, verdict);
 	});
 	const next = player.queue.at(0);
 	if (next) {
