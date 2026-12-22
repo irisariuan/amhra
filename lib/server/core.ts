@@ -376,8 +376,8 @@ export async function initServer(client: CustomClient) {
 		res.on("close", () => gone.abort());
 		try {
 			const guildName = (id: string) => client.guilds.cache.get(id)?.name;
-			const { entries, next } = await searchLog({ ...parsed.data, guildName }, { signal: gone.signal });
-			res.json({ content: entries.toReversed().map((entry) => servedEntry(client, entry)), next, counts: logCounts() });
+			const { entries, next, oldest } = await searchLog({ ...parsed.data, guildName }, { signal: gone.signal });
+			res.json({ content: entries.toReversed().map((entry) => servedEntry(client, entry)), next, oldest, counts: logCounts() });
 		} catch (error) {
 			log.error("Could not search the log", { error });
 			res.sendStatus(500);

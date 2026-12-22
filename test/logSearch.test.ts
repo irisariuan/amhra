@@ -78,10 +78,23 @@ describe("searchLog", () => {
 	});
 	test("stops when it takes long, and goes on from there", async () => {
 		for (const ago of [1, 2, 3]) day(ago, [`day ${ago}`]);
-		const first = await searchLog({ limit: 5, words: ["3"] }, { maxMs: -1 });
-		expect(first.entries).toEqual([]);
-		expect(first.next).not.toBeNull();
-		expect(await said({ limit: 5, words: ["3"], before: first.next! })).toEqual(["day 3"]);
+		// So little time that each part is a single day
+		const parts: string[][] = [];
+		for (let before: number | undefined; parts.length < 10; ) {
+			const { entries, next } = await searchLog({ limit: 5, words: ["3"], before }, { maxMs: -1 });
+			parts.push(entries.map((entry) => entry.message));
+			if (next === null) break;
+			before = next;
+		}
+		expect(parts).toEqual([[], [], ["day 3"]]);
+	});
+	test("says about where the log begins", async () => {
+		day(6, ["first"]);
+		day(1, ["last"]);
+		const { oldest } = await searchLog({ limit: 1 });
+		const ago = (now - oldest! / 1000) / DAY;
+		expect(ago).toBeGreaterThanOrEqual(6);
+		expect(ago).toBeLessThan(7);
 	});
 	test("without a folder only what is in memory", async () => {
 		useLogDir(null);

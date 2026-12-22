@@ -40,11 +40,12 @@ export function logMatches(entry: LogEntry, query: Omit<LogQuery, "limit" | "bef
  * Lines of the log, newest first: from memory, and past that from the files of
  * the last 30 days, a day at a time and only as far back as it takes. `next`
  * goes in `before` for the ones after these; null once there are no more.
+ * `oldest` is about where the log begins, as an id, to tell how far that is.
  */
 export async function searchLog(
 	query: LogQuery,
 	{ signal, now = Date.now(), maxMs = MAX_MS }: { signal?: AbortSignal; now?: number; maxMs?: number } = {},
-): Promise<{ entries: LogEntry[]; next: number | null }> {
+): Promise<{ entries: LogEntry[]; next: number | null; oldest: number | null }> {
 	const found: LogEntry[] = [];
 	const before = query.before ?? Number.POSITIVE_INFINITY;
 	/** Takes them in, newest first; true once there are enough */
@@ -57,33 +58,38 @@ export async function searchLog(
 		}
 		return false;
 	};
-	const enough = () => ({ entries: found, next: found[found.length - 1].id });
-
-	const memory = recentLog();
-	const oldest = memory[0]?.id ?? Number.POSITIVE_INFINITY;
-	if (take(memory, before)) return enough();
 
 	const dir = logDir();
-	if (!dir) return { entries: found, next: null };
-	await flushLog();
-	const until = Math.min(before, oldest);
 	const from = now - LOG_KEEP_DAYS * DAY_MS;
-	// An id is the time in microseconds, or a little over
-	const newestFile = Number.isFinite(until) ? logFileOf(until / 1000) : "9";
-	const names = (await readdir(dir).catch(() => [] as string[]))
-		.filter((name) => /^\d{4}-\d\d-\d\d\.jsonl$/.test(name) && name <= newestFile && name >= logFileOf(from))
+	const files = (dir ? await readdir(dir).catch(() => [] as string[]) : [])
+		.filter((name) => /^\d{4}-\d\d-\d\d\.jsonl$/.test(name) && name >= logFileOf(from))
 		.sort()
 		.reverse();
+	// An id is the time in microseconds, or a little over
+	const idOf = (file: string) => Math.max(Date.parse(file.slice(0, 10)), from) * 1000;
+
+	const memory = recentLog();
+	const inMemory = memory[0]?.id ?? Number.POSITIVE_INFINITY;
+	const lastFile = files.at(-1);
+	const oldest = lastFile ? Math.min(idOf(lastFile), inMemory) : (memory[0]?.id ?? null);
+	const enough = () => ({ entries: found, next: found[found.length - 1].id, oldest });
+	if (take(memory, before)) return enough();
+
+	if (!dir) return { entries: found, next: null, oldest };
+	await flushLog();
+	const until = Math.min(before, inMemory);
+	const newestFile = Number.isFinite(until) ? logFileOf((until - 1) / 1000) : "9";
+	const names = files.filter((name) => name <= newestFile);
 	const began = performance.now();
 	for (const [i, name] of names.entries()) {
 		if (signal?.aborted) break;
 		const lines = parseLogFile(await readFile(join(dir, name), "utf8").catch(() => ""));
 		if (take(lines.filter((line) => line.time >= from), until)) return enough();
 		if (i < names.length - 1 && performance.now() - began > maxMs) {
-			return { entries: found, next: Date.parse(name.slice(0, 10)) * 1000 };
+			return { entries: found, next: Date.parse(name.slice(0, 10)) * 1000, oldest };
 		}
 	}
-	return { entries: found, next: null };
+	return { entries: found, next: null, oldest };
 }
 
 /** How many lines are in memory, and how many warnings and errors they stand for. */
