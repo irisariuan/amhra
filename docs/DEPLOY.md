@@ -234,6 +234,12 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.amhra.bot.plist
 tail -f ~/.amhra/bot.log
 ```
 
+The bot trims that file to the last 30 days, at start and every six hours, as
+the privacy policy promises for its logs. If you send the output to another file
+(`StandardOutPath`), set `AMHRA_CONSOLE_LOG` to its full path in the plist
+(launchd does not expand `~`). If you send the output of a terminal run to a file
+yourself, use `>>`, not `>`, or the file grows back with empty bytes.
+
 ### Linux (systemd)
 
 ```ini
@@ -255,6 +261,17 @@ WantedBy=default.target
 systemctl --user enable --now amhra
 ```
 
+The output goes to the journal, which the bot does not trim. For the same 30 days
+there, set these in `/etc/systemd/journald.conf`, then run
+`sudo systemctl restart systemd-journald`. They apply to the whole journal, which
+is deleted a file at a time, so each file should cover only a day.
+
+```ini
+[Journal]
+MaxRetentionSec=30day
+MaxFileSec=1day
+```
+
 ### Options
 
 | Variable | Default | |
@@ -271,5 +288,6 @@ systemctl --user enable --now amhra
 | `AMHRA_DASHBOARD_START` | `bun run start` | how the dashboard is started |
 | `AMHRA_DASHBOARD_UPDATE` | on | `0` runs the dashboard but never updates it |
 | `AMHRA_DEPLOY_HOME` | `~/.amhra` | staging, backup and state |
+| `AMHRA_CONSOLE_LOG` | `~/.amhra/bot.log` | the file of console output the bot trims to 30 days |
 
 To stage by hand, from the bot's live checkout (it refuses any other folder): `bun scripts/deploy/stage.ts`.

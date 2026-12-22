@@ -18,6 +18,7 @@ import { collectsWakeClips, voiceCommandsAllowed } from "./voice/voiceSetting";
 import { isAmhraUser, voiceUsersChanged } from "./agreement";
 import { readSetting } from "./setting";
 import { forgetModLog, modLogOf } from "./modLog";
+import { sweepConsoleFile } from "./log/consoleFile";
 import { pruneLogs } from "./log/prune";
 
 const log = logger("data");
@@ -165,7 +166,7 @@ let sweeping: ReturnType<typeof setInterval> | null = null;
 /**
  * Delete what is past its keep, now and every six hours: wake clips after
  * `VOICE_WAKE_CLIP_DAYS` (90 unless set), command use after 90 days, log
- * lines after 30 days.
+ * lines after 30 days, launchd's file of console output included.
  */
 export function startPrivacySweeps() {
 	if (sweeping) return;
@@ -175,6 +176,7 @@ export function startPrivacySweeps() {
 			if (deleted) log.info(`Deleted ${deleted} wake clips past their keep or no longer agreed to`);
 			pruneUsage();
 			pruneLogs().catch((error) => log.warn("Log sweep failed", { error }));
+			void sweepConsoleFile();
 		} catch (error) {
 			log.warn("Privacy sweep failed", { error });
 		}
