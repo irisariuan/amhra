@@ -51,8 +51,8 @@ export interface DashboardMember {
 	author: { by?: string; account?: string };
 }
 
-/** Why the server's moderation turned a dashboard action down; the dashboard says it in its own words. */
-export type ModerationError = "blocked" | "dj-only" | "queue-limit" | "cooldown" | "unknown-member";
+/** Why a dashboard action was turned down, by the server's moderation or a web admin's lock; the dashboard says it in its own words. */
+export type ModerationError = "blocked" | "dj-only" | "queue-limit" | "cooldown" | "unknown-member" | "locked";
 export type SongEditRefusal = { status: number; error: ModerationError };
 const refused = (status: number, error: ModerationError): SongEditRefusal => ({ status, error });
 
@@ -363,7 +363,7 @@ async function editSong(
 				(data.detail.crossfadeMs !== undefined && serverLocked(guildId, "crossfadeMs")) ||
 				(data.detail.skipFadeMs !== undefined && serverLocked(guildId, "skipFadeMs"))
 			) {
-				return 403;
+				return refused(403, "locked");
 			}
 			player.setFades(data.detail);
 			// Accepted either way so the control keeps working, but only the
@@ -400,7 +400,7 @@ async function editSong(
 		}
 		case SongEditType.Loop: {
 			// A web admin's lock holds the server's starting choice in place.
-			if (serverLocked(guildId, "loop")) return 403;
+			if (serverLocked(guildId, "loop")) return refused(403, "locked");
 			if (data.detail.loop) {
 				player.enableLoop();
 			} else {
@@ -409,13 +409,13 @@ async function editSong(
 			break;
 		}
 		case SongEditType.AutoSuggest: {
-			if (serverLocked(guildId, "radio")) return 403;
+			if (serverLocked(guildId, "radio")) return refused(403, "locked");
 			player.customSetting.autoSuggest = data.detail.autoSuggest;
 			if (data.detail.autoSuggest && player.isPlaying) void topUpRadio(player);
 			break;
 		}
 		case SongEditType.AutoSkip: {
-			if (serverLocked(guildId, "autoSkip")) return 403;
+			if (serverLocked(guildId, "autoSkip")) return refused(403, "locked");
 			player.customSetting.autoSkipSegment = data.detail.autoSkip;
 			break;
 		}
