@@ -8,16 +8,22 @@ export function readSetting(
 	file = `${process.cwd()}/data/setting.json`,
 ): Setting {
 	if (setting === null) {
-		setting = renamed(JSON.parse(readFileSync(file, "utf8")));
+		setting = upToDate(JSON.parse(readFileSync(file, "utf8")));
 	}
-	return setting ?? renamed(JSON.parse(readFileSync(file, "utf8")));
+	return setting ?? upToDate(JSON.parse(readFileSync(file, "utf8")));
 }
 
+/** Settings nothing reads any more, which an older setting.json may still hold. */
+const REMOVED_KEYS = ["PREFIX", "PRELOAD", "MESSAGE_LOGGING", "VOICE_LOGGING"];
+
 /**
- * Values a saved setting.json may still hold under an old name, as they are
- * called now: "qwen3" was Qwen3-ASR 0.6B, when that was its only size.
+ * A saved setting.json as this version means it. Settings since removed are
+ * left out, so the next save takes them out of the file too. Values under an
+ * old name get the new one: "qwen3" was Qwen3-ASR 0.6B, when that was its
+ * only size.
  */
-export function renamed(saved: Setting): Setting {
+export function upToDate<T extends Partial<Setting>>(saved: T): T {
+	for (const key of REMOVED_KEYS) delete (saved as Record<string, unknown>)[key];
 	if ((saved.VOICE_RECOGNISER as string | undefined) === "qwen3") {
 		saved.VOICE_RECOGNISER = "qwen3-0.6B";
 	}
@@ -36,7 +42,7 @@ export function reloadSetting(
 	reloadLanguage = true,
 	file = `${process.cwd()}/data/setting.json`,
 ) {
-	const nextSetting = renamed(JSON.parse(readFileSync(file, "utf8")) as Setting);
+	const nextSetting = upToDate(JSON.parse(readFileSync(file, "utf8")) as Setting);
 	// Modules commonly retain the object returned by readSetting(). Update that
 	// object instead of replacing it so a runtime reload reaches those modules.
 	// Keys gone from the file are deleted too: a setting returned to its
@@ -148,7 +154,6 @@ export interface Setting {
 	MAINTENANCE_ANNOUNCE_MINUTES?: number;
 	/** Skip the window when nothing new is staged. On unless false. */
 	MAINTENANCE_ONLY_WITH_UPDATE?: boolean;
-	PREFIX: string;
 	USE_COOKIES: boolean;
 	MAX_CACHE_IN_GB: number;
 	/** Seconds of already-played audio kept in memory for instant backward seek */
@@ -158,8 +163,6 @@ export interface Setting {
 
 	VOLUME_MODIFIER: number;
 	BANNED_IDS: string[];
-	MESSAGE_LOGGING?: boolean;
-	VOICE_LOGGING?: boolean;
 	/**
 	 * Schedule an upcoming premiere to cut in when it starts, instead of
 	 * refusing it, when one is played. Defaults to on.

@@ -397,13 +397,8 @@ function validTimeZone(zone: string): boolean {
 
 export const GlobalSettingSchema = z
 	.object({
-		PREFIX: z.string().optional(),
 		CLIENT_ID: z.string(),
 		REDIRECT_URI: z.string(),
-		// Read by nothing any more; still let through, as older dashboards send it back
-		PRELOAD: z
-			.array(z.enum(["errim", "error", "errwn", "express", "main"]))
-			.optional(),
 		RATE_LIMIT: z.number().int().optional(),
 		DETAIL_LOGGING: z.boolean().optional(),
 		QUEUE_SIZE: z.number().int().optional(),
@@ -436,8 +431,6 @@ export const GlobalSettingSchema = z
 		MAX_CACHE_IN_GB: z.number().optional(),
 		MAX_REPLAY_BUFFER_IN_SEC: z.number().min(0).optional(),
 		MAX_STREAM_BUFFER_IN_MB: z.number().positive().optional(),
-		MESSAGE_LOGGING: z.boolean().optional(),
-		VOICE_LOGGING: z.boolean().optional(),
 		// Bounded rather than merely positive: a fade longer than the shortest
 		// plausible track would never finish before the next one started.
 		CROSSFADE_IN_MS: z.number().int().min(0).max(15_000).optional(),
