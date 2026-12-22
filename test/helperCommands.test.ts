@@ -15,7 +15,10 @@ import { replaceGuildSetting, useGuildSettingFile } from "../lib/guildSetting";
 import { Language } from "../lib/interaction";
 import { languageText } from "../lib/language";
 import * as core from "../lib/voice/core";
+import { helperResting } from "../lib/voice/alwaysOn";
+import { queueOnTrack } from "../lib/voice/mix";
 import { sweepLeave } from "../lib/voice/leave";
+import * as youtube from "../lib/youtube";
 import * as native from "../lib/voice/native";
 import { extraQueues } from "../lib/voice/queues";
 import { addSchedule, bindSchedules, clearSchedules, listSchedules } from "../lib/voice/schedule";
@@ -53,11 +56,13 @@ const guild = {
 	channels: { cache: channels },
 	voiceStates: { cache: new Map() },
 	// The main bot is busy in another channel
-	members: { me: { voice: { channelId: MAIN } }, cache: new Map() },
+	members: { me: { voice: { channelId: MAIN as string | null } }, cache: new Map() },
 };
+/** What was posted in text channels */
+const posted: [string, string][] = [];
 const client = Object.assign(new EventEmitter(), {
 	guilds: { cache: new Map([[G, guild]]) },
-	channels: { fetch: async () => null, cache: new Map() },
+	channels: { fetch: async (id: string) => ({ isSendable: () => true, send: async (m: { content: string }) => void posted.push([id, m.content]) }), cache: new Map() },
 	player: new Map<string, CustomAudioPlayer>(),
 	user: { id: "main-bot" },
 }) as unknown as CustomClient;
@@ -93,7 +98,7 @@ class FakeFleet extends EventEmitter {
 }
 let fleet = new FakeFleet();
 
-const mainSeat = { channelId: MAIN, subscribe: () => undefined };
+let mainSeat: object | undefined = { channelId: MAIN, subscribe: () => undefined };
 const spies = [
 	spyOn(fleetModule, "runningFleet").mockImplementation(() => fleet as never),
 	spyOn(native, "nativeVoiceActive").mockReturnValue(true),
@@ -108,7 +113,7 @@ const playerHere = (queue = 1) =>
 	inHere(() => core.getAudioPlayer(client, G, null, Language.English, { createPlayer: true, queue })) as CustomAudioPlayer;
 
 /** A slash command typed by someone in the helper's channel; the text of its last answer. */
-async function run(command: { execute: (args: never) => unknown }, options: Record<string, unknown>) {
+async function run(command: { execute: (args: never) => unknown }, options: Record<string, unknown>, inVoice = true) {
 	let said = "";
 	const answer = async (reply: string | { content?: string }) => {
 		said = typeof reply === "string" ? reply : (reply.content ?? "");
@@ -121,13 +126,14 @@ async function run(command: { execute: (args: never) => unknown }, options: Reco
 		channel: channels.get(HERE),
 		channelId: "text",
 		user,
-		member: { user, id: "u1", voice: { channel: channels.get(HERE), channelId: HERE }, roles: { cache: new Map() }, permissions: { has: () => true } },
+		member: { user, id: "u1", voice: inVoice ? { channel: channels.get(HERE), channelId: HERE } : { channel: null, channelId: null }, roles: { cache: new Map() }, permissions: { has: () => true } },
 		options: { getSubcommand: () => options.sub, getString: get, getInteger: get, getNumber: get, getBoolean: get },
 		reply: answer,
 		editReply: answer,
 		deferReply: async () => {},
 	};
-	await inHere(() => command.execute({ interaction, client, language: Language.English } as never));
+	const go = () => command.execute({ interaction, client, language: Language.English } as never);
+	await (inVoice ? inHere(go) : go());
 	return said;
 }
 const inAnHour = () => String(Math.floor((Date.now() + 60 * MINUTE) / 1000));
@@ -139,6 +145,8 @@ beforeEach(() => {
 	client.player.clear();
 	replaceGuildSetting(G, {});
 	listeners = 1;
+	guild.members.me.voice.channelId = MAIN;
+	mainSeat = { channelId: MAIN, subscribe: () => undefined };
 	fleet = new FakeFleet();
 	native.bindHelperVoice(fleet as never);
 });
@@ -173,6 +181,26 @@ describe("queues mixed in on a helper", () => {
 		expect(here.closed).toBe(true);
 		expect(extraQueues(KEY)).toEqual([]);
 		expect(main?.closed).toBe(false);
+	});
+
+	test("keep a helper in an empty 24/7 channel from being lent while one plays", async () => {
+		replaceGuildSetting(G, { alwaysOn: true, alwaysOnChannel: [HERE] });
+		await seat();
+		playerHere().addToQueue("https://www.youtube.com/watch?v=aaaaaaaaaaa");
+		const here = playerHere(2);
+		listeners = 0;
+		sweepLeave(client, Date.now());
+		sweepLeave(client, Date.now() + 60 * MINUTE);
+		expect(helperResting(client, G, HERE)).toBe(true);
+		here.isPlaying = true;
+		expect(helperResting(client, G, HERE)).toBe(false);
+	});
+
+	test("/mix add on a helper that has left says so", async () => {
+		await seat();
+		const main = playerHere();
+		fleet.lose("moved");
+		expect(await queueOnTrack(main, "https://www.youtube.com/watch?v=aaaaaaaaaaa")).toEqual({ error: "left" });
 	});
 
 	test("/mix volume and /mix list act on the helper's", async () => {
@@ -264,6 +292,64 @@ describe("schedules on a helper", () => {
 		sweepLeave(client, Date.now() + 60 * MINUTE);
 		expect(fleet.seats.size).toBe(1);
 		fleet.lose("removed");
+		expect(listSchedules(KEY)).toEqual([]);
+		expect(listSchedules(G)).toHaveLength(1);
+	});
+
+	test("/schedule add lands on a helper here, also when the one here is moved during the search", async () => {
+		await seat();
+		const search = spyOn(youtube, "searchYouTube").mockImplementation((async () => {
+			fleet.lose("moved");
+			return [{ url: "https://www.youtube.com/watch?v=aaaaaaaaaaa", title: "Song" }];
+		}) as never);
+		try {
+			await run(scheduleCommand, { sub: "add", search: "a song", time: `<t:${inAnHour()}>` });
+		} finally {
+			search.mockRestore();
+		}
+		expect(fleet.seats.get("h1")).toBe(HERE);
+		expect(listSchedules(KEY)).toHaveLength(1);
+		expect(listSchedules(G)).toEqual([]);
+	});
+
+	test("/schedule add lands on a helper here when the main bot is taken elsewhere during the search", async () => {
+		mainSeat = undefined;
+		guild.members.me.voice.channelId = null;
+		const search = spyOn(youtube, "searchYouTube").mockImplementation((async () => {
+			mainSeat = { channelId: MAIN, subscribe: () => undefined };
+			guild.members.me.voice.channelId = MAIN;
+			return [{ url: "https://www.youtube.com/watch?v=aaaaaaaaaaa", title: "Song" }];
+		}) as never);
+		try {
+			await run(scheduleCommand, { sub: "add", search: "a song", time: `<t:${inAnHour()}>` });
+		} finally {
+			search.mockRestore();
+		}
+		expect(listSchedules(KEY)).toHaveLength(1);
+		expect(listSchedules(G)).toEqual([]);
+	});
+
+	test("lost with a helper, are said to be, once per chat", async () => {
+		await seat();
+		addSchedule({ ...entry(KEY, Date.now() + MINUTE), channelId: "text", title: "One" });
+		addSchedule({ ...entry(KEY, Date.now() + 2 * MINUTE), channelId: "text", title: "Two" });
+		posted.length = 0;
+		fleet.lose("moved");
+		await settle();
+		expect(posted).toHaveLength(1);
+		expect(posted[0]?.[0]).toBe("text");
+		expect(posted[0]?.[1]).toContain("One");
+		expect(posted[0]?.[1]).toContain("Two");
+	});
+
+	test("are all listed, and cancelled by the same numbers, from outside every bot's channel", async () => {
+		await seat();
+		addSchedule({ ...entry(KEY, Date.now() + MINUTE), title: "On the helper" });
+		addSchedule({ ...entry(G, Date.now() + 2 * MINUTE), title: "On the main bot" });
+		const list = await run(scheduleCommand, { sub: "list" }, false);
+		expect(list.indexOf("On the helper")).toBeGreaterThan(0);
+		expect(list.indexOf("On the main bot")).toBeGreaterThan(list.indexOf("On the helper"));
+		await run(scheduleCommand, { sub: "cancel", index: 1 }, false);
 		expect(listSchedules(KEY)).toEqual([]);
 		expect(listSchedules(G)).toHaveLength(1);
 	});

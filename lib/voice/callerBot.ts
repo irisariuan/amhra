@@ -14,7 +14,7 @@ export type CallerBot =
 	| {
 			/** No bot is here yet, and the main one is in another channel: a helper comes */
 			wantsHelper: boolean;
-			/** Bring that helper, if one is wanted. False when none could come. */
+			/** Bring a helper, if one is needed by now. False when none could come. */
 			bring: () => Promise<boolean>;
 	  };
 
@@ -48,7 +48,8 @@ export function botForCaller(
 	return {
 		wantsHelper,
 		bring: async () => {
-			if (!wantsHelper) return true;
+			// Asked again: a search may have run since, and the bot that was here gone
+			if (!needsHelper(guild, channel.id)) return true;
 			try {
 				await callHelper(client, channel);
 				return true;

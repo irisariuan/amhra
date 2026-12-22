@@ -346,7 +346,10 @@ export function helperResting(client: CustomClient, guildId: string, channelId: 
 	if (!seat || !helperStays(seat) || hasSchedule(seat.key) || listenersAt(client, guildId, channelId) !== 0) return false;
 	const player = helperPlayers.get(seat.key);
 	if (!player || (!active(player) && !player.queue.length)) return true;
-	return overdue.has(seat) && player.wait === null && (player.isPaused || !player.isPlaying);
+	return (
+		overdue.has(seat) &&
+		[player, ...extraQueues(seat.key)].every((queue) => queue.wait === null && (queue.isPaused || !queue.isPlaying))
+	);
 }
 
 /** Helpers auto-join sent that nobody has asked anything of yet. */

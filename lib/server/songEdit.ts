@@ -503,7 +503,7 @@ async function editSong(
 			});
 			if ("error" in result) {
 				log.warn(`Could not queue ${url}: ${result.error.replaceAll("_", " ")}`, { guild: guildId });
-				return { not_found: 404, full: 422, queue_full: 422 }[result.error];
+				return { not_found: 404, full: 422, queue_full: 422, left: 409 }[result.error];
 			}
 			if (by) noteAdded(guildId, by);
 			break;

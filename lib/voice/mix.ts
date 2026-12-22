@@ -1,5 +1,6 @@
 import type { Channel } from "discord.js";
 import type { CustomAudioPlayer, QueueItem } from "../custom";
+import { helperHasLeft } from "../fleet/players";
 import { serverLocked } from "../serverSetting";
 import { getYouTubeVideoId } from "../youtube";
 import { closeQueue, createQueue, createResource, getVideoInfo, isVideo } from "./core";
@@ -84,7 +85,7 @@ export function addTrack(
 
 export type QueueOnTrackResult =
 	| { track: CustomAudioPlayer; song: QueueItem; created: boolean }
-	| { error: "not_found" | "full" | "queue_full" };
+	| { error: "not_found" | "full" | "queue_full" | "left" };
 
 /**
  * Queue a video on a track, or on a new one made for it with `options`.
@@ -125,6 +126,7 @@ export async function queueOnTrack(
 	if (!track && isFull(main.voiceKey)) return { error: "full" };
 	const song = await resolveSong(url, startMs, gapBeforeMs);
 	if (!song) return { error: "not_found" };
+	if (helperHasLeft(main)) return { error: "left" };
 
 	let target = track;
 	let created = false;

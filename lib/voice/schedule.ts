@@ -4,6 +4,7 @@ import {
 	ButtonBuilder,
 	ButtonStyle,
 	ComponentType,
+	type Guild,
 	type Message,
 	type VoiceState,
 } from "discord.js";
@@ -23,7 +24,7 @@ import {
 	getVideoInfo,
 	queueAt,
 } from "./core";
-import { connectionByKey, helperOfKey } from "./native";
+import { connectionByKey, helperConnectionIn, helperOfKey } from "./native";
 import { sendSkipMessage } from "./segment";
 import { fireTime, planTimer } from "./schedulePlan";
 
@@ -113,7 +114,8 @@ export type ScheduleOutcome = "cancelled" | "queued";
 export function bindSchedules(client: CustomClient) {
 	if (boundClient === client) return;
 	boundClient = client;
-	onHelperGone(clearSchedules);
+	// A helper goes when it is moved or its process dies too, so say what was lost
+	onHelperGone((key) => tellCleared(clearSchedules(key)));
 	client.on("voiceStateUpdate", (oldState: VoiceState, newState: VoiceState) => {
 		if (newState.id !== client.user?.id) return;
 		// Moving between channels keeps the schedules; only leaving clears them
@@ -141,6 +143,19 @@ function armedFor(key: string): Armed[] {
 
 export function listSchedules(key: string): ScheduledPlay[] {
 	return armedFor(key).map(({ entry }) => entry);
+}
+
+/**
+ * What someone in this voice channel lists and cancels, by the same numbers:
+ * the schedules of the bot there, or, with no bot there, all the server's.
+ */
+export function schedulesFrom(guild: Guild, channelId: string | null): ScheduledPlay[] {
+	const helper = channelId ? helperConnectionIn(guild.id, channelId) : undefined;
+	if (helper) return listSchedules(helper.key);
+	if (channelId && guild.members.me?.voice.channelId === channelId) return listSchedules(guild.id);
+	return Array.from(schedules.values(), ({ entry }) => entry)
+		.filter((entry) => entry.guildId === guild.id)
+		.sort((a, b) => a.at - b.at);
 }
 
 /** The main bot's, which is the one the dashboard's player page controls. */
@@ -222,12 +237,36 @@ export async function respondToSchedule(
 	return true;
 }
 
-/** Drop every schedule of the bot named `key`: it left voice, so none can play. */
-export function clearSchedules(key: string) {
+/**
+ * Drop every schedule of the bot named `key`: it left voice, so none can play.
+ * Returns those whose warning was not out yet, so nothing in the chat says so.
+ */
+export function clearSchedules(key: string): ScheduledPlay[] {
+	const untold: ScheduledPlay[] = [];
 	for (const armed of armedFor(key)) {
+		if (!armed.message) untold.push(armed.entry);
 		remove(armed.entry.id);
 		log.info(`Cleared schedule for ${armed.entry.url}: left voice`, { guild: armed.entry.guildId });
 		void settle(armed, text(armed.entry, "schedule_cleared_left"));
+	}
+	return untold;
+}
+
+/** Say that these will not play, in the channels they were asked for in: one message each. */
+function tellCleared(entries: ScheduledPlay[]) {
+	const lines = new Map<string, string[]>();
+	for (const entry of entries) {
+		if (!entry.channelId) continue;
+		const said = lines.get(entry.channelId) ?? [];
+		said.push(text(entry, "schedule_cleared_left"));
+		lines.set(entry.channelId, said);
+	}
+	for (const [channelId, said] of lines) {
+		void (async () => {
+			const channel = await boundClient?.channels.fetch(channelId);
+			if (!channel?.isSendable()) return;
+			await channel.send({ content: said.join("\n").slice(0, 2000), allowedMentions: { parse: [] } });
+		})().catch((error) => log.warn("Could not say that a schedule was cleared", { error }));
 	}
 }
 

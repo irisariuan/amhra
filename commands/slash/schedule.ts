@@ -13,7 +13,7 @@ import {
 } from "../../lib/voice/core";
 import {
 	discordTime,
-	listSchedules,
+	schedulesFrom,
 	requestSchedule,
 	respondToSchedule,
 } from "../../lib/voice/schedule";
@@ -27,6 +27,11 @@ import {
 	respondQueues,
 	typingQueue,
 } from "../../lib/voice/queueOption";
+
+/** The voice channel the caller is in, if any. */
+function channelOf({ member }: { member: unknown }): string | null {
+	return (member as { voice?: { channelId?: string | null } } | null)?.voice?.channelId ?? null;
+}
 
 export default {
 	data: new SlashCommandBuilder()
@@ -75,8 +80,8 @@ export default {
 		if (typingQueue(interaction))
 			return respondQueues(interaction, client, language, { offerNew: true });
 		// Otherwise it is cancel's "index"
-		const labels = interaction.guildId
-			? listSchedules(callerKey(interaction.guildId)).map(
+		const labels = interaction.guild
+			? schedulesFrom(interaction.guild, channelOf(interaction)).map(
 					(entry) =>
 						entry.title +
 						(entry.premiere ? languageText("schedule_premiere_tag", language) : ""),
@@ -93,7 +98,7 @@ export default {
 		const subcommand = interaction.options.getSubcommand(true);
 
 		if (subcommand === "list") {
-			const entries = listSchedules(callerKey(guildId));
+			const entries = schedulesFrom(interaction.guild, channelOf(interaction));
 			if (!entries.length)
 				return interaction.reply(languageText("schedule_empty", language));
 			const lines = entries.map((entry, i) =>
@@ -117,7 +122,7 @@ export default {
 
 		if (subcommand === "cancel") {
 			const index = interaction.options.getInteger("index", true);
-			const entry = listSchedules(callerKey(guildId))[index - 1];
+			const entry = schedulesFrom(interaction.guild, channelOf(interaction))[index - 1];
 			if (
 				!entry ||
 				!(await respondToSchedule(

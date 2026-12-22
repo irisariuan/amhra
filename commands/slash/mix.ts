@@ -266,7 +266,9 @@ export default {
 						? languageText("mix_full", language)
 						: result.error === "queue_full"
 							? languageText("mix_queue_full", language)
-							: languageText("mix_not_found", language),
+							: result.error === "left"
+								? languageText("not_connected", language)
+								: languageText("mix_not_found", language),
 				);
 			}
 			noteAdded(guildId, interaction.user.id);
