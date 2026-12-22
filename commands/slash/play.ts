@@ -41,7 +41,7 @@ import {
 	queueRestOfLink,
 	serverLinkRules,
 } from "../../lib/voice/musicLinkQueue";
-import { addAllowance, guildMemberOf, memberIsDj, noteAdded, tooLongHere } from "../../lib/moderation";
+import { addAllowance, djRefused, guildMemberOf, memberIsDj, noteAdded, tooLongHere } from "../../lib/moderation";
 import { modLog } from "../../lib/modLog";
 
 const log = logger("commands");
@@ -343,6 +343,11 @@ export default {
 						? await findUpcoming(input)
 						: null;
 				if (upcoming) {
+					// It would cut in on what plays then, as with /schedule
+					if (djRefused(guildId, guildMemberOf(interaction.guild, interaction.user))) {
+						player.startFailed(interaction.user.id);
+						return interaction.editReply(languageText("dj_only_command", language));
+					}
 					const result = await requestSchedule({
 						guildId: interaction.guild.id,
 						voiceKey: player.voiceKey,

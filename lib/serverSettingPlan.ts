@@ -61,7 +61,7 @@ export interface ServerValues {
 	queueLimit?: number;
 	/** Longest song that may play, in minutes; 0 for no limit. */
 	maxSongMinutes?: number;
-	/** Only DJs skip, stop, disconnect, reorder, remove others' songs, change mix tracks or the volume; others vote to skip. */
+	/** Only DJs skip, stop, disconnect, reorder, remove others' songs, change mix tracks or the volume, or schedule songs; others vote to skip. */
 	djOnly?: boolean;
 	/** Share of listeners, in percent, whose votes skip a song; 0 skips at once. */
 	voteSkipPercent?: number;
@@ -293,7 +293,7 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		type: "boolean",
 		chunk: "moderation",
 		label: "DJ only",
-		description: "Only DJs (roles given the DJ flag, and administrators) may stop, disconnect, change the volume, reorder the queue, remove others' songs, change the extra queues or skip at once. Others vote to skip.",
+		description: "Only DJs (roles given the DJ flag, and administrators) may stop, disconnect, change the volume, reorder the queue, remove others' songs, change the extra queues, schedule songs or skip at once. Others vote to skip.",
 		builtin: false,
 	},
 	voteSkipPercent: {
