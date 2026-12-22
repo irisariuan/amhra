@@ -35,6 +35,10 @@ publishes a GitHub release called `build-<run number>`. It holds:
 
 A failing commit gets no release, so the host has no way to pick it up.
 
+A version is written the same way everywhere, `build-290 (3d416d2)`: the release and its
+commit, as GitHub titles it (`lib/version.ts`). That goes for `/version`, the log, the
+supervisor's messages and the dashboard. A commit without a release shows as `3d416d2`.
+
 ## 2. The supervisor on the host
 
 `scripts/deploy/run.ts` is what launchd (or systemd) runs instead of the bot.
