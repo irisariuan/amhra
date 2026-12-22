@@ -101,6 +101,11 @@ export function helperKey(guildId: string, botId: string) {
 	return `${guildId}/${botId}`;
 }
 
+/** The connection name of a server's main bot, or of the helper given. */
+export function keyOf({ guildId, helperId }: { guildId: string; helperId?: string }) {
+	return helperId ? helperKey(guildId, helperId) : guildId;
+}
+
 /** The server a connection's name belongs to. */
 export function guildOfKey(key: string) {
 	return key.split("/")[0] as string;

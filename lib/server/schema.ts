@@ -23,6 +23,8 @@ export const QueueItemSchema = z.object({
 // Actions without meaningful detail (you pass {}):
 const Base = {
 	guildId: z.string().min(1, "guildId required"),
+	/** The helper bot whose player it is; the main bot's when left out */
+	helperId: z.string().min(1).optional(),
 };
 
 const PauseSchema = z.object({
@@ -62,7 +64,7 @@ const SkipSegmentSchema = z.object({
 // SetTime: needs detail.sec >= 0
 const SetTimeSchema = z.object({
 	action: z.literal(SongEditType.SetTime),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		sec: z.number().int().nonnegative(),
 	}),
@@ -71,7 +73,7 @@ const SetTimeSchema = z.object({
 // AddSong: requires detail.url
 const AddSongSchema = z.object({
 	action: z.literal(SongEditType.AddSong),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		url: z
 			.string()
@@ -94,7 +96,7 @@ const AddSongSchema = z.object({
  */
 const AddPlaylistSchema = z.object({
 	action: z.literal(SongEditType.AddPlaylist),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		url: z
 			.string()
@@ -110,7 +112,7 @@ const AddPlaylistSchema = z.object({
 // RemoveSong: requires detail.index
 const RemoveSongSchema = z.object({
 	action: z.literal(SongEditType.RemoveSong),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		index: z.number().int().nonnegative(),
 	}),
@@ -119,7 +121,7 @@ const RemoveSongSchema = z.object({
 // SetVolume: detail is a number (0..2) directly in body per core.ts logic
 const SetVolumeSchema = z.object({
 	action: z.literal(SongEditType.SetVolume),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		volume: z.number().nonnegative().max(5, "Volume must be <= 5"),
 	}),
@@ -134,7 +136,7 @@ const SetVolumeSchema = z.object({
  */
 const SetCrossfadeSchema = z.object({
 	action: z.literal(SongEditType.SetCrossfade),
-	guildId: z.string(),
+	...Base,
 	detail: z
 		.object({
 			crossfadeMs: z.number().int().min(0).max(15_000).optional(),
@@ -150,7 +152,7 @@ const SetCrossfadeSchema = z.object({
 // SetQueue: requires array of queue items
 const SetQueueSchema = z.object({
 	action: z.literal(SongEditType.SetQueue),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		queue: z.array(QueueItemSchema).min(1),
 	}),
@@ -159,7 +161,7 @@ const SetQueueSchema = z.object({
 // Loop: expects boolean
 const LoopSchema = z.object({
 	action: z.literal(SongEditType.Loop),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		loop: z.boolean(),
 	}),
@@ -168,7 +170,7 @@ const LoopSchema = z.object({
 // AutoSuggest (radio mode): expects boolean
 const AutoSuggestSchema = z.object({
 	action: z.literal(SongEditType.AutoSuggest),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		autoSuggest: z.boolean(),
 	}),
@@ -177,7 +179,7 @@ const AutoSuggestSchema = z.object({
 // AutoSkip (skipping non-music parts by itself): expects boolean
 const AutoSkipSchema = z.object({
 	action: z.literal(SongEditType.AutoSkip),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		autoSkip: z.boolean(),
 	}),
@@ -209,7 +211,7 @@ const TrackSettings = z.object({
 /** The queue's track's own level within the mix, under the overall volume. */
 const SetMainVolumeSchema = z.object({
 	action: z.literal(SongEditType.SetMainVolume),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({ volume: MixVolume }),
 });
 
@@ -219,7 +221,7 @@ const SetMainVolumeSchema = z.object({
  */
 const SetSpeedSchema = z.object({
 	action: z.literal(SongEditType.SetSpeed),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		speed: z.number().min(MIN_SPEED).max(MAX_SPEED, `Speed must be <= ${MAX_SPEED}`),
 		track: TrackId.optional(),
@@ -229,20 +231,20 @@ const SetSpeedSchema = z.object({
 /** A new, silent track, for songs to be queued or moved onto. */
 const AddMixTrackSchema = z.object({
 	action: z.literal(SongEditType.AddMixTrack),
-	guildId: z.string(),
+	...Base,
 	detail: TrackSettings.default({}),
 });
 
 const RemoveMixTrackSchema = z.object({
 	action: z.literal(SongEditType.RemoveMixTrack),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({ track: TrackId }),
 });
 
 /** Change any of a track's volume, gap and loop; what is left out stays. */
 const SetMixTrackSchema = z.object({
 	action: z.literal(SongEditType.SetMixTrack),
-	guildId: z.string(),
+	...Base,
 	/** Any queue, "1" included; `paused` holds or releases just that one. */
 	detail: TrackSettings.extend({ track: TrackId, paused: z.boolean().optional() }),
 });
@@ -250,7 +252,7 @@ const SetMixTrackSchema = z.object({
 /** Move a track on to its next song now, cutting short any gap. */
 const SkipMixTrackSchema = z.object({
 	action: z.literal(SongEditType.SkipMixTrack),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({ track: TrackId }),
 });
 
@@ -260,7 +262,7 @@ const SkipMixTrackSchema = z.object({
  */
 const AddMixSongSchema = z.object({
 	action: z.literal(SongEditType.AddMixSong),
-	guildId: z.string(),
+	...Base,
 	detail: TrackSettings.extend({
 		url: z
 			.string()
@@ -272,7 +274,7 @@ const AddMixSongSchema = z.object({
 
 const RemoveMixSongSchema = z.object({
 	action: z.literal(SongEditType.RemoveMixSong),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		track: TrackId,
 		index: z.number().int().nonnegative(),
@@ -297,7 +299,7 @@ const MixPlace = z.object({
  */
 const MoveMixSongSchema = z.object({
 	action: z.literal(SongEditType.MoveMixSong),
-	guildId: z.string(),
+	...Base,
 	detail: z.object({
 		from: MixPlace,
 		to: MixPlace.extend({
@@ -397,13 +399,8 @@ function validTimeZone(zone: string): boolean {
 
 export const GlobalSettingSchema = z
 	.object({
-		PREFIX: z.string().optional(),
 		CLIENT_ID: z.string(),
 		REDIRECT_URI: z.string(),
-		// Read by nothing any more; still let through, as older dashboards send it back
-		PRELOAD: z
-			.array(z.enum(["errim", "error", "errwn", "express", "main"]))
-			.optional(),
 		RATE_LIMIT: z.number().int().optional(),
 		DETAIL_LOGGING: z.boolean().optional(),
 		QUEUE_SIZE: z.number().int().optional(),
@@ -436,8 +433,6 @@ export const GlobalSettingSchema = z
 		MAX_CACHE_IN_GB: z.number().optional(),
 		MAX_REPLAY_BUFFER_IN_SEC: z.number().min(0).optional(),
 		MAX_STREAM_BUFFER_IN_MB: z.number().positive().optional(),
-		MESSAGE_LOGGING: z.boolean().optional(),
-		VOICE_LOGGING: z.boolean().optional(),
 		// Bounded rather than merely positive: a fade longer than the shortest
 		// plausible track would never finish before the next one started.
 		CROSSFADE_IN_MS: z.number().int().min(0).max(15_000).optional(),

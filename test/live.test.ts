@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { makeEntry } from "../lib/log/entry";
-import { lookAt, oldType, parseTopics, playerChanged } from "../lib/server/live";
+import { lookAt, oldType, parseTopics, playerChanged, topicName } from "../lib/server/live";
 
 const GUILD = "123456789012345678";
 
@@ -12,8 +12,12 @@ describe("parseTopics", () => {
 			{ kind: "status" },
 		]);
 	});
+	test("a helper's player is named after its server's", () => {
+		expect(parseTopics(`player:${GUILD}.h1`)).toEqual([{ kind: "player", guildId: GUILD, helperId: "h1" }]);
+		expect(topicName({ kind: "player", guildId: GUILD, helperId: "h1" })).toBe(`player:${GUILD}.h1`);
+	});
 	test("turns away what it does not know", () => {
-		for (const bad of [undefined, "", "player:", "player:abc", "settings", "logs,", ["logs"]]) expect(parseTopics(bad)).toBeNull();
+		for (const bad of [undefined, "", "player:", "player:abc", `player:${GUILD}.`, `player:${GUILD}.a/b`, "settings", "logs,", ["logs"]]) expect(parseTopics(bad)).toBeNull();
 		expect(parseTopics(Array.from({ length: 9 }, (_, i) => `player:${GUILD.slice(1)}${i}`).join(","))).toBeNull();
 	});
 });

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    # The defaults, plus label changes, for the skip-build label (see native).
+    # The defaults, plus label changes, for the skip-build label (see reuse).
     types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
@@ -30,10 +30,35 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     outputs:
       run-id: ${{ steps.find.outputs.run-id }}
       paused: ${{ steps.pause.outputs.paused }}
+      skip-build: ${{ steps.skip.outputs.skip-build }}
     steps:
+      # A pull request runs its tests but no builds when it has the skip-build
+      # label, or when this repository has 5 or more open pull requests, this
+      # one included. The count is taken when the run starts. If it cannot be
+      # read, the build runs.
+      - name: Check whether to skip builds
+        id: skip
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'skip-build') }}
+          MAX_OPEN: 5
+        run: |
+          why=""
+          if [[ "$LABELLED" == true ]]; then
+            why="this pull request has the skip-build label"
+          elif open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" -q length); then
+            echo "$open open pull requests"
+            if (( open >= MAX_OPEN )); then why="$open pull requests are open ($MAX_OPEN or more)"; fi
+          fi
+          if [[ -n "$why" ]]; then
+            echo "skip-build=true" >> "$GITHUB_OUTPUT"
+            echo "### Builds skipped: $why" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/checkout@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
@@ -143,15 +168,15 @@ jobs:
   # requests too, so a change that breaks the release build is caught before
   # it reaches main.
   #
-  # The skip-build label on a pull request skips this job, so the PR waits for
-  # tests only. Such a run leaves no "passed" marker and no binaries, so main
+  # A pull request can skip this job (see "Check whether to skip builds" in
+  # reuse), so it waits for tests only. Such a run leaves no "passed" marker and no binaries, so main
   # never reuses it: the merge runs every job, builds included, before release.
   native:
     name: Native (${{ matrix.target }})
     needs: reuse
     if: >-
       needs.reuse.outputs.run-id == '' && needs.reuse.outputs.paused != 'true'
-      && !contains(github.event.pull_request.labels.*.name, 'skip-build')
+      && needs.reuse.outputs.skip-build != 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
