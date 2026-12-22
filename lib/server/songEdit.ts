@@ -93,6 +93,7 @@ const DID: Record<SongEditType, string> = {
 	[SongEditType.Loop]: "changed the loop",
 	[SongEditType.SkipSegment]: "skipped the non-music part",
 	[SongEditType.AutoSuggest]: "changed the radio",
+	[SongEditType.AutoSkip]: "changed auto skip",
 	[SongEditType.SetMainVolume]: "changed queue 1's volume",
 	[SongEditType.SetSpeed]: "changed the speed",
 	[SongEditType.AddMixTrack]: "added a queue",
@@ -411,6 +412,11 @@ async function editSong(
 			if (serverLocked(guildId, "radio")) return 403;
 			player.customSetting.autoSuggest = data.detail.autoSuggest;
 			if (data.detail.autoSuggest && player.isPlaying) void topUpRadio(player);
+			break;
+		}
+		case SongEditType.AutoSkip: {
+			if (serverLocked(guildId, "autoSkip")) return 403;
+			player.customSetting.autoSkipSegment = data.detail.autoSkip;
 			break;
 		}
 		case SongEditType.SkipSegment: {

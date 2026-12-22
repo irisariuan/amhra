@@ -174,6 +174,15 @@ const AutoSuggestSchema = z.object({
 	}),
 });
 
+// AutoSkip (skipping non-music parts by itself): expects boolean
+const AutoSkipSchema = z.object({
+	action: z.literal(SongEditType.AutoSkip),
+	guildId: z.string(),
+	detail: z.object({
+		autoSkip: z.boolean(),
+	}),
+});
+
 /**
  * The mix: tracks played on top of the queue, each at its own level and with
  * a queue of its own. Volumes are linear like SetVolume's, and a track is
@@ -322,6 +331,7 @@ export const SongEditRequestSchema = z.discriminatedUnion("action", [
 	SetQueueSchema,
 	LoopSchema,
 	AutoSuggestSchema,
+	AutoSkipSchema,
 	SkipSegmentSchema,
 	SetMainVolumeSchema,
 	SetSpeedSchema,
