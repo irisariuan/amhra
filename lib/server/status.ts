@@ -44,6 +44,7 @@ export function serverStatuses(client: CustomClient): ServerStatus[] {
 			playing: queues.some((q) => q.isPlaying),
 			paused: queues.length > 0 && queues.every((q) => !q.isPlaying || q.isPaused),
 			nowPlaying: player?.isPlaying ? (player.nowPlaying?.details.title ?? null) : null,
+			nowPlayingUrl: player?.isPlaying ? (player.nowPlaying?.url ?? null) : null,
 			queued: queues.reduce((n, q) => n + q.queue.length, 0),
 			queues: queues.length,
 			scheduled: a?.scheduled ?? false,

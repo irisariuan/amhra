@@ -20,6 +20,8 @@ export interface ServerStatus {
 	playing: boolean;
 	paused: boolean;
 	nowPlaying: string | null;
+	/** That song's link, for its title */
+	nowPlayingUrl: string | null;
 	queued: number;
 	queues: number;
 	scheduled: boolean;
