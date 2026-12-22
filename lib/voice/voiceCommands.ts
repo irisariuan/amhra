@@ -14,7 +14,7 @@ import {
 import type { CustomClient } from "../custom";
 import { type Command, Language } from "../interaction";
 import { languageText, languageVariants, parseLocale } from "../language";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { allows } from "../privacyChoices";
 import { forgetMentionMemory } from "../mention/mentionMemory";
 import { readSetting } from "../setting";
@@ -53,6 +53,8 @@ import {
 	speaksIt,
 	type VoiceLanguage,
 } from "./voiceSetting";
+
+const log = logger("assistant");
 
 /**
  * Turns what the sidecar heard after the wake word into the bot's own
@@ -225,11 +227,11 @@ function handlers(client: CustomClient, lookup: Lookup) {
 	return {
 		utterance: (payload: Extract<SidecarEvent, { type: "utterance" }>, ear: Ear) => {
 			heard(payload.guildId, payload.userId, ear);
-			onUtterance(client, lookup, payload, ear).catch((error) => globalApp.err("Voice command failed", error));
+			onUtterance(client, lookup, payload, ear).catch((error) => log.error("Voice command failed", { guild: payload.guildId, error }));
 		},
 		woke: (payload: Extract<SidecarEvent, { type: "woke" }>, ear: Ear) => {
 			heard(payload.guildId, payload.userId, ear);
-			onWoke(client, payload, ear).catch((error) => globalApp.err("Voice transcript failed", error));
+			onWoke(client, payload, ear).catch((error) => log.error("Could not post a voice transcript", { guild: payload.guildId, error }));
 		},
 		captured: ({ guildId, userId }: Extract<SidecarEvent, { type: "captured" }>) => {
 			listening.get(listeningKey(guildId, userId))?.set("transcribing");
@@ -241,7 +243,7 @@ function handlers(client: CustomClient, lookup: Lookup) {
 			hearingAgain.get(listeningKey(guildId, userId))?.(text === null ? null : { text, lang });
 		},
 		nothingHeard: (payload: Extract<SidecarEvent, { type: "nothingHeard" }>) => {
-			onNothingHeard(client, payload).catch((error) => globalApp.err("Voice transcript failed", error));
+			onNothingHeard(client, payload).catch((error) => log.error("Could not post a voice transcript", { guild: payload.guildId, error }));
 		},
 		// Every new voice session in a guild that listens says so in the channel.
 		ready: (payload: { guildId: string }, ear: Ear) => {
@@ -312,7 +314,7 @@ async function speaker(client: CustomClient, guildId: string, userId: string) {
 	// The sidecar should not have heard a guild that turned this off, but the
 	// switch is checked here too: a `setListen` may still be in flight.
 	const passOver = (why: string) => {
-		dcb.log(`(Guild ID: ${guildId}) Not answering ${userId}'s voice: ${why}`);
+		log.info(`Not answering ${userId}'s voice: ${why}`, { guild: guildId });
 		return null;
 	};
 	if (!guildListens(guildId)) return passOver("voice commands are off here");
@@ -329,9 +331,7 @@ async function speaker(client: CustomClient, guildId: string, userId: string) {
 /** Say a voice answer could not be posted, rather than leave it unexplained. */
 function postFailed(guildId: string, what: string, channel: { id: string } | null) {
 	return (error: unknown) => {
-		globalApp.warn(
-			`(Guild ID: ${guildId}) Could not post the voice ${what} in ${channel?.id ?? "no channel"}: ${error}`,
-		);
+		log.warn(`Could not post the voice ${what} in ${channel?.id ?? "no channel"}`, { guild: guildId, error });
 		return null;
 	};
 }
@@ -345,7 +345,7 @@ async function onWoke(
 	// what they say cannot end for half a second yet.
 	ear.send({ type: "setMemberLanguage", userId, language: pinnedLanguage(userSetting(userId).voiceLanguages) });
 	if (!userSetting(userId).showTranscript) {
-		dcb.log(`(Guild ID: ${guildId}) No transcript for ${userId}: /transcript is off for them`);
+		log.debug(`No transcript for ${userId}: /transcript is off for them`, { guild: guildId });
 		return;
 	}
 	const key = listeningKey(guildId, userId);
@@ -359,7 +359,7 @@ async function onWoke(
 		if (!found) return null;
 		const channel = replyChannel(playerOf(client, ear, guildId), found.member);
 		if (!channel) {
-			globalApp.warn(`(Guild ID: ${guildId}) Nowhere to post a voice transcript`);
+			log.warn("Nowhere to post a voice transcript", { guild: guildId });
 			return null;
 		}
 		// Only theirs, and only now: nobody else's words are taken down early.
@@ -540,7 +540,7 @@ async function handleUtterance(
 	const answerLang = answerIn ?? lang;
 
 	if (!intents.length) {
-		dcb.log(`(Guild ID: ${guildId}) Heard the name, then no command${heard}`);
+		log.info(`${member.user.tag} said the bot's name, then no command${heard}`, { guild: guildId });
 		if (showTranscript) {
 			const content = languageText("voice_transcript_unmatched", guildLanguage(guild), {
 				user: `<@${userId}>`,
@@ -556,9 +556,7 @@ async function handleUtterance(
 		return false;
 	}
 
-	dcb.log(
-		`(Guild ID: ${guildId}) ${member.user.tag} said voice command ${intents.map((intent) => intent.command).join(", ")}${heard}`,
-	);
+	log.info(`${member.user.tag} asked by voice for ${intents.map((intent) => intent.command).join(", ")}${heard}`, { guild: guildId });
 	for (const intent of intents) recordUsage(userId, { kind: "voice", name: intent.command, guildId });
 	const speaks = speaksAnswers() && userSetting(userId).spokenAnswers !== false;
 	let answered = false;
@@ -602,7 +600,7 @@ async function handleUtterance(
 		const command = lookup(intent.command);
 		if (!command) continue;
 		if (!channel) {
-			globalApp.warn(`(Guild ID: ${guildId}) Nowhere to answer a voice command`);
+			log.warn("Nowhere to answer a voice command", { guild: guildId });
 			if (message) await waitingStatus?.settle();
 			return answered;
 		}
@@ -624,7 +622,7 @@ async function handleUtterance(
 			});
 		} catch (error) {
 			// What came after it may have counted on it.
-			globalApp.err(`Voice command ${intent.command} failed; not doing the rest`, error);
+			log.error(`Voice command ${intent.command} failed; not doing the rest`, { guild: guildId, error });
 			// Nothing will replace a loading emoji it left up.
 			if (await abandonReply(interaction) && message) await waitingStatus?.settle();
 			return answered;

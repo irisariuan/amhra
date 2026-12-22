@@ -1,6 +1,6 @@
 import type { CustomClient } from "./custom";
 import { readDeployState, requestApply } from "./deploy";
-import { dcb, globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { sweepNativeUpgrade } from "./nativeUpgrade";
 import { readSetting } from "./setting";
 import {
@@ -14,6 +14,8 @@ import { extraQueues } from "./voice/queues";
 import { hasSchedule } from "./voice/schedule";
 import { helperPlayers } from "./fleet/players";
 import { sweepFleetUpgrade } from "./fleet/fleet";
+
+const log = logger("update");
 
 /**
  * The bot restarting itself into a new release once nobody would notice.
@@ -112,7 +114,7 @@ export function startAutoUpgrade(
 			});
 		} catch (error) {
 			// A bad sweep must never take the bot down with it.
-			globalApp.err("Upgrade sweep failed:", error);
+			log.error("Upgrade sweep failed", { error });
 			return;
 		}
 
@@ -122,9 +124,7 @@ export function startAutoUpgrade(
 				const pending = readDeployState()?.pending;
 				const note = `needs-admin ${pending?.sha}`;
 				if (note !== lastNote) {
-					globalApp.important(
-						`Version ${pending?.sha.slice(0, 7)} is staged but needs an admin: ${pending?.manualReason}. Apply it from the dashboard's Overview.`,
-					);
+					log.warn(`Version ${pending?.sha.slice(0, 7)} is staged but needs an admin: ${pending?.manualReason}. Apply it from the dashboard's Overview.`);
 					lastNote = note;
 				}
 			}
@@ -134,11 +134,9 @@ export function startAutoUpgrade(
 			quietSince = plan.quietSince;
 			const note = plan.holds.length ? describe(plan.holds) : "settling";
 			if (note !== lastNote) {
-				dcb.log(
-					plan.holds.length
+				log.info(plan.holds.length
 						? `New version waiting for servers to finish: ${note}`
-						: "Every server is quiet; upgrading in a minute unless that changes",
-				);
+						: "Every server is quiet; upgrading in a minute unless that changes");
 				lastNote = note;
 			}
 			return;
@@ -147,9 +145,7 @@ export function startAutoUpgrade(
 		const applied = requestApply();
 		if (!applied) return;
 		leaving = true;
-		globalApp.important(
-			`Upgrading to ${applied.sha.slice(0, 7)} (${applied.subject}) while no server is listening`,
-		);
+		log.info(`Upgrading to ${applied.sha.slice(0, 7)} (${applied.subject}) while no server is listening`);
 		// Long enough for the log write to leave the process.
 		setTimeout(() => exit(0), 1000);
 	};

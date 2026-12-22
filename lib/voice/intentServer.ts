@@ -1,6 +1,8 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { readSetting, type Setting } from "../setting";
+
+const log = logger("assistant");
 
 /**
  * The voice command model's server, started by the bot itself.
@@ -161,6 +163,8 @@ export class IntentServer {
 	/** The runtime is not installed, so starting it again would not help. */
 	private missing = false;
 	private looking = false;
+	/** What it printed while starting: why, if it exits before it answers. */
+	private startLines: string[] = [];
 	/** Answering, so commands can be sent to it. */
 	ready = false;
 
@@ -177,12 +181,12 @@ export class IntentServer {
 		if (this.child || this.stopping) return;
 		if (there) {
 			this.ready = true;
-			dcb.log(`Voice command model already answers at ${this.url}`);
+			log.info(`Command model already answers at ${this.url}`);
 			return;
 		}
 
 		const { command, args } = this.launch;
-		dcb.log(`Starting voice command model: ${command} ${args.join(" ")}`);
+		log.info("Starting the command model", { detail: `${command} ${args.join(" ")}` });
 		const child = spawn(command, args, {
 			stdio: ["ignore", "pipe", "pipe"],
 			// Its own process group, so stopping it also stops what uv starts.
@@ -191,9 +195,13 @@ export class IntentServer {
 		});
 		this.child = child;
 
+		this.startLines = [];
 		const relay = (chunk: Buffer) => {
 			for (const line of chunk.toString().split(/[\r\n]+/)) {
-				if (line.trim()) dcb.log(`intent model: ${line.trim()}`);
+				if (!line.trim()) continue;
+				log.debug(`Command model: ${line.trim()}`);
+				// Not once it answers commands: what it prints then can hold what someone said
+				if (!this.ready) this.startLines = [...this.startLines, line.trim()].slice(-20);
 			}
 		};
 		child.stdout?.on("data", relay);
@@ -201,15 +209,13 @@ export class IntentServer {
 		child.on("error", (error: NodeJS.ErrnoException) => {
 			if (error.code === "ENOENT") {
 				this.missing = true;
-				globalApp.err(
-					`Voice command model could not start: \`${command}\` is not installed. ${
+				log.error(`Command model could not start: \`${command}\` is not installed. ${
 						command === "uv"
 							? "Install uv (https://docs.astral.sh/uv/)"
 							: "Install llama.cpp (https://github.com/ggml-org/llama.cpp)"
-					}, or set VOICE_INTENT_MODEL_SERVE to false. Using command names until then.`,
-				);
+					}, or set VOICE_INTENT_MODEL_SERVE to false. Using command names until then.`);
 			} else {
-				globalApp.err(`Voice command model failed to run: ${command}`, error);
+				log.error(`Command model failed to run: ${command}`, { error });
 			}
 		});
 		child.on("close", (code) => {
@@ -217,7 +223,7 @@ export class IntentServer {
 			this.child = null;
 			this.ready = false;
 			if (this.stopping || this.missing) return;
-			globalApp.warn(`Voice command model exited (${code}), restarting in ${this.backoff}ms`);
+			log.warn(`Command model exited (${code}), restarting in ${this.backoff}ms`, { detail: this.startLines.join("\n").slice(-3000) });
 			setTimeout(() => this.start(), this.backoff);
 			this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
 		});
@@ -231,8 +237,9 @@ export class IntentServer {
 			if (await answers(this.url)) {
 				if (this.child !== child) return;
 				this.ready = true;
+				this.startLines = [];
 				this.backoff = MIN_BACKOFF_MS;
-				dcb.log(`Voice command model ready at ${this.url}`);
+				log.info(`Command model ready at ${this.url}`);
 				return;
 			}
 			await new Promise((resolve) => setTimeout(resolve, POLL_MS));
@@ -283,7 +290,7 @@ export function startIntentServer(setting: Setting = readSetting()) {
 	const { url, model, audio } = endpoint;
 	const runtime = intentRuntime(setting);
 	if (setting.VOICE_INTENT_PROVIDER === "coreml") {
-		globalApp.warn("Voice command model: neither MLX nor llama.cpp runs on Core ML; running it on the cpu");
+		log.warn("Command model: neither MLX nor llama.cpp runs on Core ML; running it on the cpu");
 	}
 	const launch = launchFor(url, model, process.platform, process.arch, runtime, audio);
 	if (!launch) return null;

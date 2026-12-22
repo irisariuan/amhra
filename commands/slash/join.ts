@@ -4,7 +4,6 @@ import { SlashCommandBuilder } from "discord.js";
 import { joinVoice, getAudioPlayer, getConnection, needsHelper } from "../../lib/voice/core";
 import { helperConnectionIn, helperJoinPending, joinHelperVoice } from "../../lib/voice/native";
 import { runningFleet } from "../../lib/fleet/fleet";
-import { dcb } from "../../lib/misc";
 import { misc } from "../../lib/misc";
 import { languageText } from "../../lib/language";
 
@@ -72,25 +71,21 @@ export default {
 			});
 		} else if (existingPlayer) {
 			existingConnection?.destroy();
-			dcb.log("Destroyed existing connection");
 			const newConnection = joinVoice(
 				interaction.member.voice.channel,
 				interaction.guild,
 			);
 			newConnection.subscribe(existingPlayer);
-			dcb.log("Joined voice channel");
 			return interaction.reply({
 				content: languageText("joined_voice", language),
 			});
 		}
-		dcb.log("Joined voice");
 		const connection = joinVoice(
 			interaction.member.voice.channel,
 			interaction.guild,
 		);
 		if (!connection) return;
 
-		dcb.log("Created Player");
 		const player = getAudioPlayer(
 			client,
 			interaction.guildId,

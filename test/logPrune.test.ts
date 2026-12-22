@@ -2,7 +2,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pruneLogs, useLogDir } from "../lib/log/prune";
+import { useLogDir } from "../lib/log/logger";
+import { dayIsOver, pruneLogs } from "../lib/log/prune";
 import { trimLog } from "../lib/privacyPlan";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -27,7 +28,7 @@ describe("trimLog", () => {
 describe("pruneLogs", () => {
 	const dir = mkdtempSync(join(tmpdir(), "logs-"));
 	afterAll(() => {
-		useLogDir();
+		useLogDir(null);
 		rmSync(dir, { recursive: true, force: true });
 	});
 	test("rewrites only the files that had old lines", async () => {
@@ -40,6 +41,20 @@ describe("pruneLogs", () => {
 		expect(readFileSync(join(dir, "error.log"), "utf8")).toBe(`T${fresh}: kept\n`);
 		expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe(`T${old}: not a log\n`);
 		expect(readdirSync(dir).sort()).toEqual(["dcblog.log", "error.log", "notes.txt"]);
+	});
+
+	test("deletes a day's file once its keep is over, and no sooner", async () => {
+		const name = (time: number) => `${new Date(time).toISOString().slice(0, 10)}.jsonl`;
+		writeFileSync(join(dir, name(now - 31 * DAY)), "{}\n");
+		writeFileSync(join(dir, name(now - 29 * DAY)), "{}\n");
+		useLogDir(dir);
+		expect(await pruneLogs(now, 30)).toBe(1);
+		expect(readdirSync(dir).filter((file) => file.endsWith(".jsonl"))).toEqual([name(now - 29 * DAY)]);
+		// Counted from the start of the day: nothing in it is kept a minute over
+		const day = Date.parse("2026-12-01");
+		expect(dayIsOver("2026-12-01.jsonl", day + 30 * DAY - 1, 30)).toBe(false);
+		expect(dayIsOver("2026-12-01.jsonl", day + 30 * DAY, 30)).toBe(true);
+		expect(dayIsOver("main.log", day + 90 * DAY, 30)).toBe(false);
 	});
 
 	test("trims a log bigger than one read, the same as trimLog", async () => {

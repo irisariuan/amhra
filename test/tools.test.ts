@@ -10,7 +10,6 @@ import {
 	isHttpUrl,
 	isSnowflake,
 	mergeEnv,
-	parseLogFiles,
 	parsePositive,
 	parseWholeNumber,
 	writeEnv,
@@ -55,18 +54,6 @@ describe("setup input checks", () => {
 		expect(isHttpUrl("http://localhost:3000/callback")).toBe(true);
 		expect(isHttpUrl("ftp://x.example/callback")).toBe(false);
 		expect(isHttpUrl("localhost/callback")).toBe(false);
-	});
-
-	test("the default log list passes, and unknown names are named", () => {
-		expect(parseLogFiles("errim,error,errwn,express,main")).toEqual([
-			"errim",
-			"error",
-			"errwn",
-			"express",
-			"main",
-		]);
-		expect(parseLogFiles(" main , main ,")).toEqual(["main"]);
-		expect(parseLogFiles("main,message")).toContain('"message"');
 	});
 });
 

@@ -9,7 +9,8 @@ import {
 	type YouTubeVideo,
 } from "../../lib/youtube";
 import { languageText } from "../../lib/language";
-import { dcb, globalApp, misc } from "../../lib/misc";
+import { misc } from "../../lib/misc";
+import { logger } from "../../lib/log/logger";
 import {
 	createResource,
 	ensureVoiceConnection,
@@ -47,6 +48,8 @@ import {
 import { addAllowance, guildMemberOf, memberIsDj, noteAdded, tooLongHere } from "../../lib/moderation";
 import { modLog } from "../../lib/modLog";
 import { guildQueues } from "../../lib/voice/core";
+
+const log = logger("commands");
 
 const setting = readSetting();
 
@@ -157,16 +160,13 @@ export default {
 			try {
 				await joinHelperVoice(voiceChannel);
 			} catch (error) {
-				globalApp.warn(`No helper could join ${voiceChannel.id}: ${(error as Error).message}`);
+				log.warn(`No helper could join channel ${voiceChannel.id}`, { guild: interaction.guildId, error });
 				unmark();
 				return interaction.editReply(languageText("no_free_helper", language));
 			}
 		}
 		const connection = ensureVoiceConnection(interaction);
 
-		dcb.log(
-			`Connected to voice channel (ID: ${voiceChannel.id}, Guild ID: ${interaction.guildId})`,
-		);
 
 		const player = getAudioPlayer(
 			client,
@@ -248,7 +248,7 @@ export default {
 				// are found and queued in order once the reply is out.
 				const link = await resolveMusicLink(input);
 				const listing = link ? await readMusicLink(link).catch((error) => {
-					globalApp.err(`Failed to read ${link.url}: `, error);
+					log.error(`Could not read ${link.url}`, { guild: interaction.guildId, error });
 					return null;
 				}) : null;
 				if (!listing) {
@@ -311,7 +311,7 @@ export default {
 								language,
 								rules,
 								missedBefore: missed,
-							}).catch((error) => globalApp.err("Failed to queue the rest of a music link: ", error));
+							}).catch((error) => log.error("Could not queue the rest of a music link", { guild: interaction.guildId, error }));
 					}
 				}
 			} else if (isPlaylist(input)) {
@@ -323,7 +323,7 @@ export default {
 					try {
 						playlist = await getYouTubePlaylist(input);
 					} catch (e) {
-						globalApp.err("Failed to read playlist: ", e);
+						log.error(`Could not read playlist ${input}`, { guild: interaction.guildId, error: e });
 						player.startFailed(interaction.user.id);
 						return interaction.editReply(
 							languageText("error", language),
@@ -448,7 +448,6 @@ export default {
 
 			// start playing if the player is not playing
 			if (!player.isPlaying) {
-				dcb.log("Started to play music");
 				try {
 					const videoUrl = player.getNextQueueItem();
 					if (!videoUrl) {
@@ -485,7 +484,6 @@ export default {
 						reportFound(interaction, { title: data.title, queued: false, next });
 					}
 
-					dcb.log(`Playing Searched URL ${videoUrl}`);
 					await interaction.editReply({
 						content:
 							languageText("playing_display", language, {
@@ -514,10 +512,7 @@ export default {
 					// to queue" and offer the search alternatives a second time.
 					return;
 				} catch (e) {
-					globalApp.err(
-						"An error occurred while trying to start playing music: ",
-						e,
-					);
+					log.error("/play could not start the song", { guild: interaction.guildId, error: e });
 					// Nothing started (a no-op once the track is playing)
 					player.startFailed(interaction.user.id);
 					return interaction.editReply(languageText("error", language));
@@ -525,7 +520,6 @@ export default {
 			}
 
 			// respond to interaction
-			dcb.log("Searched URL and added URL to queue");
 			const baseText = queuedList
 				? "playlist_add_to_queue"
 				: "add_to_queue";

@@ -9,8 +9,10 @@ import {
 	type SendableChannels,
 } from "discord.js";
 import { languageCommandName, languageText } from "../language";
-import { globalApp } from "../misc";
+import { logger } from "../log/logger";
 import type { VoiceIntent } from "./intent";
+
+const log = logger("assistant");
 
 /** What a reply to an interaction may carry that a plain message may not. */
 type ReplyPayload = string | (MessageCreateOptions & {
@@ -204,7 +206,7 @@ export function voiceInteraction(
 				if (reply) await reply.edit(options({ content: answer }, true) as MessageEditOptions);
 				else await send({ content: answer });
 			} catch (error) {
-				globalApp.err("Editing a held answer in failed, posting it anew", error);
+				log.error("Could not edit in a voice command's answer; posting it anew", { error });
 				reply = await channel.send(options({ content: answer }, true)).catch((error) => {
 					failed ??= error;
 					return reply;
@@ -295,7 +297,7 @@ export function voiceInteraction(
 			// A prompt with buttons (the sponsor skip) may wait a while for a
 			// press: what was held goes up first, so it shows now and above it.
 			if (hold && (heldAnswer !== null || heldFollowUps.length)) {
-				await release().catch((error) => globalApp.err("Posting a voice command's held answer failed", error));
+				await release().catch((error) => log.error("Could not post a voice command's answer", { error }));
 			}
 			return channel.send(options(payload, false));
 		},

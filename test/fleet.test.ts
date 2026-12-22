@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { Fleet, JoinRefused, fleetBin, helperInvite, helperModelArgs, helperVoiceArgs, parseFleetEvent } from "../lib/fleet/fleet";
+import { Fleet, JoinRefused, fleetBin, helperInvite, helperModelArgs, helperVoiceArgs, parseFleetEvent, readFleetLine } from "../lib/fleet/fleet";
 import { looksLikeBotToken, openToken, sealToken, tokenUserId } from "../lib/fleet/helpers";
 import { scopeOf, scopedChannel, withVoiceScope } from "../lib/fleet/scope";
 import { guildOfKey, helperKey, helperOfKey } from "../lib/voice/native";
@@ -219,5 +219,24 @@ describe("helperModelArgs", () => {
 			"--pool-wake",
 		]);
 		expect(helperModelArgs({ HELPER_WAKE_MODEL: "separate", HELPER_RECOGNISER_MODEL: "separate" } as never)).toEqual([]);
+	});
+});
+
+describe("readFleetLine", () => {
+	const bot = "123456789012345678";
+	const guild = "223456789012345678";
+	test("names the helper, and does not take it for a server", () => {
+		expect(readFleetLine(`[${bot}] logged in as Two`)).toEqual({ level: "info", text: `Helper ${bot}: logged in as Two` });
+		expect(readFleetLine(`[${bot}] login refused: bad token`)).toEqual({ level: "warn", text: `Helper ${bot}: login refused: bad token` });
+	});
+	test("finds the server in what the helper's sidecar says", () => {
+		expect(readFleetLine(`[${bot}] sidecar: [${guild}] voice: ready`)).toEqual({ level: "debug", text: `Helper ${bot}: voice: ready`, guild });
+	});
+	test("keeps a sidecar's commentary quiet, and its trouble not", () => {
+		expect(readFleetLine(`[${bot}] sidecar: speech: kokoro said 12 chars of en in 30ms`).level).toBe("debug");
+		expect(readFleetLine(`[${bot}] sidecar: voice commands: could not load the recogniser: gone`).level).toBe("warn");
+	});
+	test("leaves the fleet's own lines as they are", () => {
+		expect(readFleetLine("amhra-fleet: shutting down")).toEqual({ level: "info", text: "amhra-fleet: shutting down" });
 	});
 });

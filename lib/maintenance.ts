@@ -16,8 +16,10 @@ import {
 	stayOnline,
 	windowFromSettings,
 } from "./maintenancePlan";
-import { dcb, globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { readSetting } from "./setting";
+
+const log = logger("update");
 
 /**
  * Maintenance windows: the bot going offline on purpose to update, with
@@ -47,7 +49,7 @@ export function repeatingWindow(): RepeatingWindow | undefined {
 		// A hand-edited setting the dashboard would have refused. Without
 		// this every sweep would throw, one-off windows included.
 		if (warnedZone !== window.timezone) {
-			globalApp.warn(`MAINTENANCE_TIMEZONE "${window.timezone}" is not a time zone; the repeating window is off`);
+			log.warn(`MAINTENANCE_TIMEZONE "${window.timezone}" is not a time zone; the repeating window is off`);
 			warnedZone = window.timezone;
 		}
 		return undefined;
@@ -121,7 +123,7 @@ async function tell(client: CustomClient, label: string, window: Window) {
 			});
 			const reason = window.reason ? `\n> ${window.reason}` : "";
 			await channel.send(content + reason).catch((error) => {
-				globalApp.warn(`Could not announce maintenance in ${guildId}: ${error}`);
+				log.warn("Could not announce maintenance", { guild: guildId, error });
 			});
 		}),
 	);
@@ -150,12 +152,12 @@ export function startMaintenance(
 				return;
 			case "announce":
 				announced.add(step.window.start);
-				dcb.log(`Maintenance at ${new Date(step.window.start).toISOString()}: telling servers`);
+				log.info(`Maintenance at ${new Date(step.window.start).toISOString()}: telling servers`);
 				await tell(client, "maintenance_soon", step.window);
 				return;
 			case "skip":
 				handled.add(step.window.start);
-				dcb.log("Maintenance window skipped: nothing new to put in");
+				log.info("Maintenance window skipped: nothing new to put in");
 				return;
 			case "begin": {
 				handled.add(step.window.start);
@@ -163,20 +165,18 @@ export function startMaintenance(
 				// is over for this bot, though its time has not run out.
 				const stay = stayOnline(readDeployState(), step.window, now);
 				if (stay === "ended") {
-					dcb.log("Maintenance window was ended early by an admin; staying online");
+					log.info("Maintenance window was ended early by an admin; staying online");
 					return;
 				}
 				// Already offline for it once and started again anyway: the
 				// supervisor running is too old to keep the bot off. Going
 				// down again would only repeat that every sweep.
 				if (stay === "restarted") {
-					globalApp.warn("Started again inside a maintenance window; the supervisor needs a restart to keep it");
+					log.warn("Started again inside a maintenance window; the supervisor needs a restart to keep it");
 					return;
 				}
 				leaving = true;
-				globalApp.important(
-					`Going offline for maintenance until ${new Date(step.window.end).toISOString()}`,
-				);
+				log.info(`Going offline for maintenance until ${new Date(step.window.end).toISOString()}`);
 				await tell(client, "maintenance_now", step.window);
 				updateDeployState((s) => ({
 					...s,
@@ -193,7 +193,7 @@ export function startMaintenance(
 	};
 
 	const timer = setInterval(() => {
-		sweep().catch((error) => globalApp.err("Maintenance sweep failed:", error));
+		sweep().catch((error) => log.error("Maintenance sweep failed", { error }));
 	}, MAINTENANCE_SWEEP_MS);
 	return () => clearInterval(timer);
 }

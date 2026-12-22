@@ -390,6 +390,7 @@ export const GlobalSettingSchema = z
 		PREFIX: z.string().optional(),
 		CLIENT_ID: z.string(),
 		REDIRECT_URI: z.string(),
+		// Read by nothing any more; still let through, as older dashboards send it back
 		PRELOAD: z
 			.array(z.enum(["errim", "error", "errwn", "express", "main"]))
 			.optional(),

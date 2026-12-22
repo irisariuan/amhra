@@ -1,12 +1,13 @@
 import type { Account } from "@prisma/client";
-import chalk from "chalk";
 import { type NextFunction, type Request, type Response } from "express";
 import type { CustomClient } from "../custom";
 import { getAnonymousAccount, hasAnyAdminFlag, hasPermission } from "../db/account";
 import { getLinkedUserGuilds } from "../auth/discord";
 import { validateSession } from "../db/session";
 import { Permission } from "../db/account";
-import { exp, misc } from "../misc";
+import { logger } from "../log/logger";
+
+const log = logger("dashboard");
 
 // Credential schemes carried in the Authorization header, set by the Next.js
 // proxy from the session cookie, or by the visitor link for anonymous accounts.
@@ -42,23 +43,18 @@ export async function authenticate(req: Request): Promise<Account | null> {
  */
 export function auth(permission: number = Permission.User, visitorAllowed = true) {
 	return async (req: Request, res: Response, next: NextFunction) => {
-		const formatter = misc.prefixFormatter(chalk.bgGrey(`(IP: ${req.ip})`));
 		const account = await authenticate(req);
 		if (!account) {
-			exp.error(formatter("Auth failed (NO_SESSION)"));
+			log.debug(`${req.method} ${req.path} refused: not signed in (IP ${req.ip})`);
 			return res.sendStatus(401);
 		}
 		if (account.type === "anonymous") {
 			if (!visitorAllowed || (permission & ~Permission.User) !== 0) {
-				exp.error(formatter("Auth failed (ANON_FORBIDDEN)"));
+				log.debug(`${req.method} ${req.path} refused: needs a full account (IP ${req.ip})`);
 				return res.sendStatus(403);
 			}
 		} else if (!hasPermission(account, permission)) {
-			exp.error(
-				formatter(
-					`Auth failed for ${account.id} (perm ${account.permission}, need ${permission})`,
-				),
-			);
+			log.warn(`${req.method} ${req.path} refused: account ${account.id} has permission ${account.permission}, needs ${permission}`);
 			return res.sendStatus(403);
 		}
 		res.locals.account = account;
@@ -88,9 +84,7 @@ export function basicCheckBuilder(checklist: string[]) {
 	return (req: Request, res: Response, next: NextFunction) => {
 		for (const key of checklist) {
 			if (!(key in (req.body ?? []))) {
-				exp.error(
-					`Missing '${key}' from requesting ${req.path} (Body: ${JSON.stringify(req.body)})`,
-				);
+				log.warn(`${req.method} ${req.path} refused: no "${key}" in the request`);
 				return res.sendStatus(400);
 			}
 		}
@@ -128,10 +122,10 @@ export function checkGuildMiddleware(client: CustomClient) {
 			if (await accountCanAccessGuild(client, account, req.body.guildId)) {
 				return next();
 			}
-			exp.error(`Guild ${req.body.guildId} not accessible for ${account.id}`);
+			log.debug(`${req.method} ${req.path} refused: account ${account.id} is not in that server`, { guild: String(req.body.guildId) });
 			return res.sendStatus(403);
 		} catch (err) {
-			exp.error(`Guild access check failed: ${(err as Error).message}`);
+			log.error("Could not check who may use a server's player", { error: err });
 			return res.sendStatus(500);
 		}
 	};

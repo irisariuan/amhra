@@ -1,7 +1,6 @@
 import bodyParser from "body-parser";
 import { nativeVoiceActive } from "../voice/native";
 import { readFileSync } from "node:fs";
-import chalk from "chalk";
 import express, { type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
 import { isMusicLink, readMusicLink, resolveMusicLink } from "../musicLinks";
@@ -42,8 +41,7 @@ import {
 	lyricsForQuery,
 	lyricsForTrack,
 } from "../lyrics";
-import { load } from "../log/load";
-import { exp, globalApp, misc } from "../misc";
+import { logger, recentLog } from "../log/logger";
 import { readSetting, reloadSetting, writeJsonSync } from "../setting";
 import { applySettingPatch, unsetKeysFrom } from "../settingPatch";
 import {
@@ -86,16 +84,19 @@ import { exitCleanly, supervised } from "../autoUpgrade";
 import { requestApply, requestRestart } from "../deploy";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
+import { nudgePlayer, playerData, registerStream, servedEntry } from "./stream";
 import { registerPipelineRoutes } from "./pipelineRoutes";
 import { registerServerRoutes } from "./serverRoutes";
 import { registerSongBanRoutes } from "./songBanRoutes";
 import { registerAiReviewRoutes } from "./aiReviewRoutes";
 import { registerPlayLimitRoutes } from "./playLimitRoutes";
-import { helpersIn, registerHelperRoutes } from "./helperRoutes";
+import { registerHelperRoutes } from "./helperRoutes";
 import { registerBotProfileRoutes } from "./botProfileRoutes";
 import { registerTicketRoutes } from "./ticketRoutes";
 import { ticketsOf } from "../tickets";
 import { forOwner } from "../ticketPlan";
+
+const log = logger("dashboard");
 
 const setting = readSetting(`${process.cwd()}/data/setting.json`);
 /**
@@ -160,9 +161,7 @@ function publicSettingSchema(): JsonSchema {
 	const writable = new Set(Object.keys(GlobalSettingSchema.shape));
 	const undescribed = Object.keys(properties).filter((k) => !writable.has(k));
 	if (undescribed.length) {
-		globalApp.warn(
-			`settingSchema.json describes fields the API will not accept: ${undescribed.join(", ")}`,
-		);
+		log.warn(`settingSchema.json describes fields the API will not accept: ${undescribed.join(", ")}`);
 	}
 
 	cachedSettingSchema = { ...raw, properties, required };
@@ -191,32 +190,24 @@ export async function initServer(client: CustomClient) {
 	const app = express();
 	const jsonParser = bodyParser.json();
 
-	const logQueue = await load(...(setting.PRELOAD ?? []));
-
 	// One time only: drop logins whose tokens came from Math.random.
 	try {
 		const cleared = await signOutLegacySessions();
 		if (cleared) {
-			globalApp.important(
-				`Signed everyone out once: cleared ${cleared.sessions} sessions and expired ${cleared.anonymous} anonymous tokens`,
-			);
+			log.info(`Signed everyone out once: cleared ${cleared.sessions} sessions and expired ${cleared.anonymous} anonymous tokens`);
 		}
 	} catch (e) {
-		globalApp.err("One-time sign-out failed, will retry next boot:", e);
+		log.error("One-time sign-out failed, will retry next boot", { error: e });
 	}
 
 	// Periodically prune expired sessions, challenges, and anonymous accounts.
 	setInterval(() => collectGarbage().catch(() => {}), 1000 * 60 * 30);
 
 	app.use((req, res, next) => {
-		event.emitPage(req.path);
-		if (setting?.DETAIL_LOGGING) {
-			exp.log(
-				misc.prefixFormatter(chalk.bgGrey(`(IP: ${req.ip})`))(
-					`Requested page ${req.path}`,
-				),
-			);
-		}
+		const from = Date.now();
+		// Taken now: a router further in changes req.path while it runs
+		const path = req.path;
+		res.on("finish", () => log.debug(`${req.method} ${path} ${res.statusCode} in ${Date.now() - from} ms`));
 		next();
 	});
 
@@ -231,18 +222,8 @@ export async function initServer(client: CustomClient) {
 		);
 		app.set("trust proxy", 1);
 	} else {
-		globalApp.warn("API rate limit disabled");
+		log.info("API rate limit is off");
 	}
-
-	event.on("log", (msg, type) => {
-		if (type.startsWith("exp") && !setting.DETAIL_LOGGING) return;
-		// Trimmed to one under the limit, so after the push it holds exactly
-		// QUEUE_SIZE lines rather than creeping one over
-		if (setting.QUEUE_SIZE > 0 && logQueue.length >= setting.QUEUE_SIZE) {
-			logQueue.splice(0, logQueue.length - setting.QUEUE_SIZE + 1);
-		}
-		logQueue.push({ message: msg, type, time: Date.now() });
-	});
 
 	// ---- Authentication: passkeys, sessions, Discord linking ----
 
@@ -380,7 +361,7 @@ export async function initServer(client: CustomClient) {
 	// ---- Logs (admin) ----
 
 	app.get("/api/log", auth(Permission.Logs, false), (_req, res) => {
-		res.send(JSON.stringify({ content: logQueue }));
+		res.json({ content: recentLog().map((entry) => servedEntry(client, entry)) });
 	});
 
 	// ---- Player control ----
@@ -394,11 +375,10 @@ export async function initServer(client: CustomClient) {
 		async (req: Request, res: Response) => {
 			const parsed = SongEditRequestSchema.safeParse(req.body);
 			if (!parsed.success) {
-				exp.error(
-					misc.prefixFormatter(
-						chalk.bgGrey(`(Guild ID: ${req.body.guildId})`),
-					)(`Request body error ${parsed.error.message}`),
-				);
+				log.debug(`Player action "${req.body.action}" refused: the request is malformed`, {
+					guild: String(req.body.guildId),
+					detail: parsed.error.message,
+				});
 				return res.sendStatus(400);
 			}
 			const account = getRequestAccount(res);
@@ -406,6 +386,8 @@ export async function initServer(client: CustomClient) {
 				? await dashboardMember(client, account, parsed.data.guildId)
 				: undefined;
 			const result = await handleSongInterruption(client, parsed.data, who);
+			// Everyone watching sees it at once, not at the next look
+			nudgePlayer(parsed.data.guildId);
 			// A moderation refusal says why, for the dashboard to show
 			if (typeof result !== "number") return res.status(result.status).json({ error: result.error });
 			return res.sendStatus(result);
@@ -501,13 +483,14 @@ export async function initServer(client: CustomClient) {
 
 	app.get("/api/admin/status", authAnyAdmin(), async (_req, res) => {
 		try {
-			return res.json(await collectStatus(client, logQueue));
+			return res.json(await collectStatus(client));
 		} catch (error) {
-			exp.error(`Failed to collect status: ${error}`);
+			log.error("Failed to collect status", { error });
 			return res.sendStatus(500);
 		}
 	});
 
+	registerStream(app, client);
 	registerPipelineRoutes(app);
 	registerServerRoutes(app, client);
 	registerSongBanRoutes(app, client);
@@ -528,7 +511,7 @@ export async function initServer(client: CustomClient) {
 		const start = new Date(Date.now() + inMinutes * 60_000).toISOString();
 		scheduleMaintenance({ start, minutes, reason: reason || undefined });
 		const account = getRequestAccount(res);
-		globalApp.important(`Maintenance scheduled from the dashboard by account ${account?.id} at ${start} for ${minutes} min`);
+		log.info(`Maintenance scheduled from the dashboard by account ${account?.id} at ${start} for ${minutes} min`);
 		return res.json({ start, minutes });
 	});
 
@@ -600,7 +583,7 @@ export async function initServer(client: CustomClient) {
 				syncVoiceTimings();
 				return res.json(publicGlobalSettings(nextResult.data));
 			} catch (error) {
-				exp.error(`Failed to save global settings: ${error}`);
+				log.error("Could not save the global settings", { error });
 				return res.sendStatus(500);
 			}
 		},
@@ -612,23 +595,17 @@ export async function initServer(client: CustomClient) {
 		auth(Permission.Operate, false),
 		basicCheckBuilder(["action"]),
 		(req, res) => {
-			const formatter = misc.prefixFormatter(
-				chalk.bgGrey(`(IP: ${req.ip})`),
-			);
-			exp.log(formatter("Received action request"));
+			const who = `by account ${getRequestAccount(res)?.id}`;
 			switch (req.body.action as ActionType) {
 				case ActionType.Exit:
-					globalApp.important(
-						formatter("Received exit request, exiting..."),
-					);
+					log.info(`Exiting, asked from the dashboard ${who}`);
 					res.sendStatus(200);
 					return process.exit(0);
 				case ActionType.ReloadCommands:
-					globalApp.important(formatter("Reloading commands..."));
 					event.emitReloadCommands();
 					return res.sendStatus(200);
 				case ActionType.ReloadSetting:
-					globalApp.important(formatter("Reloading settings..."));
+					log.info(`Settings reloaded from the dashboard ${who}`);
 					reloadSetting();
 					syncVoiceTimings();
 					return res.sendStatus(200);
@@ -640,19 +617,13 @@ export async function initServer(client: CustomClient) {
 					const apply = req.body.action === ActionType.ApplyUpdate;
 					const applied = apply ? requestApply() : (requestRestart(), null);
 					if (apply && !applied) return res.status(409).json({ error: "nothing-staged" });
-					globalApp.important(
-						formatter(
-							applied
-								? `Applying ${applied.sha.slice(0, 7)} from the dashboard (${client.player.size} playing)`
-								: `Restarting from the dashboard (${client.player.size} playing)`,
-						),
-					);
+					log.info(`${applied ? `Applying ${applied.sha.slice(0, 7)}` : "Restarting"} from the dashboard ${who} (${client.player.size} playing)`);
 					res.json({ applied: applied?.sha ?? null });
 					setTimeout(() => exitCleanly(0), 1000);
 					return;
 				}
 				default:
-					exp.log(`Action not recognized (${req.body.action})`);
+					log.warn(`Unknown dashboard action "${req.body.action}"`);
 					return res.sendStatus(400);
 			}
 		},
@@ -664,12 +635,12 @@ export async function initServer(client: CustomClient) {
 		auth(Permission.User),
 		basicCheckBuilder(["query"]),
 		async (req, res) => {
-			exp.log(`Queried ${req.body.query}`);
+			log.debug(`Search for "${req.body.query}"`);
 			const fetched = await searchYouTube(req.body.query).catch(
 				() => null,
 			);
 			if (!fetched || !fetched[0]) {
-				exp.error(`Search failed for query: ${req.body.query}`);
+				log.debug(`Search found nothing for "${req.body.query}"`);
 				return res.sendStatus(500);
 			}
 			// `results` backs the dashboard's live search. The flat top-level
@@ -749,7 +720,7 @@ export async function initServer(client: CustomClient) {
 						})),
 					});
 				} catch (error) {
-					exp.error(`Failed to read ${link.url}: ${error}`);
+					log.error(`Failed to read ${link.url}`, { error });
 					return res.sendStatus(502);
 				}
 			}
@@ -759,7 +730,7 @@ export async function initServer(client: CustomClient) {
 			try {
 				return res.json(await getYouTubePlaylist(req.body.url));
 			} catch (error) {
-				exp.error(`Failed to read playlist ${req.body.url}: ${error}`);
+				log.error(`Failed to read playlist ${req.body.url}`, { error });
 				return res.sendStatus(502);
 			}
 		},
@@ -962,12 +933,7 @@ export async function initServer(client: CustomClient) {
 			) {
 				return res.sendStatus(403);
 			}
-			const data = client.player.get(guildId)?.getData();
-			return res.send(
-				JSON.stringify(
-					data ? { ...data, schedules: publicSchedules(guildId), helpers: helpersIn(client, guildId) } : null,
-				),
-			);
+			return res.json(playerData(client, guildId));
 		},
 	);
 

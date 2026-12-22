@@ -14,7 +14,7 @@ import {
 import { PassThrough, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { getYouTubeVideoId } from "../youtube";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import {
 	TooLargeToCacheError,
 	directStreamLimit,
@@ -40,6 +40,8 @@ import { nativeNoCache, nativeVoiceActive } from "./native";
 import { stopIntentServer } from "./intentServer";
 import { stopSidecar } from "./sidecar";
 import { stopFleet } from "../fleet/fleet";
+
+const log = logger("download");
 
 // Nothing is downloading yet, so this also clears what a run that did not shut
 // down cleanly left behind
@@ -75,15 +77,13 @@ function useNativeFetch() {
 	if (nativeFetchBin.available()) return true;
 	if (!warnedAboutMissingBinary) {
 		warnedAboutMissingBinary = true;
-		globalApp.warn(
-			"USE_NATIVE_FETCH is on but amhra-fetch is not built; run `bun run build:rust`. Using yt-dlp.",
-		);
+		log.warn("USE_NATIVE_FETCH is on but amhra-fetch is not built; run `bun run build:rust`. Using yt-dlp.");
 	}
 	return false;
 }
 
 export async function closeAllStreams() {
-	globalApp.important("Closing all streams");
+	log.debug("Closing all streams");
 	killNativeFetches();
 	// The sidecar is a child process: without this it survives the bot and
 	// keeps holding its voice connections open.
@@ -94,28 +94,29 @@ export async function closeAllStreams() {
 	stopIntentServer();
 	for (const [id, stream] of streams) {
 		if (stream.rawStream?.destroyed) continue;
-		dcb.log(`Killing stream: ${id}`);
+		log.debug(`Killing stream: ${id}`);
 		stream.rawStream?.destroy(new Error("Force stream closed"));
 		if (existsSync(tempMusicPath(id))) {
-			dcb.log(`Deleting temp file: ${id}`);
+			log.debug(`Deleting temp file: ${id}`);
 			await unlink(tempMusicPath(id)).catch(
 				() => {},
 			);
 		}
-		dcb.log(`Stream finished: ${id}`);
+		log.debug(`Stream finished: ${id}`);
 	}
-	globalApp.important("All streams closed");
+	log.debug("All streams closed");
 }
 
 process.on("beforeExit", async (code) => {
 	if (code === 64) return;
-	globalApp.important("Process exiting, closing all streams");
+	log.info("Shutting down");
 	await closeAllStreams();
 	process.exit(64);
 });
 // SIGTERM is what launchd and systemd send to stop the bot.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
 	process.on(signal, async () => {
+		log.info("Shutting down");
 		await closeAllStreams();
 		process.exit(64);
 	});
@@ -136,7 +137,7 @@ export async function prefetch(url: string, force = false, background = false) {
 		(isCached(id) || streams.has(id)) &&
 		!force
 	) {
-		dcb.log(`Cache hit: ${id}, skipping prefetch`);
+		log.debug(`Cache hit: ${id}, skipping prefetch`);
 		return;
 	}
 
@@ -168,7 +169,7 @@ export async function prefetch(url: string, force = false, background = false) {
 		"-",
 	];
 
-	dcb.log(`Downloading: ${id} (yt-dlp ${args.join(" ")})`);
+	log.debug(`Downloading ${id}`, { detail: `yt-dlp ${args.join(" ")}` });
 	const spawnedProcess = spawn("yt-dlp", args, {
 		stdio: ["ignore", "pipe", "pipe"],
 	});
@@ -203,9 +204,7 @@ export async function prefetch(url: string, force = false, background = false) {
 		received += chunk.length;
 		if (limit !== null && received > limit) {
 			uncached = true;
-			dcb.log(
-				`Download of ${id} passed the ${limit} byte cache limit; streaming it without caching`,
-			);
+			log.info(`${id} is over the size limit (${Math.round(limit / 1024 / 1024)} MB); it will be streamed instead of cached`);
 			markOversized(id, received);
 			rawOutputStream.unpipe(writeStream);
 			writeStream.end();
@@ -217,7 +216,7 @@ export async function prefetch(url: string, force = false, background = false) {
 			// Nobody is listening, and the play streams it afresh anyway: the
 			// rest would only be held in memory until yt-dlp finished.
 			if (background && !entry?.joined) {
-				dcb.log(`Stopping the prefetch of ${id}: nobody is playing it`);
+				log.debug(`Stopping the prefetch of ${id}: nobody is playing it`);
 				spawnedProcess.kill("SIGTERM");
 			}
 			return;
@@ -230,19 +229,15 @@ export async function prefetch(url: string, force = false, background = false) {
 		const errorHandler = async (error: NodeJS.ErrnoException) => {
 			rawOutputStream.destroy();
 			writeStream.destroy();
-			globalApp.err(`Error occurred while prefetching ${id}`, error);
+			log.error(`Download of ${id} failed; deleting what came`, { error });
 			streams.delete(id);
 			if (existsSync(tempMusicPath(id))) {
-				globalApp.err(
-					`Deleting ${id}.temp.music due to ${error.message}`,
-				);
 				await unlink(tempMusicPath(id)).catch(
 					() => {},
 				);
 			}
 
 			if (isCached(id)) {
-				globalApp.err(`Deleting ${id}.music due to ${error.message}`);
 				await dropCached(id);
 			}
 			await reviewCaches(activeIds());
@@ -256,7 +251,7 @@ export async function prefetch(url: string, force = false, background = false) {
 			streams.delete(id);
 			const temp = tempMusicPath(id);
 			if (!existsSync(temp)) {
-				globalApp.warn(`Temp file not found: ${id}`);
+				log.debug(`Temp file not found: ${id}`);
 				await reviewCaches(activeIds());
 				return resolve();
 			}
@@ -270,11 +265,9 @@ export async function prefetch(url: string, force = false, background = false) {
 				.then((info) => info.size)
 				.catch(() => 0);
 			if (code !== 0 || written === 0) {
-				globalApp.err(
-					`Download failed for ${id} (exit ${code}, ${written} bytes)${
+				log.error(`Download of ${id} failed (exit ${code}, ${written} bytes)${
 						stderr.trim() ? `: ${stderr.trim().split("\n").at(-1)}` : ""
-					}`,
-				);
+					}`);
 				await unlink(temp).catch(() => {});
 				await reviewCaches(activeIds());
 				return err(
@@ -282,7 +275,7 @@ export async function prefetch(url: string, force = false, background = false) {
 				);
 			}
 
-			dcb.log(`Download completed: ${id} (${written} bytes)`);
+			log.info(`Downloaded ${id} (${(written / 1024 / 1024).toFixed(1)} MB)`);
 			await rename(temp, musicPath(id));
 			await markUsed(id);
 			await reviewCaches(activeIds());
@@ -401,9 +394,7 @@ class TailFileStream extends Readable {
 				await new Promise((r) => setTimeout(r, TAIL_POLL_MS));
 				this.idle += TAIL_POLL_MS;
 				if (this.idle >= TAIL_IDLE_MS) {
-					globalApp.warn(
-						`Tailed cache file stopped growing, ending: ${this.path}`,
-					);
+					log.warn(`Download stopped growing, ending the song early: ${this.path}`);
 					return void this.push(null);
 				}
 			}
@@ -474,7 +465,7 @@ function copyStreamSafe(
 	}
 	const dataHandler = (data: any) => {
 		if (!passThrough.writable) {
-			globalApp.warn("Copied stream not writable, called by " + tag);
+			log.debug("Copied stream not writable, called by " + tag);
 			return rawStream.removeListener("data", dataHandler);
 		}
 		passThrough.write(data);
@@ -484,7 +475,7 @@ function copyStreamSafe(
 		if (!passThrough.writableEnded) passThrough.end();
 	});
 	rawStream.on("error", (err) => {
-		globalApp.err(`Copied stream error: ${err.message}`);
+		log.warn("Audio stream broke off", { error: err });
 		passThrough.destroy(err);
 	});
 	return passThrough;
@@ -518,10 +509,10 @@ export function decodeToPcm(source: Readable) {
 
 	const decoder = new TextDecoder();
 	proc.stderr.on("data", (buf) =>
-		globalApp.err(`FFmpeg decode: ${decoder.decode(buf).trim()}`),
+		log.error(`FFmpeg decode: ${decoder.decode(buf).trim()}`),
 	);
 	proc.on("error", (err) =>
-		globalApp.err(`FFmpeg decode process error: ${err.message}`),
+		log.error("Could not run ffmpeg to decode", { error: err }),
 	);
 
 	const kill = () => {
@@ -530,7 +521,7 @@ export function decodeToPcm(source: Readable) {
 	proc.stdout.on("close", kill);
 
 	source.on("error", (err: NodeJS.ErrnoException) => {
-		globalApp.err(`Decode source error: ${err.message}`);
+		log.warn("The audio to decode broke off", { error: err });
 		kill();
 	});
 	// Skip pipeline(): a killed ffmpeg makes stdin throw EPIPE, which is
@@ -578,8 +569,7 @@ export function clipAudio(source: Readable, start: number, end?: number) {
 		logMessage += decoder.decode(buf);
 	});
 	proc.on("error", (err) => {
-		globalApp.err(`FFmpeg process error: ${err.message}`);
-		globalApp.err(`Runtime message following:\n${logMessage}`);
+		log.error("Could not run ffmpeg", { error: err, detail: logMessage });
 	});
 
 	const promise = new Promise<Buffer>((resolve) =>
@@ -589,7 +579,8 @@ export function clipAudio(source: Readable, start: number, end?: number) {
 	);
 
 	pipeline(source, proc.stdin).catch((err: NodeJS.ErrnoException) =>
-		globalApp.err(`Pipeline error: ${err.message}`),
+		// A skipped or stopped song closes the pipe early, which is no error
+		log.at(["ERR_STREAM_PREMATURE_CLOSE", "EPIPE"].includes(err.code ?? "") ? "debug" : "error", "ffmpeg input broke off", { error: err }),
 	);
 	return {
 		buffer: promise,
@@ -632,7 +623,7 @@ export async function createYtDlpStream(
 	const fetchedStream = streams.get(id);
 	if (fetchedStream && !force) {
 		// it is still being fetched or already fetched in current process
-		dcb.log(`Stream hit memory: ${id}`);
+		log.debug(`Stream hit memory: ${id}`);
 		fetchedStream.joined = true;
 		const readable = new Readable();
 		for (const chunk of fetchedStream.data) {
@@ -656,12 +647,10 @@ export async function createYtDlpStream(
 		return await getFileCachedStream(id);
 	}
 	// Cache miss, we need to download the file
-	dcb.log(`Cache miss: ${id}, downloading...`);
+	log.debug(`Cache miss: ${id}, downloading...`);
 	const resultStream = await prefetch(url, force);
 	if (!resultStream) {
-		dcb.log(
-			`Failed to create stream (cached already or downloading): ${id}`,
-		);
+		log.debug(`Failed to create stream (cached already or downloading): ${id}`);
 		const resultStream = streams.get(id);
 		if (resultStream?.rawStream) {
 			resultStream.joined = true;
@@ -680,7 +669,7 @@ export async function createYtDlpStream(
 	}
 	const { copiedStream } = resultStream;
 	if (!copiedStream?.readable) {
-		dcb.log(`Stream not found or not readable: ${id}`);
+		log.debug(`Stream not found or not readable: ${id}`);
 		throw new Error(`Stream not found or not readable: ${id}`);
 	}
 	return copiedStream;
@@ -692,7 +681,7 @@ export async function createYtDlpStream(
  * listener: each play is its own download.
  */
 async function directYtDlpStream(id: string): Promise<Readable> {
-	dcb.log(`Streaming without caching: ${id}`);
+	log.info(`Streaming ${id} without caching`);
 	const child = spawn(
 		"yt-dlp",
 		[
@@ -712,15 +701,13 @@ async function directYtDlpStream(id: string): Promise<Readable> {
 		stderr += chunk.toString();
 	});
 	child.on("error", (error) =>
-		globalApp.err(`Failed to run yt-dlp for ${id}`, error),
+		log.error(`Failed to run yt-dlp for ${id}`, { error }),
 	);
 	child.on("close", (code) => {
 		if (code !== 0 && code !== null) {
-			globalApp.err(
-				`Direct stream of ${id} ended with exit ${code}${
+			log.error(`Direct stream of ${id} ended with exit ${code}${
 					stderr.trim() ? `: ${stderr.trim().split("\n").at(-1)}` : ""
-				}`,
-			);
+				}`);
 		}
 	});
 	// Stopping playback destroys the stream; the download goes with it.
@@ -731,7 +718,7 @@ async function directYtDlpStream(id: string): Promise<Readable> {
 }
 
 async function getFileCachedStream(id: string) {
-	dcb.log(`Cache hit: ${id}`);
+	log.debug(`Cache hit: ${id}`);
 	await markUsed(id);
 	const stream = createReadStream(musicPath(id));
 	const data: (string | Buffer)[] = [];
@@ -742,6 +729,6 @@ async function getFileCachedStream(id: string) {
 		rawStream: stream,
 		data,
 	});
-	dcb.log(`Stream created: ${id}`);
+	log.debug(`Stream created: ${id}`);
 	return copyStreamSafe("getFileCachedStream", stream, data);
 }

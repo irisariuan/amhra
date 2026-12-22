@@ -8,10 +8,12 @@ import {
 import type { CustomAudioPlayer, QueueItem } from "../custom";
 import type { Language } from "../interaction";
 import { languageText } from "../language";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { createResource, timeFormat } from "./core";
 import { replaceTrackSong } from "./mix";
 import type { YouTubeVideo } from "../youtube";
+
+const log = logger("player");
 
 /** Alternatives offered besides the one already queued */
 const MAX_CHOICES = 5;
@@ -116,7 +118,7 @@ async function sendSearchAlternatives({
 		const acknowledged = await component.deferUpdate().then(
 			() => true,
 			(error: Error) => {
-				globalApp.err("Search pick could not acknowledge the choice", error);
+				log.error("Could not answer a search pick", { guild: component.guildId, error });
 				return false;
 			},
 		);
@@ -134,7 +136,7 @@ async function sendSearchAlternatives({
 			}
 
 			currentUrl = picked.url;
-			dcb.log(`Search pick switched to ${picked.url}`);
+			log.info(`Switched to another search result: ${picked.url}`, { guild: component.guildId });
 			await component.editReply({
 				content: languageText("search_pick_switched", language, {
 					title: picked.title,
@@ -154,7 +156,7 @@ async function sendSearchAlternatives({
 			// Reported rather than dropped: a silent catch here is what made a
 			// missing confirmation impossible to tell apart from a switch that
 			// never happened.
-			globalApp.err("Search pick failed to switch track", error as Error);
+			log.error("Could not switch to the picked search result", { guild: component.guildId, error });
 			await component
 				.editReply({
 					content: languageText("error", language),

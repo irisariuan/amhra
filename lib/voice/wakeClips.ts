@@ -1,12 +1,14 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { voiceUsers } from "../agreement";
 import { allows } from "../privacyChoices";
 import { clipOwner, clipsToDrop, keptNotes, parseForgotten, WAKE_CLIP_KEEP_DAYS } from "../privacyPlan";
 import { readSetting } from "../setting";
 import { sendWakeClipUsers } from "./sidecar";
 import { WAKE_CLIPS_DIR } from "./voiceSetting";
+
+const log = logger("data");
 
 /**
  * The wake clips the sidecar saves, from the bot's side: telling it whose to
@@ -72,7 +74,7 @@ export function forgetClips(userId: string, now = Date.now()) {
 	try {
 		if (existsSync(dir)) appendFileSync(join(dir, FORGOTTEN_FILE), `${userId}\t${now + FORGET_MARGIN_MS}\n`);
 	} catch (error) {
-		globalApp.warn(`Could not note ${userId} as forgotten for the wake clips: ${error}`);
+		log.warn(`Could not note ${userId} as forgotten for the wake clips`, { error });
 	}
 	return count;
 }

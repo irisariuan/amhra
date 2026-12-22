@@ -8,7 +8,7 @@ import {
 	topCommands,
 	turnedOff,
 } from "./privacyPlan";
-import { dcb, globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { forgetUsage, pruneUsage, usageOf } from "./usageHistory";
 import { replaceUserSetting, userSetting } from "./userSetting";
 import { forgetListens, listensOf } from "./voice/listenHistory";
@@ -19,6 +19,8 @@ import { isAmhraUser, voiceUsersChanged } from "./agreement";
 import { readSetting } from "./setting";
 import { forgetModLog, modLogOf } from "./modLog";
 import { pruneLogs } from "./log/prune";
+
+const log = logger("data");
 
 /**
  * What each person lets the bot keep about them, and the means to see it,
@@ -170,11 +172,11 @@ export function startPrivacySweeps() {
 	const sweep = () => {
 		try {
 			const deleted = sweepClips();
-			if (deleted) dcb.log(`Deleted ${deleted} wake clip(s) past their keep or no longer agreed to`);
+			if (deleted) log.info(`Deleted ${deleted} wake clips past their keep or no longer agreed to`);
 			pruneUsage();
-			pruneLogs().catch((error) => globalApp.warn(`Log sweep failed: ${error}`));
+			pruneLogs().catch((error) => log.warn("Log sweep failed", { error }));
 		} catch (error) {
-			globalApp.warn(`Privacy sweep failed: ${error}`);
+			log.warn("Privacy sweep failed", { error });
 		}
 	};
 	sweep();

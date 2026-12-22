@@ -24,7 +24,7 @@ import {
 	guildSetting,
 	replaceGuildSetting,
 } from "../guildSetting";
-import { exp } from "../misc";
+import { logger } from "../log/logger";
 import { accountActor, accountMember, memberActor } from "../serverAccess";
 import { serverValue } from "../serverSetting";
 import {
@@ -51,6 +51,8 @@ import { applyGuildListening } from "../voice/voiceCommands";
 import { guildListens } from "../voice/voiceSetting";
 import { auth, getRequestAccount } from "./auth";
 
+const log = logger("dashboard");
+
 /**
  * Server settings and who may change them, for the dashboard.
  *
@@ -63,6 +65,9 @@ import { auth, getRequestAccount } from "./auth";
 export const SERVER_ID = /^(global|\d{5,25})$/;
 
 export const storeId = (id: string) => (id === "global" ? GLOBAL_SERVER_ID : id);
+
+/** Says so in the log when a change is for every server; otherwise the line has the server's id. */
+export const everywhere = (id: string) => (id === "global" ? " for every server" : "");
 
 const settingJson = () => readSetting() as unknown as Record<string, unknown>;
 
@@ -285,7 +290,7 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 			const content = listed.filter((entry) => entry !== null);
 			return res.json({ webAdmin: false, content });
 		} catch (error) {
-			exp.error(`Failed to list manageable servers: ${error}`);
+			log.error("Failed to list manageable servers", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -363,12 +368,10 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 				);
 				replaceGuildSetting(storeId(id), patched.next);
 				applyLive(client, id, before);
-				exp.log(
-					`Server settings for ${id} changed by account ${getRequestAccount(res)?.id}`,
-				);
+				log.info(`Server settings changed${everywhere(id)} by account ${getRequestAccount(res)?.id}`, { guild: id });
 				return res.json(serverView(client, id, actor, viewer));
 			} catch (error) {
-				exp.error(`Failed to save server settings: ${error}`);
+				log.error("Failed to save server settings", { error });
 				return res.sendStatus(500);
 			}
 		},
@@ -396,7 +399,7 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 				})),
 			});
 		} catch (error) {
-			exp.error(`Failed to list accounts: ${error}`);
+			log.error("Failed to list accounts", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -434,12 +437,10 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 				}
 				const permission = withAdminFlags(account.permission, flags);
 				await prisma.account.update({ where: { id }, data: { permission } });
-				exp.log(
-					`Admin flags of ${id} set to [${flags.join(", ")}] by account ${getRequestAccount(res)?.id}`,
-				);
+				log.info(`Admin flags of account ${id} set to [${flags.join(", ")}] by account ${getRequestAccount(res)?.id}`);
 				return res.json({ id, flags: adminFlagsOf(permission) });
 			} catch (error) {
-				exp.error(`Failed to change admin flags: ${error}`);
+				log.error("Failed to change admin flags", { error });
 				return res.sendStatus(500);
 			}
 		},

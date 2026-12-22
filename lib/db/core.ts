@@ -1,7 +1,9 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
-import { globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { requireSecret } from "../secrets";
+
+const log = logger("data");
 
 /**
  * The database handle.
@@ -18,6 +20,6 @@ const adapter = new PrismaPg({
 export const prisma = new PrismaClient({ adapter });
 
 process.on("exit", async () => {
-	globalApp.important("Disconnecting from database");
+	log.debug("Disconnecting from database");
 	await prisma.$disconnect();
 });

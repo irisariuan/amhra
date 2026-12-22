@@ -10,7 +10,7 @@ import {
 import type { CustomClient } from "../custom";
 import { Language } from "../interaction";
 import { languageText } from "../language";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { type Upcoming, upcomingFrom } from "../premiere";
 import { event } from "../server/event";
 import { getYouTubeVideoId } from "../youtube";
@@ -23,6 +23,8 @@ import {
 import { findQueue } from "./queues";
 import { sendSkipMessage } from "./segment";
 import { fireTime, planTimer } from "./schedulePlan";
+
+const log = logger("player");
 
 /**
  * Videos set to cut in at a given time, per guild.
@@ -154,9 +156,7 @@ export function addSchedule(
 	const armed: Armed = { entry: full, timer: null, message: null, starting: false };
 	schedules.set(full.id, armed);
 	arm(armed);
-	dcb.log(
-		`Scheduled ${full.url} in ${full.guildId} for ${new Date(full.at).toISOString()} (${full.createdBy})`,
-	);
+	log.info(`Scheduled ${full.url} for ${new Date(full.at).toISOString()} (${full.createdBy})`, { guild: full.guildId });
 	return full;
 }
 
@@ -204,7 +204,7 @@ export async function respondToSchedule(
 	const armed = remove(id);
 	if (!armed) return false;
 	if (outcome === "queued") await queueInstead(armed.entry);
-	dcb.log(`Schedule for ${armed.entry.url} ${outcome} (${by})`);
+	log.info(`Scheduled ${armed.entry.url} ${outcome} (${by})`, { guild: guildId });
 	await settle(
 		armed,
 		text(armed.entry, outcome === "queued" ? "schedule_queued" : "schedule_cancelled", { by }),
@@ -216,7 +216,7 @@ export async function respondToSchedule(
 export function clearSchedules(guildId: string) {
 	for (const armed of armedFor(guildId)) {
 		remove(armed.entry.id);
-		dcb.log(`Cleared schedule for ${armed.entry.url}: left voice in ${guildId}`);
+		log.info(`Cleared schedule for ${armed.entry.url}: left voice`, { guild: guildId });
 		void settle(armed, text(armed.entry, "schedule_cleared_left"));
 	}
 }
@@ -278,7 +278,7 @@ async function warn(armed: Armed) {
 			components: [new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons)],
 		})
 		.catch((error) => {
-			globalApp.warn(`Failed to send schedule warning: ${error}`);
+			log.warn("Could not post a schedule warning", { guild: entry.guildId, error });
 			return null;
 		});
 	if (!message) return;
@@ -345,7 +345,7 @@ async function fire(armed: Armed) {
 	const attempts = entry.premiere ? PREMIERE_ATTEMPTS : 1;
 	for (let attempt = 1; attempt <= attempts; attempt++) {
 		resource = await createResource(entry.url).catch((error) => {
-			globalApp.warn(`Scheduled play of ${entry.url} not ready (attempt ${attempt}): ${error}`);
+			log.warn(`Scheduled play of ${entry.url} not ready (attempt ${attempt})`, { guild: entry.guildId, error });
 			return null;
 		});
 		// Answered or cleared while the attempt was out
@@ -356,7 +356,7 @@ async function fire(armed: Armed) {
 	}
 	remove(entry.id);
 	if (!resource) {
-		globalApp.err(`Scheduled play of ${entry.url} failed`);
+		log.error(`Scheduled play of ${entry.url} failed`, { guild: entry.guildId });
 		await settle(armed, text(entry, "schedule_failed"));
 		return;
 	}
@@ -366,7 +366,7 @@ async function fire(armed: Armed) {
 	connection.subscribe(player);
 	const resumed = player.interruptWith(resource);
 	event.emit("songInfo", entry.url);
-	dcb.log(`Scheduled play of ${entry.url} cut in${resumed ? ", previous track will resume" : ""}`);
+	log.info(`Scheduled song cut in${resumed ? "; the one before resumes after it" : ""}`, { guild: entry.guildId });
 	await settle(armed, text(entry, resumed ? "schedule_playing_resume" : "schedule_playing"));
 	if (resource.segments && player.customSetting.autoSkipSegment) {
 		await player.skipCurrentSegment();

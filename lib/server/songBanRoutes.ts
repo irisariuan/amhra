@@ -6,7 +6,7 @@ import { Permission } from "../db/account";
 import { allExtraQueues } from "../voice/queues";
 import { helperPlayers } from "../fleet/players";
 import { GLOBAL_SERVER_ID } from "../guildSetting";
-import { exp } from "../misc";
+import { logger } from "../log/logger";
 import { holdsChunk, managesServer, type ServerActor } from "../serverSettingPlan";
 import { addBan, editBan, levelBans, removeBan, skipNowBanned } from "../songBan";
 import { checkBanRequest, MAX_BANS_PER_LEVEL, videoToLookUp, type BanRequest } from "../songBanPlan";
@@ -14,7 +14,9 @@ import { getVideoInfo } from "../voice/core";
 import { getYouTubeVideoId } from "../youtube";
 import { auth, getRequestAccount } from "./auth";
 import { accountAuthor, modLog } from "../modLog";
-import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
+import { everywhere, SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
+
+const log = logger("dashboard");
 
 /**
  * Song bans for the dashboard: GET to list, POST to add, POST to /bans/:banId to change
@@ -81,7 +83,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 				title,
 			});
 			if (!ban) return res.status(409).json({ error: "full" });
-			exp.log(`Song ban ${ban.id} (${ban.kind}) added to ${id} by account ${account?.id}`);
+			log.info(`Song ban ${ban.id} (${ban.kind}) added${everywhere(id)} by account ${account?.id}`, { guild: id });
 			if (id !== "global") {
 				modLog(id, "ban_added", {
 					...accountAuthor(account),
@@ -94,7 +96,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 			skipNowBanned(allPlayers(), storeId(id));
 			return res.json(bansView(id, actor));
 		} catch (error) {
-			exp.error(`Failed to save a song ban: ${error}`);
+			log.error("Failed to save a song ban", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -117,7 +119,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 			const edited = editBan(storeId(id), banId, change, getYouTubeVideoId, { by: byName(account), title });
 			if (!edited) return res.sendStatus(404);
 			if ("error" in edited) return res.status(edited.error === "full" ? 409 : 400).json(edited);
-			exp.log(`Song ban ${banId} in ${id} changed by account ${account?.id}`);
+			log.info(`Song ban ${banId} changed${everywhere(id)} by account ${account?.id}`, { guild: id });
 			if (id !== "global") {
 				modLog(id, "ban_changed", {
 					...accountAuthor(account),
@@ -129,7 +131,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 			skipNowBanned(allPlayers(), storeId(id));
 			return res.json(bansView(id, actor));
 		} catch (error) {
-			exp.error(`Failed to change a song ban: ${error}`);
+			log.error("Failed to change a song ban", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -143,7 +145,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 		try {
 			const lifted = levelBans(storeId(id)).find((ban) => ban.id === banId);
 			if (!removeBan(storeId(id), banId)) return res.sendStatus(404);
-			exp.log(`Song ban ${banId} lifted in ${id} by account ${getRequestAccount(res)?.id}`);
+			log.info(`Song ban ${banId} lifted${everywhere(id)} by account ${getRequestAccount(res)?.id}`, { guild: id });
 			if (id !== "global") {
 				modLog(id, "ban_lifted", {
 					...accountAuthor(getRequestAccount(res)),
@@ -156,7 +158,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 			}
 			return res.json(bansView(id, actor));
 		} catch (error) {
-			exp.error(`Failed to lift a song ban: ${error}`);
+			log.error("Failed to lift a song ban", { error });
 			return res.sendStatus(500);
 		}
 	});

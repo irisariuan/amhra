@@ -6,7 +6,7 @@ import { GLOBAL_SERVER_ID } from "./guildSetting";
 import type { CustomAudioPlayer } from "./custom";
 import { Language } from "./interaction";
 import { languageText } from "./language";
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { notify, playerLanguage } from "./songBan";
 import { settingStore } from "./settingStore";
 import {
@@ -19,6 +19,8 @@ import {
 	type LimitSong,
 	type PlayLimit,
 } from "./playLimitPlan";
+
+const log = logger("data");
 
 /**
  * Play limits (rules in lib/playLimitPlan.ts): the limits each level set, the
@@ -110,7 +112,7 @@ function loadPlays(): Map<string, number[]> {
 			}
 		}
 	} catch (error) {
-		globalApp.warn(`Play limit log unreadable, starting empty: ${error}`);
+		log.warn("Play limit log unreadable, starting empty", { error });
 	}
 	return plays;
 }
@@ -123,7 +125,7 @@ function savePlaysSoon() {
 			writeFileSync(`${playFile}.tmp`, JSON.stringify(Object.fromEntries(loadPlays())));
 			renameSync(`${playFile}.tmp`, playFile);
 		} catch (error) {
-			globalApp.warn(`Could not save the play limit log: ${error}`);
+			log.warn("Could not save the play limit log", { error });
 		}
 	}, 5000);
 	saveTimer.unref?.();
@@ -224,7 +226,7 @@ export function countPlay(place: Place, song: Song, onOver: (hit: LimitHit) => v
 			if (nextAt !== null) return onOver({ level, limit, nextAt });
 			count(level, limit, place, now);
 		}
-	})().catch((error) => globalApp.warn(`Topic check for play limits failed: ${error}`));
+	})().catch((error) => log.warn("Topic check for play limits failed", { error }));
 }
 
 /** Judge the topic limits for a song ahead of time, so they are known when it comes up. */

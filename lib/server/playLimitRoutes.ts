@@ -4,7 +4,7 @@ import bodyParser from "body-parser";
 import type { CustomClient } from "../custom";
 import { hasPermission, Permission } from "../db/account";
 import { GLOBAL_SERVER_ID } from "../guildSetting";
-import { exp } from "../misc";
+import { logger } from "../log/logger";
 import { aiReviewLevel, modelConfigured } from "../aiReview";
 import { isAllowed } from "../aiReviewPlan";
 import { addLimit, editLimit, levelLimits, removeLimit } from "../playLimit";
@@ -13,7 +13,9 @@ import { holdsChunk, managesServer, type ServerActor } from "../serverSettingPla
 import { getVideoInfo } from "../voice/core";
 import { getYouTubeVideoId } from "../youtube";
 import { auth, getRequestAccount } from "./auth";
-import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
+import { everywhere, SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
+
+const log = logger("dashboard");
 
 /**
  * Play limits for the dashboard (lib/playLimitPlan.ts):
@@ -87,10 +89,10 @@ export function registerPlayLimitRoutes(app: Express, client: CustomClient) {
 			const extra = { by: byName(account), title };
 			const saved = limitId ? editLimit(storeId(id), limitId, checked, extra) : addLimit(storeId(id), checked, extra);
 			if (!saved) return limitId ? res.sendStatus(404) : res.status(409).json({ error: "full" });
-			exp.log(`Play limit ${saved.id} ${limitId ? "changed" : "added"} in ${id} by account ${account?.id}`);
+			log.info(`Play limit ${saved.id} ${limitId ? "changed" : "added"}${everywhere(id)} by account ${account?.id}`, { guild: id });
 			return res.json(limitsView(id, actor, account));
 		} catch (error) {
-			exp.error(`Failed to save a play limit: ${error}`);
+			log.error("Failed to save a play limit", { error });
 			return res.sendStatus(500);
 		}
 	};
@@ -116,10 +118,10 @@ export function registerPlayLimitRoutes(app: Express, client: CustomClient) {
 		if (!actor || !mayEdit(actor)) return res.sendStatus(403);
 		try {
 			if (!removeLimit(storeId(id), limitId)) return res.sendStatus(404);
-			exp.log(`Play limit ${limitId} removed in ${id} by account ${getRequestAccount(res)?.id}`);
+			log.info(`Play limit ${limitId} removed${everywhere(id)} by account ${getRequestAccount(res)?.id}`, { guild: id });
 			return res.json(limitsView(id, actor, getRequestAccount(res)));
 		} catch (error) {
-			exp.error(`Failed to remove a play limit: ${error}`);
+			log.error("Failed to remove a play limit", { error });
 			return res.sendStatus(500);
 		}
 	});

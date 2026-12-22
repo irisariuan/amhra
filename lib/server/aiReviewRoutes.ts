@@ -3,7 +3,7 @@ import bodyParser from "body-parser";
 import type { CustomClient } from "../custom";
 import { hasPermission, Permission } from "../db/account";
 import { GLOBAL_SERVER_ID } from "../guildSetting";
-import { exp } from "../misc";
+import { logger } from "../log/logger";
 import { holdsChunk, managesServer } from "../serverSettingPlan";
 import {
 	aiReviewLevel,
@@ -20,7 +20,9 @@ import {
 	type AiReviewLevel,
 } from "../aiReviewPlan";
 import { auth, getRequestAccount } from "./auth";
-import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
+import { everywhere, SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
+
+const log = logger("dashboard");
 
 /**
  * AI song review for the dashboard (lib/aiReviewPlan.ts).
@@ -121,10 +123,10 @@ export function registerAiReviewRoutes(app: Express, client: CustomClient) {
 		}
 		try {
 			replaceAiReviewLevel(storeId(id), next);
-			exp.log(`AI review for ${id} changed by account ${getRequestAccount(res)?.id}`);
+			log.info(`AI review changed${everywhere(id)} by account ${getRequestAccount(res)?.id}`, { guild: id });
 			return res.json(view(id, (await accessFor(res, id)) ?? access));
 		} catch (error) {
-			exp.error(`Failed to save AI review settings: ${error}`);
+			log.error("Failed to save AI review settings", { error });
 			return res.sendStatus(500);
 		}
 	});

@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createServer } from "node:net";
+import { recentLog, resetLog } from "../lib/log/logger";
 import type { Setting } from "../lib/setting";
 import {
 	defaultIntentModel,
@@ -180,6 +181,43 @@ describe("looking after it", () => {
 		} finally {
 			there.stop(true);
 		}
+	});
+
+	test("says why it exited", async () => {
+		resetLog();
+		const quiet = spyOn(console, "log").mockImplementation(() => {});
+		const port = await freePort();
+		server = new IntentServer(`http://127.0.0.1:${port}/v1`, {
+			command: "sh",
+			args: ["-c", "echo 'failed to load model: out of memory' >&2; exit 1"],
+		});
+		await server.start();
+		const exited = () => recentLog().find((entry) => entry.message.startsWith("Command model exited (1)"));
+		for (let i = 0; i < 40 && !exited(); i++) await Bun.sleep(25);
+		expect(exited()?.detail).toBe("failed to load model: out of memory");
+		quiet.mockRestore();
+	});
+
+	test("leaves out what it printed once it was answering, which can hold what someone said", async () => {
+		resetLog();
+		const quiet = spyOn(console, "log").mockImplementation(() => {});
+		const port = await freePort();
+		server = new IntentServer(`http://127.0.0.1:${port}/v1`, {
+			command: process.execPath,
+			args: ["-e", `
+				console.error("loading");
+				Bun.serve({ port: ${port}, hostname: "127.0.0.1", fetch: (req) => {
+					if (req.url.endsWith("/leave")) { console.error("unparsed output: play my secret song"); setTimeout(() => process.exit(1), 50); }
+					return Response.json({});
+				} });`],
+		});
+		await server.start();
+		await until(() => server?.ready === true);
+		await fetch(`http://127.0.0.1:${port}/leave`);
+		const exited = () => recentLog().find((entry) => entry.message.startsWith("Command model exited (1)"));
+		await until(() => exited() !== undefined);
+		expect(exited()?.detail).toBeUndefined();
+		quiet.mockRestore();
 	});
 
 	test("gives up, once, when the runtime is not installed", async () => {

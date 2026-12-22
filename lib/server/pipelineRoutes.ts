@@ -1,10 +1,12 @@
 import type { Express } from "express";
 import { autoUpgradeEnabled, supervised } from "../autoUpgrade";
 import { requestCheck } from "../deploy";
-import { exp, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { collectPipeline } from "../pipeline";
 import { Permission } from "../db/account";
 import { auth, getRequestAccount } from "./auth";
+
+const log = logger("dashboard");
 
 /**
  * The dashboard's CI/CD page (docs/DEPLOY.md, "In the dashboard"). Admins
@@ -17,7 +19,7 @@ export function registerPipelineRoutes(app: Express) {
 		try {
 			return res.json(await collectPipeline(false, flags()));
 		} catch (error) {
-			exp.error(`Failed to collect the pipeline: ${error}`);
+			log.error("Failed to collect the pipeline", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -29,11 +31,11 @@ export function registerPipelineRoutes(app: Express) {
 		if (!supervised()) return res.status(409).json({ error: "not-supervised" });
 		requestCheck();
 		const account = getRequestAccount(res);
-		globalApp.important(`Release check asked for from the dashboard by account ${account?.id}`);
+		log.info(`Release check asked for from the dashboard by account ${account?.id}`);
 		try {
 			return res.json(await collectPipeline(true, flags()));
 		} catch (error) {
-			exp.error(`Failed to collect the pipeline: ${error}`);
+			log.error("Failed to collect the pipeline", { error });
 			return res.sendStatus(500);
 		}
 	});

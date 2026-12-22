@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { Language } from "./interaction";
 import { join } from "node:path";
 import { Locale } from "discord.js";
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
 
 export function reloadLanguages() {
 	for (const lang of Object.values(Language)) {
@@ -21,6 +21,8 @@ let languages = {
 };
 
 import type { CommandLocale } from "./commandLocale";
+
+const log = logger("bot");
 export type { CommandLocale } from "./commandLocale";
 
 /** Commands said plainly enough to need no model; see lib/voice/quickMatch.ts. */
@@ -72,7 +74,7 @@ export function languageText(
 		}
 		return base;
 	}
-	globalApp.warn(`Unknown label: ${id}`)
+	log.warn(`No text for label ${id}`)
 	return fallback ?? id;
 }
 
@@ -95,7 +97,7 @@ export function languageVariants(
 	const variants = Array.from({ length: count(from) }, (_, index) =>
 		languageText(`${processedId}_${index + 1}`, from, replace),
 	);
-	if (!variants.length) globalApp.warn(`Unknown label: ${id}`);
+	if (!variants.length) log.warn(`No text for label ${id}`);
 	return variants;
 }
 

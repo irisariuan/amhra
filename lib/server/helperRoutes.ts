@@ -16,11 +16,13 @@ import {
 } from "../fleet/helpers";
 import { refreshHelpers } from "../fleet/manager";
 import { helperPlayers } from "../fleet/players";
-import { exp, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { hasSecret } from "../secrets";
 import { helperConnections, helperKey, nativeVoiceActive } from "../voice/native";
 import { auth, getRequestAccount } from "./auth";
 import { forgetHelperPresence } from "./botProfileRoutes";
+
+const log = logger("dashboard");
 
 /**
  * The helper bots, for the dashboard's admin Overview: who they are, whether
@@ -110,7 +112,7 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 		try {
 			return res.json(await collect());
 		} catch (error) {
-			exp.error(`Failed to list helpers: ${error}`);
+			log.error("Failed to list helpers", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -126,12 +128,12 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 			if (userId && (await hasHelperFor(userId))) return res.status(409).json({ error: "already-added" });
 			const helper = await addHelper(token, parsed.data.label?.trim() || null);
 			const account = getRequestAccount(res);
-			globalApp.important(`Helper bot ${helper.id} added from the dashboard by account ${account?.id}`);
+			log.info(`Helper bot ${helper.id} added from the dashboard by account ${account?.id}`);
 			await refreshHelpers();
 			return res.status(201).json({ id: helper.id });
 		} catch (error) {
 			if (error instanceof MissingHelperKey) return res.status(409).json({ error: "no-key" });
-			exp.error(`Failed to add a helper: ${error}`);
+			log.error("Failed to add a helper", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -144,7 +146,7 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 			await refreshHelpers();
 			return res.sendStatus(200);
 		} catch (error) {
-			exp.error(`Failed to change a helper: ${error}`);
+			log.error("Failed to change a helper", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -154,11 +156,11 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 			if (!(await removeHelper(String(req.params.id)))) return res.sendStatus(404);
 			forgetHelperPresence(String(req.params.id));
 			const account = getRequestAccount(res);
-			globalApp.important(`Helper bot ${req.params.id} removed from the dashboard by account ${account?.id}`);
+			log.info(`Helper bot ${req.params.id} removed from the dashboard by account ${account?.id}`);
 			await refreshHelpers();
 			return res.sendStatus(200);
 		} catch (error) {
-			exp.error(`Failed to remove a helper: ${error}`);
+			log.error("Failed to remove a helper", { error });
 			return res.sendStatus(500);
 		}
 	});

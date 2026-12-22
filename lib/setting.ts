@@ -55,7 +55,6 @@ export function writeJsonSync(file: string, data: object) {
 	return writeFileSync(file, JSON.stringify(data, null, 4));
 }
 
-export type LogFile = "errim" | "error" | "errwn" | "express" | "main";
 
 /**
  * Everything the bot is configured with, except credentials.
@@ -68,6 +67,7 @@ export interface Setting {
 	CLIENT_ID: string;
 	TEST_CLIENT_ID: string;
 
+	/** Log lines kept in memory for the dashboard; 0 or less means DEFAULT_LOG_SIZE */
 	QUEUE_SIZE: number;
 	HTTPS: boolean;
 	PORT: number;
@@ -75,7 +75,7 @@ export interface Setting {
 	REDIRECT_URI: string;
 	WEBSITE?: null | string;
 
-	PRELOAD: LogFile[];
+	/** Also log `debug` lines (lib/log/entry.ts) */
 	DETAIL_LOGGING: boolean;
 	USE_YOUTUBE_DL: boolean;
 	/** Download through the Rust fetcher instead of yt-dlp */

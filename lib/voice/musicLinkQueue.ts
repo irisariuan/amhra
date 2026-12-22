@@ -6,7 +6,7 @@ import { type ChatInputCommandInteraction, escapeMarkdown } from "discord.js";
 import type { CustomAudioPlayer } from "../custom";
 import type { Language } from "../interaction";
 import { languageText } from "../language";
-import { globalApp } from "../misc";
+import { logger } from "../log/logger";
 import {
 	insertIndexAfter,
 	missedList,
@@ -19,6 +19,8 @@ import { tooLongHere } from "../moderation";
 import { serverValue } from "../serverSetting";
 import { songBanFor, songFacts } from "../songBan";
 import type { YouTubeVideo } from "../youtube";
+
+const log = logger("player");
 
 /** Why a song of a link was left out under the server's rules. */
 export type LinkRefusal = "banned" | "long";
@@ -238,7 +240,7 @@ export async function queueRestOfLink({
 		);
 	}
 	if (stopped) {
-		globalApp.warn(`Stopped queueing ${listing.link.url}: the player was stopped`);
+		log.info(`Stopped queueing ${listing.link.url}: the player was stopped`, { guild: player.guildId });
 		return;
 	}
 	// Once their share of the queue is full, what was already found is told
@@ -267,6 +269,6 @@ export async function queueRestOfLink({
 	}
 	content += leftOutNote(leftOut, rules, language);
 	await interaction.followUp({ content, flags: ["SuppressEmbeds"] }).catch((error: unknown) => {
-		globalApp.warn(`Could not post the music link summary: ${(error as Error).message}`);
+		log.warn("Could not post the music link summary", { guild: player.guildId, error });
 	});
 }

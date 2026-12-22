@@ -1,5 +1,5 @@
 import { getYouTubeVideoId, searchYouTube, type YouTubeVideo } from "../youtube";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import type { CustomAudioPlayer } from "../custom";
 import { guildHistory, historyFor, listenersOf, markRadioPick } from "./listenHistory";
 import {
@@ -16,6 +16,8 @@ import {
 	type Candidate,
 	type RankedCandidate,
 } from "./radioPlan";
+
+const log = logger("player");
 
 export interface Suggestion {
 	url: string;
@@ -139,7 +141,7 @@ export async function getSuggestions(
 			reason: localReason(track, local),
 		}));
 	} catch (err) {
-		globalApp.warn(`Failed to fetch suggestions: ${err}`);
+		log.warn("Could not fetch suggestions", { error: err });
 		return [];
 	}
 }
@@ -198,10 +200,10 @@ async function pickFor(player: CustomAudioPlayer): Promise<string | null> {
 			last.title = pick.title;
 			last.durationMs = pick.durationInSec * 1000;
 		}
-		dcb.log(`Radio queued ${pick.title} (${pick.because})`);
+		log.info(`Radio queued "${pick.title}" (${pick.because})`, { guild: player.guildId });
 		return pick.url;
 	} catch (err) {
-		globalApp.warn(`Radio could not pick a song: ${err}`);
+		log.warn("Radio could not pick a song", { guild: player.guildId, error: err });
 		return null;
 	}
 }

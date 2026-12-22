@@ -1,5 +1,7 @@
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { settingStore } from "./settingStore";
+
+const log = logger("data");
 
 /**
  * Who each `/dashboard` link was made for: the Discord id of the member who
@@ -23,7 +25,7 @@ export function noteLinkOwner(accountId: string, discordId: string, expiresAt: D
 		store.replace(accountId, { discordId, expiresAt: until });
 	} catch (error) {
 		// The link still works; held to the strictest rules, as one made for nobody known
-		globalApp.warn(`Could not note whom a dashboard link is for: ${error}`);
+		log.warn("Could not note whom a dashboard link is for", { error });
 	}
 }
 

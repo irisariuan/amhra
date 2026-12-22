@@ -1,0 +1,257 @@
+import type { Account } from "@prisma/client";
+import type { Express, Request, Response } from "express";
+import type { CustomClient } from "../custom";
+import { hasAnyAdminFlag, hasPermission, Permission } from "../db/account";
+import type { LogEntry } from "../log/entry";
+import { logger, onLog, recentLog } from "../log/logger";
+import { publicSchedules } from "../voice/schedule";
+import { accountCanAccessGuild, authenticate } from "./auth";
+import { helpersIn } from "./helperRoutes";
+import { lookAt, oldType, parseTopics, type PlayerLook, playerChanged, type Topic, topicName } from "./live";
+import { collectStatus } from "./status";
+
+/**
+ * GET /api/stream: one connection a dashboard page holds open, on which the
+ * bot tells it what changed (server-sent events), in place of the page asking
+ * every few seconds.
+ *
+ *     ?topics=player:<server id>,logs,status
+ *
+ * Every message is `{ topic, data }`:
+ *   - `player:<id>`: the whole of GET /api/song/get/<id>, when it changed
+ *   - `status`: the whole of GET /api/admin/status, every few seconds
+ *   - `logs`: `{ all: [...] }` first, then `{ add: [...] }`; a line with an id
+ *     already sent takes that one's place (it was counted up)
+ *   - `ping`: nothing new, but still here
+ *
+ * The bot looks at each player once however many pages watch it, and at none
+ * nobody watches. The rules for what is news are in live.ts.
+ */
+
+const log = logger("dashboard");
+
+const PLAYER_LOOK_MS = 500;
+const STATUS_LOOK_MS = 5_000;
+const LOG_BATCH_MS = 250;
+/** Under the minute or so after which proxies drop a silent connection. */
+const PING_MS = 15_000;
+/** How soon a sign-out or a lost permission ends a connection already open. */
+const RECHECK_MS = 60_000;
+/** Pages one account may have open at once. */
+const MAX_PER_ACCOUNT = 20;
+/** A page this far behind is let go; it connects again and starts afresh. */
+const MAX_UNSENT_BYTES = 4 * 1024 * 1024;
+
+interface Page {
+	res: Response;
+	accountId: string;
+}
+
+/** A topic someone watches, and how it is kept up. */
+interface Watch {
+	pages: Set<Page>;
+	/** Sends a page that just came everything there is */
+	greet(page: Page): void | Promise<void>;
+	/** Looks for news now */
+	look(): void | Promise<void>;
+	stop(): void;
+}
+
+const watches = new Map<string, Watch>();
+const pages = new Set<Page>();
+
+function send(page: Page, text: string) {
+	if (page.res.writableEnded || page.res.destroyed) return;
+	if (page.res.writableLength > MAX_UNSENT_BYTES) {
+		page.res.destroy();
+		return;
+	}
+	page.res.write(text);
+}
+
+const message = (topic: string, data: unknown) => `data: ${JSON.stringify({ topic, data })}\n\n`;
+
+/** A server's player as the dashboard gets it, or null without one. */
+export function playerData(client: CustomClient, guildId: string) {
+	const data = client.player.get(guildId)?.getData();
+	return data ? { ...data, schedules: publicSchedules(guildId), helpers: helpersIn(client, guildId) } : null;
+}
+
+/** A log line as the dashboard gets it: with its server's name, and the type older dashboards read. */
+export function servedEntry(client: CustomClient, entry: LogEntry) {
+	const guildName = entry.guildId ? client.guilds.cache.get(entry.guildId)?.name : undefined;
+	return { ...entry, type: oldType(entry), ...(guildName ? { guildName } : {}) };
+}
+
+function watchPlayer(client: CustomClient, guildId: string): Watch {
+	const name = topicName({ kind: "player", guildId });
+	const watching = new Set<Page>();
+	let last: PlayerLook | null = null;
+	const look = () => {
+		const data = playerData(client, guildId);
+		const now = lookAt(data, Date.now());
+		if (last && !playerChanged(last, now)) return;
+		last = now;
+		const text = message(name, data);
+		for (const page of watching) send(page, text);
+	};
+	const timer = setInterval(() => {
+		try {
+			look();
+		} catch (error) {
+			log.error("Could not read a player for the dashboard", { guild: guildId, error });
+		}
+	}, PLAYER_LOOK_MS);
+	return {
+		pages: watching,
+		greet: (page) => {
+			// So the others, and the next look, start from what this page is told
+			look();
+			send(page, message(name, playerData(client, guildId)));
+		},
+		look,
+		stop: () => clearInterval(timer),
+	};
+}
+
+function watchStatus(client: CustomClient): Watch {
+	const watching = new Set<Page>();
+	let busy = false;
+	const look = async () => {
+		if (busy) return;
+		busy = true;
+		try {
+			const text = message("status", await collectStatus(client));
+			for (const page of watching) send(page, text);
+		} catch (error) {
+			log.error("Could not collect the status", { error });
+		} finally {
+			busy = false;
+		}
+	};
+	const timer = setInterval(look, STATUS_LOOK_MS);
+	return {
+		pages: watching,
+		greet: async (page) => {
+			try {
+				send(page, message("status", await collectStatus(client)));
+			} catch (error) {
+				log.error("Could not collect the status", { error });
+			}
+		},
+		look,
+		stop: () => clearInterval(timer),
+	};
+}
+
+function watchLogs(client: CustomClient): Watch {
+	const watching = new Set<Page>();
+	let waiting = new Map<number, LogEntry>();
+	let timer: NodeJS.Timeout | null = null;
+	const look = () => {
+		if (timer) clearTimeout(timer);
+		timer = null;
+		if (!waiting.size) return;
+		const add = [...waiting.values()].map((entry) => servedEntry(client, entry));
+		waiting = new Map();
+		const text = message("logs", { add });
+		for (const page of watching) send(page, text);
+	};
+	const stopHearing = onLog((entry) => {
+		waiting.set(entry.id, entry);
+		timer ??= setTimeout(look, LOG_BATCH_MS);
+	});
+	return {
+		pages: watching,
+		greet: (page) => send(page, message("logs", { all: recentLog().map((entry) => servedEntry(client, entry)) })),
+		look,
+		stop: () => {
+			stopHearing();
+			if (timer) clearTimeout(timer);
+		},
+	};
+}
+
+function watchOf(client: CustomClient, topic: Topic) {
+	const name = topicName(topic);
+	let watch = watches.get(name);
+	if (!watch) {
+		watch =
+			topic.kind === "player"
+				? watchPlayer(client, topic.guildId)
+				: topic.kind === "logs"
+					? watchLogs(client)
+					: watchStatus(client);
+		watches.set(name, watch);
+	}
+	return watch;
+}
+
+/** Look at a server's player now: something was just done to it. */
+export function nudgePlayer(guildId: string) {
+	void watches.get(topicName({ kind: "player", guildId }))?.look();
+}
+
+/** Whether an account may watch all of these: the same rules as the routes they stand in for. */
+export async function mayWatch(client: CustomClient, account: Account, topics: readonly Topic[]) {
+	for (const topic of topics) {
+		if (topic.kind === "player") {
+			if (!(await accountCanAccessGuild(client, account, topic.guildId))) return false;
+		} else if (account.type !== "web") {
+			return false;
+		} else if (topic.kind === "logs" ? !hasPermission(account, Permission.Logs) : !hasAnyAdminFlag(account)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/** `rights` is who someone is and what they may watch; tests bring their own. */
+export function registerStream(app: Express, client: CustomClient, rights = { authenticate, mayWatch }) {
+	app.get("/api/stream", async (req: Request, res: Response) => {
+		const topics = parseTopics(req.query.topics);
+		if (!topics) return res.sendStatus(400);
+		const account = await rights.authenticate(req);
+		if (!account) return res.sendStatus(401);
+		if (!(await rights.mayWatch(client, account, topics))) return res.sendStatus(403);
+		const open = [...pages].filter((page) => page.accountId === account.id).length;
+		if (open >= MAX_PER_ACCOUNT) return res.sendStatus(429);
+		// Gone while its rights were looked up: "close" has already been and will not come again
+		if (res.destroyed) return;
+
+		res.writeHead(200, {
+			"content-type": "text/event-stream; charset=utf-8",
+			// no-transform: a proxy that compresses would hold messages back
+			"cache-control": "no-cache, no-transform",
+			"x-accel-buffering": "no",
+		});
+		const page: Page = { res, accountId: account.id };
+		pages.add(page);
+		const ping = setInterval(() => send(page, message("ping", null)), PING_MS);
+		const recheck = setInterval(async () => {
+			try {
+				const still = await rights.authenticate(req);
+				if (!still || !(await rights.mayWatch(client, still, topics))) res.end();
+			} catch {
+				// The database is away: asked again in a minute
+			}
+		}, RECHECK_MS);
+		const joined = topics.map((topic) => ({ name: topicName(topic), watch: watchOf(client, topic) }));
+		res.on("close", () => {
+			clearInterval(ping);
+			clearInterval(recheck);
+			pages.delete(page);
+			for (const { name, watch } of joined) {
+				watch.pages.delete(page);
+				if (watch.pages.size) continue;
+				watch.stop();
+				if (watches.get(name) === watch) watches.delete(name);
+			}
+		});
+		for (const { watch } of joined) {
+			// Greeted before it joins, so what it is told next is newer
+			void watch.greet(page);
+			watch.pages.add(page);
+		}
+	});
+}

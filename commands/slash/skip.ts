@@ -13,12 +13,14 @@ import {
 } from "../../lib/voice/core";
 import { type Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
-import { globalApp } from "../../lib/misc";
+import { logger } from "../../lib/log/logger";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
 import { guildMemberOf, memberIsDj } from "../../lib/moderation";
 import { planSkip } from "../../lib/moderationPlan";
 import { modLog } from "../../lib/modLog";
 import { serverValue } from "../../lib/serverSetting";
+
+const log = logger("commands");
 
 const VOTE_BUTTON_ID = "skip_vote";
 
@@ -166,9 +168,7 @@ export default {
 					});
 				});
 				if (playCount !== player.playCounter) {
-					globalApp.warn(
-						"Play count changed during vote, aborting skip",
-					);
+					log.info("Skip vote dropped: the song changed", { guild: player.guildId });
 					return await interaction.editReply({
 						content: languageText(
 							"skip_vote_fail_song_changed",

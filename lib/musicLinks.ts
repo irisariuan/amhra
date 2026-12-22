@@ -10,7 +10,7 @@
 //! public iTunes lookup; playlists from the web page.
 
 import { Memo } from "./memo";
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
 import {
 	isSpotifyHost,
 	isSpotifyShortLink,
@@ -29,6 +29,8 @@ import {
 } from "./musicLinkPlan";
 import { secret } from "./secrets";
 import { searchYouTube, type YouTubeVideo } from "./youtube";
+
+const log = logger("download");
 
 export { isMusicLink, parseMusicLink } from "./musicLinkPlan";
 export type { MusicListing, MusicTrack } from "./musicLinkPlan";
@@ -138,7 +140,7 @@ export async function resolveMusicLink(input: string): Promise<MusicLink | null>
 			return inPage ? parseMusicLink(inPage.replace(/&amp;/g, "&")) : null;
 		}
 	} catch (error) {
-		globalApp.warn(`Could not follow ${input}: ${(error as Error).message}`);
+		log.warn(`Could not follow ${input}`, { error });
 		return null;
 	}
 }
@@ -179,7 +181,7 @@ async function readSpotify(link: MusicLink): Promise<MusicListing | null> {
 		} catch (error) {
 			// Spotify's own playlists and some regions refuse API apps, but
 			// the embed page still lists them
-			globalApp.warn(`Spotify API failed for ${link.url}, using the embed page: ${(error as Error).message}`);
+			log.warn(`Spotify API failed for ${link.url}, using the embed page`, { error });
 		}
 	}
 	const html = await (await get(`https://open.spotify.com/embed/${link.kind}/${link.id}`)).text();
@@ -304,7 +306,7 @@ export async function matchTracks(
 			try {
 				video = await match(songs[index]);
 			} catch (error) {
-				globalApp.warn(`No YouTube match for "${searchQueryFor(songs[index])}": ${(error as Error).message}`);
+				log.warn(`No YouTube match for "${searchQueryFor(songs[index])}"`, { error });
 			}
 			onMatch(index, video);
 		}

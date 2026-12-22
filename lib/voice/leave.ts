@@ -1,5 +1,5 @@
 import type { CustomClient } from "../custom";
-import { dcb } from "../misc";
+import { logger } from "../log/logger";
 import { serverValue } from "../serverSetting";
 import {
 	destroyAudioPlayer,
@@ -12,6 +12,8 @@ import { hasSchedule } from "./schedule";
 import { helperConnections } from "./native";
 import { helperPlayers } from "../fleet/players";
 import { quietRadio, returnAfterLeave, staysInVoice, sweepAlwaysOn } from "./alwaysOn";
+
+const log = logger("voice");
 
 /**
  * Asks every player whether the bot should still be in its voice channel.
@@ -59,11 +61,7 @@ export function listenersIn(
 function leave(client: CustomClient, guildId: string, reason: LeaveReason) {
 	// A session away from the 24/7 channel is over: go back to it
 	returnAfterLeave(guildId);
-	dcb.log(
-		`Leaving ${guildId}: ${
-			reason === "alone" ? "nobody left in the channel" : "inactive"
-		}`,
-	);
+	log.info(`Leaving voice: ${reason === "alone" ? "nobody left in the channel" : "inactive"}`, { guild: guildId });
 	// Read before the player goes: in native mode the connection is the
 	// sidecar's, and tearing the player down first would lose the handle.
 	const connection = getConnection(guildId);
@@ -133,7 +131,7 @@ function sweepHelpers(client: CustomClient, now: number) {
 			client.guilds.cache.get(connection.guildId)?.members.me?.voice.channelId === connection.channelId;
 		const empty = !busy && (!player || (!player.nowPlaying && player.queue.length === 0));
 		if (mainHere && empty) {
-			dcb.log(`Helper leaving ${connection.channelId} in ${connection.guildId}: the main bot is here`);
+			log.info(`Helper leaving channel ${connection.channelId}: the main bot is here`, { guild: connection.guildId });
 			connection.disconnect();
 			continue;
 		}
@@ -156,7 +154,7 @@ function sweepHelpers(client: CustomClient, now: number) {
 			}
 			continue;
 		}
-		dcb.log(`Helper leaving ${connection.channelId} in ${connection.guildId}: ${plan.reason}`);
+		log.info(`Helper leaving channel ${connection.channelId}: ${plan.reason}`, { guild: connection.guildId });
 		connection.disconnect();
 	}
 	for (const key of bareHelpers.keys()) {
@@ -194,7 +192,7 @@ function sweepOrphans(client: CustomClient, now: number) {
 			orphans.set(guildId, { idleSince: plan.idleSince, aloneSince: plan.aloneSince });
 			continue;
 		}
-		dcb.log(`Leaving ${guildId}: seated in voice with nothing playing`);
+		log.info("Leaving voice: seated with no player", { guild: guildId });
 		orphans.delete(guildId);
 		returnAfterLeave(guildId);
 		guild.shard.send({
@@ -222,7 +220,7 @@ export function startLeaveSweeper(
 		} catch (error) {
 			// A guild that throws must not take the sweep down with it, or one
 			// bad player would keep the bot in every other channel forever.
-			dcb.log(`Leave sweep failed: ${error}`);
+			log.warn("Leave sweep failed", { error });
 		}
 	}, intervalMs);
 	timer.unref?.();

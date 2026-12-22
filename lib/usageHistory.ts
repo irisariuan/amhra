@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { allows } from "./privacyChoices";
 import { trimUsage } from "./privacyPlan";
+
+const log = logger("data");
 
 /**
  * Which commands each person used, unless they turned usage history off
@@ -39,7 +41,7 @@ function load() {
 	try {
 		data = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, UsageEvent[]>) : {};
 	} catch (error) {
-		globalApp.warn(`Usage history unreadable, starting afresh: ${error}`);
+		log.warn("Usage history unreadable, starting afresh", { error });
 		data = {};
 	}
 	return data;
@@ -54,7 +56,7 @@ export function flushUsage() {
 		writeFileSync(`${file}.tmp`, JSON.stringify(data));
 		renameSync(`${file}.tmp`, file);
 	} catch (error) {
-		globalApp.warn(`Failed to save usage history: ${error}`);
+		log.warn("Failed to save usage history", { error });
 	}
 }
 

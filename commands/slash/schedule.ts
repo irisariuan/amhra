@@ -2,7 +2,7 @@ import { type Command } from "../../lib/interaction";
 
 import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import { languageText } from "../../lib/language";
-import { dcb, misc } from "../../lib/misc";
+import { misc } from "../../lib/misc";
 import { searchYouTube } from "../../lib/youtube";
 import {
 	ensureVoiceConnection,
@@ -220,7 +220,6 @@ export default {
 			return interaction.editReply(misc.errorMessageObj(language));
 		}
 		connection.subscribe(player);
-		dcb.log(`Scheduled ${result.entry.url} from /schedule`);
 
 		const { entry } = result;
 		return interaction.editReply({

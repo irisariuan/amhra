@@ -35,7 +35,7 @@ function input(over: Partial<StatusInput> = {}): StatusInput {
 		hasUpdate: false,
 		nextWindow: null,
 		repeating: undefined,
-		recentLogs: [],
+		trouble: { errors: 0, warnings: 0 },
 		...over,
 	};
 }
@@ -87,31 +87,8 @@ describe("maintenance", () => {
 });
 
 describe("logs", () => {
-	test("counts errors and warnings from the last day only", () => {
-		const s = summariseStatus(
-			input({
-				recentLogs: [
-					{ time: now - 1000, type: "error", message: "" },
-					{ time: now - 1000, type: "experr", message: "" },
-					{ time: now - 1000, type: "errwn", message: "" },
-					{ time: now - 1000, type: "dcblog", message: "" },
-					{ time: now - 2 * 24 * 60 * 60_000, type: "error", message: "" },
-				],
-			}),
-		);
+	test("passes on the day's errors and warnings", () => {
+		const s = summariseStatus(input({ trouble: { errors: 2, warnings: 1 } }));
 		expect(s.logs).toEqual({ errors24h: 2, warnings24h: 1 });
-	});
-
-	test("counts live warnings and leaves important lines out", () => {
-		const s = summariseStatus(
-			input({
-				recentLogs: [
-					{ time: now - 1000, type: "warn", message: "" },
-					{ time: now - 1000, type: "errim", message: "" },
-					{ time: now - 1000, type: "important", message: "" },
-				] as unknown as StatusInput["recentLogs"],
-			}),
-		);
-		expect(s.logs).toEqual({ errors24h: 0, warnings24h: 1 });
 	});
 });

@@ -3,7 +3,7 @@ import type { CustomAudioPlayer } from "./custom";
 import { GLOBAL_SERVER_ID } from "./guildSetting";
 import { Language } from "./interaction";
 import { languageText, parseLocale } from "./language";
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { serverValue } from "./serverSetting";
 import { settingStore } from "./settingStore";
 import {
@@ -17,6 +17,8 @@ import {
 	type SongFacts,
 } from "./songBanPlan";
 import { cachedVideoTitle, getYouTubeVideoId } from "./youtube";
+
+const log = logger("player");
 
 /**
  * Song bans, kept per server and for every server (lib/songBanPlan.ts has the
@@ -164,7 +166,7 @@ export function notify(player: CustomAudioPlayer, content: string) {
 	if (!channel?.isSendable()) return;
 	channel
 		.send({ content, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } })
-		.catch((error) => globalApp.warn(`Could not post a notice: ${error}`));
+		.catch((error) => log.warn("Could not post a notice", { guild: player.guildId, error }));
 }
 
 /** The notice that a song was passed over for a ban; posted unless `send` is false. */

@@ -6,7 +6,6 @@ import {
 	getConnection,
 	pauseAll,
 } from "../../lib/voice/core";
-import { dcb } from "../../lib/misc";
 import { languageText } from "../../lib/language";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
 
@@ -56,7 +55,6 @@ export default {
 			});
 		// Named, only that queue; otherwise every one
 		if (queueOf(interaction) === null ? pauseAll(player) : player.pause()) {
-			dcb.log(`(Guild ID: ${player.guildId}) Paused the music`);
 			await interaction.reply({
 				content: languageText("paused", language),
 			});
