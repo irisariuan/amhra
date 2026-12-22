@@ -216,7 +216,8 @@ export interface Setting {
 	/**
 	 * After the bot answers someone in chat, also read their next messages in
 	 * that channel for this many seconds, with no tag, name or reply
-	 * (lib/mention/followUps.ts); 60 unless set, 0 for never. Needs what
+	 * (lib/mention/followUps.ts); 60 unless set, 0 for never, and no
+	 * more than the minute the privacy policy promises. Needs what
 	 * MENTION_BY_NAME needs, and only where a server's mentionByName is on.
 	 */
 	MENTION_FOLLOW_UP_SECONDS?: number;

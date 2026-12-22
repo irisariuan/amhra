@@ -164,6 +164,8 @@ export function repliedTo(
 	if (!message.fromBot) return null;
 	if (message.command && !allows(message.command.userId)) return null;
 	if (message.replyTo && (answered === undefined || (answered !== botId && !allows(answered)))) return null;
+	// Its later answers reply to nothing, but still name whom they are for.
+	for (const [, id] of message.content.matchAll(/<@!?(\d+)>/g)) if (id !== botId && !allows(id as string)) return null;
 	const words = [plain(readable(message, botId, botName, allows)), plain(message.embedText ?? "")].filter(Boolean).join(" ");
 	return words ? cut(words, MAX_REPLIED_CHARS) : null;
 }

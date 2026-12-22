@@ -8,6 +8,9 @@
  * decides, as it does for one that only names the bot. After
  * {@link MAX_MISSES} in a row that were not for the bot, the chat is over.
  *
+ * What others wrote in the channel is not shown to the model with such a
+ * message, only with one that tags or names the bot.
+ *
  * Only ids and times are held, in memory; no message is.
  */
 
@@ -23,7 +26,7 @@ export const MAX_MISSES = 2;
 export type Outcome = "answered" | "reacted" | "nothing";
 
 export class FollowUps {
-	private readonly chats = new Map<string, { until: number; misses: number }>();
+	private readonly chats = new Map<string, { answeredAt: number; misses: number }>();
 
 	/** `forMs` is asked each time, so a changed setting applies at once. */
 	constructor(private readonly forMs: () => number) {}
@@ -31,8 +34,8 @@ export class FollowUps {
 	/** The bot has just finished with a message from `key`. */
 	after(key: string, outcome: Outcome, now = Date.now()) {
 		if (outcome === "answered") {
-			for (const [other, chat] of this.chats) if (now >= chat.until) this.chats.delete(other);
-			this.chats.set(key, { until: now + this.forMs(), misses: 0 });
+			for (const other of [...this.chats.keys()]) if (!this.isOpen(other, now)) this.chats.delete(other);
+			this.chats.set(key, { answeredAt: now, misses: 0 });
 			return;
 		}
 		const chat = this.chats.get(key);
@@ -42,15 +45,15 @@ export class FollowUps {
 	/** Whether the next message from `key` may belong to a chat with the bot. */
 	isOpen(key: string, now = Date.now()): boolean {
 		const chat = this.chats.get(key);
-		return !!chat && now < chat.until;
+		return !!chat && now - chat.answeredAt < this.forMs();
 	}
 }
 
 /**
  * Whether an untagged message is plainly for someone else, so the model need
  * not be asked: it replies to another person, tags anyone, or is a command
- * for another bot ("!play lofi").
+ * for another bot ("!play lofi", "m!play lofi").
  */
 export function forSomeoneElse(message: { content: string; repliesToOther: boolean; tagsAnyone: boolean }): boolean {
-	return message.repliesToOther || message.tagsAnyone || /^\s*[!.$%&;~>+\-=?/]{1,2}[a-z]/i.test(message.content);
+	return message.repliesToOther || message.tagsAnyone || /^\s*(?:[!.$%&;~>+\-=?/]{1,2}|\p{L}{1,3}[!?.])\p{L}/u.test(message.content);
 }

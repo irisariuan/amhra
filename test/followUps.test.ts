@@ -55,6 +55,8 @@ describe("who the bot is in a chat with", () => {
 		expect(forSomeoneElse({ ...plain, repliesToOther: true })).toBe(true);
 		expect(forSomeoneElse({ ...plain, tagsAnyone: true })).toBe(true);
 		expect(forSomeoneElse({ ...plain, content: "!play lofi" })).toBe(true);
+		expect(forSomeoneElse({ ...plain, content: "m!play lofi" })).toBe(true);
+		expect(forSomeoneElse({ ...plain, content: "!재생 lofi" })).toBe(true);
 		expect(forSomeoneElse({ ...plain, content: "...skip? 50% louder" })).toBe(false);
 	});
 });
@@ -69,20 +71,23 @@ describe("the message a reply is about", () => {
 		ignored: false,
 		content: "Now playing <@9>",
 		embedText: "Hello by Adele",
-		mentions: new Map([["9", "Private"]]),
+		mentions: new Map([["9", "Mia"]]),
 	};
 	const view = { botId: "100", allows: (id: string) => id !== "9" };
 
-	test("its words and embed, however old, without the name of one who said no", () => {
-		expect(repliedTo(said, undefined, view)).toBe("Now playing @someone Hello by Adele");
+	test("its words and embed, however old", () => {
+		expect(repliedTo({ ...said, content: "Now playing <@8>", mentions: new Map([["8", "Mia"]]) }, undefined, view)).toBe(
+			"Now playing @Mia Hello by Adele",
+		);
 		expect(repliedTo({ ...said, content: "a".repeat(900) }, undefined, view)).toHaveLength(MAX_REPLIED_CHARS);
 	});
 
 	test("nothing the bot said to someone who said no, or to nobody knows whom", () => {
+		expect(repliedTo(said, undefined, view)).toBeNull();
 		expect(repliedTo({ ...said, command: { name: "play", userId: "9", userName: "P" } }, undefined, view)).toBeNull();
 		expect(repliedTo({ ...said, replyTo: "5" }, "9", view)).toBeNull();
 		expect(repliedTo({ ...said, replyTo: "5" }, undefined, view)).toBeNull();
-		expect(repliedTo({ ...said, replyTo: "5" }, "8", view)).not.toBeNull();
+		expect(repliedTo({ ...said, content: "Skipped", replyTo: "5" }, "8", view)).not.toBeNull();
 		expect(repliedTo({ ...said, fromBot: false }, undefined, view)).toBeNull();
 	});
 
@@ -119,6 +124,8 @@ describe("messages in a channel", () => {
 	let replies: string[] = [];
 	let hold: Promise<void> | undefined;
 	let channelId = 0;
+	/** What someone else wrote in the channel before, if anything. */
+	let others = "";
 
 	beforeAll(() => {
 		useUserSettingFile(join(dir, "userSetting.json"));
@@ -174,7 +181,24 @@ describe("messages in a channel", () => {
 								reactions: { cache: new Collection() },
 								guild: { members: { cache: new Collection() } },
 							}
-						: new Collection(),
+						: new Collection(
+								others
+									? [
+											[
+												"900",
+												{
+													id: "900",
+													author: { id: "2", displayName: "Ken", bot: false },
+													content: others,
+													embeds: [],
+													createdTimestamp: Date.now(),
+													mentions: { users: new Collection() },
+													reactions: { cache: new Collection() },
+												},
+											],
+										]
+									: [],
+							),
 			},
 		};
 		const message = {
@@ -261,6 +285,62 @@ describe("messages in a channel", () => {
 		await settle();
 		expect(asked).toHaveLength(2);
 		expect(ran).toEqual(["skip"]);
+	});
+
+	test("chatter leaves the allowance for tags alone, and only one message waits", async () => {
+		answers["what is this"] = SPEAK;
+		const tag = () => send(`<@${BOT}> what is this`, { guild: "16" });
+		for (const text of [null, "lol", "brb food", null, "nice", null]) {
+			if (text) send(text, { guild: "16" });
+			else tag();
+			await settle();
+		}
+		expect(asked.filter((each) => each.text === "what is this")).toHaveLength(3);
+		let release = () => {};
+		hold = new Promise((resolve) => {
+			release = resolve;
+		});
+		asked = [];
+		tag();
+		await settle();
+		for (const text of ["one", "two", "three"]) send(text, { guild: "16" });
+		release();
+		await settle();
+		expect(asked.map((each) => each.text)).toEqual(["what is this", "one"]);
+	});
+
+	test("one waiting is not read once their choice is off, or the seconds are 0", async () => {
+		answers["what is this"] = SPEAK;
+		for (const off of [
+			() => setUserSetting("2", { privacy: { voiceMemory: false } }),
+			() => provideSetting({ ...readSetting(), MENTION_FOLLOW_UP_SECONDS: 0 }),
+		]) {
+			setUserSetting("2", { privacy: { voiceMemory: true } });
+			asked = [];
+			let release = () => {};
+			hold = new Promise((resolve) => {
+				release = resolve;
+			});
+			send(`<@${BOT}> what is this`, { by: "2", guild: "17" });
+			await settle();
+			send("private words", { by: "2", guild: "17" });
+			off();
+			release();
+			await settle();
+			expect(asked.map((each) => each.text)).toEqual(["what is this"]);
+		}
+	});
+
+	test("others' lines go to the model with a tag, not with a follow-up", async () => {
+		answers["what is this"] = SPEAK;
+		others = "my flat number is 12";
+		send(`<@${BOT}> what is this`, { guild: "18" });
+		await settle();
+		send("brb food", { guild: "18" });
+		await settle();
+		others = "";
+		expect(asked[0]?.system).toContain("my flat number is 12");
+		expect(asked[1]?.system).not.toContain("my flat number is 12");
 	});
 
 	test("not for those whose follow-ups choice is off, nor with 0 seconds", async () => {

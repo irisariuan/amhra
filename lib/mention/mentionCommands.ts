@@ -93,10 +93,14 @@ type Lookup = (name: string) => Command<SlashCommandBuilder> | undefined;
 /** Members' recent requests, by guild, channel and member. */
 const memory = mentionMemory;
 const limiter = new RequestLimiter();
+/** Untagged messages have their own allowance, so chatter never uses up that for tags. */
+const untaggedLimiter = new RequestLimiter();
 /** Whom the bot has just answered, by the same key as {@link memory}. */
 const followUps = new FollowUps(() => (readSetting().MENTION_FOLLOW_UP_SECONDS ?? FOLLOW_UP_SECONDS) * 1000);
 /** Requests being handled now, by the same key; `done` settles when one is. */
 const active = new Map<string, { heard: Heard; done: Promise<void> }>();
+/** Where an untagged message waits for the one before it: one at a time, by the same key. */
+const waiting = new Set<string>();
 
 /**
  * How a message came to be read: it tags the bot or replies to it, only has
@@ -155,11 +159,21 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	// Sent while the bot was still on their last one: after it, not lost. A
 	// tagged one waits only for untagged ones, which may be mere chatter; for
 	// another tagged one it is turned away with a ⏳ below.
-	for (let last = active.get(key); last && (tagged ? last.heard !== "tagged" : followsUp); last = active.get(key)) {
-		await last.done;
+	if (active.has(key) && !tagged) {
+		if (waiting.has(key)) return;
+		waiting.add(key);
 	}
-	// Asked again after that wait: the last one may not have been for the bot.
-	const heard: Heard | null = tagged ? "tagged" : followsUp && followUps.isOpen(key) ? "followUp" : named ? "name" : null;
+	try {
+		for (let last = active.get(key); last && !(tagged && last.heard === "tagged"); last = active.get(key)) await last.done;
+	} finally {
+		if (!tagged) waiting.delete(key);
+	}
+	// Asked again after that wait: the last one may not have been for the bot,
+	// and a switch or their choice may have been turned off meanwhile.
+	if (serverValue(message.guildId, "mentionCommands") === false) return;
+	if (!tagged && serverValue(message.guildId, "mentionByName") !== true) return;
+	const stillOpen = followsUp && followUps.isOpen(key) && allows(message.author.id, "voiceMemory");
+	const heard: Heard | null = tagged ? "tagged" : named ? "name" : stillOpen ? "followUp" : null;
 	if (!heard) return;
 	const channel = message.channel;
 	if (!channel.isSendable()) return;
@@ -190,16 +204,20 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 		if (heard === "tagged") await message.reply({ ...termsGate(language), ...QUIET }).catch(() => {});
 		return;
 	}
-	const verdict = limiter.take(message.guildId, member.id);
+	const limits = heard === "tagged" ? limiter : untaggedLimiter;
+	const verdict = limits.take(message.guildId, member.id);
 	if (verdict !== "ok") {
 		if (heard === "tagged") await message.react("⏳").catch(() => {});
 		return;
 	}
 	// After the limiter, so long messages cannot make the bot reply without limit
 	if ([...text].length > MAX_REQUEST_CHARS) {
-		limiter.done(message.guildId, member.id);
+		limits.done(message.guildId, member.id);
 		// Long untagged chatter is most likely not for it.
-		if (heard !== "tagged") return;
+		if (heard !== "tagged") {
+			followUps.after(key, "nothing");
+			return;
+		}
 		await message.reply({ content: languageText("mention_too_long", language), ...QUIET }).catch(() => {});
 		return;
 	}
@@ -210,7 +228,7 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 			// From when it was answered, not when it was asked
 			followUps.after(key, outcome);
 		} finally {
-			limiter.done(message.guildId, member.id);
+			limits.done(message.guildId, member.id);
 			active.delete(key);
 		}
 	});
@@ -277,7 +295,8 @@ async function answer(
 		const helper = voiceChannel ? helperConnectionIn(guildId, voiceChannel) : undefined;
 		const [state, fetched, replied] = await Promise.all([
 			playbackState(client, guildId, { key: helper?.key }),
-			recentChat(message),
+			// Untagged chatter does not show the model what others wrote.
+			heard === "followUp" ? null : recentChat(message),
 			repliedMessage(message),
 		]);
 		chat = fetched;
