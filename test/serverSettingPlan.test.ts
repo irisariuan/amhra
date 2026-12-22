@@ -315,3 +315,11 @@ describe("24/7 channels", () => {
 		).toMatchObject({ status: 403 });
 	});
 });
+
+test("auto reconnect takes any of its situations, none included, and nothing else", () => {
+	expect(parseServerValue("alwaysOnReturn", ["leave", "connection", "leave"])).toEqual(["connection", "leave"]);
+	expect(parseServerValue("alwaysOnReturn", [])).toEqual([]);
+	for (const bad of ["leave", ["restart"], [1], null]) expect(parseServerValue("alwaysOnReturn", bad)).toBeUndefined();
+	expect(resolveServerValue("alwaysOnReturn", {}, {})).toEqual(["connection", "session"]);
+	expect(resolveServerValue("alwaysOnReturn", {}, { alwaysOnReturn: [] })).toEqual([]);
+});

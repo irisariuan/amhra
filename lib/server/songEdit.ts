@@ -10,6 +10,7 @@ import {
 	timeFormat,
 	unpauseAll,
 } from "../voice/core";
+import { sentAway } from "../voice/seatLoss";
 import { deleteSkipMessage, sendSkipMessage } from "../voice/segment";
 import { getYouTubePlaylist } from "../youtube";
 import { readSetting } from "../setting";
@@ -386,7 +387,9 @@ async function editSong(
 		}
 		case SongEditType.Quit: {
 			player.stop();
-			getConnection(guildId)?.destroy();
+			const connection = getConnection(guildId);
+			connection?.destroy();
+			if (connection) sentAway(connection);
 			destroyAudioPlayer(client, guildId);
 			break;
 		}
