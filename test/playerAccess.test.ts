@@ -43,7 +43,13 @@ setGuildSetting(G, { roles: { [DJ]: ["dj"], [PLAYERS]: ["players"], [CHAT]: ["ch
 const voice = new Map<string, { channelId: string | null }>();
 const roles = new Map<string, string[]>();
 const admins = new Set<string>();
-const channelNames = new Map([LOUNGE, STUDIO, EMPTY].map((id, i) => [id, { name: ["Lounge", "Studio", "Empty"][i] }]));
+const channelNames = new Map(
+	[LOUNGE, STUDIO, EMPTY].map((id, i) => [id, { name: ["Lounge", "Studio", "Empty"][i], permissionsFor: () => ({ has: () => true }) }]),
+);
+/** What Discord answers when asked for a member, and how often it was */
+const gone = new Set<string>();
+let discordDown = false;
+let asked = 0;
 const memberOf = (id: string) => ({
 	id,
 	guild: { id: G },
@@ -55,7 +61,19 @@ const guildOf = (id: string) => ({
 	name: id === G ? "Here" : "Elsewhere",
 	channels: { cache: channelNames },
 	voiceStates: { cache: id === G ? voice : new Map() },
-	members: { me: { voice: { channelId: LOUNGE } }, cache: new Map(), fetch: async (user: string) => memberOf(user) },
+	roles: { everyone: {} },
+	members: {
+		me: { voice: { channelId: LOUNGE } },
+		// The bot's own copy, which nothing tells of changes
+		cache: { get: (user: string) => ({ ...memberOf(user), roles: { cache: new Map([[DJ, {}]]) } }) },
+		fetch: async ({ user, force }: { user: string; force?: boolean }) => {
+			asked++;
+			if (!force) throw new Error("answered from the bot's own copy");
+			if (discordDown) throw new Error("Discord is down");
+			if (gone.has(user)) throw Object.assign(new Error("Unknown Member"), { code: 10007 });
+			return memberOf(user);
+		},
+	},
 });
 const guilds = new Map([G, OTHER].map((id) => [id, guildOf(id)]));
 const client = {
@@ -81,6 +99,9 @@ beforeEach(() => {
 	voice.clear();
 	roles.clear();
 	admins.clear();
+	gone.clear();
+	discordDown = false;
+	asked = 0;
 	let left = false;
 	seat = {
 		key: KEY,
@@ -135,6 +156,21 @@ describe("who may open which", () => {
 		admins.add("boss");
 		for (const id of ["dj", "chosen", "boss"]) expect(await opens(visitor(id))).toEqual([true, true]);
 		expect(await opens(visitor("chat"))).toEqual([false, false]);
+	});
+	test("not a DJ who lost the role or left, whatever the bot remembers", async () => {
+		expect(await opens(visitor("was-dj"))).toEqual([false, false]);
+		gone.add("left-dj");
+		roles.set("left-dj", [DJ]);
+		expect(await opens(visitor("left-dj"))).toEqual([false, false]);
+		// Both players, one question to Discord each
+		expect(asked).toBe(2);
+	});
+	test("with Discord down: their own still opens, the rest and the list are no answer", async () => {
+		discordDown = true;
+		voice.set("m-down", { channelId: STUDIO });
+		expect(await canOpenPlayer(client, visitor("m-down"), helper)).toBe(true);
+		await expect(canOpenPlayer(client, visitor("m-down"), main)).rejects.toThrow("Discord is down");
+		await expect(playersFor(client, visitor("m-down"))).rejects.toThrow("Discord is down");
 	});
 	test("never another server's", async () => {
 		admins.add("boss");
@@ -225,6 +261,8 @@ describe("the check in front of the routes", () => {
 			expect(await refused.json()).toEqual({ error: "other-channel" });
 			expect((await fetch(`${base}/get/nonsense`)).status).toBe(400);
 			expect((await post({ guildId: G, helperId: { a: 1 } })).status).toBe(400);
+			// A helper's id where the server's belongs would be stored as the server's
+			expect((await post({ guildId: `${G}.h1` })).status).toBe(400);
 		} finally {
 			server.close();
 		}

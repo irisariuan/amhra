@@ -42,6 +42,8 @@ const LOG_BATCH_MS = 250;
 const PING_MS = 15_000;
 /** How soon a sign-out or a lost permission ends a connection already open. */
 const RECHECK_MS = 60_000;
+/** The same where a player is watched, as leaving its voice channel ends that right. */
+const PLAYER_RECHECK_MS = 10_000;
 /** Pages one account may have open at once. */
 const MAX_PER_ACCOUNT = 20;
 /** A page this far behind is let go; it connects again and starts afresh. */
@@ -240,7 +242,7 @@ export function registerStream(app: Express, client: CustomClient, rights = { au
 			} catch {
 				// The database is away: asked again in a minute
 			}
-		}, RECHECK_MS);
+		}, topics.some((topic) => topic.kind === "player") ? PLAYER_RECHECK_MS : RECHECK_MS);
 		const joined = topics.map((topic) => ({ name: topicName(topic), watch: watchOf(client, topic) }));
 		res.on("close", () => {
 			clearInterval(ping);

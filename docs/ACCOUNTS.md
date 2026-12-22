@@ -67,6 +67,8 @@ it was noted), it opens the main bot's player only.
 A player's id is its server's id, with `.<helper id>` after it for a helper's. Paths and stream
 topics take the id; `/api/song/edit` and `/api/schedule/*` take `guildId`, and `helperId` for a
 helper's. Anyone else is answered 403 `{ "error": "other-channel" }`.
+Roles are asked of Discord afresh, at most once a minute per person. A player's data also names
+the other bots playing in the server (`helpers`), but only in channels @everyone can view.
 
 ### Server settings
 

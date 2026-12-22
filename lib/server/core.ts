@@ -405,7 +405,8 @@ export async function initServer(client: CustomClient) {
 		async (req, res) => {
 			const parsed = ScheduleAddSchema.safeParse(req.body);
 			if (!parsed.success) return res.sendStatus(400);
-			const { guildId, url, at, queue } = parsed.data;
+			const { url, at, queue } = parsed.data;
+			const { guildId } = requestedPlayer(res);
 			// Only the sidecar plays more than one queue
 			if (queue !== undefined && queue !== 1 && !nativeVoiceActive()) return res.sendStatus(501);
 			const key = keyOf(requestedPlayer(res));
@@ -450,7 +451,8 @@ export async function initServer(client: CustomClient) {
 		async (req, res) => {
 			const parsed = ScheduleRespondSchema.safeParse(req.body);
 			if (!parsed.success) return res.sendStatus(400);
-			const { guildId, id, action } = parsed.data;
+			const { id, action } = parsed.data;
+			const { guildId } = requestedPlayer(res);
 			const key = keyOf(requestedPlayer(res));
 			// Another bot's schedule is not this player's to answer
 			if (!publicSchedules(key).some((e) => e.id === id)) return res.sendStatus(404);
@@ -851,19 +853,28 @@ export async function initServer(client: CustomClient) {
 
 	// The players an account may open: the one in their voice channel first,
 	// and the others for those with the right to (playerAccess.ts)
-	app.get("/api/players", auth(Permission.User), async (_req, res) => {
+	const listPlayers = async (res: Response) => {
 		const account = getRequestAccount(res);
-		if (!account) return res.sendStatus(401);
-		return res.json(await playersFor(client, account));
+		if (!account) return void res.sendStatus(401);
+		try {
+			return await playersFor(client, account);
+		} catch (error) {
+			// Not an empty list: the page would say they are not in voice
+			log.warn("Could not list the players someone may open", { error });
+			res.sendStatus(502);
+		}
+	};
+	app.get("/api/players", auth(Permission.User), async (_req, res) => {
+		const players = await listPlayers(res);
+		if (players) res.json(players);
 	});
 
 	// The same for dashboards from before helpers had a page: the main bot's only
 	app.get("/api/playingGuildIds", auth(Permission.User), async (_req, res) => {
-		const account = getRequestAccount(res);
-		if (!account) return res.sendStatus(401);
-		const { content } = await playersFor(client, account);
-		return res.json({
-			content: content.filter((player) => !player.helperId).map(({ guildId, guildName }) => ({ id: guildId, name: guildName })),
+		const players = await listPlayers(res);
+		if (!players) return;
+		res.json({
+			content: players.content.filter((player) => !player.helperId).map(({ guildId, guildName }) => ({ id: guildId, name: guildName })),
 		});
 	});
 

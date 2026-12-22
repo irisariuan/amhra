@@ -1,4 +1,5 @@
 import type { Account } from "@prisma/client";
+import { type GuildMember, RESTJSONErrorCodes } from "discord.js";
 import type { NextFunction, Request, Response } from "express";
 import { getLinkedDiscordId, getLinkedUserGuilds } from "../auth/discord";
 import type { CustomClient } from "../custom";
@@ -7,6 +8,7 @@ import { hasPermission, Permission } from "../db/account";
 import { runningFleet } from "../fleet/fleet";
 import { helperPlayers } from "../fleet/players";
 import { logger } from "../log/logger";
+import { Memo } from "../memo";
 import { memberActor } from "../serverAccess";
 import { opensAnyPlayer } from "../serverSettingPlan";
 import { connectionByKey, guildOfKey, helperKey, helperOfKey, keyOf } from "../voice/native";
@@ -37,6 +39,27 @@ function voiceChannelIn(client: CustomClient, guildId: string, discordId: string
 	return client.guilds.cache.get(guildId)?.voiceStates.cache.get(discordId)?.channelId ?? null;
 }
 
+/**
+ * Members as Discord has them now, for a minute. The bot's own copy is not
+ * enough: Discord does not tell it of a role taken away or a member who left.
+ */
+const freshMembers = new Memo<string, GuildMember | null>(60_000, 1000);
+
+/** Someone as a member of a server, null when they are not one. Throws when Discord can't say. */
+function memberNow(client: CustomClient, guildId: string, discordId: string) {
+	return freshMembers.get(`${guildId}/${discordId}`, async () => {
+		const guild = client.guilds.cache.get(guildId);
+		if (!guild) return null;
+		try {
+			return await guild.members.fetch({ user: discordId, force: true });
+		} catch (error) {
+			const { code } = error as { code?: unknown };
+			if (code === RESTJSONErrorCodes.UnknownMember || code === RESTJSONErrorCodes.UnknownUser) return null;
+			throw error;
+		}
+	});
+}
+
 /** What a Discord user, known to be let into the server's players, may open there. */
 async function accessOf(
 	client: CustomClient,
@@ -47,16 +70,18 @@ async function accessOf(
 	const channelId = voiceChannelIn(client, guildId, discordId);
 	if (hasPermission(account, Permission.Admin)) return { any: true, channelId };
 	if (!discordId) return { any: false, channelId: null, main: account.type === "anonymous" };
-	const members = client.guilds.cache.get(guildId)?.members;
-	const member = members?.cache.get(discordId) ?? (await members?.fetch(discordId).catch(() => null));
+	const member = await memberNow(client, guildId, discordId);
 	return { any: !!member && opensAnyPlayer(memberActor(member)), channelId };
 }
 
 export async function canOpenPlayer(client: CustomClient, account: Account, ref: PlayerRef): Promise<boolean> {
 	if (hasPermission(account, Permission.Admin)) return true;
 	if (!(await accountCanAccessGuild(client, account, ref.guildId))) return false;
-	const access = await accessOf(client, account, await discordIdOf(account), ref.guildId);
-	return mayOpen(access, ref, playerChannel(client, ref));
+	const discordId = await discordIdOf(account);
+	const at = playerChannel(client, ref);
+	// Their own channel's needs no word from Discord
+	if (mayOpen({ any: false, channelId: voiceChannelIn(client, ref.guildId, discordId) }, ref, at)) return true;
+	return mayOpen(await accessOf(client, account, discordId, ref.guildId), ref, at);
 }
 
 /** A player as the dashboard lists it. */
@@ -75,17 +100,19 @@ export interface PlayerView {
 	nowPlaying: string | null;
 }
 
-/** Every player an account may open, theirs first, and the voice channel they are in. */
+/** Every player an account may open, theirs first, and the voice channel they are in. Throws when Discord can't say. */
 export async function playersFor(client: CustomClient, account: Account) {
 	const discordId = await discordIdOf(account);
 	const everywhere = hasPermission(account, Permission.Admin);
-	const allowed = everywhere
-		? null
-		: new Set(
-				account.type === "anonymous"
-					? account.guildScope
-					: ((await getLinkedUserGuilds(account.id)) ?? []).map((guild) => guild.id),
-			);
+	let allowed: Set<string> | null = null;
+	if (!everywhere) {
+		if (account.type === "anonymous") allowed = new Set(account.guildScope);
+		else {
+			const guilds = discordId ? await getLinkedUserGuilds(account.id) : [];
+			if (!guilds) throw new Error("Discord did not say which servers they are in");
+			allowed = new Set(guilds.map((guild) => guild.id));
+		}
+	}
 	const reach = (guildId: string) => !allowed || allowed.has(guildId);
 
 	const bots = new Map((runningFleet()?.status() ?? []).map((bot) => [bot.id, bot]));
@@ -162,6 +189,8 @@ export function checkPlayerMiddleware(client: CustomClient) {
 				? parsePlayerId(req.params.playerId)
 				: parsePlayerId(req.body?.helperId === undefined ? req.body?.guildId : `${req.body.guildId}.${req.body.helperId}`);
 		if (!ref) return res.sendStatus(400);
+		// In a body the helper is named apart, so what is stored under `guildId` is a server's id
+		if (req.params.playerId === undefined && ref.guildId !== req.body.guildId) return res.sendStatus(400);
 		try {
 			if (await canOpenPlayer(client, account, ref)) {
 				res.locals.player = ref;

@@ -1,3 +1,4 @@
+import { PermissionFlagsBits } from "discord.js";
 import type { Express } from "express";
 import bodyParser from "body-parser";
 import { z } from "zod";
@@ -178,7 +179,8 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 /**
  * The other bots in voice in a player's server, for its page: which bot, which
  * channel, and what it is playing. The main bot's page is told of the helpers;
- * a helper's of the main bot too.
+ * a helper's of the main bot too. Everyone who may open the player is told, so
+ * bots in channels that not everyone in the server can see are left out.
  */
 export function botsBeside(client: CustomClient, { guildId, helperId }: PlayerRef) {
 	const status = new Map((runningFleet()?.status() ?? []).map((bot) => [bot.id, bot]));
@@ -197,8 +199,10 @@ export function botsBeside(client: CustomClient, { guildId, helperId }: PlayerRe
 	// The main bot is beside only a helper
 	const main = helperId ? client.player.get(guildId) : undefined;
 	const mainChannel = guild?.members.me?.voice.channelId;
+	const seen = (channelId: string) =>
+		!!guild?.channels.cache.get(channelId)?.permissionsFor(guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel);
 	return [
-		...(main && mainChannel
+		...(main && mainChannel && seen(mainChannel)
 			? [
 					beside(
 						undefined,
@@ -211,6 +215,7 @@ export function botsBeside(client: CustomClient, { guildId, helperId }: PlayerRe
 			: []),
 		...helperConnections()
 			.filter(({ guildId: id, helper }) => id === guildId && helper && helper.botId !== helperId)
+			.filter(({ channelId }) => seen(channelId))
 			.map(({ helper, channelId, key }) => {
 				const botId = helper?.botId ?? "";
 				const bot = status.get(botId);
