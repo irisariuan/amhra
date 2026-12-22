@@ -47,6 +47,7 @@ export interface LogEntry {
 }
 
 export interface LogContext {
+	/** A server's id; anything else is left out, as some come from requests */
 	guild?: string | null;
 	/** Its message goes on the line, its stack in the detail */
 	error?: unknown;
@@ -56,20 +57,34 @@ export interface LogContext {
 const MAX_MESSAGE = 500;
 const MAX_DETAIL = 4000;
 
-// The colour codes chalk and the Rust programs write
-// biome-ignore lint/suspicious/noControlCharactersInRegex: that is what they are
-const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
+const GUILD_ID = /^\d{15,21}$/;
+/** An error's cause can have one of its own, or even lead back to it. */
+const MAX_CAUSES = 4;
 
-function errorText(error: unknown): { message: string; stack?: string } {
+// Colours and the like (`ESC[31m`), window titles (`ESC]0;…BEL`), and every
+// other control character but tab and newline: song titles may hold them, and
+// they would act on the console
+// biome-ignore lint/suspicious/noControlCharactersInRegex: that is what they are
+const CONTROLS = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b\n]*(?:\u0007|\u001b\\)?|[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+
+const clean = (text: string) => text.replace(/\r\n?/g, "\n").replace(CONTROLS, "");
+
+function errorText(error: unknown, depth = 0): { message: string; stack?: string } {
 	if (error instanceof Error) {
-		const cause = error.cause === undefined ? "" : ` (${errorText(error.cause).message})`;
+		const cause =
+			error.cause === undefined || depth >= MAX_CAUSES ? "" : ` (${errorText(error.cause, depth + 1).message})`;
 		return { message: `${error.message || error.name}${cause}`, stack: error.stack };
 	}
 	if (typeof error === "string") return { message: error };
 	try {
 		return { message: JSON.stringify(error) ?? String(error) };
 	} catch {
-		return { message: String(error) };
+		// Leads back to itself; without a prototype it has no text either
+		try {
+			return { message: String(error) };
+		} catch {
+			return { message: "unknown error" };
+		}
 	}
 }
 
@@ -85,32 +100,37 @@ export function makeEntry(
 	context: LogContext = {},
 ): LogEntry {
 	const failed = context.error === undefined ? undefined : errorText(context.error);
-	const whole = (failed ? `${text}: ${failed.message}` : text).replace(ANSI, "").trim();
-	const [first = "", ...rest] = whole.split(/\r?\n/);
+	const whole = clean(failed ? `${text}: ${failed.message}` : text).trim();
+	const [first = "", ...rest] = whole.split("\n");
 	const message = cut(first.trim(), MAX_MESSAGE);
-	const detail = [
+	const detail = clean([
 		context.detail,
 		// Cut or several lines long: the whole of it is still there to open
 		rest.length || message !== first.trim() ? whole : undefined,
 		failed?.stack,
 	]
 		.filter(Boolean)
-		.join("\n")
-		.replace(ANSI, "");
+		.join("\n"));
 	return {
 		id,
 		time,
 		level,
 		area,
 		message,
-		...(context.guild ? { guildId: context.guild } : {}),
+		...(context.guild && GUILD_ID.test(context.guild) ? { guildId: context.guild } : {}),
 		...(detail ? { detail: cut(detail, MAX_DETAIL) } : {}),
 	};
 }
 
-/** Lines with the same key say the same thing. */
+export const isTrouble = (level: LogLevel) => level === "warn" || level === "error";
+
+/**
+ * Lines with the same key say the same thing. Trouble includes the detail: two
+ * faults can share a message, and each stack is worth keeping.
+ */
 export function repeatKey(entry: LogEntry) {
-	return `${entry.level}|${entry.area}|${entry.guildId ?? ""}|${entry.message}`;
+	const key = `${entry.level}|${entry.area}|${entry.guildId ?? ""}|${entry.message}`;
+	return isTrouble(entry.level) ? `${key}|${entry.detail ?? ""}` : key;
 }
 
 /** The line as it is printed on the console. */

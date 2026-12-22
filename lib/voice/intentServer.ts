@@ -193,9 +193,13 @@ export class IntentServer {
 		});
 		this.child = child;
 
+		// Kept for when it exits: its last words say why
+		let last: string[] = [];
 		const relay = (chunk: Buffer) => {
 			for (const line of chunk.toString().split(/[\r\n]+/)) {
-				if (line.trim()) log.debug(`Command model: ${line.trim()}`);
+				if (!line.trim()) continue;
+				log.debug(`Command model: ${line.trim()}`);
+				last = [...last, line.trim()].slice(-20);
 			}
 		};
 		child.stdout?.on("data", relay);
@@ -217,7 +221,7 @@ export class IntentServer {
 			this.child = null;
 			this.ready = false;
 			if (this.stopping || this.missing) return;
-			log.warn(`Command model exited (${code}), restarting in ${this.backoff}ms`);
+			log.warn(`Command model exited (${code}), restarting in ${this.backoff}ms`, { detail: last.join("\n").slice(-3000) });
 			setTimeout(() => this.start(), this.backoff);
 			this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
 		});

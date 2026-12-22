@@ -13,7 +13,7 @@ import { holdsChunk, managesServer, type ServerActor } from "../serverSettingPla
 import { getVideoInfo } from "../voice/core";
 import { getYouTubeVideoId } from "../youtube";
 import { auth, getRequestAccount } from "./auth";
-import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
+import { everywhere, SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
 
 const log = logger("dashboard");
 
@@ -89,7 +89,7 @@ export function registerPlayLimitRoutes(app: Express, client: CustomClient) {
 			const extra = { by: byName(account), title };
 			const saved = limitId ? editLimit(storeId(id), limitId, checked, extra) : addLimit(storeId(id), checked, extra);
 			if (!saved) return limitId ? res.sendStatus(404) : res.status(409).json({ error: "full" });
-			log.info(`Play limit ${saved.id} ${limitId ? "changed" : "added"} by account ${account?.id}`, { guild: id });
+			log.info(`Play limit ${saved.id} ${limitId ? "changed" : "added"}${everywhere(id)} by account ${account?.id}`, { guild: id });
 			return res.json(limitsView(id, actor, account));
 		} catch (error) {
 			log.error("Failed to save a play limit", { error });
@@ -118,7 +118,7 @@ export function registerPlayLimitRoutes(app: Express, client: CustomClient) {
 		if (!actor || !mayEdit(actor)) return res.sendStatus(403);
 		try {
 			if (!removeLimit(storeId(id), limitId)) return res.sendStatus(404);
-			log.info(`Play limit ${limitId} removed by account ${getRequestAccount(res)?.id}`, { guild: id });
+			log.info(`Play limit ${limitId} removed${everywhere(id)} by account ${getRequestAccount(res)?.id}`, { guild: id });
 			return res.json(limitsView(id, actor, getRequestAccount(res)));
 		} catch (error) {
 			log.error("Failed to remove a play limit", { error });

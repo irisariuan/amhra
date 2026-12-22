@@ -240,7 +240,7 @@ export async function queueRestOfLink({
 		);
 	}
 	if (stopped) {
-		log.info(`Stopped queueing ${listing.link.url}: the player was stopped`);
+		log.info(`Stopped queueing ${listing.link.url}: the player was stopped`, { guild: player.guildId });
 		return;
 	}
 	// Once their share of the queue is full, what was already found is told
@@ -269,6 +269,6 @@ export async function queueRestOfLink({
 	}
 	content += leftOutNote(leftOut, rules, language);
 	await interaction.followUp({ content, flags: ["SuppressEmbeds"] }).catch((error: unknown) => {
-		log.warn("Could not post the music link summary", { error });
+		log.warn("Could not post the music link summary", { guild: player.guildId, error });
 	});
 }

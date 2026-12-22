@@ -28,7 +28,7 @@
   "QUEUE_SIZE": {
    "type": "integer",
    "default": 0,
-   "description": "How many log lines the Logs page holds; 0 or less means 2000"
+   "description": "How many log lines the Logs page holds; 0 or less means 2000, and 10000 is the most"
   },
   "TEST_CLIENT_ID": {
    "type": "string",

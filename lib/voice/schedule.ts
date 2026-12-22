@@ -204,7 +204,7 @@ export async function respondToSchedule(
 	const armed = remove(id);
 	if (!armed) return false;
 	if (outcome === "queued") await queueInstead(armed.entry);
-	log.info(`Scheduled ${armed.entry.url} ${outcome} by ${by}`, { guild: guildId });
+	log.info(`Scheduled ${armed.entry.url} ${outcome} (${by})`, { guild: guildId });
 	await settle(
 		armed,
 		text(armed.entry, outcome === "queued" ? "schedule_queued" : "schedule_cancelled", { by }),

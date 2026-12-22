@@ -136,6 +136,8 @@ export function nativeFetch(
 
 	let stdout = "";
 	let stderr = "";
+	/** The last lines of it, for when it stops without a result to say why. */
+	let last: string[] = [];
 	child.stdout.on("data", (chunk: Buffer) => {
 		stdout += chunk.toString();
 	});
@@ -146,7 +148,9 @@ export function nativeFetch(
 		const lines = stderr.split("\n");
 		stderr = lines.pop() ?? "";
 		for (const line of lines) {
-			if (line.trim()) log.debug(`amhra-fetch ${id}: ${line.trim()}`);
+			if (!line.trim()) continue;
+			log.debug(`amhra-fetch ${id}: ${line.trim()}`);
+			last = [...last, line.trim()].slice(-20);
 		}
 	});
 
@@ -175,7 +179,7 @@ export function nativeFetch(
 
 			if (parsed?.tooLarge && typeof parsed.bytes === "number") {
 				markOversized(id, parsed.bytes);
-				log.info(`${id} is over the size limit (${Math.round(parsed.bytes / 1024 / 1024)} MB); streaming it instead`);
+				log.info(`${id} is over the size limit (${Math.round(parsed.bytes / 1024 / 1024)} MB); it will be streamed instead of cached`);
 				return reject(
 					new TooLargeToCacheError(id, parsed.bytes, parsed.limit ?? limit ?? 0),
 				);
@@ -184,7 +188,7 @@ export function nativeFetch(
 			if (code !== 0 || !parsed?.ok) {
 				const reason =
 					parsed?.error ?? (stderr.trim() || `exit code ${code}`);
-				log.error(`Download of ${id} failed: ${reason}`);
+				log.error(`Download of ${id} failed: ${reason}`, parsed?.error ? {} : { detail: last.join("\n").slice(-3000) });
 				return reject(new Error(`amhra-fetch failed for ${id}: ${reason}`));
 			}
 

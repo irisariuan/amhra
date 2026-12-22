@@ -166,7 +166,7 @@ export function notify(player: CustomAudioPlayer, content: string) {
 	if (!channel?.isSendable()) return;
 	channel
 		.send({ content, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } })
-		.catch((error) => log.warn("Could not post a notice", { error }));
+		.catch((error) => log.warn("Could not post a notice", { guild: player.guildId, error }));
 }
 
 /** The notice that a song was passed over for a ban; posted unless `send` is false. */

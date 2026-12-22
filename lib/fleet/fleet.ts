@@ -3,7 +3,8 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { logger, relayProgramLine } from "../log/logger";
+import { readProgramLine } from "../log/entry";
+import { logger } from "../log/logger";
 import { cacheDir } from "../voice/cache";
 import { nativeBinary } from "../voice/nativeBinary";
 import { parseEvent, sidecarBin, type SidecarCommand, type SidecarEvent } from "../voice/sidecar";
@@ -29,6 +30,23 @@ import type {
 } from "../../rust/amhra-fleet/bindings/fleet";
 
 const log = logger("helpers");
+
+/**
+ * A line the fleet wrote. Unlike the sidecar's, one that starts with an id in
+ * brackets is about that helper, not a server; what the helper's own sidecar
+ * said comes after it, and may name one.
+ */
+export function readFleetLine(line: string) {
+	const [, bot, said = ""] = /^\[(\d{15,21})\]\s*(.*)$/.exec(line.trim()) ?? [];
+	if (!bot) return readProgramLine(line);
+	const { level, text, guild } = readProgramLine(said.replace(/^sidecar: /, ""));
+	return { level, text: `Helper ${bot}: ${text}`, ...(guild ? { guild } : {}) };
+}
+
+function relayFleetLine(line: string) {
+	const { level, text, guild } = readFleetLine(line);
+	log.at(level, text, { guild });
+}
 
 /**
  * Client for `amhra-fleet`, the Rust process that runs the helper bots.
@@ -221,7 +239,7 @@ export class Fleet extends EventEmitter {
 		child.stdout.on("data", (chunk: Buffer) => this.consume(chunk));
 		child.stderr.on("data", (chunk: Buffer) => {
 			for (const line of chunk.toString().split("\n")) {
-				if (line.trim()) relayProgramLine(log, line);
+				if (line.trim()) relayFleetLine(line);
 			}
 		});
 		child.on("error", (error) => log.error(`The helper fleet failed to run: ${binary}`, { error }));

@@ -116,6 +116,7 @@ process.on("beforeExit", async (code) => {
 // SIGTERM is what launchd and systemd send to stop the bot.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
 	process.on(signal, async () => {
+		log.info("Shutting down");
 		await closeAllStreams();
 		process.exit(64);
 	});
@@ -203,7 +204,7 @@ export async function prefetch(url: string, force = false, background = false) {
 		received += chunk.length;
 		if (limit !== null && received > limit) {
 			uncached = true;
-			log.info(`${id} is over the size limit (${Math.round(limit / 1024 / 1024)} MB); streaming it instead`);
+			log.info(`${id} is over the size limit (${Math.round(limit / 1024 / 1024)} MB); it will be streamed instead of cached`);
 			markOversized(id, received);
 			rawOutputStream.unpipe(writeStream);
 			writeStream.end();

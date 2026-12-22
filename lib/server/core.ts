@@ -640,7 +640,7 @@ export async function initServer(client: CustomClient) {
 				() => null,
 			);
 			if (!fetched || !fetched[0]) {
-				log.warn(`Search found nothing for "${req.body.query}"`);
+				log.debug(`Search found nothing for "${req.body.query}"`);
 				return res.sendStatus(500);
 			}
 			// `results` backs the dashboard's live search. The flat top-level

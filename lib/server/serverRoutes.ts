@@ -66,6 +66,9 @@ export const SERVER_ID = /^(global|\d{5,25})$/;
 
 export const storeId = (id: string) => (id === "global" ? GLOBAL_SERVER_ID : id);
 
+/** Says so in the log when a change is for every server; otherwise the line has the server's id. */
+export const everywhere = (id: string) => (id === "global" ? " for every server" : "");
+
 const settingJson = () => readSetting() as unknown as Record<string, unknown>;
 
 /**
@@ -365,7 +368,7 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 				);
 				replaceGuildSetting(storeId(id), patched.next);
 				applyLive(client, id, before);
-				log.info(`Server settings changed by account ${getRequestAccount(res)?.id}`, { guild: id });
+				log.info(`Server settings changed${everywhere(id)} by account ${getRequestAccount(res)?.id}`, { guild: id });
 				return res.json(serverView(client, id, actor, viewer));
 			} catch (error) {
 				log.error("Failed to save server settings", { error });

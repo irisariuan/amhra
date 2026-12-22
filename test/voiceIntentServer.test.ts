@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createServer } from "node:net";
+import { recentLog } from "../lib/log/logger";
 import type { Setting } from "../lib/setting";
 import {
 	defaultIntentModel,
@@ -180,6 +181,20 @@ describe("looking after it", () => {
 		} finally {
 			there.stop(true);
 		}
+	});
+
+	test("says why it exited", async () => {
+		const quiet = spyOn(console, "log").mockImplementation(() => {});
+		const port = await freePort();
+		server = new IntentServer(`http://127.0.0.1:${port}/v1`, {
+			command: "sh",
+			args: ["-c", "echo 'failed to load model: out of memory' >&2; exit 1"],
+		});
+		await server.start();
+		const exited = () => recentLog().find((entry) => entry.message.startsWith("Command model exited (1)"));
+		for (let i = 0; i < 40 && !exited(); i++) await Bun.sleep(25);
+		expect(exited()?.detail).toBe("failed to load model: out of memory");
+		quiet.mockRestore();
 	});
 
 	test("gives up, once, when the runtime is not installed", async () => {

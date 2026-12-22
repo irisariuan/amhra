@@ -50,7 +50,7 @@ export function auth(permission: number = Permission.User, visitorAllowed = true
 		}
 		if (account.type === "anonymous") {
 			if (!visitorAllowed || (permission & ~Permission.User) !== 0) {
-				log.info(`${req.method} ${req.path} refused: needs a full account (IP ${req.ip})`);
+				log.debug(`${req.method} ${req.path} refused: needs a full account (IP ${req.ip})`);
 				return res.sendStatus(403);
 			}
 		} else if (!hasPermission(account, permission)) {
@@ -122,7 +122,7 @@ export function checkGuildMiddleware(client: CustomClient) {
 			if (await accountCanAccessGuild(client, account, req.body.guildId)) {
 				return next();
 			}
-			log.info(`${req.method} ${req.path} refused: account ${account.id} is not in that server`, { guild: String(req.body.guildId) });
+			log.debug(`${req.method} ${req.path} refused: account ${account.id} is not in that server`, { guild: String(req.body.guildId) });
 			return res.sendStatus(403);
 		} catch (err) {
 			log.error("Could not check who may use a server's player", { error: err });

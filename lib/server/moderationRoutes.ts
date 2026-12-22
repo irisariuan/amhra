@@ -13,7 +13,7 @@ import { accountAuthor, modLog, readModLog } from "../modLog";
 import { linkOwner } from "../dashboardLinkOwner";
 import { holdsChunk, type ServerActor } from "../serverSettingPlan";
 import { auth, getRequestAccount } from "./auth";
-import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
+import { everywhere, SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
 import type { DashboardMember } from "./songEdit";
 
 const log = logger("dashboard");
@@ -108,7 +108,7 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 			}
 			const block = addBlock(storeId(id), checked, { by: byName(account), name: user?.username ?? null });
 			if (!block) return res.status(409).json({ error: "full" });
-			log.info(`Member ${block.userId} blocked by account ${account?.id}`, { guild: id });
+			log.info(`Member ${block.userId} blocked${everywhere(id)} by account ${account?.id}`, { guild: id });
 			if (id !== "global") {
 				modLog(id, "blocked", {
 					userId: block.userId,
@@ -134,7 +134,7 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 			const lifted = removeBlock(storeId(id), blockId);
 			if (!lifted) return res.sendStatus(404);
 			const account = getRequestAccount(res);
-			log.info(`Block ${blockId} lifted by account ${account?.id}`, { guild: id });
+			log.info(`Block ${blockId} lifted${everywhere(id)} by account ${account?.id}`, { guild: id });
 			if (id !== "global") modLog(id, "unblocked", { userId: lifted.userId, ...accountAuthor(account) });
 			return res.json(blocksView(id, actor));
 		} catch (error) {

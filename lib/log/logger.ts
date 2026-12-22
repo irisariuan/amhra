@@ -3,8 +3,10 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import chalk from "chalk";
+import { LOG_KEEP_DAYS } from "../privacyPlan";
 import {
 	consoleLine,
+	isTrouble,
 	type LogArea,
 	type LogContext,
 	type LogEntry,
@@ -29,6 +31,8 @@ import {
 const DEFAULT_DIR = join(process.cwd(), "data/log");
 /** Lines kept in memory when QUEUE_SIZE sets no limit. */
 export const DEFAULT_LOG_SIZE = 2000;
+/** The most QUEUE_SIZE can ask for: each opened Logs page is sent them all at once. */
+const MAX_LOG_SIZE = 10_000;
 /** The same line again within this long counts up the first one. */
 export const REPEAT_MS = 60_000;
 const FLUSH_MS = 500;
@@ -57,11 +61,13 @@ let entries: LogEntry[] = [];
 let lastId = 0;
 /** The line each repeat counts up, by what it says. */
 const recent = new Map<string, LogEntry>();
+/** The newest line of each area and server: only that one can be counted up, so what happened stays in order. */
+const newest = new Map<string, LogEntry>();
 /** Warnings and errors by the hour, so the day's count outlives the lines in memory. */
 const hours = new Map<number, { errors: number; warnings: number }>();
 
 function tally(level: LogLevel, time: number, times = 1) {
-	if (level !== "error" && level !== "warn") return;
+	if (!isTrouble(level)) return;
 	const hour = Math.floor(time / HOUR_MS);
 	const counted = hours.get(hour) ?? { errors: 0, warnings: 0 };
 	if (level === "error") counted.errors += times;
@@ -70,9 +76,9 @@ function tally(level: LogLevel, time: number, times = 1) {
 	for (const old of hours.keys()) if (old < hour - 48) hours.delete(old);
 }
 
-/** How many errors and warnings the last 24 hours had, to the hour. */
+/** How many errors and warnings the last 24 hours had, and the rest of the hour they began in. */
 export function troubleSince(now = Date.now()) {
-	const from = Math.floor(now / HOUR_MS) - 23;
+	const from = Math.floor(now / HOUR_MS) - 24;
 	let errors = 0;
 	let warnings = 0;
 	for (const [hour, counted] of hours) {
@@ -83,26 +89,40 @@ export function troubleSince(now = Date.now()) {
 	return { errors, warnings };
 }
 
+function maxLines() {
+	const size = options.size();
+	return size > 0 ? Math.min(size, MAX_LOG_SIZE) : DEFAULT_LOG_SIZE;
+}
+
 function trim() {
-	const size = options.size() > 0 ? options.size() : DEFAULT_LOG_SIZE;
+	const size = maxLines();
 	if (entries.length > size) entries = entries.slice(-size);
+}
+
+/** Drops lines from memory once they are past their keep, as prune.ts does on disk. */
+export function forgetOldLines(now = Date.now(), keepDays = LOG_KEEP_DAYS) {
+	const from = now - keepDays * 24 * HOUR_MS;
+	if (entries.some((entry) => entry.time < from)) entries = entries.filter((entry) => entry.time >= from);
 }
 
 // ---- Files ----
 
 /** Waiting to be written, by id: a line counted up while it waits is written once. */
 let waiting = new Map<number, LogEntry>();
+/** Being written: kept until they are on disk. */
+let inFlight = new Map<number, LogEntry>();
+let exiting = false;
 let flushTimer: NodeJS.Timeout | null = null;
 let writing: Promise<void> = Promise.resolve();
 let writeFailed = false;
 
-function takeWaiting() {
+/** What goes in each file. */
+function byFile(lines: Map<number, LogEntry>) {
 	const files = new Map<string, string>();
-	for (const entry of waiting.values()) {
+	for (const entry of lines.values()) {
 		const name = logFileOf(entry.time);
 		files.set(name, `${files.get(name) ?? ""}${JSON.stringify(entry)}\n`);
 	}
-	waiting = new Map();
 	return files;
 }
 
@@ -113,33 +133,48 @@ export function flushLog(): Promise<void> {
 	writing = writing.then(async () => {
 		const to = dir;
 		if (!to) return waiting.clear();
-		const files = takeWaiting();
-		if (!files.size) return;
+		if (!waiting.size) return;
+		inFlight = waiting;
+		waiting = new Map();
 		try {
 			await mkdir(to, { recursive: true });
-			for (const [name, text] of files) await appendFile(join(to, name), text, "utf8");
+			for (const [name, text] of byFile(inFlight)) await appendFile(join(to, name), text, "utf8");
 			writeFailed = false;
 		} catch (error) {
 			// Said once, on the console only: the log cannot log this
 			if (!writeFailed) console.error(`Could not write the log files: ${error}`);
 			writeFailed = true;
+			// Tried again with the next lines. Some may be in the file already: the same id holds once
+			waiting = new Map([...inFlight, ...waiting].slice(-maxLines()));
 		}
+		inFlight = new Map();
 	});
 	return writing;
 }
 
 // The last lines before the bot goes down are the ones that say why
 process.on("exit", () => {
-	if (!dir || !waiting.size) return;
+	exiting = true;
+	writeNow();
+});
+
+function writeNow() {
+	const lines = new Map([...inFlight, ...waiting]);
+	if (!dir || !lines.size) return;
 	try {
 		mkdirSync(dir, { recursive: true });
-		for (const [name, text] of takeWaiting()) appendFileSync(join(dir, name), text, "utf8");
+		// On a line of its own, whatever a write under way got as far as
+		for (const [name, text] of byFile(lines)) appendFileSync(join(dir, name), `\n${text}`, "utf8");
 	} catch {}
-});
+	inFlight = new Map();
+	waiting = new Map();
+}
 
 function save(entry: LogEntry) {
 	if (!dir) return;
 	waiting.set(entry.id, entry);
+	// Other exit hooks run after the log's own, and what they say counts too
+	if (exiting) return writeNow();
 	flushTimer ??= setTimeout(() => void flushLog(), FLUSH_MS).unref();
 }
 
@@ -147,7 +182,7 @@ function save(entry: LogEntry) {
 export async function loadLog(now = Date.now()) {
 	const from = dir;
 	if (!from) return;
-	const size = options.size() > 0 ? options.size() : DEFAULT_LOG_SIZE;
+	const size = maxLines();
 	const names = (await readdir(from).catch(() => [] as string[]))
 		.filter((name) => /^\d{4}-\d\d-\d\d\.jsonl$/.test(name))
 		.sort()
@@ -165,6 +200,7 @@ export async function loadLog(now = Date.now()) {
 	for (const entry of loaded) tally(entry.level, entry.lastTime ?? entry.time, entry.count);
 	entries = [...loaded, ...entries].sort((a, b) => a.id - b.id);
 	lastId = Math.max(lastId, entries.at(-1)?.id ?? 0);
+	forgetOldLines(now);
 	trim();
 }
 
@@ -187,7 +223,10 @@ function write(level: LogLevel, area: LogArea, text: string, context?: LogContex
 
 	const key = repeatKey(entry);
 	const before = recent.get(key);
-	if (before && time - before.time < REPEAT_MS) {
+	const place = `${area}|${entry.guildId ?? ""}`;
+	// Trouble counts up wherever it is; anything else only while nothing came
+	// after it, or "paused, resumed, paused" would read as paused twice, then resumed
+	if (before && time - before.time < REPEAT_MS && (isTrouble(level) || newest.get(place) === before)) {
 		before.count = (before.count ?? 1) + 1;
 		before.lastTime = time;
 		if (entry.detail) before.detail = entry.detail;
@@ -197,6 +236,7 @@ function write(level: LogLevel, area: LogArea, text: string, context?: LogContex
 	}
 	for (const [old, seen] of recent) if (time - seen.time >= REPEAT_MS) recent.delete(old);
 	recent.set(key, entry);
+	newest.set(place, entry);
 
 	lastId = id;
 	entries.push(entry);
@@ -244,8 +284,10 @@ export function resetLog() {
 	entries = [];
 	lastId = 0;
 	recent.clear();
+	newest.clear();
 	hours.clear();
-	waiting.clear();
+	waiting = new Map();
+	inFlight = new Map();
 }
 
 /** Passes on what one of the Rust programs wrote to stderr, at the level it deserves. */

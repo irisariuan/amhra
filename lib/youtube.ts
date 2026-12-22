@@ -67,7 +67,8 @@ function readCookie(): string | undefined {
 				.join("; ");
 		}
 	} catch {
-		log.info("No YouTube cookies (data/cookies.json); going on without");
+		// Without the error, which can quote part of a cookie
+		log.warn("USE_COOKIES is on, but data/cookies.json could not be read; going on without cookies");
 	}
 }
 

@@ -104,7 +104,11 @@ function watchPlayer(client: CustomClient, guildId: string): Watch {
 	}, PLAYER_LOOK_MS);
 	return {
 		pages: watching,
-		greet: (page) => send(page, message(name, playerData(client, guildId))),
+		greet: (page) => {
+			// So the others, and the next look, start from what this page is told
+			look();
+			send(page, message(name, playerData(client, guildId)));
+		},
 		look,
 		stop: () => clearInterval(timer),
 	};
@@ -229,7 +233,7 @@ export function registerStream(app: Express, client: CustomClient, rights = { au
 				const still = await rights.authenticate(req);
 				if (!still || !(await rights.mayWatch(client, still, topics))) res.end();
 			} catch {
-				// The database or Discord is away: asked again in a minute
+				// The database is away: asked again in a minute
 			}
 		}, RECHECK_MS);
 		const joined = topics.map((topic) => ({ name: topicName(topic), watch: watchOf(client, topic) }));

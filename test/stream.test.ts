@@ -81,12 +81,22 @@ describe("GET /api/stream", () => {
 		state.volume = 0.5;
 		const asked = Date.now();
 		nudgePlayer(GUILD);
-		let message = await page.next();
-		// The first look of a fresh watch may repeat the greeting
-		if (message.data.volume === 1) message = await page.next();
-		expect(message.data.volume).toBe(0.5);
+		expect((await page.next()).data.volume).toBe(0.5);
 		expect(Date.now() - asked).toBeLessThan(400);
 		page.close();
+	});
+
+	test("a page that joins starts from now, even when it changes straight back", async () => {
+		const first = await open(`player:${GUILD}`);
+		await first.next();
+		state.volume = 0.2;
+		const second = await open(`player:${GUILD}`);
+		expect((await second.next()).data.volume).toBe(0.2);
+		state.volume = 1;
+		nudgePlayer(GUILD);
+		expect((await second.next()).data.volume).toBe(1);
+		first.close();
+		second.close();
 	});
 
 	test("stops looking at a player nobody watches", async () => {

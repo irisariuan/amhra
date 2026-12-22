@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createReadStream, createWriteStream } from "node:fs";
 import { readdir, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { logDir, logger } from "./logger";
+import { forgetOldLines, logDir, logger } from "./logger";
 import { LOG_KEEP_DAYS, logLineKeeper } from "../privacyPlan";
 
 const log = logger("data");
@@ -67,6 +67,7 @@ let pruning = false;
  * small loss. A log that cannot be trimmed is skipped with a warning.
  */
 export async function pruneLogs(now = Date.now(), keepDays = LOG_KEEP_DAYS) {
+	forgetOldLines(now, keepDays);
 	if (pruning) return 0;
 	const dir = logDir();
 	if (!dir) return 0;

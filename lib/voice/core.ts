@@ -552,6 +552,7 @@ export function joinVoice(
 		selfDeaf: false,
 		selfMute: false,
 	});
+	log.info("Joined voice", { guild: guild.id });
 	connection.on(VoiceConnectionStatus.Disconnected, async () => {
 		try {
 			await Promise.race([
@@ -577,7 +578,7 @@ export function joinVoice(
 		}
 	});
 	if (record) {
-		log.info("Recording started");
+		log.info("Recording started", { guild: guild.id });
 		// startRecord(interaction)
 	}
 	return connection;

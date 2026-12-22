@@ -14,7 +14,7 @@ import { getVideoInfo } from "../voice/core";
 import { getYouTubeVideoId } from "../youtube";
 import { auth, getRequestAccount } from "./auth";
 import { accountAuthor, modLog } from "../modLog";
-import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
+import { everywhere, SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
 
 const log = logger("dashboard");
 
@@ -83,7 +83,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 				title,
 			});
 			if (!ban) return res.status(409).json({ error: "full" });
-			log.info(`Song ban ${ban.id} (${ban.kind}) added by account ${account?.id}`, { guild: id });
+			log.info(`Song ban ${ban.id} (${ban.kind}) added${everywhere(id)} by account ${account?.id}`, { guild: id });
 			if (id !== "global") {
 				modLog(id, "ban_added", {
 					...accountAuthor(account),
@@ -119,7 +119,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 			const edited = editBan(storeId(id), banId, change, getYouTubeVideoId, { by: byName(account), title });
 			if (!edited) return res.sendStatus(404);
 			if ("error" in edited) return res.status(edited.error === "full" ? 409 : 400).json(edited);
-			log.info(`Song ban ${banId} changed by account ${account?.id}`, { guild: id });
+			log.info(`Song ban ${banId} changed${everywhere(id)} by account ${account?.id}`, { guild: id });
 			if (id !== "global") {
 				modLog(id, "ban_changed", {
 					...accountAuthor(account),
@@ -145,7 +145,7 @@ export function registerSongBanRoutes(app: Express, client: CustomClient) {
 		try {
 			const lifted = levelBans(storeId(id)).find((ban) => ban.id === banId);
 			if (!removeBan(storeId(id), banId)) return res.sendStatus(404);
-			log.info(`Song ban ${banId} lifted by account ${getRequestAccount(res)?.id}`, { guild: id });
+			log.info(`Song ban ${banId} lifted${everywhere(id)} by account ${getRequestAccount(res)?.id}`, { guild: id });
 			if (id !== "global") {
 				modLog(id, "ban_lifted", {
 					...accountAuthor(getRequestAccount(res)),
