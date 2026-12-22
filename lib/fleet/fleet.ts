@@ -39,8 +39,11 @@ const log = logger("helpers");
 export function readFleetLine(line: string) {
 	const [, bot, said = ""] = /^\[(\d{15,21})\]\s*(.*)$/.exec(line.trim()) ?? [];
 	if (!bot) return readProgramLine(line);
-	const { level, text, guild } = readProgramLine(said.replace(/^sidecar: /, ""));
-	return { level, text: `Helper ${bot}: ${text}`, ...(guild ? { guild } : {}) };
+	const own = said.replace(/^sidecar: /, "");
+	const { level, text, guild } = readProgramLine(own);
+	// What a sidecar says without trouble is a running commentary, one line per phrase spoken
+	const quiet = own !== said && level === "info";
+	return { level: quiet ? ("debug" as const) : level, text: `Helper ${bot}: ${text}`, ...(guild ? { guild } : {}) };
 }
 
 function relayFleetLine(line: string) {

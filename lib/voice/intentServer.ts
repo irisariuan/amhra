@@ -163,6 +163,8 @@ export class IntentServer {
 	/** The runtime is not installed, so starting it again would not help. */
 	private missing = false;
 	private looking = false;
+	/** What it printed while starting: why, if it exits before it answers. */
+	private startLines: string[] = [];
 	/** Answering, so commands can be sent to it. */
 	ready = false;
 
@@ -193,13 +195,13 @@ export class IntentServer {
 		});
 		this.child = child;
 
-		// Kept for when it exits: its last words say why
-		let last: string[] = [];
+		this.startLines = [];
 		const relay = (chunk: Buffer) => {
 			for (const line of chunk.toString().split(/[\r\n]+/)) {
 				if (!line.trim()) continue;
 				log.debug(`Command model: ${line.trim()}`);
-				last = [...last, line.trim()].slice(-20);
+				// Not once it answers commands: what it prints then can hold what someone said
+				if (!this.ready) this.startLines = [...this.startLines, line.trim()].slice(-20);
 			}
 		};
 		child.stdout?.on("data", relay);
@@ -221,7 +223,7 @@ export class IntentServer {
 			this.child = null;
 			this.ready = false;
 			if (this.stopping || this.missing) return;
-			log.warn(`Command model exited (${code}), restarting in ${this.backoff}ms`, { detail: last.join("\n").slice(-3000) });
+			log.warn(`Command model exited (${code}), restarting in ${this.backoff}ms`, { detail: this.startLines.join("\n").slice(-3000) });
 			setTimeout(() => this.start(), this.backoff);
 			this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
 		});
@@ -235,6 +237,7 @@ export class IntentServer {
 			if (await answers(this.url)) {
 				if (this.child !== child) return;
 				this.ready = true;
+				this.startLines = [];
 				this.backoff = MIN_BACKOFF_MS;
 				log.info(`Command model ready at ${this.url}`);
 				return;

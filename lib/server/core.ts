@@ -375,7 +375,7 @@ export async function initServer(client: CustomClient) {
 		async (req: Request, res: Response) => {
 			const parsed = SongEditRequestSchema.safeParse(req.body);
 			if (!parsed.success) {
-				log.warn(`Player action "${req.body.action}" refused: the request is malformed`, {
+				log.debug(`Player action "${req.body.action}" refused: the request is malformed`, {
 					guild: String(req.body.guildId),
 					detail: parsed.error.message,
 				});

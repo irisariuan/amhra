@@ -138,7 +138,9 @@ export function flushLog(): Promise<void> {
 		waiting = new Map();
 		try {
 			await mkdir(to, { recursive: true });
-			for (const [name, text] of byFile(inFlight)) await appendFile(join(to, name), text, "utf8");
+			// A failed write can leave half a line; what comes next starts on its own
+			const start = writeFailed ? "\n" : "";
+			for (const [name, text] of byFile(inFlight)) await appendFile(join(to, name), start + text, "utf8");
 			writeFailed = false;
 		} catch (error) {
 			// Said once, on the console only: the log cannot log this
@@ -234,8 +236,13 @@ function write(level: LogLevel, area: LogArea, text: string, context?: LogContex
 		changes.emit("entry", before);
 		return;
 	}
-	for (const [old, seen] of recent) if (time - seen.time >= REPEAT_MS) recent.delete(old);
+	// Taken out first, so the map stays oldest first
+	recent.delete(key);
 	recent.set(key, entry);
+	for (const [old, seen] of recent) {
+		if (time - seen.time < REPEAT_MS && recent.size <= maxLines()) break;
+		recent.delete(old);
+	}
 	newest.set(place, entry);
 
 	lastId = id;

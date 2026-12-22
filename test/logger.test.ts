@@ -184,6 +184,23 @@ describe("files that cannot be written", () => {
 		}
 	});
 
+	test("start afresh after a line that was cut short", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "log-"));
+		try {
+			writeFileSync(join(dir, "log"), "");
+			useLogDir(join(dir, "log"));
+			log.info("First");
+			await flushLog();
+			writeFileSync(join(dir, "2026-12-22.jsonl"), '{"id":1,"time":1,"lev');
+			useLogDir(dir);
+			await flushLog();
+			const text = readFileSync(join(dir, "2026-12-22.jsonl"), "utf8");
+			expect(parseLogFile(text).map((entry) => entry.message)).toEqual(["First"]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test("lines past thirty days are not read back", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "log-"));
 		try {

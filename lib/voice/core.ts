@@ -552,7 +552,7 @@ export function joinVoice(
 		selfDeaf: false,
 		selfMute: false,
 	});
-	log.info("Joined voice", { guild: guild.id });
+	connection.once(VoiceConnectionStatus.Ready, () => log.info("Joined voice", { guild: guild.id }));
 	connection.on(VoiceConnectionStatus.Disconnected, async () => {
 		try {
 			await Promise.race([

@@ -232,6 +232,10 @@ describe("readFleetLine", () => {
 	test("finds the server in what the helper's sidecar says", () => {
 		expect(readFleetLine(`[${bot}] sidecar: [${guild}] voice: ready`)).toEqual({ level: "debug", text: `Helper ${bot}: voice: ready`, guild });
 	});
+	test("keeps a sidecar's commentary quiet, and its trouble not", () => {
+		expect(readFleetLine(`[${bot}] sidecar: speech: kokoro said 12 chars of en in 30ms`).level).toBe("debug");
+		expect(readFleetLine(`[${bot}] sidecar: voice commands: could not load the recogniser: gone`).level).toBe("warn");
+	});
 	test("leaves the fleet's own lines as they are", () => {
 		expect(readFleetLine("amhra-fleet: shutting down")).toEqual({ level: "info", text: "amhra-fleet: shutting down" });
 	});
