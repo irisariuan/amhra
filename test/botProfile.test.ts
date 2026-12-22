@@ -7,6 +7,9 @@ import {
 	discordPresence,
 	editHelperProfile,
 	forgetHelperBanner,
+	botDescription,
+	editDescription,
+	forgetBotDescription,
 	helperBanner,
 	profileRequestSchema,
 	resolveFromMain,
@@ -248,5 +251,35 @@ describe("copying the main bot's pictures to a helper", () => {
 		const html = (async () =>
 			new Response("<b>", { status: 200, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
 		await expect(resolveFromMain({ avatar: "main" }, main, html)).rejects.toThrow();
+	});
+});
+
+describe("a bot's description", () => {
+	test("is changed on the app, with the bot's own token, and may be empty", async () => {
+		const seen: { url: string; init: RequestInit }[] = [];
+		const fake = (async (url: string, init: RequestInit) => {
+			seen.push({ url, init });
+			return new Response("{}", { status: 200 });
+		}) as unknown as typeof fetch;
+		await editDescription("tok", "Plays music\nall night", fake);
+		await editDescription("tok", "", fake);
+		expect(seen.map(({ url }) => url)).toEqual(Array(2).fill("https://discord.com/api/v10/applications/@me"));
+		expect(seen.map(({ init }) => init.body)).toEqual(['{"description":"Plays music\\nall night"}', '{"description":""}']);
+		expect(seen[0]!.init.method).toBe("PATCH");
+		expect((seen[0]!.init.headers as Record<string, string>).Authorization).toBe("Bot tok");
+	});
+
+	test("Discord's refusal is not swallowed", async () => {
+		const fake = (async () => new Response('{"message":"Invalid Form Body"}', { status: 400 })) as unknown as typeof fetch;
+		expect(await editDescription("tok", "x", fake).catch((e) => e)).toBeInstanceOf(ProfileRefused);
+	});
+
+	test("empty is told apart from unknown, and a change is read again", async () => {
+		const reply = (body: object, status = 200) =>
+			(async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+		expect(await botDescription("d1", "tok", reply({}, 500), 1_000)).toBeNull();
+		expect(await botDescription("d1", "tok", reply({ description: "" }), 1_000)).toBe("");
+		forgetBotDescription("d1");
+		expect(await botDescription("d1", "tok", reply({ description: "new" }), 2_000)).toBe("new");
 	});
 });

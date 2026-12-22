@@ -4,7 +4,7 @@ import { ProfileRefused } from "../lib/botProfile";
 // The routes reach the database module, which only wants a URL to exist; nothing connects.
 const hadUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL ||= "postgresql://test:test@localhost:5432/test";
-const { sendRefusal } = await import("../lib/server/botProfileRoutes");
+const { ProfileBody, sendRefusal } = await import("../lib/server/botProfileRoutes");
 if (hadUrl === undefined) delete process.env.DATABASE_URL;
 else process.env.DATABASE_URL = hadUrl;
 
@@ -52,5 +52,24 @@ describe("a refused profile change", () => {
 			status: 400,
 			body: { error: "discord-refused", message: "Invalid Form Body", retryAfter: null },
 		});
+	});
+});
+
+describe("what a profile change may hold", () => {
+	const ok = (body: object) => ProfileBody.safeParse({ target: "main", ...body }).success;
+
+	test("a description by itself, up to 400 characters", () => {
+		expect(ProfileBody.parse({ target: "h1", description: " Hi " })).toEqual({ target: "h1", description: "Hi" });
+		expect(ok({ description: "" })).toBe(true);
+		expect(ok({ description: "a".repeat(400) })).toBe(true);
+		expect(ok({ description: "a".repeat(401) })).toBe(false);
+		expect(ok({ description: null })).toBe(false);
+	});
+
+	test("never dropped silently next to a name or picture", () => {
+		expect(ok({ description: "Hi", username: "Amhra" })).toBe(false);
+		expect(ok({ description: "Hi", avatar: null })).toBe(false);
+		expect(ok({ username: "Amhra", avatar: "main" })).toBe(true);
+		expect(ok({})).toBe(false);
 	});
 });
