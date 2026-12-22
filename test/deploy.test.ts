@@ -460,6 +460,50 @@ describe("swapping a release in and out", () => {
 		expect(readDeployState()?.liveHead).toBeUndefined();
 	});
 
+	test("a file edited on the host does not keep the release out; the edit goes to a stash", async () => {
+		writeFileSync(join(live, "code.ts"), "edited here");
+		// An edit the release does not touch stays where it is.
+		writeFileSync(join(live, ".gitignore"), "dist\nnode_modules\nrust/target\nmine\n");
+		expect(await applyPending(live)).toBe(second);
+		expect(read(join(live, "code.ts"))).toBe("two");
+		expect(read(join(live, "dist/index.js"))).toBe("new");
+		expect(read(join(live, ".gitignore"))).toContain("mine");
+		expect(git(live, "stash", "show", "-p", "stash@{0}")).toContain("edited here");
+		expect(readDeployHistory()[0]).toMatchObject({ kind: "applied", detail: expect.stringContaining("code.ts") });
+	});
+
+	test("a new file on the host in the way of the release's own is put aside too", async () => {
+		const third = commit(origin, "added file.ts", "from the release");
+		git(staging, "fetch", "-q", "origin");
+		git(staging, "checkout", "-q", "--detach", third);
+		writeDeployState({
+			applied: { sha: first, appliedAt: "" },
+			pending: { sha: third, subject: "three", builtAt: "" },
+		});
+		writeFileSync(join(live, "added file.ts"), "mine");
+		writeFileSync(join(live, "notes.txt"), "keep");
+		expect(await applyPending(live)).toBe(third);
+		expect(read(join(live, "added file.ts"))).toBe("from the release");
+		expect(read(join(live, "notes.txt"))).toBe("keep");
+		expect(git(live, "show", "stash@{0}^3:added file.ts")).toBe("mine");
+	});
+
+	test("when git still refuses, the edits come back and the history has its reason", async () => {
+		writeFileSync(join(live, "code.ts"), "edited here");
+		writeFileSync(join(live, ".gitignore"), "dist\nnode_modules\nrust/target\nmine\n");
+		// Git refuses to move a branch whose lock file is there.
+		const lock = join(live, ".git/refs/heads/main.lock");
+		writeFileSync(lock, "");
+		expect(await applyPending(live)).toBeNull();
+		rmSync(lock);
+		expect(git(live, "rev-parse", "HEAD")).toBe(first);
+		expect(read(join(live, "code.ts"))).toBe("edited here");
+		expect(git(live, "status", "--short").split("\n").map((l) => l.trim())).toEqual(["M .gitignore", "M code.ts"]);
+		expect(git(live, "stash", "list")).toBe("");
+		expect(read(join(live, "dist/index.js"))).toBe("old");
+		expect(readDeployHistory()[0]).toMatchObject({ kind: "apply-failed", detail: expect.stringContaining("lock") });
+	});
+
 	test("refuses to move a live checkout that has commits of its own", async () => {
 		commit(live, "local.ts", "mine");
 		expect(await applyPending(live)).toBeNull();

@@ -96,32 +96,88 @@ export function run(
 	});
 }
 
-/** Runs a command and returns what it printed, trimmed. */
+/** Runs a command and returns what it printed, trimmed. Its errors go to the log too. */
 export function capture(
 	command: string,
 	args: string[],
 	cwd: string,
-): Promise<{ code: number; out: string }> {
+): Promise<{ code: number; out: string; err: string }> {
 	return new Promise((resolve, reject) => {
-		const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "inherit"] });
+		const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
 		let out = "";
+		let err = "";
 		child.stdout.on("data", (chunk) => {
 			out += chunk;
 		});
+		child.stderr.on("data", (chunk) => {
+			err += chunk;
+			process.stderr.write(chunk);
+		});
 		child.on("error", reject);
-		child.on("exit", (code) => resolve({ code: code ?? 1, out: out.trim() }));
+		// "close" rather than "exit": all of its output has arrived by then.
+		child.on("close", (code) => resolve({ code: code ?? 1, out: out.trim(), err: err.trim() }));
 	});
 }
 
 export async function git(cwd: string, ...args: string[]): Promise<string> {
-	const { code, out } = await capture("git", args, cwd);
-	if (code !== 0) throw new StepError("git", `git ${args.join(" ")} exited ${code}`);
+	const { code, out, err } = await capture("git", args, cwd);
+	if (code !== 0) throw new StepError("git", `git ${args.join(" ")} exited ${code}${err ? `: ${err}` : ""}`);
 	return out;
 }
 
 /** Whether `git` exits 0, for the commands that answer yes or no that way. */
 export async function gitOk(cwd: string, ...args: string[]): Promise<boolean> {
 	return (await capture("git", args, cwd)).code === 0;
+}
+
+/**
+ * Moves the live checkout forward to `sha`, which it already fetched. Git
+ * refuses when a file the release changes was edited here (a `bun install`
+ * that rewrote bun.lock is enough), and that kept every later release out
+ * until someone cleaned up by hand. So those files, and only those, are put in
+ * a git stash first: nothing is lost, and `git stash pop` brings them back.
+ * Returns the files put aside. When it throws, the checkout is as it was.
+ */
+export async function fastForward(live: string, sha: string): Promise<string[]> {
+	const list = async (...args: string[]) => (await git(live, ...args)).split("\0").filter(Boolean);
+	try {
+		// Paths from the top of the checkout, whatever the directory is.
+		const changes = new Set(await list("diff", "--name-only", "--no-renames", "-z", "HEAD", sha));
+		const edited = [
+			...(await list("diff", "--name-only", "--no-renames", "-z", "HEAD")),
+			...(await list("ls-files", "--others", "--exclude-standard", "--full-name", "-z", ":/")),
+		];
+		const aside = [...new Set(edited)].filter((file) => changes.has(file));
+		if (aside.length) {
+			await git(
+				live,
+				// A host may have no git name set, and a stash is a commit.
+				"-c", "user.name=amhra-deploy", "-c", "user.email=deploy@localhost",
+				"stash", "push", "--quiet", "--include-untracked",
+				"-m", `amhra: put aside for ${sha.slice(0, 7)}`,
+				"--", ...aside.map((file) => `:(top,literal)${file}`),
+			);
+		}
+		try {
+			await git(live, "merge", "--quiet", "--ff-only", sha);
+		} catch (error) {
+			// It may have written the new files already and failed on the branch
+			// after: put the old ones back, leaving edits it did not touch.
+			await git(live, "read-tree", "-m", "-u", sha, "HEAD");
+			if (aside.length) await git(live, "stash", "pop", "--quiet", "--index");
+			throw error;
+		}
+		if (aside.length) log(`Put local edits aside in git stash: ${aside.join(", ")}`);
+		return aside;
+	} catch (error) {
+		throw new StepError("apply", (error as Error).message);
+	}
+}
+
+/** What the history says about files `fastForward` put aside. */
+export function asideNote(files: string[]): { detail?: string } {
+	if (!files.length) return {};
+	return { detail: `local edits put aside (git stash pop brings them back): ${files.join(", ")}`.slice(0, 300) };
 }
 
 /**

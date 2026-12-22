@@ -47,7 +47,10 @@ It starts the bot and starts it again whenever it exits. Around that it:
    The running bot is not touched.
 2. **Applies** it when the bot exits asking for it (`apply.ts`): fast-forwards
    the live checkout and moves in `dist/`, `node_modules/` and the binaries.
-   `data/`, `.env`, the cache and models stay where they are.
+   `data/`, `.env`, the cache and models stay where they are. A tracked file
+   edited on the host that the release changes too (often `bun.lock`) is put
+   in a git stash first, and the deploy history says so; `git stash pop`
+   brings the edit back.
 3. **Rolls back** if the new version exits on its own twice within two minutes
    of starting: the old commit and build go back, and the release is marked
    failed so it is not tried again. The next release gets a fresh try.

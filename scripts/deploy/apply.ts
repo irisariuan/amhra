@@ -4,8 +4,10 @@ import { type PendingRelease, readDeployState, updateDeployState } from "../../l
 import { recordDeployEvent } from "../../lib/deployHistory";
 import {
 	StepError,
+	asideNote,
 	backupDir,
 	copy,
+	fastForward,
 	git,
 	gitOk,
 	log,
@@ -80,6 +82,7 @@ export async function applyPending(live: string): Promise<string | null> {
 	// pulled by hand since: a rollback puts that build back, with its source.
 	const ranBefore = state?.applied?.sha ?? before;
 	let swapped = false;
+	let aside: string[] = [];
 	try {
 		const staged = await git(staging, "rev-parse", "HEAD");
 		if (staged !== pending.sha) {
@@ -102,7 +105,7 @@ export async function applyPending(live: string): Promise<string | null> {
 		swapOut(live, backupDir());
 		swapped = true;
 		swapIn(staging, live, false);
-		await run("apply", "git", ["merge", "--quiet", "--ff-only", pending.sha], live);
+		aside = await fastForward(live, pending.sha);
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "apply";
 		log(`Applying ${pending.sha.slice(0, 7)} failed: ${(error as Error).message}`);
@@ -140,6 +143,7 @@ export async function applyPending(live: string): Promise<string | null> {
 		from: ranBefore,
 		tag: pending.tag,
 		subject: pending.subject,
+		...asideNote(aside),
 	});
 	return pending.sha;
 }
