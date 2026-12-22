@@ -19,6 +19,7 @@ export enum SongEditType {
 	Loop = "loop",
 	SkipSegment = "skipSegment",
 	AutoSuggest = "autoSuggest",
+	AutoSkip = "autoSkip",
 	SetMainVolume = "setMainVolume",
 	SetSpeed = "setSpeed",
 	AddMixTrack = "addMixTrack",

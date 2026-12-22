@@ -122,6 +122,8 @@ export interface SongDataPacket {
 	isMuting: boolean;
 	loop: boolean;
 	autoSuggest: boolean;
+	/** Whether non-music parts are skipped by themselves. */
+	autoSkip: boolean;
 	skipToTimestamp: number | null;
 	/**
 	 * Whether songs can be mixed in over the queue. Like fades, only the
@@ -1043,6 +1045,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			canSpeed: this.native,
 			loop: this.customSetting.looping ?? false,
 			autoSuggest: this.customSetting.autoSuggest ?? false,
+			autoSkip: this.customSetting.autoSkipSegment ?? false,
 			skipToTimestamp: this.currentSegment()?.segment[1] ?? null,
 			canMix: this.native,
 			mix: this.mixData(),
