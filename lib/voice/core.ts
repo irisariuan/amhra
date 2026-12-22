@@ -68,6 +68,7 @@ import {
 import { nativeFetchReady } from "./nativeFetch";
 import { helperPlayers } from "../fleet/players";
 import { scopedChannel } from "../fleet/scope";
+import { helperKeepsRadio } from "./alwaysOnSetting";
 import { TooLargeToCacheError, markUsed } from "./cache";
 
 const log = logger("player");
@@ -283,8 +284,8 @@ export function getAudioPlayer(
 		if (!player && option.createPlayer) {
 			player = createAudioPlayer(guildId, channel, {});
 			player.helper = helper.helper;
-			// Radio stays with the main bot, so a helper never shows it on
-			player.customSetting.autoSuggest = false;
+			// Radio stays with the main bot, except in a 24/7 channel
+			player.customSetting.autoSuggest = helperKeepsRadio(player);
 			helperPlayers.set(key, player);
 		}
 		if (channel) player?.setChannel(channel);

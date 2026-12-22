@@ -20,6 +20,7 @@ import {
 	SERVER_CHUNK_KEYS,
 	SERVER_SETTING_KEYS,
 	SERVER_SETTINGS,
+	storedValue,
 	type RoleFlag,
 	type ServerActor,
 	type StoredLevel,
@@ -249,16 +250,28 @@ describe("guildSetting.json from before the rework", () => {
 	});
 });
 
-describe("24/7 channel", () => {
-	test("takes a channel id and nothing else", () => {
-		expect(applyServerPatch({}, { values: { alwaysOnChannel: "123456789012345678" } }, admin, "server", {})).toEqual({
-			next: { alwaysOnChannel: "123456789012345678" },
-		});
-		for (const bad of ["general", 123456789012345678, "", "12"]) {
-			expect(applyServerPatch({}, { values: { alwaysOnChannel: bad } }, admin, "server", {})).toMatchObject({
-				status: 400,
-			});
+describe("24/7 channels", () => {
+	const A = "123456789012345678";
+	const B = "223456789012345678";
+	const set = (alwaysOnChannel: unknown) =>
+		applyServerPatch({}, { values: { alwaysOnChannel } }, admin, "server", {});
+
+	test("takes a list of channel ids, each once, and nothing else", () => {
+		expect(set([A, B, A])).toEqual({ next: { alwaysOnChannel: [A, B] } });
+		for (const bad of ["general", 123456789012345678, "", "12", ["general"], [1], {}]) {
+			expect(set(bad)).toMatchObject({ status: 400 });
 		}
+	});
+
+	test("one id, as dashboards sent it before, is a list of one", () => {
+		expect(set(A)).toEqual({ next: { alwaysOnChannel: [A] } });
+	});
+
+	test("one stored before there could be several still works", () => {
+		const old = { alwaysOnChannel: A } as unknown as StoredLevel;
+		expect(storedValue("alwaysOnChannel", old)).toEqual([A]);
+		expect(resolveServerValue("alwaysOnChannel", {}, old)).toEqual([A]);
+		expect(resolveServerValue("alwaysOnChannel", {}, {})).toBeUndefined();
 	});
 
 	test("is one server's own: never set for every server", () => {

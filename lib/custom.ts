@@ -47,6 +47,7 @@ import { prefetch } from "./voice/stream";
 import { Language } from "./interaction";
 import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHistory";
 import { topUpRadio } from "./voice/suggest";
+import { helperKeepsRadio } from "./voice/alwaysOnSetting";
 import { announceBanned, songBanFor, songFacts } from "./songBan";
 import { announceRefused, cachedVerdict, reviewAfterStart, reviewSongOf, reviewSongOfUrl } from "./aiReview";
 import { announceLimited, countPlay, limitHit, prejudgeTopics } from "./playLimit";
@@ -504,7 +505,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 	reset() {
 		this.generation++;
-		if (this.queueId === 1 && !this.helper) clearRadioPicks(this.guildId);
+		if (this.queueId === 1) clearRadioPicks(this.voiceKey);
 		this.pauseCounter = 0;
 		this.pauseTimestamp = 0;
 
@@ -579,9 +580,14 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.beforeStart = null;
 		if (this.queueId !== 1) return choices;
 		if (serverValue(this.guildId, "autoSkip")) choices.autoSkipSegment = true;
-		// Radio stays with the main bot; a helper's player is reset with this too
-		// 24/7 mode keeps the radio going, so it starts on there too
-		if ((serverValue(this.guildId, "radio") || serverValue(this.guildId, "alwaysOn")) && !this.helper) {
+		// Radio stays with the main bot, except on a helper that keeps a 24/7
+		// channel; a helper's player is reset with this too. 24/7 mode keeps the
+		// radio going, so it starts on there.
+		if (
+			this.helper
+				? helperKeepsRadio(this)
+				: serverValue(this.guildId, "radio") || serverValue(this.guildId, "alwaysOn")
+		) {
 			choices.autoSuggest = true;
 		}
 		// Loop repeats a song, and there is none yet: it goes on with the first.
@@ -759,7 +765,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		// A radio pick refused again before anything played (24/7 mode retries
 		// every few minutes): each song is logged and announced once a streak,
 		// not each try; a different refused song is still logged
-		const radioPick = isRadioPick(this.guildId, resource.url);
+		const radioPick = isRadioPick(this.voiceKey, resource.url);
 		const repeat = radioPick && this.radioRefusalNoted.has(resource.url);
 		if (repeat) announce = false;
 		const notice = banned
@@ -1201,7 +1207,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	private appendIndex(insertIndex: number | undefined) {
 		if (insertIndex !== undefined) return insertIndex;
 		const last = this.queue.at(-1);
-		if (last && this.queueId === 1 && isRadioPick(this.guildId, last.url))
+		if (last && this.queueId === 1 && isRadioPick(this.voiceKey, last.url))
 			return this.queue.length - 1;
 		return undefined;
 	}

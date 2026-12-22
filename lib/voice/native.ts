@@ -697,8 +697,12 @@ function onFinished(player: CustomAudioPlayer | null, trackId: string) {
 	player.signalIdle();
 }
 
-/** What a helper's player is told when its helper leaves on its own. */
-export type HelperLeft = (player: CustomAudioPlayer, reason: string) => void;
+/** Told when a helper leaves a channel on its own, with its player if it had one. */
+export type HelperLeft = (
+	seat: { guildId: string; channelId: string },
+	reason: string,
+	player: CustomAudioPlayer | null,
+) => void;
 
 /**
  * Route the fleet's reports into the helpers' players, the way
@@ -735,11 +739,10 @@ export function bindHelperVoice(
 		// Our own leave: the connection and player are already gone.
 		if (reason === "asked") return;
 		const key = helperKey(guildId, botId);
+		const connection = connections.get(key);
 		connections.delete(key);
 		const player = dropHelperPlayer(key);
-		if (player) {
-			log.info(`Helper ${botId} left voice: ${reason}`, { guild: guildId });
-			onLeft(player, reason);
-		}
+		if (player) log.info(`Helper ${botId} left voice: ${reason}`, { guild: guildId });
+		if (connection) onLeft({ guildId, channelId: connection.channelId }, reason, player);
 	});
 }

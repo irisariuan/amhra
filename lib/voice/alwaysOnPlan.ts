@@ -1,17 +1,19 @@
 /**
- * 24/7 mode: when the bot stays in voice, when it goes back to its channel,
+ * 24/7 mode: when a bot stays in voice, when it goes back to its channel,
  * and when it starts the radio by itself.
  *
  * A server turns it on in the dashboard (lib/serverSettingPlan.ts, `alwaysOn`)
- * and may pick a channel for it (`alwaysOnChannel`). The rules:
+ * and may pick channels for it (`alwaysOnChannel`), as many as it has bots:
+ * the main bot and the helpers added to it. The rules:
  *
- *   - In the 24/7 channel, or anywhere when no channel is picked, the bot
- *     never leaves for being idle or alone.
- *   - Somewhere else, the normal leave rules apply, and once it has left it
- *     goes back to the 24/7 channel.
- *   - It also goes there when the mode is switched on, when the channel is
- *     changed, and when the bot starts. Someone who sends it away with /leave
- *     or Discord's Disconnect is obeyed: it stays out until one of those.
+ *   - A bot in a 24/7 channel never leaves for being idle or alone. With no
+ *     channel picked, that is the main bot, anywhere.
+ *   - Somewhere else, the normal leave rules apply, and once the main bot has
+ *     left it goes back to the 24/7 channel it last held.
+ *   - Each channel gets a bot when the mode is switched on, when the channel is
+ *     added, and when the bot starts: the main bot takes the first if it is
+ *     free, helpers the rest. A bot sent away with /leave, or moved or
+ *     disconnected in Discord, is not replaced until one of those.
  *   - While people are listening and nothing plays, the radio picks a song.
  *     A pause is left alone, and so is a radio a member turned off.
  *
@@ -19,61 +21,85 @@
  * lib/voice/alwaysOn.ts reads the live state and acts on the answer.
  */
 
-/** Whether the bot keeps its seat whatever the leave timers say. */
-export function keepsSeat(on: boolean, channelId: string | null, seatedIn: string | null) {
-	return on && (!channelId || seatedIn === channelId);
+/** Whether the main bot keeps its seat whatever the leave timers say. */
+export function keepsSeat(on: boolean, channels: string[], seatedIn: string | null) {
+	return on && (!channels.length || (seatedIn !== null && channels.includes(seatedIn)));
 }
 
 export interface SeatState {
 	on: boolean;
-	/** The 24/7 channel, or null for "wherever it is" */
-	channelId: string | null;
-	/** The mode as last seen: the channel, "" for none, or null when it was off */
-	seen: string | null;
-	/** Waiting to go back to the 24/7 channel */
-	pending: boolean;
+	/** The 24/7 channels in the order picked; none for "wherever the main bot is" */
+	channels: string[];
+	/** The channels as last seen, or null when the mode was off */
+	seen: string[] | null;
+	/** Channels waiting for a bot */
+	wanted: string[];
 	/** The main bot has a voice connection in this server */
 	connected: boolean;
+	/** The channel that connection is for */
+	connectedTo: string | null;
 	/** Where Discord shows the main bot seated, connection or not */
 	seatedIn: string | null;
 	/** The seat the last sweep saw with no connection behind it, if any */
 	strandedIn: string | null;
+	/** Channels a helper sits in, or is on its way to */
+	helpersIn: string[];
+	/** Whether the main bot can join and be heard in a channel */
+	reachable: (channelId: string) => boolean;
 }
 
 export interface SeatPlan {
-	seen: string | null;
-	pending: boolean;
-	/** The channel to join now, if any */
+	seen: string[] | null;
+	/** Still waiting for a bot, those in `send` included until a helper is seated */
+	wanted: string[];
+	/** The channel the main bot joins now, if any */
 	join: string | null;
-	/** The mode was just switched on or moved: turn the radio on */
-	arm: boolean;
+	/** The channels to send a helper to now */
+	send: string[];
+	/** Channels just switched on: the radio of a bot already there goes on */
+	arm: string[];
+	/** The same for the main bot, wherever it is */
+	armMain: boolean;
 	/** The seat seen with no connection behind it, carried to the next sweep */
 	strandedIn: string | null;
 }
 
-export function planSeat(state: SeatState): SeatPlan {
-	if (!state.on) return { seen: null, pending: false, join: null, arm: false, strandedIn: null };
-	const now = state.channelId ?? "";
-	const changed = state.seen !== now;
-	const pending = state.pending || changed;
+export function planSeats(state: SeatState): SeatPlan {
+	if (!state.on) {
+		return { seen: null, wanted: [], join: null, send: [], arm: [], armMain: false, strandedIn: null };
+	}
+	const { channels, seen, seatedIn, connected } = state;
+	const added = channels.filter((id) => !seen?.includes(id));
+	const covered = new Set(state.helpersIn);
+	if (connected && state.connectedTo) covered.add(state.connectedTo);
+	const waiting = channels.filter((id) => (state.wanted.includes(id) || added.includes(id)) && !covered.has(id));
+
 	// Seated with no connection behind it (a restart, or a session that
 	// dropped): sit down properly again where it is meant to be.
-	const strandedIn = !state.connected ? state.seatedIn : null;
+	const strandedIn = connected ? null : seatedIn;
 	// Right after /leave or Disconnect, Discord may still show the old seat
 	// until its voice state update arrives: only a seat seen stranded on two
 	// sweeps in a row is sat down in again, so a leave is never undone.
 	const stranded = !!strandedIn && strandedIn === state.strandedIn;
 	let join: string | null = null;
-	if (!state.connected) {
-		if (state.channelId) {
-			// Only when the bot is free: a session in another channel ends
-			// first, under the normal leave rules, and then it comes back.
-			if (pending || (stranded && state.seatedIn === state.channelId)) join = state.channelId;
-		} else if (stranded) {
-			join = state.seatedIn;
-		}
+	// Only when the main bot is free: a session in another channel ends first,
+	// under the normal leave rules. Helpers may take the channels meanwhile.
+	if (!connected) {
+		const open = waiting.filter(state.reachable);
+		if (seatedIn && open.includes(seatedIn)) join = seatedIn;
+		else if (stranded && keepsSeat(true, channels, strandedIn) && !covered.has(strandedIn)) join = strandedIn;
+		else join = open[0] ?? null;
 	}
-	return { seen: now, pending: pending && !join, join, arm: changed, strandedIn: join ? null : strandedIn };
+	const send = waiting.filter((id) => id !== join);
+	return {
+		seen: [...channels],
+		wanted: send,
+		join,
+		send,
+		arm: added,
+		armMain: seen === null || (!channels.length && seen.length > 0),
+		strandedIn: join ? null : strandedIn,
+	};
 }
 
 export interface RadioState {
@@ -125,3 +151,6 @@ export function shouldQuietRadio(state: QuietState) {
 
 /** How long to wait after the radio found nothing to play (no listening history yet). */
 export const RADIO_RETRY_MS = 5 * 60 * 1000;
+
+/** How long to wait before sending a helper again to a channel Discord did not let one into. */
+export const HELPER_RETRY_MS = 5 * 60 * 1000;

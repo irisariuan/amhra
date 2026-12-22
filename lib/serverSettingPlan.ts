@@ -70,8 +70,12 @@ export interface ServerValues {
 	blockAgeRestricted?: boolean;
 	/** 24/7 mode: stay in voice and keep the radio going when nobody queues. */
 	alwaysOn?: boolean;
-	/** The voice channel 24/7 mode stays in; unset, wherever the bot is. */
-	alwaysOnChannel?: string;
+	/**
+	 * The voice channels 24/7 mode keeps, one bot in each; unset, the main bot
+	 * stays wherever it is. A single id is how it was stored before there could
+	 * be several: read it through {@link storedValue}.
+	 */
+	alwaysOnChannel?: string[];
 }
 
 export type ServerSettingKey = keyof ServerValues;
@@ -119,7 +123,7 @@ export function isRoleFlag(flag: unknown): flag is RoleFlag {
 
 interface Spec {
 	/**
-	 * "channel" is one of the server's voice channels, by id; "textChannel" is one
+	 * "channel" is a list of the server's voice channels, by id; "textChannel" is one
 	 * text channel's id, "textChannels" a list of them. All belong to one server.
 	 */
 	type: "boolean" | "integer" | "number" | "enum" | "channel" | "textChannel" | "textChannels";
@@ -330,14 +334,14 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		type: "boolean",
 		chunk: "voice",
 		label: "24/7 mode",
-		description: "Stay in voice and keep the radio playing when nobody queues anything. The leave timers stop applying in the 24/7 channel. Members can still turn the radio off with /radio.",
+		description: "Stay in voice and keep the radio playing when nobody queues anything. The leave timers stop applying in the 24/7 channels. Members can still turn the radio off with /radio.",
 		builtin: false,
 	},
 	alwaysOnChannel: {
 		type: "channel",
 		chunk: "voice",
-		label: "24/7 channel",
-		description: "The voice channel 24/7 mode stays in. The bot goes back to it after a restart, and after it was used somewhere else. Unset, it stays wherever it is.",
+		label: "24/7 channels",
+		description: "The voice channels 24/7 mode stays in, one bot in each: up to the helper bots in this server plus the main bot. The bots go back to them after a restart. Unset, the main bot stays wherever it is.",
 	},
 };
 
@@ -364,6 +368,16 @@ export function baseValue(key: ServerSettingKey, setting: Record<string, unknown
 	return (fromSetting ?? spec.builtin) as ServerValues[typeof key];
 }
 
+/**
+ * What one level chose for a setting, in the shape it has now: a 24/7 channel
+ * from before there could be several is a list of one.
+ */
+export function storedValue<K extends ServerSettingKey>(key: K, level: StoredLevel): ServerValues[K] {
+	const value: unknown = level[key];
+	if (SERVER_SETTINGS[key].type === "channel" && typeof value === "string") return [value] as ServerValues[K];
+	return value as ServerValues[K];
+}
+
 /** Whether a web admin locked `key`, for every server or for this one. */
 export function isLocked(key: ServerSettingKey, global: StoredLevel, server: StoredLevel = {}) {
 	return !!global.locked?.includes(key) || !!server.locked?.includes(key);
@@ -379,9 +393,9 @@ export function resolveServerValue<K extends ServerSettingKey>(
 	server: StoredLevel,
 	setting: Record<string, unknown> = {},
 ): ServerValues[K] {
-	const fallback = (global[key] ?? baseValue(key, setting)) as ServerValues[K];
+	const fallback = (storedValue(key, global) ?? baseValue(key, setting)) as ServerValues[K];
 	if (global.locked?.includes(key)) return fallback;
-	return (server[key] ?? fallback) as ServerValues[K];
+	return (storedValue(key, server) ?? fallback) as ServerValues[K];
 }
 
 /**
@@ -445,7 +459,9 @@ export function parseServerValue(key: ServerSettingKey, value: unknown) {
 	const spec = SERVER_SETTINGS[key];
 	if (spec.type === "boolean") return typeof value === "boolean" ? value : undefined;
 	if (spec.type === "textChannel") return typeof value === "string" && SNOWFLAKE.test(value) ? value : undefined;
-	if (spec.type === "textChannels") {
+	if (spec.type === "textChannels" || spec.type === "channel") {
+		// A dashboard from before there could be several 24/7 channels sends one id
+		if (spec.type === "channel" && typeof value === "string") value = [value];
 		if (!Array.isArray(value) || value.length > MAX_CHANNELS) return undefined;
 		if (!value.every((id) => typeof id === "string" && SNOWFLAKE.test(id))) return undefined;
 		return [...new Set(value as string[])];
@@ -453,7 +469,6 @@ export function parseServerValue(key: ServerSettingKey, value: unknown) {
 	if (spec.type === "enum") {
 		return typeof value === "string" && spec.options?.includes(value) ? value : undefined;
 	}
-	if (spec.type === "channel") return typeof value === "string" && SNOWFLAKE.test(value) ? value : undefined;
 	if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
 	if (spec.type === "integer" && !Number.isInteger(value)) return undefined;
 	if (spec.min !== undefined && value < spec.min) return undefined;
@@ -481,7 +496,7 @@ export interface ServerPatch {
 /** A Discord id: digits only. Keeps anything else out of the stored lists. */
 const SNOWFLAKE = /^\d{5,25}$/;
 
-/** The most music channels a server may choose. */
+/** The most channels one setting may list. */
 export const MAX_CHANNELS = 25;
 
 /**

@@ -205,9 +205,15 @@ export class Fleet extends EventEmitter {
 		return this.seated.has(`${guildId}:${botId}`);
 	}
 
-	/** Whether any helper is seated anywhere: restarting now would cut it off. */
-	busy(): boolean {
-		return this.bots.some((bot) => bot.seats.length > 0) || this.joins.size > 0;
+	/**
+	 * Whether any helper is seated anywhere: restarting now would cut it off.
+	 * A seat `resting` names does not count: a 24/7 channel with nobody in it.
+	 */
+	busy(resting: (guildId: string, channelId: string) => boolean = () => false): boolean {
+		return (
+			this.bots.some((bot) => bot.seats.some((seat) => !resting(seat.guildId, seat.channelId))) ||
+			this.joins.size > 0
+		);
 	}
 
 	/** Whether some helper could be sent to this server now. */
@@ -441,13 +447,13 @@ export function stopFleet() {
  * Restart the fleet on a newer build once no helper is playing. Called from
  * the upgrade sweep: the main bot's own binary moves per server, but a
  * helper's music lives in the fleet's process, so it moves when they are all
- * quiet. A maintenance window restarts the whole bot, fleet included.
+ * quiet (`resting` as in {@link Fleet.busy}). A maintenance window restarts the whole bot, fleet included.
  */
-export function sweepFleetUpgrade() {
+export function sweepFleetUpgrade(resting?: (guildId: string, channelId: string) => boolean) {
 	const running = shared;
 	if (!running?.running || !running.binary) return;
 	const latest = fleetBin.path();
-	if (latest === running.binary || !existsSync(latest) || running.busy()) return;
+	if (latest === running.binary || !existsSync(latest) || running.busy(resting)) return;
 	log.info(`No helper is playing: moving the helper fleet to ${latest}`);
 	running.restart();
 }

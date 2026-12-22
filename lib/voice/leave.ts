@@ -11,7 +11,7 @@ import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
 import { helperConnections } from "./native";
 import { helperPlayers } from "../fleet/players";
-import { quietRadio, returnAfterLeave, staysInVoice, sweepAlwaysOn } from "./alwaysOn";
+import { helperStays, quietRadio, returnAfterLeave, staysInVoice, sweepAlwaysOn } from "./alwaysOn";
 
 const log = logger("voice");
 
@@ -152,6 +152,11 @@ function sweepHelpers(client: CustomClient, now: number) {
 			} else {
 				bareHelpers.set(connection.key, { idleSince: plan.idleSince, aloneSince: plan.aloneSince });
 			}
+			continue;
+		}
+		if (helperStays(connection)) {
+			// A 24/7 channel left alone: the helper stays, without the radio
+			if (player) quietRadio(player);
 			continue;
 		}
 		log.info(`Helper leaving channel ${connection.channelId}: ${plan.reason}`, { guild: connection.guildId });

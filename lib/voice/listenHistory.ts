@@ -85,27 +85,27 @@ const current = new Map<
 	string,
 	{ id: string; at: number; durationSec: number; listeners: string[] }
 >();
-/** Tracks each guild's radio queued, by video id, until they start. */
+/** Tracks each bot's radio queued, by the player's `voiceKey` and video id, until they start. */
 const radioPicks = new Map<string, Set<string>>();
 
 /** Note that the radio queued this, so its play counts as the radio's. */
-export function markRadioPick(guildId: string, url: string) {
+export function markRadioPick(key: string, url: string) {
 	const id = getYouTubeVideoId(url);
 	if (!id) return;
-	const picks = radioPicks.get(guildId) ?? new Set<string>();
+	const picks = radioPicks.get(key) ?? new Set<string>();
 	picks.add(id);
-	radioPicks.set(guildId, picks);
+	radioPicks.set(key, picks);
 }
 
 /** The queue was cleared: what the radio had queued is gone with it. */
-export function clearRadioPicks(guildId: string) {
-	radioPicks.delete(guildId);
+export function clearRadioPicks(key: string) {
+	radioPicks.delete(key);
 }
 
-/** Whether a track the radio queued is still waiting in the guild's queue. */
-export function isRadioPick(guildId: string, url: string) {
+/** Whether a track the radio queued is still waiting in this bot's queue. */
+export function isRadioPick(key: string, url: string) {
 	const id = getYouTubeVideoId(url);
-	return !!id && !!radioPicks.get(guildId)?.has(id);
+	return !!id && !!radioPicks.get(key)?.has(id);
 }
 
 /**
@@ -123,7 +123,7 @@ export function recordListen(
 	const id = getYouTubeVideoId(track.url);
 	if (!id) return;
 	listeners = listeners.filter((user) => allows(user, "listenHistory"));
-	const picks = radioPicks.get(guildId);
+	const picks = radioPicks.get(playing);
 	const event: ListenEvent = {
 		id,
 		title: track.title,
