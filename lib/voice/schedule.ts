@@ -18,9 +18,9 @@ import { type Upcoming, upcomingFrom } from "../premiere";
 import { event } from "../server/event";
 import { getYouTubeVideoId } from "../youtube";
 import {
+	connectionAt,
 	createResource,
 	getAudioPlayer,
-	getConnection,
 	getVideoInfo,
 	queueAt,
 } from "./core";
@@ -158,9 +158,9 @@ export function schedulesFrom(guild: Guild, channelId: string | null): Scheduled
 		.sort((a, b) => a.at - b.at);
 }
 
-/** The main bot's, which is the one the dashboard's player page controls. */
-export function publicSchedules(guildId: string): PublicScheduledPlay[] {
-	return armedFor(guildId).map(({ entry, starting }) => ({
+/** Those of the bot named `key`, for its page on the dashboard. */
+export function publicSchedules(key: string): PublicScheduledPlay[] {
+	return armedFor(key).map(({ entry, starting }) => ({
 		id: entry.id,
 		url: entry.url,
 		title: entry.title,
@@ -385,7 +385,7 @@ async function queueInstead(entry: ScheduledPlay) {
 async function fire(armed: Armed) {
 	const { entry } = armed;
 	const client = boundClient;
-	const connection = connectionOf(entry);
+	const connection = connectionAt(entry.voiceKey);
 	if (!client || !connection) {
 		remove(entry.id);
 		await settle(armed, text(entry, "schedule_failed"));
@@ -424,12 +424,6 @@ async function fire(armed: Armed) {
 		await player.skipCurrentSegment();
 		await sendSkipMessage(player);
 	}
-}
-
-/** The voice connection of the bot an entry plays on, if it is still in voice. */
-function connectionOf({ guildId, voiceKey }: Pick<ScheduledPlay, "guildId" | "voiceKey">) {
-	if (helperOfKey(voiceKey)) return connectionByKey(voiceKey);
-	return withoutVoiceScope(() => getConnection(guildId));
 }
 
 /** The queue an entry cuts in on, if it is there. */

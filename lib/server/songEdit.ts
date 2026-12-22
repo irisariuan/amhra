@@ -4,9 +4,11 @@ import { languageText } from "../language";
 import { logger } from "../log/logger";
 import {
 	createResource,
-	getConnection,
+	connectionAt,
 	destroyAudioPlayer,
 	pauseAll,
+	queueAt,
+	serverQueues,
 	timeFormat,
 	unpauseAll,
 } from "../voice/core";
@@ -34,7 +36,7 @@ import { firstMatch, queueRestOfLink, serverLinkRules } from "../voice/musicLink
 import { addAllowance, addLimitsApply, cappedVolume, noteAdded, tooLongHere } from "../moderation";
 import { modLog } from "../modLog";
 import { carryOwners } from "../moderationPlan";
-import { serverQueues } from "../voice/core";
+import { keyOf } from "../voice/native";
 
 const log = logger("player");
 
@@ -137,7 +139,8 @@ async function editSong(
 ): Promise<number | SongEditRefusal> {
 	const action = data.action;
 	const guildId = data.guildId;
-	const player = client.player.get(guildId);
+	const key = keyOf(data);
+	const player = queueAt(client, key);
 	if (!player) {
 		log.debug("Dashboard action with no player", { guild: guildId });
 		return 400;
@@ -212,6 +215,7 @@ async function editSong(
 				if (upcoming) {
 					const result = await requestSchedule({
 						guildId,
+						voiceKey: key,
 						url: data.detail.url,
 						at: null,
 						channelId: player.channel?.id ?? null,
@@ -386,8 +390,9 @@ async function editSong(
 		}
 		case SongEditType.Quit: {
 			player.stop();
-			getConnection(guildId)?.destroy();
-			destroyAudioPlayer(client, guildId);
+			// A helper's player goes with its connection
+			connectionAt(key)?.destroy();
+			if (!player.helper) destroyAudioPlayer(client, guildId);
 			break;
 		}
 		case SongEditType.Unmute: {
@@ -484,7 +489,7 @@ async function editSong(
 		case SongEditType.AddMixSong: {
 			// Only the sidecar can play two things at once
 			if (!player.native) return 501;
-			if (!getConnection(guildId)) return 409;
+			if (!connectionAt(key)) return 409;
 			const { url, index, volume, gapMs, loop } = data.detail;
 			let track: CustomAudioPlayer | undefined;
 			if (data.detail.track !== undefined) {
@@ -518,7 +523,7 @@ async function editSong(
 		}
 		case SongEditType.MoveMixSong: {
 			if (!player.native) return 501;
-			const status = await moveMixSong(guildId, player, data.detail);
+			const status = await moveMixSong(player, data.detail);
 			if (status !== 200) return status;
 			break;
 		}
@@ -563,7 +568,6 @@ type MoveDetail = Extract<SongEditRequest, { action: SongEditType.MoveMixSong }>
  * that fails leaves everything as it was.
  */
 async function moveMixSong(
-	guildId: string,
 	player: CustomAudioPlayer,
 	{ from, to, url }: MoveDetail,
 ): Promise<number> {
@@ -587,7 +591,7 @@ async function moveMixSong(
 	}
 	if (!target) return 404;
 	// Queues past the first play in the sidecar's voice session
-	if (target !== player && !getConnection(guildId)) return 409;
+	if (target !== player && !connectionAt(player.voiceKey)) return 409;
 	if (!moveSong(source, at, target, to.index ?? target.queue.length, to.gapMs)) return 422;
 	return 200;
 }

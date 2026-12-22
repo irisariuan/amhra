@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import bodyParser from "body-parser";
 import { z } from "zod";
-import type { CustomClient } from "../custom";
+import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { Permission } from "../db/account";
 import { fleetBin, helperInvite, runningFleet } from "../fleet/fleet";
 import {
@@ -21,6 +21,7 @@ import { hasSecret } from "../secrets";
 import { helperConnections, helperKey, nativeVoiceActive } from "../voice/native";
 import { auth, getRequestAccount } from "./auth";
 import { forgetHelperPresence } from "./botProfileRoutes";
+import { playerId, type PlayerRef } from "./playerPlan";
 
 const log = logger("dashboard");
 
@@ -169,26 +170,32 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 }
 
 /**
- * The helpers playing in one server, for its player page: which bot, which
- * channel, and what it is playing. The page controls the main bot; these are
- * shown beside it.
+ * The other bots in voice in a player's server, for its page: which bot, which
+ * channel, and what it is playing. The main bot's page is told of the helpers;
+ * a helper's of the main bot too.
  */
-export function helpersIn(client: CustomClient, guildId: string) {
+export function botsBeside(client: CustomClient, { guildId, helperId }: PlayerRef) {
 	const status = new Map((runningFleet()?.status() ?? []).map((bot) => [bot.id, bot]));
 	const guild = client.guilds.cache.get(guildId);
-	return helperConnections()
-		.filter((connection) => connection.guildId === guildId && connection.helper)
-		.map((connection) => {
-			const botId = connection.helper?.botId ?? "";
-			const player = helperPlayers.get(connection.key);
-			return {
-				botId,
-				name: status.get(botId)?.username ?? null,
-				channelId: connection.channelId,
-				channelName: guild?.channels.cache.get(connection.channelId)?.name ?? null,
-				nowPlaying: player?.nowPlaying?.title ?? null,
-				nowPlayingUrl: player?.nowPlaying?.url ?? null,
-				queueLength: player?.queue.length ?? 0,
-			};
-		});
+	const beside = (id: string | undefined, name: string | null, channelId: string, player?: CustomAudioPlayer) => ({
+		playerId: playerId({ guildId, helperId: id }),
+		botId: id ?? client.user?.id ?? "",
+		name,
+		channelId,
+		channelName: guild?.channels.cache.get(channelId)?.name ?? null,
+		nowPlaying: player?.nowPlaying?.title ?? null,
+		nowPlayingUrl: player?.nowPlaying?.url ?? null,
+		queueLength: player?.queue.length ?? 0,
+	});
+	const main = client.player.get(guildId);
+	const mainChannel = guild?.members.me?.voice.channelId;
+	return [
+		...(helperId && main && mainChannel ? [beside(undefined, client.user?.username ?? null, mainChannel, main)] : []),
+		...helperConnections()
+			.filter(({ guildId: id, helper }) => id === guildId && helper && helper.botId !== helperId)
+			.map(({ helper, channelId, key }) => {
+				const botId = helper?.botId ?? "";
+				return beside(botId, status.get(botId)?.username ?? null, channelId, helperPlayers.get(key));
+			}),
+	];
 }

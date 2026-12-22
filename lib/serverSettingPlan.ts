@@ -111,10 +111,11 @@ export const SERVER_CHUNK_KEYS = Object.keys(SERVER_CHUNKS) as ServerChunk[];
 
 /**
  * What a role can be given in a server: one flag per chunk, to change its
- * settings; "dj", to skip, stop and set the volume when only DJs may; and
+ * settings; "dj", to skip, stop and set the volume when only DJs may;
+ * "players", to open the players of voice channels they are not in; and
  * "roles", to change which roles hold which flags.
  */
-export const ROLE_FLAGS = [...SERVER_CHUNK_KEYS, "dj", "roles"] as const;
+export const ROLE_FLAGS = [...SERVER_CHUNK_KEYS, "dj", "players", "roles"] as const;
 export type RoleFlag = (typeof ROLE_FLAGS)[number];
 
 export function isRoleFlag(flag: unknown): flag is RoleFlag {
@@ -414,11 +415,11 @@ export interface ServerActor {
 export const NO_FLAGS: ReadonlySet<RoleFlag> = new Set();
 
 /**
- * Whether they may change anything at all in the server. The DJ flag alone
- * does not count: it is for the player, and is often given widely.
+ * Whether they may change anything at all in the server. The DJ and players
+ * flags do not count: they are for the player, and are often given widely.
  */
 export function managesServer(actor: ServerActor) {
-	return actor.webAdmin || actor.admin || [...actor.flags].some((flag) => flag !== "dj");
+	return actor.webAdmin || actor.admin || [...actor.flags].some((flag) => flag !== "dj" && flag !== "players");
 }
 
 /** Whether they may change the settings of a chunk, locks aside. */
@@ -433,6 +434,11 @@ export function holdsChunk(actor: ServerActor, chunk: ServerChunk) {
  */
 export function isDj(actor: ServerActor) {
 	return actor.webAdmin || actor.admin || actor.flags.has("dj") || actor.flags.has("moderation");
+}
+
+/** Whether they may open every player of the server on the dashboard, not only the one in their voice channel. */
+export function opensAnyPlayer(actor: ServerActor) {
+	return isDj(actor) || actor.flags.has("players");
 }
 
 /** Whether they may change which roles hold which flags. */
