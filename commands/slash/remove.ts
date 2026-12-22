@@ -1,12 +1,9 @@
 import { SlashCommandBuilder } from "discord.js";
-import { getAudioPlayer, scopedHelper } from "../../lib/voice/core";
-import { helperPlayers } from "../../lib/fleet/players";
-import { helperKey } from "../../lib/voice/native";
+import { callerKey, getAudioPlayer, queueAt } from "../../lib/voice/core";
 import type { Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { indexChoices } from "../../lib/autocompletePlan";
 import { queueOf, queueOption, respondQueues, typingQueue } from "../../lib/voice/queueOption";
-import { findQueue } from "../../lib/voice/queues";
 import { djRefused, guildMemberOf } from "../../lib/moderation";
 
 export default {
@@ -27,17 +24,9 @@ export default {
 		// Looked up directly: getAudioPlayer would also rebind the player's
 		// channel and language, which only a real command should do.
 		const queue = queueOf(interaction) ?? 1;
-		// In a helper's channel, its queue is the one execute removes from
-		const helper = scopedHelper(interaction.guildId)?.helper;
-		const player = !interaction.guildId
-			? undefined
-			: helper
-				? queue === 1
-					? helperPlayers.get(helperKey(interaction.guildId, helper.botId))
-					: undefined
-				: queue === 1
-					? client.player.get(interaction.guildId)
-					: findQueue(interaction.guildId, queue);
+		const player = interaction.guildId
+			? queueAt(client, callerKey(interaction.guildId), queue)
+			: undefined;
 		// Cached titles only: Discord drops an answer that takes over three
 		// seconds, too short to look up every song in a long queue.
 		const labels = (player?.queue ?? []).map(

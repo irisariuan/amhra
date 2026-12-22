@@ -12,6 +12,7 @@ import {
 	type SlashCommandBuilder,
 } from "discord.js";
 import type { CustomClient } from "../custom";
+import { scopeOf, withVoiceScope } from "../fleet/scope";
 import { type Command, Language } from "../interaction";
 import { languageText } from "../language";
 import { logger } from "../log/logger";
@@ -20,6 +21,7 @@ import { userSetting } from "../userSetting";
 import { recogniserLanguage } from "../voice/intent";
 import { type IntentReading, isSpoken, quickIntent, readIntent, writeWithModel } from "../voice/intentModel";
 import { startIntentServer } from "../voice/intentServer";
+import { helperConnectionIn } from "../voice/native";
 import { describePlayback, playbackState } from "../voice/voiceContext";
 import { abandonReply, type Held, heldReplies, voiceInteraction } from "../voice/voiceInteraction";
 import { mentionMemory } from "./mentionMemory";
@@ -200,7 +202,10 @@ async function handle(
 	const working = loadingEmoji();
 	const onSpoken = (said: string) => stream.update(answerText(member, `${said} ${working}`, shownIn));
 	try {
-		await answer(client, lookup, message, member, channel, text, named, stream, onSpoken);
+		// As a typed command would, it acts on the bot in their voice channel
+		await withVoiceScope(scopeOf({ guildId: message.guildId, member }), () =>
+			answer(client, lookup, message, member, channel, text, named, stream, onSpoken),
+		);
 	} finally {
 		await stream.cancel();
 	}
@@ -226,7 +231,9 @@ async function answer(
 	let read: IntentReading | null = named ? null : quickIntent(text, lang, lookup, answerIn);
 	let chat: string | null = null;
 	if (!read) {
-		const [state, fetched] = await Promise.all([playbackState(client, guildId), recentChat(message)]);
+		const voiceChannel = member.voice.channelId;
+		const helper = voiceChannel ? helperConnectionIn(guildId, voiceChannel) : undefined;
+		const [state, fetched] = await Promise.all([playbackState(client, guildId, { key: helper?.key }), recentChat(message)]);
 		chat = fetched;
 		read = await readIntent(text, lang, lookup, readSetting(), {
 			context: describePlayback(state),

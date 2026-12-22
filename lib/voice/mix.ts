@@ -7,7 +7,7 @@ import { clampGap, clampLeadIn, MAX_QUEUE_LENGTH, MAX_QUEUES } from "./queuePlan
 import { extraQueues, findQueue } from "./queues";
 
 /**
- * The mix: a guild's queues past the first, as `/mix` and the dashboard's
+ * The mix: a bot's queues past the first, as `/mix` and the dashboard's
  * lanes have always shown them. Each is a full player (lib/custom.ts), so
  * these are only the moves the mix offers on top of what any queue can do.
  *
@@ -15,19 +15,19 @@ import { extraQueues, findQueue } from "./queues";
  * queue's number, 2 and up.
  */
 
-/** The guild's mix tracks, in order. */
-export function mixTracks(guildId: string) {
-	return extraQueues(guildId);
+/** The mix tracks of the bot named `key` (its players' `voiceKey`), in order. */
+export function mixTracks(key: string) {
+	return extraQueues(key);
 }
 
 /** The track that is queue `n`. */
-export function trackAt(guildId: string, n: number): CustomAudioPlayer | undefined {
-	return findQueue(guildId, n);
+export function trackAt(key: string, n: number): CustomAudioPlayer | undefined {
+	return findQueue(key, n);
 }
 
 /** A track by its queue number, as the dashboard names it. */
-export function trackById(guildId: string, id: string): CustomAudioPlayer | undefined {
-	return mixTracks(guildId).find((track) => track.sidecarQueue === id);
+export function trackById(key: string, id: string): CustomAudioPlayer | undefined {
+	return mixTracks(key).find((track) => track.sidecarQueue === id);
 }
 
 /** Percent, as the user typed it. */
@@ -64,17 +64,18 @@ export interface TrackOptions {
 }
 
 /**
- * A new, empty track, as queue `number` or the lowest free one. Null when
- * that number is taken, or the guild already has every queue it may.
+ * A new, empty track mixed in over `main`, as queue `number` or the lowest
+ * free one. Null when that number is taken, or the bot already has every queue
+ * it may.
  */
 export function addTrack(
-	guildId: string,
+	main: CustomAudioPlayer,
 	channel: Channel | null,
 	options: TrackOptions = {},
 	number?: number,
 ) {
 	return createQueue(
-		guildId,
+		main,
 		channel,
 		{ ...options, volume: options.volume === undefined ? undefined : options.volume / 100 },
 		number,
@@ -89,11 +90,12 @@ export type QueueOnTrackResult =
  * Queue a video on a track, or on a new one made for it with `options`.
  *
  * Shared by `/mix add` and the dashboard, which differ only in how they find
- * the URL and how they report the outcome. The caller is responsible for the
+ * the URL and how they report the outcome. `main` is queue 1 of the bot whose
+ * mix it is. The caller is responsible for the
  * bot being in voice: this only needs the sidecar to know the guild.
  */
 export async function queueOnTrack(
-	guildId: string,
+	main: CustomAudioPlayer,
 	url: string,
 	{
 		track,
@@ -120,7 +122,7 @@ export async function queueOnTrack(
 ): Promise<QueueOnTrackResult> {
 	// Checked before the lookup as well as after, so a full mix does not cost
 	// one it will then refuse.
-	if (!track && isFull(guildId)) return { error: "full" };
+	if (!track && isFull(main.voiceKey)) return { error: "full" };
 	const song = await resolveSong(url, startMs, gapBeforeMs);
 	if (!song) return { error: "not_found" };
 
@@ -130,7 +132,7 @@ export async function queueOnTrack(
 		// Removed while the lookup ran
 		if (target.closed) return { error: "not_found" };
 	} else {
-		const added = addTrack(guildId, channel, options, number);
+		const added = addTrack(main, channel, options, number);
 		if (!added) return { error: "full" };
 		target = added;
 		created = true;
@@ -140,9 +142,9 @@ export async function queueOnTrack(
 	return { track: target, song, created };
 }
 
-/** Whether the guild has every queue it may. Queue 1 is never a mix track. */
-export function isFull(guildId: string) {
-	return mixTracks(guildId).length >= MAX_QUEUES - 1;
+/** Whether the bot named `key` has every queue it may. Queue 1 is never a mix track. */
+export function isFull(key: string) {
+	return mixTracks(key).length >= MAX_QUEUES - 1;
 }
 
 /**

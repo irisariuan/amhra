@@ -8,6 +8,8 @@ import {
 	type VoiceState,
 } from "discord.js";
 import type { CustomClient } from "../custom";
+import { onHelperGone } from "../fleet/players";
+import { withoutVoiceScope, withVoiceScope } from "../fleet/scope";
 import { Language } from "../interaction";
 import { languageText } from "../language";
 import { logger } from "../log/logger";
@@ -19,15 +21,16 @@ import {
 	getAudioPlayer,
 	getConnection,
 	getVideoInfo,
+	queueAt,
 } from "./core";
-import { findQueue } from "./queues";
+import { connectionByKey, helperOfKey } from "./native";
 import { sendSkipMessage } from "./segment";
 import { fireTime, planTimer } from "./schedulePlan";
 
 const log = logger("player");
 
 /**
- * Videos set to cut in at a given time, per guild.
+ * Videos set to cut in at a given time, per bot: the main one's or a helper's.
  *
  * Ten seconds before the time, the channel is asked whether to let it happen —
  * "don't cut in" drops it, "play next instead" queues it behind the current
@@ -36,13 +39,15 @@ const log = logger("player");
  *
  * A schedule belongs to the bot's seat in voice. The leave sweep holds the bot
  * in its channel while anything is pending, and the bot leaving — for whatever
- * reason — clears the guild's schedules. That is also why nothing here is
+ * reason — clears its schedules. That is also why nothing here is
  * persisted: a restart drops the bot out of voice, which would clear them.
  */
 
 export interface ScheduledPlay {
 	id: string;
 	guildId: string;
+	/** The bot it plays on, by its players' `voiceKey`: the guild for the main bot */
+	voiceKey: string;
 	url: string;
 	title: string;
 	/** When it was asked to cut in, epoch milliseconds */
@@ -108,6 +113,7 @@ export type ScheduleOutcome = "cancelled" | "queued";
 export function bindSchedules(client: CustomClient) {
 	if (boundClient === client) return;
 	boundClient = client;
+	onHelperGone(clearSchedules);
 	client.on("voiceStateUpdate", (oldState: VoiceState, newState: VoiceState) => {
 		if (newState.id !== client.user?.id) return;
 		// Moving between channels keeps the schedules; only leaving clears them
@@ -117,23 +123,27 @@ export function bindSchedules(client: CustomClient) {
 	});
 }
 
-export function hasSchedule(guildId: string): boolean {
-	for (const { entry } of schedules.values()) {
-		if (entry.guildId === guildId) return true;
-	}
-	return false;
+/** Whether the bot named `key` has anything scheduled. */
+export function hasSchedule(key: string): boolean {
+	return armedFor(key).length > 0;
 }
 
-function armedFor(guildId: string): Armed[] {
+/** Whether any bot in the server has anything scheduled. */
+export function guildHasSchedule(guildId: string): boolean {
+	return Array.from(schedules.values()).some(({ entry }) => entry.guildId === guildId);
+}
+
+function armedFor(key: string): Armed[] {
 	return Array.from(schedules.values())
-		.filter(({ entry }) => entry.guildId === guildId)
+		.filter(({ entry }) => entry.voiceKey === key)
 		.sort((a, b) => a.entry.at - b.entry.at);
 }
 
-export function listSchedules(guildId: string): ScheduledPlay[] {
-	return armedFor(guildId).map(({ entry }) => entry);
+export function listSchedules(key: string): ScheduledPlay[] {
+	return armedFor(key).map(({ entry }) => entry);
 }
 
+/** The main bot's, which is the one the dashboard's player page controls. */
 export function publicSchedules(guildId: string): PublicScheduledPlay[] {
 	return armedFor(guildId).map(({ entry, starting }) => ({
 		id: entry.id,
@@ -212,18 +222,18 @@ export async function respondToSchedule(
 	return true;
 }
 
-/** Drop every schedule in a guild — the bot left voice, so none can play. */
-export function clearSchedules(guildId: string) {
-	for (const armed of armedFor(guildId)) {
+/** Drop every schedule of the bot named `key`: it left voice, so none can play. */
+export function clearSchedules(key: string) {
+	for (const armed of armedFor(key)) {
 		remove(armed.entry.id);
-		log.info(`Cleared schedule for ${armed.entry.url}: left voice`, { guild: guildId });
+		log.info(`Cleared schedule for ${armed.entry.url}: left voice`, { guild: armed.entry.guildId });
 		void settle(armed, text(armed.entry, "schedule_cleared_left"));
 	}
 }
 
 function arm(armed: Armed) {
 	const plan = planTimer(armed.entry.at, armed.entry.warnedAt, Date.now());
-	armed.timer = setTimeout(() => {
+	const due = () => {
 		armed.timer = null;
 		if (schedules.get(armed.entry.id) !== armed) return;
 		switch (plan.action) {
@@ -234,7 +244,10 @@ function arm(armed: Armed) {
 			case "fire":
 				return void fire(armed);
 		}
-	}, plan.delayMs);
+	};
+	// Not in the scope of the /schedule that asked: by then another bot may
+	// be in the channel its caller was in
+	armed.timer = setTimeout(() => withoutVoiceScope(due), plan.delayMs);
 	// A far-off premiere must not hold the process open on its own
 	armed.timer.unref?.();
 }
@@ -333,7 +346,7 @@ async function queueInstead(entry: ScheduledPlay) {
 async function fire(armed: Armed) {
 	const { entry } = armed;
 	const client = boundClient;
-	const connection = getConnection(entry.guildId);
+	const connection = connectionOf(entry);
 	if (!client || !connection) {
 		remove(entry.id);
 		await settle(armed, text(entry, "schedule_failed"));
@@ -374,11 +387,15 @@ async function fire(armed: Armed) {
 	}
 }
 
+/** The voice connection of the bot an entry plays on, if it is still in voice. */
+function connectionOf({ guildId, voiceKey }: Pick<ScheduledPlay, "guildId" | "voiceKey">) {
+	if (helperOfKey(voiceKey)) return connectionByKey(voiceKey);
+	return withoutVoiceScope(() => getConnection(guildId));
+}
+
 /** The queue an entry cuts in on, if it is there. */
 function queueOf(client: CustomClient, entry: ScheduledPlay) {
-	return entry.queue === 1
-		? client.player.get(entry.guildId)
-		: findQueue(entry.guildId, entry.queue);
+	return queueAt(client, entry.voiceKey, entry.queue);
 }
 
 /**
@@ -386,13 +403,17 @@ function queueOf(client: CustomClient, entry: ScheduledPlay) {
  * existing queue keeps its language, which getAudioPlayer would switch.
  */
 function playerFor(client: CustomClient, entry: ScheduledPlay) {
-	return getAudioPlayer(client, entry.guildId, null, entry.language, {
-		createPlayer: true,
-		queue: entry.queue,
-	});
+	const make = () =>
+		getAudioPlayer(client, entry.guildId, null, entry.language, {
+			createPlayer: true,
+			queue: entry.queue,
+		});
+	if (!helperOfKey(entry.voiceKey)) return withoutVoiceScope(make);
+	const seat = connectionByKey(entry.voiceKey);
+	return seat ? withVoiceScope({ guildId: entry.guildId, channelId: seat.channelId }, make) : null;
 }
 
-export type ScheduleRequestError = "not_found" | "need_time" | "past";
+export type ScheduleRequestError = "not_found" | "need_time" | "past" | "left";
 
 /**
  * The premiere a link points at, or null if it plays like any other video.
@@ -422,6 +443,8 @@ export async function findUpcoming(url: string): Promise<Upcoming | null> {
  */
 export async function requestSchedule(request: {
 	guildId: string;
+	/** The bot to play it on, by its players' `voiceKey`; the main bot if left out */
+	voiceKey?: string;
 	url: string;
 	at: number | null;
 	channelId: string | null;
@@ -443,9 +466,13 @@ export async function requestSchedule(request: {
 	const at = request.at ?? upcoming?.startsAt ?? null;
 	if (at === null) return { error: "need_time" };
 	if (at <= Date.now()) return { error: "past" };
+	const voiceKey = request.voiceKey ?? request.guildId;
+	// The helper left while the video was looked up, and its schedules went with it
+	if (helperOfKey(voiceKey) && !connectionByKey(voiceKey)) return { error: "left" };
 	return {
 		entry: addSchedule({
 			guildId: request.guildId,
+			voiceKey,
 			url: upcoming?.url ?? request.url,
 			title: title ?? request.url,
 			at,

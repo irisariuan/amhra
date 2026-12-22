@@ -1,4 +1,5 @@
 import type { CustomAudioPlayer, CustomClient } from "../custom";
+import { helperPlayers } from "../fleet/players";
 
 /**
  * What the voice command model is told about the bot as it stands: what is
@@ -145,17 +146,17 @@ export async function playbackState(
 	{
 		within = RESOLVE_WITHIN_MS,
 		lookup = lookUp,
-		mixOf = async (guildId: string) => (await import("./queues.js")).extraQueues(guildId),
-		playerOf = (guildId: string) => client.player.get(guildId),
+		key = guildId,
+		mixOf = async (key: string) => (await import("./queues.js")).extraQueues(key),
 	}: {
 		within?: number;
 		lookup?: Lookup;
-		mixOf?: (guildId: string) => Promise<readonly CustomAudioPlayer[] | undefined>;
-		/** Whose player it is: a helper's, when the command was said to one. */
-		playerOf?: (guildId: string) => CustomAudioPlayer | undefined;
+		/** Whose player it is, by its `voiceKey`: a helper's, when the command is for one. */
+		key?: string;
+		mixOf?: (key: string) => Promise<readonly CustomAudioPlayer[] | undefined>;
 	} = {},
 ): Promise<PlaybackState | null> {
-	const player: CustomAudioPlayer | undefined = playerOf(guildId);
+	const player: CustomAudioPlayer | undefined = key === guildId ? client.player.get(guildId) : helperPlayers.get(key);
 	if (!player) return null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<null>((done) => {
@@ -169,7 +170,7 @@ export async function playbackState(
 			})),
 		);
 		const current = player.isPlaying ? player.nowPlaying : null;
-		const mix = await mixOf(guildId);
+		const mix = await mixOf(key);
 		return {
 			nowPlaying: current
 				? {

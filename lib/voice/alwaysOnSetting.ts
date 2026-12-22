@@ -9,11 +9,8 @@ export function alwaysOnSetting(guildId: string): { on: boolean; channels: strin
 	return { on, channels: on ? (serverValue(guildId, "alwaysOnChannel") ?? []) : [] };
 }
 
-/**
- * Whether this helper's player may run the radio: only in a 24/7 channel.
- * Anywhere else radio stays with the main bot.
- */
-export function helperKeepsRadio(player: Pick<CustomAudioPlayer, "guildId" | "voiceKey">): boolean {
+/** Whether this helper's player is in a 24/7 channel, where the radio starts on. */
+export function keeps247Channel(player: Pick<CustomAudioPlayer, "guildId" | "voiceKey">): boolean {
 	const channelId = connectionByKey(player.voiceKey)?.channelId;
 	return !!channelId && alwaysOnSetting(player.guildId).channels.includes(channelId);
 }

@@ -12,9 +12,9 @@ import { knownRefused } from "../aiReview";
 import { limitHit } from "../playLimit";
 import { mayArmModerated } from "../moderation";
 import { gapBefore } from "./queuePlan";
-import { dropExtraQueues, findQueue } from "./queues";
+import { dropExtraQueues, extraQueues, findQueue } from "./queues";
 import { JoinRefused, runningFleet, type HelperSeat } from "../fleet/fleet";
-import { helperPlayers } from "../fleet/players";
+import { helperGone, helperPlayers } from "../fleet/players";
 import { guildListens } from "./voiceSetting";
 import {
 	joinVoiceViaSidecar,
@@ -249,8 +249,13 @@ export class NativeConnection {
 
 const connections = new Map<string, NativeConnection>();
 
-/** Forget a helper's player, silencing its timers. Returns it, if there was one. */
+/**
+ * A helper is out of its channel: forget its player, silencing its timers, its
+ * other queues and what was scheduled on it. Returns the player, if there was one.
+ */
 function dropHelperPlayer(key: string) {
+	dropExtraQueues(key, { send: false });
+	helperGone(key);
 	const player = helperPlayers.get(key);
 	if (!player) return null;
 	helperPlayers.delete(key);
@@ -261,7 +266,7 @@ function dropHelperPlayer(key: string) {
 }
 
 /** The voice channel a queue plays in, on either backend; null if not known. */
-export function voiceChannelOf(player: CustomAudioPlayer): string | null {
+export function voiceChannelOf(player: Pick<CustomAudioPlayer, "guildId" | "voiceKey">): string | null {
 	return (
 		connections.get(player.voiceKey)?.channelId ??
 		getVoiceConnection(player.guildId)?.joinConfig.channelId ??
@@ -714,16 +719,16 @@ export type HelperLeft = (
 
 /**
  * Route the fleet's reports into the helpers' players, the way
- * {@link bindNativeVoice} does for the main bot's sidecar. A helper only has
- * queue 1. `onLeft` hears a helper that left without being asked: moved
- * (helpers stop rather than follow), disconnected, or its process gone.
+ * {@link bindNativeVoice} does for the main bot's sidecar. `onLeft` hears a
+ * helper that left without being asked: moved (helpers stop rather than
+ * follow), disconnected, or its process gone.
  */
 export function bindHelperVoice(
 	fleet: NonNullable<ReturnType<typeof runningFleet>>,
 	onLeft: HelperLeft = () => {},
 ) {
 	const playerFor = (key: string, queueId: string) =>
-		queueId === "1" ? (helperPlayers.get(key) ?? null) : null;
+		(queueId === "1" ? helperPlayers.get(key) : findQueue(key, Number(queueId))) ?? null;
 
 	fleet.on("voice", ({ botId, event }: { botId: string; event: SidecarEvent }) => {
 		if (!("guildId" in event) || !event.guildId) return;
@@ -751,7 +756,9 @@ export function bindHelperVoice(
 		connections.delete(key);
 		// Asked first: dropping the player clears it
 		const had = helperPlayers.get(key);
-		const hadMusic = !!had && (had.isPlaying || had.isPaused || had.wait !== null || had.queue.length > 0);
+		const hadMusic = [...(had ? [had] : []), ...extraQueues(key)].some(
+			(queue) => queue.isPlaying || queue.isPaused || queue.wait !== null || queue.queue.length > 0,
+		);
 		const player = dropHelperPlayer(key);
 		if (player) log.info(`Helper ${botId} left voice: ${reason}`, { guild: guildId });
 		if (connection) onLeft({ guildId, channelId: connection.channelId }, reason, player, hadMusic);

@@ -1,7 +1,7 @@
 import { ChannelType, type VoiceBasedChannel } from "discord.js";
 import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { JoinRefused, runningFleet } from "../fleet/fleet";
-import { helperPlayers } from "../fleet/players";
+import { helperHasLeft, helperPlayers } from "../fleet/players";
 import { withVoiceScope } from "../fleet/scope";
 import { logger } from "../log/logger";
 import {
@@ -313,7 +313,7 @@ export function seatHelper(client: CustomClient, seat: NativeConnection): Custom
 
 /** Whether any queue this bot plays plays, waits out a gap or is paused. */
 function active(player: CustomAudioPlayer) {
-	return [player, ...(player.helper ? [] : extraQueues(player.guildId))].some(
+	return [player, ...extraQueues(player.voiceKey)].some(
 		(queue) => queue.isPaused || queue.isPlaying || queue.wait !== null,
 	);
 }
@@ -341,7 +341,7 @@ export function noteOverdue(seat: NativeConnection, due: boolean) {
  */
 export function helperResting(client: CustomClient, guildId: string, channelId: string) {
 	const seat = helperConnectionIn(guildId, channelId);
-	if (!seat || !helperStays(seat) || listenersAt(client, guildId, channelId) !== 0) return false;
+	if (!seat || !helperStays(seat) || hasSchedule(seat.key) || listenersAt(client, guildId, channelId) !== 0) return false;
 	const player = helperPlayers.get(seat.key);
 	if (!player || (!active(player) && !player.queue.length)) return true;
 	return overdue.has(seat) && player.wait === null && (player.isPaused || !player.isPlaying);
@@ -369,7 +369,7 @@ export function claimHelper(guildId: string, channelId: string) {
  * so far and none queued. People may be in the channel; nothing they hear stops.
  */
 export function helperUnused(seat: NativeConnection) {
-	if (!uncalled.has(seat) || helperStays(seat)) return false;
+	if (!uncalled.has(seat) || helperStays(seat) || hasSchedule(seat.key)) return false;
 	const player = helperPlayers.get(seat.key);
 	return !player || (!player.playCounter && !active(player) && !player.queue.length);
 }
@@ -427,8 +427,7 @@ function startRadio(client: CustomClient, player: CustomAudioPlayer, channelId: 
 	const radio = radioOf(player);
 	const go = shouldStartRadio({
 		active: active(player),
-		// Schedules play on the main bot
-		scheduled: !player.helper && hasSchedule(guildId),
+		scheduled: hasSchedule(player.voiceKey),
 		listeners: listenersAt(client, guildId, channelId),
 		radio: player.customSetting.autoSuggest === true,
 		starting: radio.starting,
@@ -438,8 +437,7 @@ function startRadio(client: CustomClient, player: CustomAudioPlayer, channelId: 
 	if (!go) return;
 	radio.starting = true;
 	// A helper that left has its player dropped, not closed
-	const gone = () =>
-		player.closed || (!!player.helper && helperPlayers.get(player.voiceKey) !== player);
+	const gone = () => player.closed || helperHasLeft(player);
 	void (async () => {
 		try {
 			if (!player.queue.length && !(await topUpRadio(player))) {

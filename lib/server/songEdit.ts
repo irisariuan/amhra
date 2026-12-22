@@ -34,7 +34,7 @@ import { firstMatch, queueRestOfLink, serverLinkRules } from "../voice/musicLink
 import { addAllowance, addLimitsApply, cappedVolume, noteAdded, tooLongHere } from "../moderation";
 import { modLog } from "../modLog";
 import { carryOwners } from "../moderationPlan";
-import { guildQueues } from "../voice/core";
+import { serverQueues } from "../voice/core";
 
 const log = logger("player");
 
@@ -157,7 +157,7 @@ async function editSong(
 	let room = Infinity;
 	if (ADD_ACTIONS.has(action) && !who.dj) {
 		if (who.discordId) {
-			const allowance = addAllowance(guildId, who.discordId, who.dj, guildQueues(client, guildId), player.currentLanguage);
+			const allowance = addAllowance(guildId, who.discordId, who.dj, serverQueues(client, guildId), player.currentLanguage);
 			if ("refusal" in allowance) return refused(429, allowance.why);
 			room = allowance.room;
 		} else if (addLimitsApply(guildId)) {
@@ -437,7 +437,7 @@ async function editSong(
 		}
 		case SongEditType.AddMixTrack: {
 			if (!player.native) return 501;
-			const track = addTrack(guildId, player.channel, {
+			const track = addTrack(player, player.channel, {
 				...data.detail,
 				// Held under the server's cap, as every other volume is
 				volume: data.detail.volume === undefined ? undefined : cappedVolume(guildId, percent(data.detail.volume)),
@@ -485,7 +485,7 @@ async function editSong(
 				track = laneById(player, data.detail.track);
 				if (!track) return 404;
 			}
-			const result = await queueOnTrack(guildId, url, {
+			const result = await queueOnTrack(player, url, {
 				track,
 				index,
 				// Only used for a new queue; held under the server's cap
@@ -573,7 +573,7 @@ async function moveMixSong(
 		// Made in the source's image, so dragging a song out to a lane of its
 		// own does not also reset its volume
 		target =
-			addTrack(guildId, player.channel, {
+			addTrack(player, player.channel, {
 				volume: source === player ? player.mainVolume : Math.round(source.volume * 100),
 				gapMs: source.gapMs,
 			}) ?? undefined;
@@ -588,5 +588,5 @@ async function moveMixSong(
 
 /** A queue by the id the dashboard gives it: "1" is the player itself. */
 function laneById(player: CustomAudioPlayer, id: string) {
-	return id === "1" ? player : trackById(player.guildId, id);
+	return id === "1" ? player : trackById(player.voiceKey, id);
 }

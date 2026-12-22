@@ -1,15 +1,13 @@
 import { type Command } from "../../lib/interaction";
 
-import { MessageFlags, SlashCommandBuilder } from "discord.js";
+import { SlashCommandBuilder } from "discord.js";
 import { languageText } from "../../lib/language";
 import { misc } from "../../lib/misc";
 import { searchYouTube } from "../../lib/youtube";
 import {
 	ensureVoiceConnection,
+	callerKey,
 	getAudioPlayer,
-	getBotVoiceChannel,
-	getConnection,
-	scopedHelper,
 	isPlaylist,
 	isVideo,
 } from "../../lib/voice/core";
@@ -19,6 +17,7 @@ import {
 	requestSchedule,
 	respondToSchedule,
 } from "../../lib/voice/schedule";
+import { botForCaller } from "../../lib/voice/callerBot";
 import { parseScheduleTime } from "../../lib/voice/schedulePlan";
 import { indexChoices } from "../../lib/autocompletePlan";
 import {
@@ -77,7 +76,7 @@ export default {
 			return respondQueues(interaction, client, language, { offerNew: true });
 		// Otherwise it is cancel's "index"
 		const labels = interaction.guildId
-			? listSchedules(interaction.guildId).map(
+			? listSchedules(callerKey(interaction.guildId)).map(
 					(entry) =>
 						entry.title +
 						(entry.premiere ? languageText("schedule_premiere_tag", language) : ""),
@@ -94,7 +93,7 @@ export default {
 		const subcommand = interaction.options.getSubcommand(true);
 
 		if (subcommand === "list") {
-			const entries = listSchedules(guildId);
+			const entries = listSchedules(callerKey(guildId));
 			if (!entries.length)
 				return interaction.reply(languageText("schedule_empty", language));
 			const lines = entries.map((entry, i) =>
@@ -118,7 +117,7 @@ export default {
 
 		if (subcommand === "cancel") {
 			const index = interaction.options.getInteger("index", true);
-			const entry = listSchedules(guildId)[index - 1];
+			const entry = listSchedules(callerKey(guildId))[index - 1];
 			if (
 				!entry ||
 				!(await respondToSchedule(
@@ -149,21 +148,8 @@ export default {
 			return await interaction.reply({
 				content: languageText("user_not_in_voice", language),
 			});
-		const botVoiceChannel = getBotVoiceChannel(interaction.guild, client);
-		if (
-			botVoiceChannel &&
-			getConnection(guildId) &&
-			interaction.member.voice.channel.id !== botVoiceChannel.id
-		) {
-			return await interaction.reply({
-				content: languageText("not_same_voice", language),
-			});
-		}
-		if (scopedHelper(interaction.guild.id))
-			return await interaction.reply({
-				content: languageText("helper_main_only", language),
-				flags: MessageFlags.Ephemeral,
-			});
+		const bot = botForCaller(client, interaction.guild, interaction.member.voice.channel, language);
+		if ("refusal" in bot) return await interaction.reply({ content: bot.refusal });
 
 		const input = interaction.options.getString("search", true);
 		const timeInput = interaction.options.getString("time");
@@ -193,8 +179,13 @@ export default {
 			url = results[0].url;
 		}
 
+		// A helper that comes for this is there first: the schedule is on it
+		if (!(await bot.bring()))
+			return interaction.editReply(languageText("no_free_helper", language));
+
 		const result = await requestSchedule({
 			guildId,
+			voiceKey: callerKey(guildId),
 			url,
 			at,
 			channelId: interaction.channelId,
@@ -207,6 +198,7 @@ export default {
 				not_found: "schedule_not_found_video",
 				need_time: "schedule_need_time",
 				past: "schedule_past_time",
+				left: "not_connected",
 			}[result.error];
 			return interaction.editReply(languageText(key, language));
 		}
