@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type PendingRelease, readDeployState, updateDeployState } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
+import { versionLabel } from "../../lib/version";
 import {
 	StepError,
 	backupDir,
@@ -95,7 +96,7 @@ export async function applyPending(live: string): Promise<string | null> {
 			}
 			throw new StepError(
 				"apply",
-				`the live checkout has commits the release does not (it is at ${before.slice(0, 7)}; ` +
+				`the live checkout has commits the release does not (it is at ${versionLabel(before)}; ` +
 					"run `git status` and `git log` there: a local commit or another branch is checked out)",
 			);
 		}
@@ -105,7 +106,7 @@ export async function applyPending(live: string): Promise<string | null> {
 		await run("apply", "git", ["merge", "--quiet", "--ff-only", pending.sha], live);
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "apply";
-		log(`Applying ${pending.sha.slice(0, 7)} failed: ${(error as Error).message}`);
+		log(`Applying ${versionLabel(pending.sha, pending.tag)} failed: ${(error as Error).message}`);
 		if (swapped) swapIn(backupDir(), live, true);
 		updateDeployState((s) => ({
 			...s,
@@ -133,7 +134,7 @@ export async function applyPending(live: string): Promise<string | null> {
 		nativeStaged: undefined,
 		liveHead: undefined,
 	}));
-	log(`Applied ${pending.sha.slice(0, 7)} (${pending.subject}), was ${ranBefore.slice(0, 7)}`);
+	log(`Applied ${versionLabel(pending.sha, pending.tag)} (${pending.subject}), was ${versionLabel(ranBefore)}`);
 	recordDeployEvent({
 		kind: "applied",
 		sha: pending.sha,
@@ -149,7 +150,7 @@ export async function applyPending(live: string): Promise<string | null> {
  * past it by hand. The old release is not tried again.
  */
 function skipOlder(pending: PendingRelease, head: string): null {
-	log(`${pending.sha.slice(0, 7)} is already in the live checkout (at ${head.slice(0, 7)}); nothing to apply`);
+	log(`${versionLabel(pending.sha, pending.tag)} is already in the live checkout (at ${versionLabel(head)}); nothing to apply`);
 	updateDeployState((s) => ({ ...s, pending: undefined, applyRequested: undefined }));
 	movedByHand(head, pending);
 	return null;
@@ -186,11 +187,11 @@ export function movedByHand(
 			},
 		};
 	});
-	const builtNote = `built code is still from ${built ? built.slice(0, 7) : "an unknown commit"}`;
-	if (moved) log(`The live checkout was moved by hand to ${head.slice(0, 7)}; ${builtNote}`);
+	const builtNote = `built code is still from ${built ? versionLabel(built) : "an unknown commit"}`;
+	if (moved) log(`The live checkout was moved by hand to ${versionLabel(head)}; ${builtNote}`);
 	if (skip && release) {
-		const detail = `the live checkout was pulled past it by hand (to ${head.slice(0, 7)}); ${builtNote}`;
-		log(`Skipped ${release.tag ?? release.sha.slice(0, 7)}: ${detail}`);
+		const detail = `the live checkout was pulled past it by hand (to ${versionLabel(head)}); ${builtNote}`;
+		log(`Skipped ${versionLabel(release.sha, release.tag)}: ${detail}`);
 		recordDeployEvent({
 			kind: "skipped",
 			sha: release.sha,
@@ -228,7 +229,7 @@ export async function rollBack(live: string): Promise<boolean> {
 		liveHead: undefined,
 		failed: { sha: broken, failedAt: new Date().toISOString(), step: "startup" },
 	}));
-	log(`Rolled back from ${broken.slice(0, 7)} to ${previous.slice(0, 7)}`);
+	log(`Rolled back from ${versionLabel(broken)} to ${versionLabel(previous)}`);
 	recordDeployEvent({ kind: "rolled-back", sha: previous, from: broken });
 	return true;
 }

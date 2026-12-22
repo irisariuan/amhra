@@ -1,8 +1,8 @@
 import type { Command } from "../../lib/interaction";
 
 import { SlashCommandBuilder } from "discord.js";
-import { calculateHash } from "../../lib/core";
 import { languageText } from "../../lib/language";
+import { runningSha, versionLabel } from "../../lib/version";
 
 export default {
 	data: new SlashCommandBuilder()
@@ -11,7 +11,7 @@ export default {
 	async execute({ interaction, language }) {
 		await interaction.reply(
 			languageText("current_version", language, {
-				version: `R${await calculateHash("dist/**/*.*")}C${await calculateHash()}`,
+				version: versionLabel(runningSha()),
 			}),
 		);
 	},

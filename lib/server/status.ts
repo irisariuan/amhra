@@ -1,4 +1,3 @@
-import { checkoutSha } from "../checkoutSha";
 import { autoUpgradeEnabled, guildActivity, supervised } from "../autoUpgrade";
 import type { CustomClient } from "../custom";
 import { handPulled, readDeployState } from "../deploy";
@@ -6,6 +5,7 @@ import { troubleSince } from "../log/logger";
 import { type ServerStatus, summariseStatus } from "./statusSummary";
 import { currentWindow, hasUpdate, repeatingWindow } from "../maintenance";
 import { readSetting } from "../setting";
+import { deployBuilds, runningSha } from "../version";
 import { holdFor } from "../upgradePlan";
 import { getFolderSize } from "../voice/cache";
 import { nativeVoiceActive } from "../voice/native";
@@ -100,13 +100,15 @@ export async function collectStatus(client: CustomClient) {
 			startedAt: new Date(startedAt).toISOString(),
 			uptimeMs: now - startedAt,
 			version: {
-				sha: deploy?.applied?.sha ?? checkoutSha(),
+				sha: runningSha(deploy),
 				appliedAt: deploy?.applied?.appliedAt ?? null,
 				previous: deploy?.previous?.sha ?? null,
 				nativeSha: deploy?.native?.sha ?? null,
 				/** Set when the source was pulled by hand past `sha`, whose built code still runs. */
 				handPulled: handPulled(deploy),
 			},
+			/** The release (`build-N`) of each commit named here, so a version always shows both. */
+			builds: deployBuilds(deploy),
 			runtime: typeof Bun !== "undefined" ? `Bun ${Bun.version}` : `Node ${process.version}`,
 			platform: `${process.platform}-${process.arch}`,
 			memory: { rssBytes: memory.rss, heapUsedBytes: memory.heapUsed },
