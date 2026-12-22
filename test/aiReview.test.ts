@@ -31,7 +31,9 @@ import {
 	withOverride,
 	type AiOverride,
 } from "../lib/aiReviewPlan";
+import { CustomAudioPlayer } from "../lib/custom";
 import { GLOBAL_SERVER_ID } from "../lib/guildSetting";
+import { addBan, useSongBanFile } from "../lib/songBan";
 import { provideSetting, readSetting } from "../lib/setting";
 
 describe("switches", () => {
@@ -225,6 +227,7 @@ describe("reviewing with a model", () => {
 				guildId,
 				nowPlaying: resource,
 				isPlaying: true,
+				skipping: false,
 				queue: [],
 				stops: 0,
 				stop() {
@@ -281,6 +284,25 @@ describe("reviewing with a model", () => {
 			await settle();
 			expect(player.stops).toBe(1);
 			expect(recentReviews("1")).toMatchObject([{ videoId: id, title: song.title, allow: false, reason: "explicit" }]);
+		});
+
+		test("a song already being skipped is not stopped, or logged, again", () => {
+			const { player } = playerOn();
+			player.skipping = true;
+			setOverride("1", { videoId: id, allow: false, by: "A", at: 1 });
+			skipNowBlocked([player], "1", id);
+			expect(player.stops).toBe(0);
+		});
+
+		test("a song ban still wins over always allow", () => {
+			useSongBanFile(join(dir, "bans.json"));
+			setOverride("1", { videoId: id, allow: true, by: "A", at: 1 });
+			const player = new CustomAudioPlayer("1");
+			const resource = { url, title: song.title, videoId: id } as Parameters<typeof player.playResource>[0];
+			addBan("1", { kind: "video", videoId: id, until: null } as Parameters<typeof addBan>[1], { by: "A" });
+			expect(player.playResource(resource)).toBe(false);
+			expect(player.lastRefusal).toContain("banned");
+			expect(player.nowPlaying).toBeNull();
 		});
 
 		test("blocking stops it where it plays now, only at that level", () => {

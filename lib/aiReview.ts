@@ -334,12 +334,14 @@ export function announceRefused(player: CustomAudioPlayer, title: string, verdic
 /** How a refused song is noted in the moderation log: one an admin blocked is not the AI's doing. */
 export function refusalEntry(verdict: AiVerdict) {
 	return verdict.override
-		? { kind: "song_banned" as const, fields: { scope: verdict.override } }
+		? { kind: "review_stopped" as const, fields: {} }
 		: { kind: "ai_refused" as const, fields: verdict.reason ? { detail: verdict.reason } : {} };
 }
 
 /** Stop the track playing now, for a verdict against it, and say so. */
 function stopRefused(player: CustomAudioPlayer, playing: Resource, verdict: AiVerdict) {
+	// Already on its way out: it still counts as playing while it fades
+	if (player.skipping) return;
 	const why = verdict.override ? "An admin's block stopped" : "AI review stopped";
 	const reason = verdict.override ? "" : `: ${verdict.reason ?? "no reason given"}`;
 	log.info(`${why} "${playing.title}"${reason}`, { guild: player.guildId });

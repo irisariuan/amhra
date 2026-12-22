@@ -51,7 +51,13 @@ const log = logger("dashboard");
  * apply to every server's review; all take the AiReview flag.
  */
 
-type Access = { view: boolean; allow: boolean; edit: boolean };
+type Access = {
+	view: boolean;
+	allow: boolean;
+	edit: boolean;
+	/** May open the server's moderation log, which the list of recent answers draws on */
+	log: boolean;
+};
 
 const MAX_TEST_TEXT = 300;
 const VIDEO_ID = /^[\w-]{11}$/;
@@ -66,13 +72,14 @@ export function registerAiReviewRoutes(app: Express, client: CustomClient) {
 		const account = getRequestAccount(res);
 		if (!account) return null;
 		const flag = account.type === "web" && hasPermission(account, Permission.AiReview);
-		if (id === "global") return { view: flag, allow: flag, edit: flag };
+		if (id === "global") return { view: flag, allow: flag, edit: flag, log: false };
 		const actor = await serverActorFor(client, res, id);
 		const allowed = isAllowed(aiReviewLevel(id), aiReviewLevel(GLOBAL_SERVER_ID));
 		return {
 			view: flag || (!!actor && managesServer(actor)),
 			allow: flag,
 			edit: flag || (allowed && !!actor && holdsChunk(actor, "playback")),
+			log: !!actor && holdsChunk(actor, "moderation"),
 		};
 	};
 
@@ -96,7 +103,7 @@ export function registerAiReviewRoutes(app: Express, client: CustomClient) {
 			globalOverrides: server ? [] : (global.overrides ?? []).map(({ by: _by, ...rest }) => rest),
 			maxOverrides: MAX_OVERRIDES,
 			// What the AI said lately, to decide otherwise; "global" has no songs of its own
-			recent: server ? [] : recentReviews(id),
+			recent: access.log ? recentReviews(id) : [],
 			canAllow: access.allow,
 			canEdit: access.edit,
 		};
@@ -189,10 +196,12 @@ export function registerAiReviewRoutes(app: Express, client: CustomClient) {
 		const videoId = VIDEO_ID.test(text) ? text : getYouTubeVideoId(text);
 		if (!videoId) return res.status(400).json({ error: "bad-video" });
 		const level = storeId(id);
+		const old = aiReviewLevel(level).overrides?.find((entry) => entry.videoId === videoId);
 		const known =
-			aiReviewLevel(level).overrides?.find((entry) => entry.videoId === videoId)?.title ??
-			(id === "global" ? undefined : recentReviews(id).find((entry) => entry.videoId === videoId)?.title);
+			old?.title ?? (id === "global" ? undefined : recentReviews(id).find((entry) => entry.videoId === videoId)?.title);
 		const title = known ?? (await titleOf(videoId));
+		// Any word of eleven letters looks like a video id: one typed bare has to be a real video
+		if (text === videoId && !title && !old) return res.status(400).json({ error: "bad-video" });
 		const account = getRequestAccount(res);
 		try {
 			const saved = setOverride(level, {

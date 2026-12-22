@@ -57,7 +57,8 @@ Blocking a song stops it where it is playing now. Kept in `data/aiReview.json`, 
 API: `POST /api/servers/:id/ai-review/overrides` (`{ video, allow }`, a link or video id),
 `DELETE /api/servers/:id/ai-review/overrides/:videoId`. The `ai-review` answer carries
 `overrides`, `globalOverrides` and `recent`: the AI's last 30 answers there, from memory,
-plus refused songs from the moderation log.
+plus refused songs from the moderation log. `recent` is empty for
+those who may not open that log.
 
 AI review (and topic limits below) also gets the song's lyrics from LRCLIB when they
 can be found within 5 s, marked to the model as a reference only that may be wrong.

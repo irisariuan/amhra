@@ -922,6 +922,7 @@
 	"MODLOG_REVIEW_ALLOWED": "歌曲設為一律允許（優先於 AI 審查）",
 	"MODLOG_REVIEW_BLOCKED": "歌曲設為一律封鎖（優先於 AI 審查）",
 	"MODLOG_REVIEW_CLEARED": "歌曲改回由 AI 審查決定",
+	"MODLOG_REVIEW_STOPPED": "已擋下設為一律封鎖的歌曲",
 	"MODLOG_PLAY_LIMITED": "達到播放次數上限",
 	"MODLOG_TOO_LONG": "歌曲太長",
 	"MODLOG_AGE_RESTRICTED": "已跳過年齡限制歌曲",

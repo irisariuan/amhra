@@ -208,6 +208,7 @@ export const LOG_KINDS = [
 	"review_allowed",
 	"review_blocked",
 	"review_cleared",
+	"review_stopped",
 	"play_limited",
 	"too_long",
 	"age_restricted",

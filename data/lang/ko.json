@@ -905,6 +905,7 @@
 	"MODLOG_REVIEW_ALLOWED": "곡을 항상 허용으로 설정 (AI 검토보다 우선)",
 	"MODLOG_REVIEW_BLOCKED": "곡을 항상 차단으로 설정 (AI 검토보다 우선)",
 	"MODLOG_REVIEW_CLEARED": "곡 판단을 AI 검토로 되돌림",
+	"MODLOG_REVIEW_STOPPED": "항상 차단으로 설정된 곡을 막음",
 	"MODLOG_PLAY_LIMITED": "재생 횟수 제한 도달",
 	"MODLOG_TOO_LONG": "곡이 너무 김",
 	"MODLOG_AGE_RESTRICTED": "연령 제한 곡 건너뜀",

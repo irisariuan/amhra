@@ -745,6 +745,7 @@
 	"MODLOG_REVIEW_ALLOWED": "Song set to always play (over AI review)",
 	"MODLOG_REVIEW_BLOCKED": "Song set to never play (over AI review)",
 	"MODLOG_REVIEW_CLEARED": "Song handed back to AI review",
+	"MODLOG_REVIEW_STOPPED": "Always-blocked song stopped",
 	"MODLOG_PLAY_LIMITED": "Play limit reached",
 	"MODLOG_TOO_LONG": "Song too long",
 	"MODLOG_AGE_RESTRICTED": "Age-restricted song skipped",
