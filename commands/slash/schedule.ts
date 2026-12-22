@@ -19,6 +19,7 @@ import {
 } from "../../lib/voice/schedule";
 import { botForCaller } from "../../lib/voice/callerBot";
 import { parseScheduleTime } from "../../lib/voice/schedulePlan";
+import { djRefused, guildMemberOf } from "../../lib/moderation";
 import { indexChoices } from "../../lib/autocompletePlan";
 import {
 	queueOf,
@@ -142,6 +143,11 @@ export default {
 					by: interaction.user.displayName,
 				}),
 			);
+		}
+
+		// It cuts in on what plays, as skipping at once does
+		if (djRefused(guildId, guildMemberOf(interaction.guild, interaction.user))) {
+			return interaction.reply({ content: languageText("dj_only_command", language) });
 		}
 
 		// add: the same voice checks as /play, since the bot joins to wait

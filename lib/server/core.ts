@@ -65,7 +65,7 @@ import {
 	SongEditRequestSchema,
 	PersonalSettingUploadSchema,
 } from "./schema";
-import { handleSongInterruption } from "./songEdit";
+import { handleSongInterruption, heldToDjs } from "./songEdit";
 import { dashboardMember, registerModerationRoutes } from "./moderationRoutes";
 import { Language } from "../interaction";
 import { getAccountSetting } from "../db/accountSetting";
@@ -427,13 +427,18 @@ export async function initServer(client: CustomClient) {
 			if (!parsed.success) return res.sendStatus(400);
 			const { url, at, queue } = parsed.data;
 			const { guildId } = requestedPlayer(res);
+			const account = getRequestAccount(res);
+			if (!account) return res.sendStatus(401);
+			// A scheduled song cuts in on what plays, as skipping at once does
+			if (heldToDjs(guildId, await dashboardMember(client, account, guildId))) {
+				return res.status(403).json({ error: "dj-only" });
+			}
 			// Only the sidecar plays more than one queue
 			if (queue !== undefined && queue !== 1 && !nativeVoiceActive()) return res.sendStatus(501);
 			const key = keyOf(requestedPlayer(res));
 			const player = queueAt(client, key);
 			// A schedule waits in the bot's voice seat, so there has to be one
 			if (!player || !connectionAt(key)) return res.sendStatus(409);
-			const account = getRequestAccount(res);
 			const dashboard = languageText(
 				"schedule_from_dashboard",
 				player.currentLanguage,
@@ -444,7 +449,7 @@ export async function initServer(client: CustomClient) {
 				url,
 				at: at ?? null,
 				channelId: player.channel?.id ?? null,
-				createdBy: account?.displayName
+				createdBy: account.displayName
 					? `${account.displayName} (${dashboard})`
 					: dashboard,
 				language: player.currentLanguage,

@@ -213,6 +213,14 @@ export interface Setting {
 	 * checks at start (lib/mention/messageContent.ts).
 	 */
 	MENTION_BY_NAME?: boolean;
+	/**
+	 * After the bot answers someone in chat, also read their next messages in
+	 * that channel for this many seconds, with no tag, name or reply
+	 * (lib/mention/followUps.ts); 60 unless set, 0 for never, and no
+	 * more than the minute the privacy policy promises. Needs what
+	 * MENTION_BY_NAME needs, and only where a server's mentionByName is on.
+	 */
+	MENTION_FOLLOW_UP_SECONDS?: number;
 	/** The fine-tuned wake model; defaults to models/voice/kws-emhara */
 	VOICE_WAKE_MODEL?: string;
 	/** Its wake phrases; defaults to training/wake/keywords.txt */

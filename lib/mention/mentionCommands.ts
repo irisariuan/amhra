@@ -17,7 +17,7 @@ import { type Command, Language } from "../interaction";
 import { languageText } from "../language";
 import { logger } from "../log/logger";
 import { readSetting } from "../setting";
-import { userSetting } from "../userSetting";
+import { setUserSetting, userSetting } from "../userSetting";
 import { recogniserLanguage } from "../voice/intent";
 import { type IntentReading, isSpoken, quickIntent, readIntent, writeWithModel } from "../voice/intentModel";
 import { startIntentServer } from "../voice/intentServer";
@@ -26,7 +26,8 @@ import { describePlayback, playbackState } from "../voice/voiceContext";
 import { abandonReply, type Held, heldReplies, voiceInteraction } from "../voice/voiceInteraction";
 import { mentionMemory } from "./mentionMemory";
 import { allows } from "../privacyChoices";
-import { CHAT_FETCH, type ChatMessage, chatContext } from "./chatContext";
+import { CHAT_FETCH, type ChatMessage, chatContext, repliedTo } from "./chatContext";
+import { FOLLOW_UP_SECONDS, FollowUps, forSomeoneElse, type Outcome as ChatOutcome } from "./followUps";
 import { MAX_REQUEST_CHARS, mayUse, namesBot, RequestLimiter, requestText, typedLanguage } from "./mentionPlan";
 import { type Outcome, replyFrom, replyPrompt, withoutLinks } from "./naturalReply";
 import { ReplyStream } from "./replyStream";
@@ -68,6 +69,12 @@ const log = logger("assistant");
  * other such message gets no answer, not even a ⏳. The model may also answer
  * with an emoji reaction on their message, instead of words or as well.
  *
+ * Under the same switch, once the bot has answered someone, their next
+ * messages in the channel are read the same way for a minute, with no tag,
+ * name or reply (`followUps.ts`); not for anyone whose "follow-ups" privacy
+ * choice is off. For a reply to one of the bot's messages, the model is also
+ * shown that message, however old it is.
+ *
  * When the model answers in words, the reply is shown while it writes them
  * (`replyStream.ts`): sent with the first few words and edited as more come,
  * instead of after the whole answer.
@@ -86,6 +93,20 @@ type Lookup = (name: string) => Command<SlashCommandBuilder> | undefined;
 /** Members' recent requests, by guild, channel and member. */
 const memory = mentionMemory;
 const limiter = new RequestLimiter();
+/** Untagged messages have their own allowance, so chatter never uses up that for tags. */
+const untaggedLimiter = new RequestLimiter();
+/** Whom the bot has just answered, by the same key as {@link memory}. */
+const followUps = new FollowUps(() => (readSetting().MENTION_FOLLOW_UP_SECONDS ?? FOLLOW_UP_SECONDS) * 1000);
+/** Requests being handled now, by the same key; `done` settles when one is. */
+const active = new Map<string, { heard: Heard; done: Promise<void> }>();
+/** Where an untagged message waits for the one before it: one at a time, by the same key. */
+const waiting = new Set<string>();
+
+/**
+ * How a message came to be read: it tags the bot or replies to it, only has
+ * its name in it, or comes just after the bot answered its writer.
+ */
+type Heard = "tagged" | "name" | "followUp";
 
 /** Shown, not pinged; links not unfurled. */
 const QUIET = { allowedMentions: { parse: [], repliedUser: false }, flags: MessageFlags.SuppressEmbeds } as const;
@@ -112,21 +133,49 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	if (serverValue(message.guildId, "mentionCommands") === false) return;
 	// @everyone and role pings are not for the bot; a reply to it is.
 	const tagged = message.mentions.users.has(me.id) || message.mentions.repliedUser?.id === me.id;
-	// The server's switch for hearing the bot's name without a tag
-	const byName = !tagged && serverValue(message.guildId, "mentionByName") === true;
+	// The server's switch for reading messages without a tag
+	const untagged = !tagged && serverValue(message.guildId, "mentionByName") === true;
 	// Without the intent untagged text comes empty, so say why once
-	if (byName && !warnedNoContent && !canReadNames(client)) {
+	if (untagged && !warnedNoContent && !canReadNames(client)) {
 		warnedNoContent = true;
 		log.warn(`Hearing the bot's name is on, but it cannot read plain messages. ${namesUnreadReason(client)?.text}`);
 	}
-	// Named without a tag: only with the model, which decides if it was for the bot.
-	const named =
-		byName &&
-		!!readSetting().VOICE_INTENT_MODEL_URL &&
-		namesBot(message.content, ["Amhra", me.username, message.guild.members.me?.displayName]);
-	if (!tagged && !named) return;
+	// Without a tag: only with the model, which decides if it was for the bot.
+	const readable = untagged && !!readSetting().VOICE_INTENT_MODEL_URL;
+	const named = readable && namesBot(message.content, ["Amhra", me.username, message.guild.members.me?.displayName]);
+	const key = `${message.guildId}:${message.channelId}:${message.author.id}`;
+	const followsUp =
+		readable &&
+		(followUps.isOpen(key) || active.has(key)) &&
+		allows(message.author.id, "voiceMemory") &&
+		toldOfFollowUps(message.author.id) &&
+		!forSomeoneElse({
+			content: message.content,
+			repliesToOther: !!message.reference,
+			tagsAnyone: message.mentions.users.size > 0 || message.mentions.roles.size > 0 || message.mentions.everyone,
+		});
+	if (!tagged && !named && !followsUp) return;
 	const text = requestText(message.content, me.id);
 	if (!text) return;
+	// Sent while the bot was still on their last one: after it, not lost. A
+	// tagged one waits only for untagged ones, which may be mere chatter; for
+	// another tagged one it is turned away with a ⏳ below.
+	if (active.has(key) && !tagged) {
+		if (waiting.has(key)) return;
+		waiting.add(key);
+	}
+	try {
+		for (let last = active.get(key); last && !(tagged && last.heard === "tagged"); last = active.get(key)) await last.done;
+	} finally {
+		if (!tagged) waiting.delete(key);
+	}
+	// Asked again after that wait: the last one may not have been for the bot,
+	// and a switch or their choice may have been turned off meanwhile.
+	if (serverValue(message.guildId, "mentionCommands") === false) return;
+	if (!tagged && serverValue(message.guildId, "mentionByName") !== true) return;
+	const stillOpen = followsUp && followUps.isOpen(key) && allows(message.author.id, "voiceMemory");
+	const heard: Heard | null = tagged ? "tagged" : named ? "name" : stillOpen ? "followUp" : null;
+	if (!heard) return;
 	const channel = message.channel;
 	if (!channel.isSendable()) return;
 	const member = message.member ?? (await message.guild.members.fetch(message.author.id).catch(() => null));
@@ -145,35 +194,68 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	);
 	if (refusal) {
 		if (memberBlockFor(message.guildId, member.id)) logBlockRefused(message.guildId, member.id, "mention");
-		// Untagged chatter that names the bot is let be
-		if (!named) await message.reply({ content: refusal, ...QUIET }).catch(() => {});
+		// Untagged chatter is let be
+		if (heard === "tagged") await message.reply({ content: refusal, ...QUIET }).catch(() => {});
 		return;
 	}
 
 	// Nothing runs for someone who has not agreed to the terms. Tagged, they
-	// are asked to; only named, it may not have been for the bot at all.
+	// are asked to; untagged, it may not have been for the bot at all.
 	if (!isAmhraUser(member.id)) {
-		if (!named) await message.reply({ ...termsGate(language), ...QUIET }).catch(() => {});
+		if (heard === "tagged") await message.reply({ ...termsGate(language), ...QUIET }).catch(() => {});
 		return;
 	}
-	const verdict = limiter.take(message.guildId, member.id);
+	const limits = heard === "tagged" ? limiter : untaggedLimiter;
+	const verdict = limits.take(message.guildId, member.id);
 	if (verdict !== "ok") {
-		if (!named) await message.react("⏳").catch(() => {});
+		if (heard === "tagged") await message.react("⏳").catch(() => {});
 		return;
 	}
 	// After the limiter, so long messages cannot make the bot reply without limit
 	if ([...text].length > MAX_REQUEST_CHARS) {
-		limiter.done(message.guildId, member.id);
-		// Long chatter that names the bot is most likely not for it.
-		if (named) return;
+		limits.done(message.guildId, member.id);
+		// Long untagged chatter is most likely not for it.
+		if (heard !== "tagged") {
+			followUps.after(key, "nothing");
+			return;
+		}
 		await message.reply({ content: languageText("mention_too_long", language), ...QUIET }).catch(() => {});
 		return;
 	}
-	try {
-		await handle(client, lookup, message, member, channel, text, named);
-	} finally {
-		limiter.done(message.guildId, member.id);
-	}
+	// Starts after `active` is set, so it cannot finish and clear it first
+	const run = Promise.resolve().then(async () => {
+		try {
+			const outcome = await handle(client, lookup, message, member, channel, text, heard);
+			if (outcome === "answered") await tellOfFollowUps(client, message, channel, language);
+			// From when it was answered, not when it was asked
+			followUps.after(key, outcome);
+		} finally {
+			limits.done(message.guildId, member.id);
+			active.delete(key);
+		}
+	});
+	active.set(key, { heard, done: run.catch(() => {}) });
+	await run;
+}
+
+function toldOfFollowUps(userId: string) {
+	return userSetting(userId).followUpsToldAt !== undefined;
+}
+
+/**
+ * Tell someone, once ever, that their next messages here are read for a
+ * while after an answer, and how to say no. Only where that is so; if it
+ * cannot be posted, they are told next time, and nothing is read until then.
+ */
+async function tellOfFollowUps(client: CustomClient, message: Message<true>, channel: SendableChannels, language: Language) {
+	const { id } = message.author;
+	const setting = readSetting();
+	const seconds = setting.MENTION_FOLLOW_UP_SECONDS ?? FOLLOW_UP_SECONDS;
+	if (toldOfFollowUps(id) || !seconds || !setting.VOICE_INTENT_MODEL_URL || !canReadNames(client)) return;
+	if (serverValue(message.guildId, "mentionByName") !== true || !allows(id, "voiceMemory")) return;
+	const content = languageText("mention_follow_ups", language, { user: `<@${id}>`, seconds });
+	const sent = await channel.send({ content, ...QUIET }).catch(() => null);
+	if (sent) setUserSetting(id, { followUpsToldAt: Date.now() });
 }
 
 async function handle(
@@ -183,12 +265,12 @@ async function handle(
 	member: GuildMember,
 	channel: SendableChannels,
 	text: string,
-	named: boolean,
-) {
+	heard: Heard,
+): Promise<ChatOutcome> {
 	const lang = typedLanguage(text);
 	const { voiceOutputLanguage: answerIn } = userSetting(member.id);
-	// Named only: no typing until it is known to be for the bot.
-	if (!named) await channel.sendTyping().catch(() => {});
+	// Untagged: no typing until it is known to be for the bot.
+	if (heard === "tagged") await channel.sendTyping().catch(() => {});
 
 	// The model's words, shown while it writes them. Taken away again if its
 	// answer turns out to be something else, or to come after a command.
@@ -203,8 +285,8 @@ async function handle(
 	const onSpoken = (said: string) => stream.update(answerText(member, `${said} ${working}`, shownIn));
 	try {
 		// As a typed command would, it acts on the bot in their voice channel
-		await withVoiceScope(scopeOf({ guildId: message.guildId, member }), () =>
-			answer(client, lookup, message, member, channel, text, named, stream, onSpoken),
+		return await withVoiceScope(scopeOf({ guildId: message.guildId, member }), () =>
+			answer(client, lookup, message, member, channel, text, heard, stream, onSpoken),
 		);
 	} finally {
 		await stream.cancel();
@@ -219,21 +301,26 @@ async function answer(
 	member: GuildMember,
 	channel: SendableChannels,
 	text: string,
-	named: boolean,
+	heard: Heard,
 	stream: ReplyStream<Message>,
 	onSpoken: (said: string) => void,
-) {
+): Promise<ChatOutcome> {
 	const { guildId } = message;
 	const key = `${guildId}:${channel.id}:${member.id}`;
 	const lang = typedLanguage(text);
 	const { voiceOutputLanguage: answerIn, voiceLanguages } = userSetting(member.id);
-	// A plain phrase ("skip") is not enough to tell a named message was for the bot.
-	let read: IntentReading | null = named ? null : quickIntent(text, lang, lookup, answerIn);
+	// A plain phrase ("skip") is not enough to tell an untagged message was for the bot.
+	let read: IntentReading | null = heard !== "tagged" ? null : quickIntent(text, lang, lookup, answerIn);
 	let chat: string | null = null;
 	if (!read) {
 		const voiceChannel = member.voice.channelId;
 		const helper = voiceChannel ? helperConnectionIn(guildId, voiceChannel) : undefined;
-		const [state, fetched] = await Promise.all([playbackState(client, guildId, { key: helper?.key }), recentChat(message)]);
+		const [state, fetched, replied] = await Promise.all([
+			playbackState(client, guildId, { key: helper?.key }),
+			// Untagged chatter does not show the model what others wrote.
+			heard === "followUp" ? null : recentChat(message),
+			repliedMessage(message),
+		]);
 		chat = fetched;
 		read = await readIntent(text, lang, lookup, readSetting(), {
 			context: describePlayback(state),
@@ -243,14 +330,17 @@ async function answer(
 			speaks: voiceLanguages,
 			typed: true,
 			chat: chat ?? undefined,
-			named,
+			replied: replied ?? undefined,
+			named: heard === "name",
+			followUp: heard === "followUp",
 			onSpoken,
 		});
 	}
 	// Without the model nothing decides it was for the bot.
-	if (named && read.by !== "model") {
-		log.info(`${member.user.tag} named the bot, but the command model did not answer, so nothing was done`, { guild: guildId });
-		return;
+	if (heard !== "tagged" && read.by !== "model") {
+		const how = heard === "name" ? "named the bot" : "wrote on after the bot's answer";
+		log.info(`${member.user.tag} ${how}, but the command model did not answer, so nothing was done`, { guild: guildId });
+		return "nothing";
 	}
 	const { intents, by, turns, reactions = [] } = read;
 	// Only words that come first stay where they were being shown.
@@ -258,22 +348,28 @@ async function answer(
 	if (!streamed) await stream.cancel();
 	// The model's emoji, before anything else it does: it may be all it does.
 	for (const emoji of reactions) await message.react(emoji).catch(() => {});
-	if (by !== "fallback" && allows(member.id, "voiceMemory")) memory.remember(key, [{ role: "user", content: text }, ...(turns ?? [])]);
+	// A follow-up that was not for the bot is not kept as something asked of it.
+	const forBot = heard !== "followUp" || intents.length > 0 || reactions.length > 0;
+	if (forBot && by !== "fallback" && allows(member.id, "voiceMemory")) memory.remember(key, [{ role: "user", content: text }, ...(turns ?? [])]);
 	const language = intents[0]?.language ?? recogniserLanguage(lang) ?? Language.English;
 
 	if (!intents.length) {
 		if (reactions.length) {
-			log.debug(`Reacted ${reactions.join("")} to ${member.user.tag}'s mention`, { guild: guildId });
-			return;
+			log.debug(`Reacted ${reactions.join("")} to ${member.user.tag}'s message`, { guild: guildId });
+			return "reacted";
 		}
-		log.info(`${member.user.tag} ${named ? "named" : "mentioned"} the bot without asking for a command`, { guild: guildId });
+		if (heard === "followUp") {
+			log.debug(`${member.user.tag} wrote on after the bot's answer, but not to it`, { guild: guildId });
+			return "nothing";
+		}
+		log.info(`${member.user.tag} ${heard === "name" ? "named" : "mentioned"} the bot without asking for a command`, { guild: guildId });
 		// A reply to one of its messages that asks nothing ("lol") is chatter,
 		// not a request: only someone who named the bot is told what it does.
-		if (!new RegExp(`<@!?${message.client.user.id}>`).test(message.content)) return;
+		if (!new RegExp(`<@!?${message.client.user.id}>`).test(message.content)) return "nothing";
 		await message
 			.reply({ content: languageText("mention_unmatched", language, { bot: `<@${message.client.user.id}>` }), ...QUIET })
 			.catch(() => {});
-		return;
+		return "answered";
 	}
 	log.info(`${member.user.tag} asked in chat for ${intents.map((intent) => intent.command).join(", ")} (read by the ${by})`, { guild: guildId });
 
@@ -318,7 +414,7 @@ async function answer(
 		if (!mayUse(message.channel.permissionsFor(member), command.data.toJSON().default_member_permissions)) {
 			await writeBack();
 			await reply(languageText("mention_not_allowed", intent.language, { command: name }));
-			return;
+			return "answered";
 		}
 		// Where the command answers: a reply to their message, for the first.
 		// Not QUIET: this message becomes the command's answer, and suppressed
@@ -354,13 +450,14 @@ async function answer(
 			}
 			await writeBack();
 			await channel.send({ content: languageText("error", intent.language), ...QUIET }).catch(() => {});
-			return;
+			return "answered";
 		} finally {
 			// A command that never answered leaves nothing behind.
 			if (waiting && !interaction.replied) await waiting.delete().catch(() => {});
 		}
 	}
 	await writeBack();
+	return "answered";
 }
 
 /** The command as shown in its heading, such as "/play lofi". */
@@ -433,46 +530,73 @@ async function recentChat(message: Message<true>): Promise<string | null> {
 		.fetch({ limit: CHAT_FETCH, before: message.id, cache: false })
 		.catch(() => null);
 	if (!fetched) return null;
-	const messages: ChatMessage[] = fetched.map((each) => {
-		const mentions = new Map<string, string>();
-		for (const [id, user] of each.mentions.users) {
-			mentions.set(id, each.mentions.members?.get(id)?.displayName ?? user.displayName);
-		}
-		const embed = each.embeds[0];
-		// The interaction's command name is only on the older field.
-		const commandName = each.interaction?.commandName;
-		const ranBy = each.interactionMetadata?.user ?? each.interaction?.user;
-		return {
-			id: each.id,
-			authorId: each.author.id,
-			authorName: each.member?.displayName ?? each.author.displayName,
-			createdAt: each.createdTimestamp,
-			fromBot: each.author.id === me.id,
-			ignored: each.author.id !== me.id && (each.author.bot || !!each.webhookId || each.system),
-			content: each.content,
-			embedText: embed ? [embed.title, embed.description].filter(Boolean).join(" ") : undefined,
-			mentions,
-			replyTo: each.reference?.messageId,
-			// Counts only: Discord sends them with each message, without who reacted.
-			reactions: each.reactions.cache.map((reaction) => ({
-				emoji: reaction.emoji.id ? (reaction.emoji.name ?? "custom") : (reaction.emoji.name ?? "?"),
-				count: reaction.count,
-			})),
-			command:
-				commandName && ranBy
-					? {
-							name: commandName,
-							userId: ranBy.id,
-							userName: each.guild.members.cache.get(ranBy.id)?.displayName ?? ranBy.displayName,
-						}
-					: undefined,
-		};
-	});
-	return chatContext(messages, {
+	return chatContext(
+		fetched.map((each) => chatMessage(each, me.id)),
+		chatView(message),
+	);
+}
+
+/**
+ * The bot's own message that `message` replies to, as the model is shown it,
+ * or null: when it replies to none of them, the owner turned chat context
+ * off, or it was an answer to someone who does not let theirs be used.
+ */
+async function repliedMessage(message: Message<true>): Promise<string | null> {
+	const me = message.client.user;
+	const id = message.reference?.messageId;
+	if (!id || message.mentions.repliedUser?.id !== me.id) return null;
+	if (readSetting().MENTION_CHAT_CONTEXT === false) return null;
+	// Asked of Discord, not the cache: only then does it say whom it answered.
+	const target = await message.channel.messages.fetch({ message: id, force: true, cache: false }).catch(() => null);
+	if (!target) return null;
+	return repliedTo(chatMessage(target, me.id), target.mentions.repliedUser?.id, chatView(message));
+}
+
+/** How {@link chatContext} names the bot, and whom it may show. */
+function chatView(message: Message<true>) {
+	const me = message.client.user;
+	return {
 		botId: me.id,
 		botName: message.guild.members.me?.displayName ?? me.username,
-		allows: (userId) => allows(userId, "chatContext"),
-	});
+		allows: (userId: string) => allows(userId, "chatContext"),
+	};
+}
+
+/** What the chat lines need of a Discord message. */
+function chatMessage(each: Message<true>, botId: string): ChatMessage {
+	const mentions = new Map<string, string>();
+	for (const [id, user] of each.mentions.users) {
+		mentions.set(id, each.mentions.members?.get(id)?.displayName ?? user.displayName);
+	}
+	const embed = each.embeds[0];
+	// The interaction's command name is only on the older field.
+	const commandName = each.interaction?.commandName;
+	const ranBy = each.interactionMetadata?.user ?? each.interaction?.user;
+	return {
+		id: each.id,
+		authorId: each.author.id,
+		authorName: each.member?.displayName ?? each.author.displayName,
+		createdAt: each.createdTimestamp,
+		fromBot: each.author.id === botId,
+		ignored: each.author.id !== botId && (each.author.bot || !!each.webhookId || each.system),
+		content: each.content,
+		embedText: embed ? [embed.title, embed.description].filter(Boolean).join(" ") : undefined,
+		mentions,
+		replyTo: each.reference?.messageId,
+		// Counts only: Discord sends them with each message, without who reacted.
+		reactions: each.reactions.cache.map((reaction) => ({
+			emoji: reaction.emoji.id ? (reaction.emoji.name ?? "custom") : (reaction.emoji.name ?? "?"),
+			count: reaction.count,
+		})),
+		command:
+			commandName && ranBy
+				? {
+						name: commandName,
+						userId: ranBy.id,
+						userName: each.guild.members.cache.get(ranBy.id)?.displayName ?? ranBy.displayName,
+					}
+				: undefined,
+	};
 }
 
 /**

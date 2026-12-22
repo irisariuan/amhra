@@ -52,6 +52,12 @@ export interface UserSetting {
 	 * Unset, they are not an Amhra user yet (lib/agreement.ts).
 	 */
 	agreedAt?: number;
+	/**
+	 * When the bot told them that it also reads their next chat messages for
+	 * a minute after answering them, in ms. Until then it does not
+	 * (lib/mention/followUps.ts).
+	 */
+	followUpsToldAt?: number;
 	/** Their old per-account Settings row was copied in (lib/personalSettings.ts `fromAccountSetting`). */
 	importedAccountSetting?: boolean;
 }
