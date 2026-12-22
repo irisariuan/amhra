@@ -40,6 +40,7 @@ import {
 	SERVER_CHUNK_KEYS,
 	SERVER_CHUNKS,
 	SERVER_SETTING_KEYS,
+	refuseChannels,
 	SERVER_SETTINGS,
 	storedValue,
 	type ServerActor,
@@ -358,24 +359,21 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 				return res.status(patched.status).json({ error: patched.error });
 			}
 			// A channel setting takes this server's voice channels that this person
-			// may see, as many as it has bots. Those already chosen may stay, so a
-			// list with a hidden or deleted one, or from before a helper left, can
-			// still be edited.
+			// may see, as many as it has bots
 			const viewer = await viewerFor(res, id, actor);
 			for (const key of Object.keys(values)) {
 				if (!isServerSettingKey(key) || SERVER_SETTINGS[key].type !== "channel") continue;
 				const chosen = storedValue(key, patched.next) as string[];
 				const before = (storedValue(key, guildSetting(storeId(id)) as StoredLevel) ?? []) as string[];
-				const added = chosen.filter((channelId) => !before.includes(channelId));
-				const refused = added.some((channelId) => {
+				const limit = alwaysOnLimit(id);
+				const refused = refuseChannels(chosen, before, limit, (channelId) => {
 					const channel = client.guilds.cache.get(id)?.channels.cache.get(channelId);
-					return !channel || !mayPick(channel, actor, viewer);
+					return !!channel && mayPick(channel, actor, viewer);
 				});
-				if (refused) {
+				if (refused === "unknown") {
 					return res.status(400).json({ error: `${key} must be voice channels in this server` });
 				}
-				const limit = alwaysOnLimit(id);
-				if (chosen.length > limit && chosen.length > before.length) {
+				if (refused === "tooMany") {
 					return res.status(400).json({ error: `This server has ${limit} bot(s), so up to ${limit} 24/7 channel(s)` });
 				}
 			}

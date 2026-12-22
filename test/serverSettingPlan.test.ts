@@ -19,6 +19,8 @@ import {
 	resolveServerValue,
 	SERVER_CHUNK_KEYS,
 	SERVER_SETTING_KEYS,
+	parseServerValue,
+	refuseChannels,
 	SERVER_SETTINGS,
 	storedValue,
 	type RoleFlag,
@@ -264,7 +266,28 @@ describe("24/7 channels", () => {
 	});
 
 	test("one id, as dashboards sent it before, is a list of one", () => {
-		expect(set(A)).toEqual({ next: { alwaysOnChannel: [A] } });
+		expect(parseServerValue("alwaysOnChannel", A)).toEqual([A]);
+	});
+
+	test("one channel is stored as a plain id, so an older release still reads it", () => {
+		expect(set([A])).toEqual({ next: { alwaysOnChannel: A } as unknown as StoredLevel });
+		expect(set(A)).toEqual(set([A]));
+	});
+
+	test("as many as the server has bots, each one the person may pick", () => {
+		const any = () => true;
+		expect(refuseChannels([A, B], [A], 2, any)).toBeNull();
+		expect(refuseChannels([A, B], [A], 1, any)).toBe("tooMany");
+		expect(refuseChannels([A, B], [A], 2, (id) => id !== B)).toBe("unknown");
+	});
+
+	test("a list over the limit, or with a hidden channel, can still be edited", () => {
+		const C = "323456789012345678";
+		// A helper left: shorter is fine, and so is a swap
+		expect(refuseChannels([A, B], [A, B, C], 1, () => false)).toBeNull();
+		expect(refuseChannels([A, C], [A, B], 1, () => true)).toBeNull();
+		// One already there stays, though this person cannot see it
+		expect(refuseChannels([A, B], [A], 2, (id) => id === B)).toBeNull();
 	});
 
 	test("one stored before there could be several still works", () => {

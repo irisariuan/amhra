@@ -500,6 +500,22 @@ const SNOWFLAKE = /^\d{5,25}$/;
 export const MAX_CHANNELS = 25;
 
 /**
+ * Why a list of 24/7 channels may not replace `before`, if anything. New ones
+ * must be ones this person may pick, and there can be as many as the server
+ * has bots. Those already chosen may stay, so a list with a hidden or deleted
+ * one, or from before a helper left, can still be edited.
+ */
+export function refuseChannels(
+	chosen: string[],
+	before: string[],
+	limit: number,
+	mayPick: (channelId: string) => boolean,
+): "unknown" | "tooMany" | null {
+	if (chosen.some((id) => !before.includes(id) && !mayPick(id))) return "unknown";
+	return chosen.length > limit && chosen.length > before.length ? "tooMany" : null;
+}
+
+/**
  * The next stored level after `patch`, or why it may not be made.
  *
  * `scope` is "global" for the every-server level, which only a web admin
@@ -541,7 +557,10 @@ export function applyServerPatch(
 	for (const [key, raw] of Object.entries(values)) {
 		const value = parseServerValue(key as ServerSettingKey, raw);
 		if (value === undefined) return { error: `${key} has a value it cannot take`, status: 400 };
-		(next as Record<string, unknown>)[key] = value;
+		// One 24/7 channel is stored as a plain id, as before there could be
+		// several, so a release from then still keeps it after a rollback
+		const single = SERVER_SETTINGS[key as ServerSettingKey].type === "channel" && Array.isArray(value) && value.length === 1;
+		(next as Record<string, unknown>)[key] = single ? value[0] : value;
 	}
 
 	if (patch.roles !== undefined || patch.rolePatch !== undefined) {
