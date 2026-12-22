@@ -57,6 +57,7 @@ import { recordSkip } from "./listenHistory";
 import { clampGap, gapBefore } from "./queuePlan";
 import { addQueue, allExtraQueues, extraQueues, findQueue, removeQueue } from "./queues";
 import {
+	connectionByKey,
 	getNativeConnection,
 	helperConnectionIn,
 	guildOfKey,
@@ -68,7 +69,7 @@ import {
 } from "./native";
 import { nativeFetchReady } from "./nativeFetch";
 import { helperHasLeft, helperPlayers } from "../fleet/players";
-import { scopedChannel } from "../fleet/scope";
+import { scopedChannel, withoutVoiceScope } from "../fleet/scope";
 import { TooLargeToCacheError, markUsed } from "./cache";
 
 const log = logger("player");
@@ -265,6 +266,11 @@ export function callerKey(guildId: string): string {
 export function queueAt(client: CustomClient, key: string, n = 1): CustomAudioPlayer | undefined {
 	if (n !== 1) return findQueue(key, n);
 	return helperOfKey(key) ? helperPlayers.get(key) : client.player.get(key);
+}
+
+/** The voice connection of the bot named `key`, whoever is asking. */
+export function connectionAt(key: string): VoiceHandle | undefined {
+	return helperOfKey(key) ? connectionByKey(key) : withoutVoiceScope(() => getConnection(key));
 }
 
 function queuesOf(client: CustomClient, key: string): CustomAudioPlayer[] {

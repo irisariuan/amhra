@@ -19,7 +19,7 @@ const state = { volume: 1 };
 let looks = 0;
 const client = {
 	player: new Map([[GUILD, { getData: () => (looks++, { ...state, queues: [] }) }]]),
-	guilds: { cache: new Map([[GUILD, { name: "Test server", channels: { cache: new Map() } }]]) },
+	guilds: { cache: new Map([[GUILD, { name: "Test server", channels: { cache: new Map() }, members: { me: null }, voiceStates: { cache: new Map() } }]]) },
 } as unknown as CustomClient;
 
 let account: Account | null = null;
@@ -80,7 +80,7 @@ describe("GET /api/stream", () => {
 		expect(first).toMatchObject({ topic: `player:${GUILD}`, data: { volume: 1, helpers: [], schedules: [] } });
 		state.volume = 0.5;
 		const asked = Date.now();
-		nudgePlayer(GUILD);
+		nudgePlayer({ guildId: GUILD });
 		expect((await page.next()).data.volume).toBe(0.5);
 		expect(Date.now() - asked).toBeLessThan(400);
 		page.close();
@@ -93,7 +93,7 @@ describe("GET /api/stream", () => {
 		const second = await open(`player:${GUILD}`);
 		expect((await second.next()).data.volume).toBe(0.2);
 		state.volume = 1;
-		nudgePlayer(GUILD);
+		nudgePlayer({ guildId: GUILD });
 		expect((await second.next()).data.volume).toBe(1);
 		first.close();
 		second.close();

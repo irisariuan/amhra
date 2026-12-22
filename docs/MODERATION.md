@@ -18,7 +18,8 @@ built-in), locks and role flags. The rules are in `lib/moderationPlan.ts` (pure,
 | `blockAgeRestricted` | Pass over songs YouTube marks age-restricted (only known from a video's own details). | off |
 
 **DJs** are members whose role holds the `dj` or `moderation` flag, server admins, and (on the
-dashboard) web admins. DJs skip the queue limit and the wait.
+dashboard) web admins. DJs skip the queue limit and the wait, and may open the player of any
+voice channel in the server on the dashboard ([ACCOUNTS.md](ACCOUNTS.md)).
 
 With DJ only on, others cannot `/disconnect`, change `/mix` tracks (`/mix remove` of a song of
 their own aside), or reorder the queue from the dashboard. `/mix add` is held to the queue limit
