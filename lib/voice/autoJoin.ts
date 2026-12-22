@@ -1,9 +1,12 @@
-import type { VoiceState } from "discord.js";
+import { ChannelType, type VoiceBasedChannel, type VoiceState } from "discord.js";
 import type { CustomClient } from "../custom";
+import { JoinRefused, runningFleet } from "../fleet/fleet";
 import { serverValue } from "../serverSetting";
 import { logger } from "../log/logger";
+import { channelsAwaitingBot, seatHelper } from "./alwaysOn";
+import { planFollow } from "./autoJoinPlan";
 import { getAudioPlayer, getConnection, joinVoice } from "./core";
-import { helperConnectionIn } from "./native";
+import { joinHelperVoice, pendingHelperChannels } from "./native";
 import { guildLanguage } from "./voiceCommands";
 
 const log = logger("voice");
@@ -13,9 +16,9 @@ let boundClient: CustomClient | null = null;
 /**
  * Follow members into voice, in guilds that turned on auto-join (dashboard Server settings).
  *
- * Only an idle bot follows: one already in a channel of the guild stays put,
- * so someone opening a second call never pulls it away from the first. Call
- * once at boot.
+ * A bot already in a channel of the guild stays put, so someone opening a
+ * second call never pulls it away from the first: a free helper goes there
+ * instead (lib/voice/autoJoinPlan.ts). Call once at boot.
  */
 export function bindAutoJoin(client: CustomClient) {
 	if (boundClient === client) return;
@@ -32,12 +35,44 @@ function follow(client: CustomClient, before: VoiceState, after: VoiceState) {
 	if (channel.id === guild.afkChannelId || !channel.joinable) return;
 	// The connection is registered the moment a join starts, so two members
 	// arriving together still make one join between them.
-	if (getConnection(guild.id) || guild.members.me?.voice.channelId) return;
-	// A helper already plays there.
-	if (helperConnectionIn(guild.id, channel.id)) return;
+	const connection = getConnection(guild.id);
+	const connectedTo =
+		connection && ("channelId" in connection ? connection.channelId : connection.joinConfig.channelId);
+	const seatedIn = guild.members.me?.voice.channelId;
+	const fleet = runningFleet();
+	const bot = planFollow({
+		channelId: channel.id,
+		mainIn: [connectedTo, seatedIn].filter((id) => !!id) as string[],
+		helpersIn: fleet?.seatedChannels(guild.id) ?? [],
+		helpersGoing: pendingHelperChannels(guild.id),
+		freeHelpers: fleet?.freeHelpers(guild.id) ?? 0,
+		awaiting: channelsAwaitingBot(client, guild.id),
+	});
+	if (bot === "main") sendMain(client, channel);
+	else if (bot === "helper") sendHelper(client, channel);
+}
 
+function sendMain(client: CustomClient, channel: VoiceBasedChannel) {
+	const { guild } = channel;
 	log.info(`Auto-joining channel ${channel.id}`, { guild: guild.id });
 	const connection = joinVoice(channel, guild);
 	const player = getAudioPlayer(client, guild.id, channel, guildLanguage(guild));
 	if (player) connection.subscribe(player);
+}
+
+function sendHelper(client: CustomClient, channel: VoiceBasedChannel) {
+	// A stage would take a helper in as audience
+	if (channel.type !== ChannelType.GuildVoice) return;
+	const guild = channel.guild.id;
+	log.info(`Auto-join: sending a helper to channel ${channel.id}`, { guild });
+	joinHelperVoice(channel).then(
+		(seat) => {
+			seatHelper(client, seat);
+		},
+		(error: unknown) => {
+			// Another channel took the last one first: nothing is wrong
+			if (error instanceof JoinRefused && error.reason === "noFreeBot") return;
+			log.warn(`Auto-join: no helper could join channel ${channel.id}`, { guild, error });
+		},
+	);
 }

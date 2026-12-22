@@ -111,6 +111,23 @@ export function helperSeatLost(guildId: string, channelId: string, reason: strin
 	if (helperStays({ guildId, channelId })) want(guildId, channelId);
 }
 
+/**
+ * 24/7 channels waiting for a bot that a helper could go to now, so auto-join
+ * leaves enough helpers for them. Before the first sweep, that is all of them.
+ */
+export function channelsAwaitingBot(client: CustomClient, guildId: string, now = Date.now()): string[] {
+	const { channels } = alwaysOnSetting(guildId);
+	const state = states.get(guildId);
+	return channels.filter(
+		(id) =>
+			(!state?.seen?.includes(id) || state.wanted.includes(id)) &&
+			now >= (state?.retryAt.get(id) ?? 0) &&
+			seatOf(client, guildId) !== id &&
+			!helperConnectionIn(guildId, id) &&
+			!!playable(client, guildId, id),
+	);
+}
+
 /** One pass over every server the bot is in. Called from the leave sweep. */
 export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 	for (const guildId of client.guilds.cache.keys()) {
@@ -221,8 +238,8 @@ function sendHelper(client: CustomClient, guildId: string, channelId: string, st
 	);
 }
 
-/** The player of a helper in a 24/7 channel, made if it has none yet. */
-function seatHelper(client: CustomClient, seat: NativeConnection): CustomAudioPlayer | null {
+/** The player of a helper seated with no command behind it (24/7 mode, auto-join), made if it has none yet. */
+export function seatHelper(client: CustomClient, seat: NativeConnection): CustomAudioPlayer | null {
 	const guild = client.guilds.cache.get(seat.guildId);
 	const channel = playable(client, seat.guildId, seat.channelId);
 	if (!guild || !channel) return null;

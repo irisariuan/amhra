@@ -305,6 +305,12 @@ export function helperJoinPending(guildId: string, channelId: string) {
 	return helperJoins.has(`${guildId}:${channelId}`);
 }
 
+/** The channels of a server a helper is on its way to. */
+export function pendingHelperChannels(guildId: string): string[] {
+	const prefix = `${guildId}:`;
+	return [...helperJoins.keys()].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+}
+
 /**
  * Seat a free helper in this channel and register its connection. Resolves
  * once the fleet has handed the helper's sidecar its credentials, so commands
