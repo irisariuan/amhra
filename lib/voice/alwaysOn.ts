@@ -10,6 +10,7 @@ import {
 	keepsSeat,
 	planSeats,
 	RADIO_RETRY_MS,
+	TAKE_BACK_IDLE_MS,
 	shouldQuietRadio,
 	shouldStartRadio,
 } from "./alwaysOnPlan";
@@ -202,6 +203,8 @@ onSeatLost(noteSeatLost);
  * moved it, or the helper itself went (its process, login or connection).
  */
 export function helperSeatLost(guildId: string, channelId: string, reason: string) {
+	// Restarted on purpose, on a newer build: not a loss, whatever was chosen
+	if (reason === "restarted") return sendAgain(guildId, channelId);
 	const cause = reason === "removed" ? "disconnect" : reason === "moved" ? "move" : "connection";
 	noteSeatLost({ guildId, channelId, cause, main: false });
 }
@@ -263,11 +266,9 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 				? connection.channelId
 				: connection.joinConfig.channelId;
 		if (connection) state.back = null;
-		if (connectedTo && channels.includes(connectedTo)) {
-			state.home = connectedTo;
-			triesOf(state, connectedTo).seatedAt ??= now;
-		}
-		if (takeBack(client, guildId, state, connectedTo)) continue;
+		if (connectedTo && channels.includes(connectedTo)) state.home = connectedTo;
+		if (connectedTo && keepsSeat(on, channels, connectedTo)) triesOf(state, connectedTo).seatedAt ??= now;
+		if (takeBack(client, guildId, state, connectedTo, now)) continue;
 		const mayTry = (id: string) => now >= (state.tries.get(id)?.retryAt ?? 0);
 		const plan = planSeats({
 			on,
@@ -317,15 +318,27 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
  * Take the main bot out of the channel someone moved it to, for the 24/7 one it
  * was moved from; it joins that on the next sweep. Members' songs play out first.
  */
-function takeBack(client: CustomClient, guildId: string, state: GuildState, connectedTo: string | null) {
+function takeBack(
+	client: CustomClient,
+	guildId: string,
+	state: GuildState,
+	connectedTo: string | null,
+	now: number,
+) {
 	const { movedFrom } = state;
 	if (!movedFrom || !connectedTo) return false;
-	const main = client.player.get(guildId);
-	if (connectedTo === movedFrom || !helperStays({ guildId, channelId: movedFrom })) {
+	if (
+		connectedTo === movedFrom ||
+		// A helper holds it by now, or the server changed its mind
+		helperConnectionIn(guildId, movedFrom) ||
+		!returnsAfter(guildId, "move") ||
+		!helperStays({ guildId, channelId: movedFrom })
+	) {
 		state.movedFrom = null;
 		return false;
 	}
-	if (main && active(main) && !onlyRadio(main)) return false;
+	const main = client.player.get(guildId);
+	if (main && neededHere(main, now)) return false;
 	const connection = getConnection(guildId);
 	if (!connection) return false;
 	log.info(`24/7 mode: going back to channel ${movedFrom} after a move`, { guild: guildId });
@@ -333,7 +346,17 @@ function takeBack(client: CustomClient, guildId: string, state: GuildState, conn
 	destroyAudioPlayer(client, guildId);
 	disconnectConnection(connection);
 	sendAgain(guildId, movedFrom);
+	// Moved between two 24/7 channels: the helper there made way for it
+	if (helperStays({ guildId, channelId: connectedTo })) want(guildId, connectedTo);
 	return true;
+}
+
+/** Whether members still have something on, waiting or scheduled with the main bot. */
+function neededHere(main: CustomAudioPlayer, now: number) {
+	if (hasSchedule(main.guildId)) return true;
+	if (extraQueues(main.guildId).some((queue) => queue.isPlaying || queue.wait !== null || queue.queue.length)) return true;
+	if (active(main)) return !onlyRadio(main) || !main.nowPlaying?.radio;
+	return main.queue.length > 0 || now - (main.idleSince ?? now) < TAKE_BACK_IDLE_MS;
 }
 
 function arm(player: CustomAudioPlayer) {

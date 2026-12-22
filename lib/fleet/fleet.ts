@@ -269,7 +269,7 @@ export class Fleet extends EventEmitter {
 			// Every seat went with it.
 			for (const bot of this.bots) {
 				for (const seat of bot.seats) {
-					this.emit("left", { botId: bot.id, guildId: seat.guildId, reason: "sidecarExited" });
+					this.emit("left", { botId: bot.id, guildId: seat.guildId, reason: this.stopping ? "restarted" : "sidecarExited" });
 				}
 			}
 			this.bots = [];
@@ -417,7 +417,8 @@ export class Fleet extends EventEmitter {
 			}
 			case "left":
 				this.seated.delete(`${payload.guildId}:${payload.botId}`);
-				this.emit("left", payload);
+				// Told to stop, it gives up every seat first
+				this.emit("left", this.stopping ? { ...payload, reason: "restarted" } : payload);
 				break;
 			case "voice":
 				this.emit("voice", payload as { botId: string; event: SidecarEvent });

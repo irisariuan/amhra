@@ -368,21 +368,86 @@ describe("auto reconnect", () => {
 		expect(mainJoined.length).toBeGreaterThan(8);
 	});
 
+	/** The main bot, moved from LOFI to a channel with someone in it. */
+	async function moveMain(to = OTHER) {
+		people[to] = ["u1"];
+		seatLost({ guildId: G, channelId: LOFI, cause: "move", main: true });
+		seatMain(to);
+		return client.player.get(G) as CustomAudioPlayer;
+	}
+	const song = { url: "https://www.youtube.com/watch?v=bbbbbbbbbbb" };
+
 	test("moved to another channel, it goes back once members' songs are over", async () => {
 		set([LOFI], ["move"]);
 		await sweep();
-		people[OTHER] = ["u1"];
-		const player = client.player.get(G) as CustomAudioPlayer;
+		const player = await moveMain();
+		// One plays and one waits, then the last plays with the radio on, then one is still loading
 		playing(player);
-		player.queue = [{ url: "https://www.youtube.com/watch?v=bbbbbbbbbbb" }] as never;
-		seatLost({ guildId: G, channelId: LOFI, cause: "move", main: true });
-		seatMain(OTHER);
+		player.nowPlaying = { ...song } as never;
+		player.queue = [song] as never;
 		await sweep(10);
 		expect(mainIn).toBe(OTHER);
 		player.queue = [];
+		await sweep(10);
+		expect(mainIn).toBe(OTHER);
 		Object.defineProperty(player, "isPlaying", { value: false, configurable: true });
 		await sweep(2);
+		expect(mainIn).toBe(OTHER);
+		await sweep(6);
 		expect(mainIn).toBe(LOFI);
+	});
+
+	test("moved with only the radio on, it goes back at once", async () => {
+		set([LOFI], ["move"]);
+		await sweep();
+		const player = await moveMain();
+		playing(player);
+		player.nowPlaying = { ...song, radio: true } as never;
+		await sweep(2);
+		expect(mainIn).toBe(LOFI);
+	});
+
+	test("a song waiting to start keeps it there", async () => {
+		set([LOFI], ["move"]);
+		await sweep();
+		const player = await moveMain();
+		player.customSetting.autoSuggest = false;
+		people[OTHER] = [];
+		player.queue = [song] as never;
+		// Within the minute it may be alone
+		await sweep(3);
+		expect(mainIn).toBe(OTHER);
+	});
+
+	test("moved into another 24/7 channel, it goes back and that one gets a helper again", async () => {
+		fleet.helpers = ["h1"];
+		set([LOFI, JAZZ], ["move"]);
+		await sweep(2);
+		expect(mainIn).toBe(LOFI);
+		expect(fleet.where()).toEqual([JAZZ]);
+		await moveMain(JAZZ);
+		await sweep(10);
+		expect(mainIn).toBe(LOFI);
+		expect(fleet.where()).toEqual([JAZZ]);
+	});
+
+	test("it stays where it was moved when a helper took its channel, or the choice was unticked", async () => {
+		set([LOFI], ["move"]);
+		await sweep();
+		await moveMain();
+		set([LOFI], []);
+		await sweep(10);
+		expect(mainIn).toBe(OTHER);
+
+		set([LOFI], ["move"]);
+		fleet.helpers = ["h1"];
+		seatMain(LOFI);
+		await sweep();
+		await moveMain();
+		await callHelper(client, channel(LOFI));
+		await sweep(10);
+		expect(mainIn).toBe(OTHER);
+		expect(fleet.where()).toEqual([LOFI]);
 	});
 
 	test("moved without that chosen, it stays where it was put", async () => {
@@ -421,6 +486,28 @@ describe("auto reconnect", () => {
 		loseMain("disconnect");
 		await sweep(HOUR);
 		expect(mainIn).toBeNull();
+	});
+
+	test("with no channel picked, drops far apart do not add up to a longer wait", async () => {
+		set([]);
+		await sweep();
+		seatMain(JAZZ);
+		for (let i = 0; i < 6; i++) {
+			await sweep(30);
+			loseMain("connection");
+			await sweep();
+			expect(mainIn).toBe(JAZZ);
+		}
+	});
+
+	test("helpers restarted for an upgrade come back whatever was chosen", async () => {
+		mainJoins = false;
+		fleet.helpers = ["h1"];
+		set([LOFI], []);
+		await sweep();
+		fleet.lose("h1", "restarted");
+		await sweep();
+		expect(fleet.where()).toEqual([LOFI]);
 	});
 
 	test("a helper comes back after what the server chose", async () => {

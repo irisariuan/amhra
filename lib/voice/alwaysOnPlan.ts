@@ -156,6 +156,9 @@ export function shouldQuietRadio(state: QuietState) {
 /** How long to wait after the radio found nothing to play (no listening history yet). */
 export const RADIO_RETRY_MS = 5 * 60 * 1000;
 
+/** How long a main bot that was moved sits idle before it goes back: a song may still be loading. */
+export const TAKE_BACK_IDLE_MS = 60_000;
+
 /** The longest wait before sending a helper to the same channel again. */
 export const HELPER_RETRY_MS = 5 * 60 * 1000;
 
