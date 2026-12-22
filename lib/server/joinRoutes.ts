@@ -6,11 +6,13 @@ import type { Express } from "express";
 import { z } from "zod";
 import type { CustomClient } from "../custom";
 import { hasPermission, Permission } from "../db/account";
+import { JoinRefused } from "../fleet/fleet";
 import { logger } from "../log/logger";
+import { memberBlockFor } from "../memberBlock";
 import { withTimeout } from "../serverAccess";
 import { claimHelper } from "../voice/alwaysOn";
-import { botIn, bringBot, takesBot } from "../voice/bringBot";
-import type { VoiceHandle } from "../voice/core";
+import { botIn, bringBot, mainSeat, takesBot } from "../voice/bringBot";
+import { destroyAudioPlayer, disconnectConnection, type VoiceHandle } from "../voice/core";
 import { guildLanguage } from "../voice/voiceCommands";
 import { accountCanAccessGuild, auth, getRequestAccount } from "./auth";
 import { dashboardMember } from "./moderationRoutes";
@@ -47,14 +49,24 @@ export interface JoinableChannel {
 	people: number;
 }
 
-/** The channels without a bot that an account may send one to, theirs first. Throws when Discord can't say. */
+/** The channels without a bot that an account may send one to, theirs first. A server Discord can't tell about is left out. */
 export async function joinableFor(client: CustomClient, account: Account): Promise<JoinableChannel[]> {
 	const discordId = await discordIdOf(account);
 	const reach = await reachOf(account, discordId);
 	const lists = await Promise.all(
 		[...client.guilds.cache.values()]
 			.filter((guild) => reach(guild.id))
-			.map(async (guild) => channelsIn(guild, await accessOf(client, account, discordId, guild.id), await entry(client, account, discordId, guild.id))),
+			// Someone blocked from the bot there would only be refused
+			.filter((guild) => hasPermission(account, Permission.Admin) || !discordId || !memberBlockFor(guild.id, discordId))
+			.map(async (guild) => {
+				try {
+					const access = await accessOf(client, account, discordId, guild.id);
+					return channelsIn(guild, access, await entry(client, account, discordId, guild.id));
+				} catch (error) {
+					log.warn("Could not list the channels someone may send a bot to", { guild: guild.id, error });
+					return [];
+				}
+			}),
 	);
 	return lists
 		.sort((a, b) => (a[0]?.guildName ?? "").localeCompare(b[0]?.guildName ?? ""))
@@ -97,8 +109,10 @@ export async function joinFor(
 	const channel = client.guilds.cache.get(guildId)?.channels.cache.get(channelId);
 	const access = await accessOf(client, account, discordId, guildId);
 	const mayEnter = await entry(client, account, discordId, guildId);
-	if (!channel?.isVoiceBased()) return access.any ? { status: 404, error: "no-channel" } : other;
-	if (!mayBring(access, channelId, mayEnter(channel as VoiceChannel))) return other;
+	if (!channel?.isVoiceBased() || !mayBring(access, channelId, mayEnter(channel as VoiceChannel))) {
+		// The same for a channel hidden from them as for one that is not there
+		return access.any ? { status: 404, error: "no-channel" } : other;
+	}
 	const who = await dashboardMember(client, account, guildId);
 	if (who.blocked) return { status: 403, error: "blocked" };
 
@@ -106,16 +120,31 @@ export async function joinFor(
 	if (!there && !takesBot(channel)) return { status: 409, error: "no-access" };
 	// It is theirs now, and not lent to another channel
 	if (there) claimHelper(guildId, channelId);
+	const hadPlayer = client.player.has(guildId);
 	const brought = there
 		? { connection: there }
-		: await bringBot(client, channel, { language: guildLanguage(channel.guild), textChannel: channel });
-	if ("refused" in brought) return { status: 409, error: "busy" };
+		: await bringBot(client, channel, { language: guildLanguage(channel.guild), textChannel: channel, sparing: true });
+	if ("refused" in brought) {
+		const noneFree = brought.refused === "busy" || (brought.error instanceof JoinRefused && brought.error.reason === "noFreeBot");
+		return noneFree ? { status: 409, error: "busy" } : { status: 502, error: "failed" };
+	}
 	const { connection } = brought;
-	if (!(await seated(connection))) return { status: 502, error: "failed" };
+	if (!(await seated(connection))) {
+		if (!there) undoJoin(client, guildId, connection, hadPlayer);
+		return { status: 502, error: "failed" };
+	}
 	const name = who.author.by ?? `account ${who.author.account ?? account.id}`;
 	if (!there) log.info(`${name} sent a bot to channel ${channelId} from the dashboard`, { guild: guildId });
 	const helperId = "helper" in connection ? connection.helper?.botId : undefined;
 	return { id: playerId({ guildId, helperId }) };
+}
+
+/** Clear away the main bot's join that came to nothing, so the next try starts afresh; not one made since. */
+function undoJoin(client: CustomClient, guildId: string, connection: VoiceHandle, hadPlayer: boolean) {
+	const now = mainSeat(guildId)?.connection;
+	if (now && now !== connection) return;
+	if (now) disconnectConnection(now);
+	if (!hadPlayer) destroyAudioPlayer(client, guildId);
 }
 
 /** Whether the bot got into its channel, waiting while it is on its way. */

@@ -83,8 +83,10 @@ The dashboard can bring a bot into voice (`lib/server/joinRoutes.ts`, `lib/voice
 
 `GET /api/joinable` lists the channels without a bot that the account may send one to.
 `POST /api/join` takes `{ guildId, channelId }` and answers `{ id }`, the player's id. Otherwise it
-answers `{ error }`: 403 `other-channel` (not theirs to send a bot to) or `blocked`, 404 `no-channel`,
-409 `no-access` (the bot may not join it) or `busy` (no bot is free), 502 `failed`.
+answers `{ error }`: 403 `other-channel` (not theirs to send a bot to) or `blocked`, 404 `no-channel`
+(not there, or hidden from them), 409 `no-access` (the bot may not join it) or `busy` (no bot is free),
+502 `failed`. Unlike `/join`, it leaves the main bot in another channel also while a `/mix` queue
+plays there or a song is scheduled.
 
 ### Server settings
 

@@ -8,6 +8,7 @@ import { hasPermission, Permission } from "../db/account";
 import { runningFleet } from "../fleet/fleet";
 import { helperPlayers } from "../fleet/players";
 import { logger } from "../log/logger";
+import { memberBlockFor } from "../memberBlock";
 import { Memo } from "../memo";
 import { memberActor } from "../serverAccess";
 import { opensAnyPlayer } from "../serverSettingPlan";
@@ -176,7 +177,11 @@ export async function playersFor(client: CustomClient, account: Account) {
 					guildId: seat.guild.id,
 					channelId: seat.channelId!,
 					/** A bot can be sent there from the page (joinRoutes.ts) */
-					canJoin: !!seatChannel && takesBot(seatChannel) && !botIn(seat.guild.id, seatChannel.id),
+					canJoin:
+						!!seatChannel &&
+						takesBot(seatChannel) &&
+						!botIn(seat.guild.id, seatChannel.id) &&
+						(hasPermission(account, Permission.Admin) || !memberBlockFor(seat.guild.id, discordId!)),
 				}
 			: null,
 	};

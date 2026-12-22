@@ -5,11 +5,14 @@ import type { Language } from "../interaction";
 import { callHelper, claimHelper, helperAvailable } from "./alwaysOn";
 import { getAudioPlayer, getConnection, joinVoice, needsHelper, type VoiceHandle } from "./core";
 import { helperConnectionIn } from "./native";
+import { extraQueues } from "./queues";
+import { hasSchedule } from "./schedule";
 
 export type Brought =
 	| { connection: VoiceHandle }
 	/** `busy`: the bot has music on and stays; `no-helper`: the helper that was to come could not */
-	| { refused: "busy" | "no-helper" };
+	| { refused: "busy" }
+	| { refused: "no-helper"; error: unknown };
 
 export interface BringOptions {
 	language: Language;
@@ -17,6 +20,8 @@ export interface BringOptions {
 	textChannel: Channel | null;
 	/** Called before the wait for a helper, which may take a while */
 	beforeWait?: () => Promise<unknown>;
+	/** Leave the main bot where it is in use in any way (mainInUse), not only while queue 1 has music */
+	sparing?: boolean;
 }
 
 /**
@@ -33,21 +38,24 @@ export function bringBot(client: CustomClient, channel: VoiceBasedChannel, optio
 async function bring(
 	client: CustomClient,
 	channel: VoiceBasedChannel,
-	{ language, textChannel, beforeWait }: BringOptions,
+	{ language, textChannel, beforeWait, sparing }: BringOptions,
 ): Promise<Brought> {
 	const { guild } = channel;
 	// The main bot is busy in another channel: send a helper bot here.
-	if (needsHelper(guild, channel.id) && helperAvailable(client, guild.id, channel.id)) {
+	const taken = !!sparing && mainInUse(client, channel);
+	if ((taken || needsHelper(guild, channel.id)) && helperAvailable(client, guild.id, channel.id)) {
 		await beforeWait?.();
 		let connection: VoiceHandle;
 		try {
 			connection = await callHelper(client, channel);
-		} catch {
-			return { refused: "no-helper" };
+		} catch (error) {
+			return { refused: "no-helper", error };
 		}
 		getAudioPlayer(client, guild.id, textChannel, language);
 		return { connection };
 	}
+
+	if (taken) return { refused: "busy" };
 
 	const existingPlayer = getAudioPlayer(client, guild.id, null, language, { createPlayer: false });
 	const existingConnection = getConnection(guild.id);
@@ -73,11 +81,32 @@ export function takesBot(channel: GuildBasedChannel): channel is VoiceChannel {
 	return channel.type === ChannelType.GuildVoice && channel.joinable;
 }
 
+/** The main bot's connection, and the channel it is for. */
+export function mainSeat(guildId: string): { connection: VoiceHandle; channelId: string | null } | undefined {
+	const connection = withoutVoiceScope(() => getConnection(guildId));
+	if (!connection) return undefined;
+	return { connection, channelId: "channelId" in connection ? connection.channelId : connection.joinConfig.channelId };
+}
+
+/**
+ * Whether taking the main bot to this channel would take something from
+ * another: it has music on in any queue or a song scheduled there, or it is
+ * still on its way there for someone else.
+ */
+function mainInUse(client: CustomClient, { guild, id }: VoiceBasedChannel) {
+	const seat = mainSeat(guild.id);
+	if (!seat || seat.channelId === id) return false;
+	if (guild.members.me?.voice.channelId !== seat.channelId || hasSchedule(guild.id)) return true;
+	const main = client.player.get(guild.id);
+	return [...(main ? [main] : []), ...extraQueues(guild.id)].some(
+		(queue) => queue.isPlaying || queue.isPaused || queue.wait || queue.queue.length > 0,
+	);
+}
+
 /** The connection of the bot in a voice channel, or on its way into it: a helper's before the main bot's, as for commands. */
 export function botIn(guildId: string, channelId: string): VoiceHandle | undefined {
 	const helper = helperConnectionIn(guildId, channelId);
 	if (helper) return helper;
-	const main = withoutVoiceScope(() => getConnection(guildId));
-	const at = main && ("channelId" in main ? main.channelId : main.joinConfig.channelId);
-	return at === channelId ? main : undefined;
+	const main = mainSeat(guildId);
+	return main?.channelId === channelId ? main.connection : undefined;
 }
