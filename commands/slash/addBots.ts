@@ -9,9 +9,11 @@ import {
 } from "discord.js";
 import type { Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
-import { globalApp } from "../../lib/misc";
+import { logger } from "../../lib/log/logger";
 import { helperInvite, runningFleet } from "../../lib/fleet/fleet";
 import { helperConfigs, tokenUserId } from "../../lib/fleet/helpers";
+
+const log = logger("commands");
 
 /**
  * Discord allows five buttons a row and five rows a message. Four rows hold
@@ -57,7 +59,7 @@ export default {
 		try {
 			configs = await helperConfigs();
 		} catch (error) {
-			globalApp.err("Could not read the helper bots:", error);
+			log.error("Could not read the helper bots", { error });
 		}
 		if (!configs.length) {
 			return interaction.reply({ content: languageText("no_helpers", language), flags: MessageFlags.Ephemeral });

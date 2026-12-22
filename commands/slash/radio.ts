@@ -10,7 +10,7 @@ import {
 	scopedHelper,
 } from "../../lib/voice/core";
 import { languageText } from "../../lib/language";
-import { dcb, misc } from "../../lib/misc";
+import { misc } from "../../lib/misc";
 import { topUpRadio } from "../../lib/voice/suggest";
 
 /**
@@ -90,7 +90,6 @@ export default {
 		}
 		connection.subscribe(player);
 		player.customSetting.autoSuggest = true;
-		dcb.log("Enabled radio mode");
 
 		// Something is on: the radio takes over once the queue runs out
 		if (player.isPlaying) {

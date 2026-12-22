@@ -15,22 +15,6 @@
    "type": "string",
    "description": "The redirect URI for OAuth2"
   },
-  "PRELOAD": {
-   "type": "array",
-   "default": [],
-   "items": {
-    "type": "string",
-    "enum": [
-     "errim",
-     "error",
-     "errwn",
-     "express",
-     "main"
-    ]
-   },
-   "uniqueItems": true,
-   "description": "The preload logs"
-  },
   "RATE_LIMIT": {
    "type": "integer",
    "default": 0,
@@ -39,12 +23,12 @@
   "DETAIL_LOGGING": {
    "type": "boolean",
    "default": false,
-   "description": "Enable detailed logging"
+   "description": "Also log the steps in between (downloads, cache, web requests), for finding a problem"
   },
   "QUEUE_SIZE": {
    "type": "integer",
    "default": 0,
-   "description": "The maximum log size sent to client, <=0 means no limit"
+   "description": "How many log lines the Logs page holds; 0 or less means 2000"
   },
   "TEST_CLIENT_ID": {
    "type": "string",

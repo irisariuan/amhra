@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import type { Guild, VoiceBasedChannel } from "discord.js";
 import { z } from "zod";
-import { dcb, globalApp } from "../misc";
+import { logger, relayProgramLine } from "../log/logger";
 import { readSetting } from "../setting";
 import { cacheDir } from "./cache";
 import { fadesFrom } from "./fades";
@@ -20,6 +20,8 @@ import type {
 	Command as WireCommand,
 	Event as WireEvent,
 } from "../../rust/amhra-sidecar/bindings/protocol";
+
+const log = logger("voice");
 
 /**
  * Client for the Rust voice sidecar.
@@ -197,7 +199,7 @@ export class Sidecar extends EventEmitter {
 		this.stopping = false;
 
 		const binary = this.binary();
-		dcb.log(`Starting voice sidecar: ${binary}`);
+		log.debug(`Starting the voice sidecar: ${binary}`);
 		const extra = typeof this.extraArgs === "function" ? this.extraArgs() : this.extraArgs;
 		const args = ["--cache-dir", cacheDir(), ...extra];
 		// Streaming with caching off, the sidecar walks the same client ladder
@@ -208,15 +210,15 @@ export class Sidecar extends EventEmitter {
 		this.child = child;
 
 		// A write after the sidecar died (EPIPE) is logged, not thrown
-		child.stdin.on("error", (error) => dcb.log(`sidecar stdin: ${error}`));
+		child.stdin.on("error", (error) => log.warn("Could not write to the voice sidecar", { error }));
 		child.stdout.on("data", (chunk: Buffer) => this.consume(chunk));
 		child.stderr.on("data", (chunk: Buffer) => {
 			for (const line of chunk.toString().split("\n")) {
-				if (line.trim()) dcb.log(`sidecar: ${line.trim()}`);
+				if (line.trim()) relayProgramLine(log, line);
 			}
 		});
 		child.on("error", (error) => {
-			globalApp.err(`Voice sidecar failed to run: ${binary}`, error);
+			log.error(`Voice sidecar failed to run: ${binary}`, { error });
 		});
 		child.on("close", (code) => {
 			this.child = null;
@@ -235,7 +237,7 @@ export class Sidecar extends EventEmitter {
 			this.emit("exited", code);
 			if (this.stopping) return;
 
-			globalApp.warn(`Voice sidecar exited (${code}), restarting in ${this.backoff}ms`);
+			log.warn(`Voice sidecar exited (${code}), restarting in ${this.backoff}ms`);
 			// Checked again when it fires: a stop asked for during the wait
 			// must not be undone by the restart.
 			setTimeout(() => {
@@ -269,7 +271,7 @@ export class Sidecar extends EventEmitter {
 	send(command: SidecarCommand) {
 		const child = this.child;
 		if (!child) {
-			globalApp.warn(`Voice sidecar is not running; dropped ${command.type}`);
+			log.warn(`Voice sidecar is not running; dropped ${command.type}`);
 			return false;
 		}
 		const payload = Buffer.from(JSON.stringify(command), "utf8");
@@ -320,10 +322,7 @@ export class Sidecar extends EventEmitter {
 				// An unparseable event means the two sides disagree about the
 				// protocol, which is worth saying loudly and exactly once per
 				// frame rather than crashing the bot.
-				globalApp.err(
-					`Unrecognised sidecar event: ${body.toString("utf8").slice(0, 200)}`,
-					error as Error,
-				);
+				log.error(`Unrecognised sidecar event: ${body.toString("utf8").slice(0, 200)}`, { error });
 				continue;
 			}
 
@@ -339,12 +338,10 @@ export class Sidecar extends EventEmitter {
 				// A version mismatch is not fatal on its own, but it explains
 				// every strange thing that follows.
 				if (payload.version !== PROTOCOL_VERSION) {
-					globalApp.warn(
-						`Voice sidecar speaks protocol ${payload.version}, this bot speaks ${PROTOCOL_VERSION}`,
-					);
+					log.warn(`Voice sidecar speaks protocol ${payload.version}, this bot speaks ${PROTOCOL_VERSION}`);
 				}
 				this.backoff = MIN_BACKOFF_MS;
-				dcb.log(`Voice sidecar ready (pid ${payload.pid})`);
+				log.info(`Voice sidecar ready (pid ${payload.pid})`);
 				break;
 			case "ready":
 				this.guilds.add(payload.guildId);
@@ -353,9 +350,7 @@ export class Sidecar extends EventEmitter {
 				this.guilds.delete(payload.guildId);
 				break;
 			case "error":
-				globalApp.err(
-					`Voice sidecar error${payload.guildId ? ` in ${payload.guildId}` : ""}: ${payload.message}`,
-				);
+				log.error(`Voice sidecar error: ${payload.message}`, { guild: payload.guildId });
 				break;
 			default:
 				break;
@@ -393,7 +388,7 @@ export function sidecar(): SidecarPool {
 		shared = new SidecarPool(sidecarBin.path(), {
 			make: (binary) => new Sidecar(() => voiceCommandArgs(), () => binary),
 			protocolVersion: PROTOCOL_VERSION,
-			log: (message) => dcb.log(message),
+			log: (message) => log.info(message),
 		});
 		shared.start();
 	}

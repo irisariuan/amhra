@@ -3,7 +3,7 @@ import { modLog } from "./modLog";
 import type { CustomAudioPlayer, Resource } from "./custom";
 import { GLOBAL_SERVER_ID } from "./guildSetting";
 import { languageText } from "./language";
-import { dcb, globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { readSetting } from "./setting";
 import { settingStore } from "./settingStore";
 import {
@@ -26,6 +26,8 @@ import { defaultIntentModel, modelEndpoint } from "./voice/intentServer";
 import { lyricsForQuery, lyricsForTrack } from "./lyrics";
 import { notify, playerLanguage } from "./songBan";
 import { cachedVideoTitle, getYouTubeVideoId, getYouTubeVideoInfo } from "./youtube";
+
+const log = logger("player");
 
 /**
  * AI song review (rules in lib/aiReviewPlan.ts): its switches and rules per
@@ -61,7 +63,7 @@ function loadVerdicts(): Map<string, AiVerdict> {
 			}
 		}
 	} catch (error) {
-		globalApp.warn(`AI review cache unreadable, starting empty: ${error}`);
+		log.warn("AI review cache unreadable, starting empty", { error });
 	}
 	return verdicts;
 }
@@ -74,7 +76,7 @@ function saveVerdictsSoon() {
 			writeFileSync(`${verdictFile}.tmp`, JSON.stringify(Object.fromEntries(loadVerdicts())));
 			renameSync(`${verdictFile}.tmp`, verdictFile);
 		} catch (error) {
-			globalApp.warn(`Could not save the AI review cache: ${error}`);
+			log.warn("Could not save the AI review cache", { error });
 		}
 	}, 5000);
 	saveTimer.unref?.();
@@ -172,7 +174,7 @@ export async function reviewWithRules(song: ReviewSong, rules: string[], useCach
 		if (answer === undefined) return null;
 		const verdict = parseVerdict(answer, rules.length);
 		if (!verdict) {
-			globalApp.warn(`AI review answer unreadable for "${song.title}": ${answer.slice(0, 200)}`);
+			log.warn(`AI review answer unreadable for "${song.title}": ${answer.slice(0, 200)}`);
 			return null;
 		}
 		if (useCache) remember(key, verdict);
@@ -243,7 +245,7 @@ export function reviewAfterStart(player: CustomAudioPlayer, resource: Resource) 
 	void reviewInGuild(player.guildId, reviewSongOf(resource)).then((verdict) => {
 		if (!verdict || verdict.allow) return;
 		if (player.nowPlaying !== resource || !player.isPlaying) return;
-		dcb.log(`AI review refused ${resource.url} in ${player.guildId}: ${verdict.reason ?? "no reason"}`);
+		log.info(`AI review stopped "${resource.title}": ${verdict.reason ?? "no reason given"}`, { guild: player.guildId });
 		modLog(player.guildId, "ai_refused", {
 			title: resource.title,
 			url: resource.url,
@@ -280,7 +282,7 @@ export async function judgeTopic(song: ReviewSong, topic: string): Promise<boole
 		if (answer === undefined) return null;
 		const verdict = parseTopic(answer);
 		if (verdict) remember(key, verdict);
-		else globalApp.warn(`Topic answer unreadable for "${song.title}": ${answer.slice(0, 200)}`);
+		else log.warn(`Topic answer unreadable for "${song.title}": ${answer.slice(0, 200)}`);
 		return verdict;
 	})().finally(() => pending.delete(key));
 	pending.set(key, asking);

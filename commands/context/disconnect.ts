@@ -4,7 +4,6 @@ import {
 	disconnectConnection,
 	getConnection,
 } from "../../lib/voice/core";
-import { dcb } from "../../lib/misc";
 import type { Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 
@@ -16,7 +15,6 @@ export default {
 		const connection = getConnection(interaction.guildId);
 		if (connection) {
 			disconnectConnection(connection);
-			dcb.log("Disconnected");
 			await interaction.reply({
 				content: languageText("disconnected", language),
 			});

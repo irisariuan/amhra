@@ -6,7 +6,7 @@ import type { CustomClient } from "../custom";
 import { hasPermission, Permission } from "../db/account";
 import { GLOBAL_SERVER_ID } from "../guildSetting";
 import { addBlock, levelBlocks, memberBlockFor, removeBlock } from "../memberBlock";
-import { exp } from "../misc";
+import { logger } from "../log/logger";
 import { memberIsDj } from "../moderation";
 import { checkBlockRequest, LOG_KINDS, MAX_BLOCKS_PER_LEVEL, type BlockRequest } from "../moderationPlan";
 import { accountAuthor, modLog, readModLog } from "../modLog";
@@ -15,6 +15,8 @@ import { holdsChunk, type ServerActor } from "../serverSettingPlan";
 import { auth, getRequestAccount } from "./auth";
 import { SERVER_ID, serverActorFor, storeId } from "./serverRoutes";
 import type { DashboardMember } from "./songEdit";
+
+const log = logger("dashboard");
 
 /**
  * Moderation for the dashboard: members blocked from the bot, the moderation
@@ -106,7 +108,7 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 			}
 			const block = addBlock(storeId(id), checked, { by: byName(account), name: user?.username ?? null });
 			if (!block) return res.status(409).json({ error: "full" });
-			exp.log(`Member ${block.userId} blocked in ${id} by account ${account?.id}`);
+			log.info(`Member ${block.userId} blocked by account ${account?.id}`, { guild: id });
 			if (id !== "global") {
 				modLog(id, "blocked", {
 					userId: block.userId,
@@ -117,7 +119,7 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 			}
 			return res.json(blocksView(id, actor));
 		} catch (error) {
-			exp.error(`Failed to block a member: ${error}`);
+			log.error("Failed to block a member", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -132,11 +134,11 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 			const lifted = removeBlock(storeId(id), blockId);
 			if (!lifted) return res.sendStatus(404);
 			const account = getRequestAccount(res);
-			exp.log(`Block ${blockId} lifted in ${id} by account ${account?.id}`);
+			log.info(`Block ${blockId} lifted by account ${account?.id}`, { guild: id });
 			if (id !== "global") modLog(id, "unblocked", { userId: lifted.userId, ...accountAuthor(account) });
 			return res.json(blocksView(id, actor));
 		} catch (error) {
-			exp.error(`Failed to lift a block: ${error}`);
+			log.error("Failed to lift a block", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -180,7 +182,7 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 					})),
 			});
 		} catch (error) {
-			exp.error(`Failed to search members: ${error}`);
+			log.error("Failed to search members", { error });
 			return res.sendStatus(500);
 		}
 	});

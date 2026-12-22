@@ -2,7 +2,7 @@ import { select } from "@inquirer/prompts";
 import chalk from "chalk";
 import { client, slashCommand } from "./lib/client";
 import { calculateHash } from "./lib/core";
-import { exp, globalApp } from "./lib/misc";
+import { configureLog, loadLog, logger } from "./lib/log/logger";
 import { initServer } from "./lib/server/core";
 import { hasSecret, requireSecret } from "./lib/secrets";
 import { readSetting } from "./lib/setting";
@@ -22,11 +22,18 @@ import { enableContentIntent } from "./lib/mention/messageContent";
 import { startAutoUpgrade, supervised } from "./lib/autoUpgrade";
 import { startMaintenance } from "./lib/maintenance";
 
+const log = logger("bot");
+
 const setting = readSetting();
 
 (async () => {
 	const hash = await calculateHash();
-	console.log(`Running on version ${chalk.bold(hash)}`);
+	configureLog({
+		detail: () => readSetting().DETAIL_LOGGING === true,
+		size: () => readSetting().QUEUE_SIZE ?? 0,
+	});
+	await loadLog();
+	log.info(`Starting version ${hash}`);
 	let result: "prod" | "dev";
 	if (process.argv.includes("--prod") && hasSecret("TOKEN")) {
 		console.log(chalk.bgGreen.whiteBright("Flagged Production Mode"));
@@ -50,20 +57,16 @@ const setting = readSetting();
 	}
 	if (result === "prod") {
 		process.on("uncaughtException", (e) => {
-			globalApp.err(`Uncaught Error: ${e}`);
+			log.error("Uncaught error", { error: e });
 		});
 
 		process.on("unhandledRejection", (error) => {
-			globalApp.err("Unhandled promise rejection:", error);
+			log.error("Unhandled promise rejection", { error });
 		});
 		const watchHandler = async () => {
 			const newHash = await calculateHash();
 			if (newHash !== hash) {
-				console.log(
-					chalk.yellow(
-						`You are on version ${chalk.bold(hash)}, while the newest version is ${chalk.bold(newHash)}`,
-					),
-				);
+				log.warn(`Running version ${hash}, but the files are now ${newHash}`);
 			}
 		};
 		if (process.argv.includes("--version-warning")) {
@@ -84,19 +87,19 @@ const setting = readSetting();
 	// handler; the sidecar starts here rather than on the first join, so a
 	// failure to launch it is visible at boot instead of mid-song.
 	if (nativeVoiceActive()) {
-		console.log(chalk.bgBlue.whiteBright("Voice runs through the Rust sidecar"));
+		log.info("Voice runs through the Rust sidecar");
 		bindNativeVoice(client);
 		// Helper bots, for playing in more than one channel of a server.
 		void refreshHelpers(client);
 		if (voiceCommandsAllowed()) {
-			console.log(chalk.bgBlue.whiteBright("Voice commands can be turned on per server"));
+			log.info("Voice commands can be turned on per server");
 			bindVoiceCommands(client, slashCommand);
 		}
 	}
 	// "@Amhra play some lofi": on unless the owner turned it off.
 	if (setting.MENTION_COMMANDS !== false) {
 		// "Amhra, what is playing?" without a tag: read where the portal lets it.
-		await enableContentIntent(client, token, (text) => globalApp.warn(text));
+		await enableContentIntent(client, token, (text) => log.warn(text));
 		bindMentionCommands(client, slashCommand);
 	}
 	// Ends the gaps queues leave between songs, on either backend.
@@ -114,16 +117,13 @@ const setting = readSetting();
 	startPrivacySweeps();
 	const app = await initServer(client);
 	app.listen(setting.PORT, () =>
-		exp.log(
-			chalk.blue.bold("Listening on port ") +
-				chalk.greenBright.italic(setting.PORT),
-		),
+		log.info(`API listening on port ${setting.PORT}`),
 	);
 	client.login(token);
 	// Under the deploy supervisor, move to each new release CI published once
 	// no server is listening. docs/DEPLOY.md.
 	if (result === "prod" && supervised()) {
-		console.log(chalk.bgBlue.whiteBright("Upgrades itself when every server is quiet"));
+		log.info("Upgrades itself when every server is quiet");
 		startAutoUpgrade(client);
 		startMaintenance(client);
 	}

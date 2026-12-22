@@ -7,7 +7,6 @@ import {
 	getVideoInfo,
 	type TransformableResource,
 } from "../../lib/voice/core";
-import { dcb } from "../../lib/misc";
 import { pageSize, sendPaginationMessage } from "../../lib/page";
 import { languageText } from "../../lib/language";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
@@ -40,19 +39,16 @@ export default {
 			queue,
 		});
 		if (!getConnection(interaction.guildId)) {
-			dcb.log("Bot not in voice channel");
 			return interaction.editReply({
 				content: languageText("not_connected", language),
 			});
 		}
 		if (!player) {
-			dcb.log("Bot not playing song");
 			return interaction.editReply({
 				content: languageText("not_playing", language),
 			});
 		}
 		if (player.queue.length <= 0) {
-			dcb.log("Queue clear");
 			return interaction.editReply({
 				content: languageText("empty_queue", language),
 			});
@@ -72,9 +68,6 @@ export default {
 						continue;
 					}
 					const cachedUrl = client.cache.getUrl(songs[i].url);
-					if (cachedUrl) {
-						dcb.log("Founded cache, using cached URL");
-					}
 					const data = cachedUrl?.isVideo()
 						? cachedUrl.value
 						: (await getVideoInfo(songs[i].url))?.video_details;

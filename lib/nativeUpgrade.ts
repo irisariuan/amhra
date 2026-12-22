@@ -1,9 +1,11 @@
 import { join } from "node:path";
 import { type NativeBuild, readDeployState, stagedNative, updateDeployState } from "./deploy";
 import { recordDeployEvent } from "./deployHistory";
-import { dcb, globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { readSetting } from "./setting";
 import { runningSidecar } from "./voice/sidecar";
+
+const log = logger("update");
 
 /**
  * Moving the Rust voice binary to a new build one server at a time.
@@ -49,18 +51,18 @@ function watchNewBuild(
 	const onExit = (binary: string) => {
 		if (binary !== newBinary) return;
 		stop();
-		globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} fell over; going back to the ones before`);
+		log.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} fell over; going back to the ones before`);
 		void pool
 			.upgradeTo(previousBinary)
 			.then((outcome) => {
 				if (outcome !== "upgraded") {
-					globalApp.err(`Could not go back to the old Rust binaries (${outcome})`);
+					log.error(`Could not go back to the old Rust binaries (${outcome})`);
 					return;
 				}
 				updateDeployState((s) => (s.native?.sha === staged.sha ? { ...s, native: previousNative } : s));
 				recordDeployEvent({ kind: "native-reverted", sha: previousNative?.sha, from: staged.sha });
 			})
-			.catch((error) => globalApp.err("Going back to the old Rust binaries failed:", error));
+			.catch((error) => log.error("Going back to the old Rust binaries failed", { error }));
 	};
 	const timer = setTimeout(() => stop(), NATIVE_PROBATION_MS);
 	timer.unref?.();
@@ -98,7 +100,7 @@ export async function sweepNativeUpgrade(): Promise<void> {
 				// A newer build may have been staged while this one started.
 				nativeStaged: s.nativeStaged?.sha === staged.sha ? undefined : s.nativeStaged,
 			}));
-			dcb.log(`Rust binaries now ${staged.sha.slice(0, 7)} for every server that joins voice from now on`);
+			log.info(`Rust binaries now ${staged.sha.slice(0, 7)} for every server that joins voice from now on`);
 			if (outcome === "upgraded") {
 				recordDeployEvent({ kind: "native-switched", sha: staged.sha, from: previousNative?.sha ?? staged.basedOn });
 			}
@@ -108,17 +110,17 @@ export async function sweepNativeUpgrade(): Promise<void> {
 			slowStarts.set(staged.sha, (slowStarts.get(staged.sha) ?? 0) + 1);
 			if ((slowStarts.get(staged.sha) ?? 0) >= MAX_SLOW_STARTS) {
 				updateDeployState((s) => (s.nativeStaged?.sha === staged.sha ? { ...s, nativeStaged: undefined } : s));
-				globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} were too slow to start ${MAX_SLOW_STARTS} times; they wait for the full upgrade`);
+				log.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} were too slow to start ${MAX_SLOW_STARTS} times; they wait for the full upgrade`);
 				recordDeployEvent({ kind: "native-refused", sha: staged.sha, detail: "too slow to start" });
 			}
 		} else if (outcome === "refused") {
 			// Only this build: a newer one may have been staged meanwhile.
 			updateDeployState((s) => (s.nativeStaged?.sha === staged.sha ? { ...s, nativeStaged: undefined } : s));
-			globalApp.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} would not start here; they wait for the full upgrade`);
+			log.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} would not start here; they wait for the full upgrade`);
 			recordDeployEvent({ kind: "native-refused", sha: staged.sha, detail: "would not start" });
 		}
 	} catch (error) {
-		globalApp.err("Switching the Rust binaries failed:", error);
+		log.error("Switching the Rust binaries failed", { error });
 	} finally {
 		trying = false;
 	}

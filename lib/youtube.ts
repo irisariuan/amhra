@@ -2,9 +2,11 @@ import { parseVideoId, Ytdl } from "@distube/ytdl-core";
 import fs from "node:fs";
 import ytSearch from "yt-search";
 import { Memo } from "./memo";
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { readSetting } from "./setting";
 import { getPlaylistId, isPlaylistUrl, readPlaylist } from "./youtubePlaylist";
+
+const log = logger("download");
 
 export { getPlaylistId };
 
@@ -65,7 +67,7 @@ function readCookie(): string | undefined {
 				.join("; ");
 		}
 	} catch {
-		globalApp.warn("No cookies found");
+		log.info("No YouTube cookies (data/cookies.json); going on without");
 	}
 }
 
@@ -166,9 +168,7 @@ async function fetchSearch(query: string): Promise<YouTubeVideo[]> {
 		// title reaches .trim() inside its own parser and so cannot be guarded
 		// against beforehand. The dashboard searches on every keystroke, so one
 		// bad page must not take the request down with it.
-		globalApp.err(
-			`YouTube search failed for "${query}": ${(error as Error).message}`,
-		);
+		log.error(`YouTube search failed for "${query}"`, { error });
 		return [];
 	}
 }

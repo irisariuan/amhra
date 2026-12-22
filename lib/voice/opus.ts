@@ -1,6 +1,8 @@
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { globalApp } from "../misc";
+import { logger } from "../log/logger";
+
+const log = logger("voice");
 
 let engineName: string | null = null;
 
@@ -38,7 +40,7 @@ export function loadNativeOpus(): NativeOpus | null {
 		return require("@discordjs/opus") as NativeOpus;
 	} catch (e) {
 		// Fall through to the prebuild scan below
-		console.error(`Failed to load @discordjs/opus directly, trying to find load the binary...\nDetails: ${e}`)
+		log.debug("@discordjs/opus did not load by name; looking for its binary", { error: e });
 	}
 	try {
 		const root = dirname(dirname(require.resolve("@discordjs/opus")));
@@ -49,9 +51,7 @@ export function loadNativeOpus(): NativeOpus | null {
 			if (!existsSync(binding)) continue;
 			const loaded = require(binding) as NativeOpus;
 			if (engineName !== "@discordjs/opus") {
-				globalApp.warn(
-					`node-pre-gyp missed the Opus prebuild, loaded ${entry} directly`,
-				);
+				log.debug(`node-pre-gyp missed the Opus prebuild, loaded ${entry} directly`);
 			}
 			return loaded;
 		}
@@ -75,7 +75,7 @@ export function createOpusEngine(): OpusEngine {
 		const decoder = new native.OpusEncoder(SAMPLE_RATE, CHANNELS);
 		if (engineName !== "@discordjs/opus") {
 			engineName = "@discordjs/opus";
-			globalApp.important("Opus engine: @discordjs/opus");
+			log.info("Opus engine: @discordjs/opus");
 		}
 		return {
 			encode: (pcm: Buffer) => encoder.encode(pcm),
@@ -84,9 +84,7 @@ export function createOpusEngine(): OpusEngine {
 		};
 	}
 	if (engineName !== "opusscript") {
-		globalApp.warn(
-			"@discordjs/opus unavailable, falling back to opusscript",
-		);
+		log.warn("@discordjs/opus unavailable, falling back to opusscript");
 	}
 	const OpusScript = require("opusscript");
 	const encoder = new OpusScript(
@@ -101,7 +99,7 @@ export function createOpusEngine(): OpusEngine {
 	);
 	if (engineName !== "opusscript") {
 		engineName = "opusscript";
-		globalApp.important("Opus engine: opusscript");
+		log.info("Opus engine: opusscript");
 	}
 	return {
 		encode: (pcm: Buffer) => encoder.encode(pcm, FRAME_SIZE),

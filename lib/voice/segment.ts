@@ -1,6 +1,7 @@
 import z from "zod";
 import { CustomAudioPlayer } from "../custom";
-import { dcb, globalApp, misc } from "../misc";
+import { misc } from "../misc";
+import { logger } from "../log/logger";
 import { timeFormat } from "./core";
 import { languageText } from "../language";
 import {
@@ -11,6 +12,8 @@ import {
 	ComponentType,
 } from "discord.js";
 import { Language } from "../interaction";
+
+const log = logger("player");
 
 export const cancelThreshold = 2; // in seconds, set to <=0 to disable
 export const SKIP_BUTTON_ID = "skip";
@@ -77,7 +80,7 @@ export async function getSegments(
 		.parseAsync(await res.json().catch(() => null))
 		.catch(() => null);
 	if (!result) {
-		globalApp.err(`Failed to parse segments for ${id}`);
+		log.warn(`SponsorBlock sent segments for ${id} that could not be read`);
 		return null;
 	}
 	const segments = result.filter(
@@ -141,7 +144,6 @@ export async function sendInteractionSkipMessage(
 		cancelThreshold > 0 &&
 		Math.abs(skipTo.segment[1] - skipTo.segment[0]) <= cancelThreshold
 	) {
-		dcb.log("Skipping message cancelled due to short segment");
 		return false;
 	}
 	const key = claimSkipMessage(player, skipTo);
@@ -162,7 +164,7 @@ async function promptInteractionSkip(
 	if (player.activeSkipMessage) {
 		if (force) {
 			if (!(await deleteSkipMessage(player))) {
-				globalApp.err("Failed to delete previous skip message");
+				log.warn("Could not delete the last skip message", { guild: player.guildId });
 			}
 		} else {
 			return false;
@@ -263,7 +265,7 @@ export async function sendSkipMessage(player: CustomAudioPlayer, force = true) {
 		return false;
 	}
 	if (!player.channel?.isSendable()) {
-		globalApp.warn("Cannot send the skip message: the player's channel is not sendable");
+		log.warn("Cannot post in the player's channel, so no skip button", { guild: player.guildId });
 		return false;
 	}
 
@@ -273,7 +275,6 @@ export async function sendSkipMessage(player: CustomAudioPlayer, force = true) {
 		cancelThreshold > 0 &&
 		Math.abs(segment.segment[1] - segment.segment[0]) <= cancelThreshold
 	) {
-		dcb.log("Skipping message cancelled due to short segment");
 		return false;
 	}
 	const key = claimSkipMessage(player, segment);
@@ -294,7 +295,7 @@ async function promptSkip(
 	if (player.activeSkipMessage) {
 		if (force) {
 			if (!(await deleteSkipMessage(player))) {
-				globalApp.err("Failed to delete previous skip message");
+				log.warn("Could not delete the last skip message", { guild: player.guildId });
 			}
 		} else {
 			return false;
@@ -321,7 +322,6 @@ async function promptSkip(
 			),
 		],
 	});
-	dcb.log("Sent skip message, waiting for button");
 	player.activeSkipMessage = response;
 	try {
 		const confirmation = await response.awaitMessageComponent({
@@ -332,11 +332,11 @@ async function promptSkip(
 			if (response.deletable) {
 				await response.delete().catch(() => {});
 			}
-			globalApp.warn("Skip message changed, aborting skip");
+			log.debug("Skip button was replaced by a newer one", { guild: player.guildId });
 			return false;
 		}
 		player.activeSkipMessage = null;
-		dcb.log("Skipping non-music part");
+		log.info("Skip button pressed: skipping the non-music part", { guild: player.guildId });
 		if (!player.currentSegment()) {
 			await confirmation.update({
 				content: languageText(
@@ -405,7 +405,7 @@ async function promptSkip(
 				})
 				.catch(() => {});
 		}
-		dcb.log("Skipping non-music part timed out");
+		log.debug("Skip button timed out", { guild: player.guildId });
 		return true;
 	}
 }

@@ -1,11 +1,13 @@
 import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { languageText } from "../language";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { withTimeout } from "../serverAccess";
 import { bindHelperVoice, nativeVoiceActive } from "../voice/native";
 import { bindHelperVoiceCommands } from "../voice/voiceCommands";
 import { fleet, runningFleet, stopFleet, type Fleet } from "./fleet";
 import { helperConfigs } from "./helpers";
+
+const log = logger("helpers");
 
 /**
  * Starting the helper fleet and keeping its list of helpers in step with the
@@ -27,7 +29,7 @@ function onHelperLeft(player: CustomAudioPlayer, reason: string) {
 	if (!channel?.isSendable()) return;
 	channel
 		.send(languageText("helper_moved", player.currentLanguage))
-		.catch((error) => dcb.log(`Could not say why a helper stopped: ${error}`));
+		.catch((error) => log.warn("Could not say why a helper stopped", { error }));
 }
 
 /** How long one refresh waits for the database before giving up. */
@@ -55,7 +57,7 @@ async function applyHelpers(): Promise<void> {
 		if (!read) throw new Error(`no answer in ${HELPER_READ_MS} ms`);
 		configs = read;
 	} catch (error) {
-		globalApp.err("Could not read the helper bots:", error);
+		log.error("Could not read the helper bots", { error });
 		return;
 	}
 	if (!configs.length) {
@@ -66,7 +68,7 @@ async function applyHelpers(): Promise<void> {
 	}
 	const running = fleet();
 	if (!running) {
-		globalApp.warn("Helper bots are added but the amhra-fleet binary is missing. Build it with: bun run build:native");
+		log.warn("Helper bots are added but the amhra-fleet binary is missing. Build it with: bun run build:native");
 		return;
 	}
 	if (boundFleet !== running) {
@@ -75,7 +77,7 @@ async function applyHelpers(): Promise<void> {
 		bindHelperVoiceCommands(running);
 	}
 	running.setBots(configs);
-	dcb.log(`${configs.length} helper bot${configs.length === 1 ? "" : "s"} configured`);
+	log.info(`${configs.length} helper bot${configs.length === 1 ? "" : "s"} configured`);
 }
 
 export function stopHelpers() {

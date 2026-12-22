@@ -11,7 +11,9 @@
 //! cookies from the bot's settings; nothing here needs either, and the
 //! separation keeps this unit testable on its own.
 
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
+
+const log = logger("download");
 
 const INNERTUBE = "https://www.youtube.com/youtubei/v1";
 const WATCH_URL = "https://www.youtube.com/watch?v=";
@@ -339,9 +341,7 @@ export async function innertube(
 		if (!response.ok) return null;
 		return (await response.json()) as Json;
 	} catch (error) {
-		globalApp.err(
-			`InnerTube ${endpoint} failed (${client.clientName}): ${(error as Error).message}`,
-		);
+		log.warn(`YouTube ${endpoint} failed (${client.clientName})`, { error });
 		return null;
 	}
 }

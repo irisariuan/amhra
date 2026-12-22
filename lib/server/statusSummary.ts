@@ -1,5 +1,4 @@
 import type { DeployState } from "../deploy";
-import type { Log } from "../log/load";
 import type { RepeatingWindow } from "../maintenancePlan";
 import type { HoldReason } from "../upgradePlan";
 
@@ -39,27 +38,15 @@ export interface StatusInput {
 	hasUpdate: boolean;
 	nextWindow: { start: number; end: number; kind: "once" | "repeating"; reason?: string; onlyWithUpdate: boolean } | null;
 	repeating: RepeatingWindow | undefined;
-	recentLogs: readonly Log[];
+	/** The last 24 hours' count (lib/log/logger.ts troubleSince) */
+	trouble: { errors: number; warnings: number };
 }
-
-export const ERROR_TYPES = new Set(["error", "experr"]);
-export const WARNING_TYPES = new Set(["warn", "errwn"]);
-const DAY_MS = 24 * 60 * 60_000;
 
 /** Counts and flags worked out from the raw parts. */
 export function summariseStatus(input: StatusInput) {
 	const { servers, deploy } = input;
 	const holds = { playing: 0, listening: 0, scheduled: 0 };
 	for (const server of servers) if (server.hold) holds[server.hold]++;
-
-	const since = input.now - DAY_MS;
-	let errors = 0;
-	let warnings = 0;
-	for (const log of input.recentLogs) {
-		if (log.time < since) continue;
-		if (ERROR_TYPES.has(log.type)) errors++;
-		else if (WARNING_TYPES.has(log.type)) warnings++;
-	}
 
 	const pending = deploy?.pending ?? null;
 	const window = input.nextWindow;
@@ -102,6 +89,6 @@ export function summariseStatus(input: StatusInput) {
 			/** Maintenance only works under the supervisor, which starts the bot again. */
 			available: input.supervised,
 		},
-		logs: { errors24h: errors, warnings24h: warnings },
+		logs: { errors24h: input.trouble.errors, warnings24h: input.trouble.warnings },
 	};
 }

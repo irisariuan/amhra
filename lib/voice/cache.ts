@@ -1,8 +1,10 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat, unlink, utimes } from "node:fs/promises";
-import { dcb } from "../misc";
+import { logger } from "../log/logger";
 import { readSetting } from "../setting";
 import { type CacheFile, planCacheReview } from "./cachePlan";
+
+const log = logger("download");
 
 /**
  * The song cache: one directory of `<id>.music` files, each with an optional
@@ -140,9 +142,8 @@ async function review(activeIds: string[], dir: string, maxBytes: number) {
 	await Promise.all(
 		plan.remove.map((name) => unlink(`${dir}/${name}`).catch(() => {})),
 	);
-	dcb.log(
-		`Cache review: removed ${plan.remove.length} file(s), freed ${plan.freedBytes} of ${plan.totalBytes} bytes (limit ${maxBytes})`,
-	);
+	const mb = (bytes: number) => Math.round(bytes / 1024 / 1024);
+	log.info(`Song cache: removed ${plan.remove.length} files, freed ${mb(plan.freedBytes)} of ${mb(plan.totalBytes)} MB (limit ${mb(maxBytes)} MB)`);
 	return plan;
 }
 
@@ -164,7 +165,7 @@ export function reviewCaches(
 	const ids = [...activeIds];
 	const run = reviewing.then(() => review(ids, dir, maxBytes));
 	reviewing = run.catch((error) => {
-		dcb.log(`Cache review failed: ${error}`);
+		log.warn("Could not tidy the song cache", { error });
 	});
 	return run;
 }

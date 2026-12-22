@@ -1,10 +1,12 @@
 import type { VoiceState } from "discord.js";
 import type { CustomClient } from "../custom";
 import { serverValue } from "../serverSetting";
-import { dcb } from "../misc";
+import { logger } from "../log/logger";
 import { getAudioPlayer, getConnection, joinVoice } from "./core";
 import { helperConnectionIn } from "./native";
 import { guildLanguage } from "./voiceCommands";
+
+const log = logger("voice");
 
 let boundClient: CustomClient | null = null;
 
@@ -34,7 +36,7 @@ function follow(client: CustomClient, before: VoiceState, after: VoiceState) {
 	// A helper already plays there.
 	if (helperConnectionIn(guild.id, channel.id)) return;
 
-	dcb.log(`(Guild ID: ${guild.id}) Auto-joining ${channel.id}`);
+	log.info(`Auto-joining channel ${channel.id}`, { guild: guild.id });
 	const connection = joinVoice(channel, guild);
 	const player = getAudioPlayer(client, guild.id, channel, guildLanguage(guild));
 	if (player) connection.subscribe(player);

@@ -12,7 +12,8 @@ import { loadCommands } from "./core";
 import { CustomClient } from "./custom";
 import { event } from "./server/event";
 import { findLoadingEmojis } from "./loadingEmoji";
-import { dcb, globalApp, misc } from "./misc";
+import { misc } from "./misc";
+import { logger } from "./log/logger";
 import { languageText, parseLocale } from "./language";
 import { recordUsage } from "./usageHistory";
 import { scopeOf, withVoiceScope } from "./fleet/scope";
@@ -21,6 +22,8 @@ import { commandRefusal, guildMemberOf, logBlockRefused } from "./moderation";
 import { bindModLog } from "./modLog";
 import { memberBlockFor } from "./memberBlock";
 import { needsAgreement, onTermsAgree, onVoiceAgree, TERMS_AGREE_ID, termsGate, VOICE_AGREE_ID } from "./agreementNotice";
+
+const log = logger("commands");
 
 export const client = new CustomClient({
 	// Every confirmation goes through message components, so no reaction
@@ -42,12 +45,11 @@ let contextCommands = loadCommands<ContextMenuCommandBuilder>("context");
 
 client.on(Events.ClientReady, (ready) => {
 	bindModLog(ready);
-	dcb.log(`Logged in as ${client.user?.tag}!`);
+	log.info(`Logged in as ${client.user?.tag}, in ${client.guilds.cache.size} servers`);
 	void findLoadingEmojis(ready);
-	dcb.log(`Loaded commands ${Array.from(commands.keys()).join(", ")}`);
-	dcb.log(
-		`Loaded context commands ${Array.from(contextCommands.keys()).join(", ")}`,
-	);
+	log.info(`Loaded ${commands.size} slash and ${contextCommands.size} context commands`, {
+		detail: [...commands.keys(), ...contextCommands.keys()].join(", "),
+	});
 });
 
 // The status and activity chosen on the dashboard, on every fresh login and
@@ -57,7 +59,7 @@ const restorePresence = () => {
 	try {
 		applyMainPresence(client);
 	} catch (error) {
-		globalApp.err("Failed to restore the bot's presence: ", error);
+		log.error("Could not restore the bot's presence", { error });
 	}
 };
 client.on(Events.ShardReady, restorePresence);
@@ -89,7 +91,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 				command?.autocomplete?.({ interaction, client, language }),
 			);
 		} catch (e) {
-			globalApp.err(e);
+			log.error(`Suggestions for /${interaction.commandName} failed`, { guild: interaction.guildId, error: e });
 		}
 		// Discord keeps the spinner up until it gets an answer, so one that
 		// failed or was never given still gets an empty list.
@@ -127,18 +129,14 @@ client.on(Events.InteractionCreate, async (interaction) => {
 	if (interaction.isUserContextMenuCommand()) {
 		const command = contextCommands.get(interaction.commandName);
 		if (!command) {
-			globalApp.important(
-				`Command not implemented: ${interaction.commandName}`,
-			);
+			log.warn(`Unknown command ${interaction.commandName}: run tools/register.ts to update Discord's list`);
 			await interaction.reply(
 				languageText("command_not_implemented", language),
 			);
 			return;
 		}
 		try {
-			dcb.log(
-				`${misc.createFormattedName((interaction.targetMember || interaction.targetUser || interaction.member) as GuildMember)} called context command ${chalk.bgGray.whiteBright(interaction.commandName)}`,
-			);
+			log.info(`${interaction.user.tag} used "${interaction.commandName}" on ${interaction.targetUser.tag}`, { guild: interaction.guildId });
 			recordUsage(interaction.user.id, {
 				kind: "context",
 				name: interaction.commandName,
@@ -152,7 +150,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 				}),
 			);
 		} catch (e) {
-			globalApp.err(e);
+			log.error(`"${interaction.commandName}" failed`, { guild: interaction.guildId, error: e });
 			await interaction
 				.reply(misc.errorMessageObj(language))
 				.catch(async () => {
@@ -162,7 +160,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 							await interaction
 								.followUp(misc.errorMessageObj(language))
 								.catch(() => {
-									globalApp.err("Cannot send error message");
+									log.warn("Could not tell the member that the command failed", { guild: interaction.guildId });
 								});
 						});
 				});
@@ -171,18 +169,14 @@ client.on(Events.InteractionCreate, async (interaction) => {
 	if (interaction.isChatInputCommand()) {
 		const command = commands.get(interaction.commandName);
 		if (!command) {
-			globalApp.important(
-				`Command not implemented: ${interaction.commandName}`,
-			);
+			log.warn(`Unknown command ${interaction.commandName}: run tools/register.ts to update Discord's list`);
 			await interaction.reply(
 				languageText("command_not_implemented", language),
 			);
 			return;
 		}
 		try {
-			dcb.log(
-				`${misc.createFormattedName(interaction.member as GuildMember)} called command ${chalk.bgGray.whiteBright(interaction.commandName)}`,
-			);
+			log.info(`${interaction.user.tag} used /${interaction.commandName}`, { guild: interaction.guildId });
 			recordUsage(interaction.user.id, {
 				kind: "slash",
 				name: interaction.commandName,
@@ -196,7 +190,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 				}),
 			);
 		} catch (e) {
-			globalApp.err(e);
+			log.error(`/${interaction.commandName} failed`, { guild: interaction.guildId, error: e });
 			await interaction
 				.reply(misc.errorMessageObj(language))
 				.catch(async () => {
@@ -206,7 +200,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 							await interaction
 								.followUp(misc.errorMessageObj(language))
 								.catch(() => {
-									globalApp.err("Cannot send error message");
+									log.warn("Could not tell the member that the command failed", { guild: interaction.guildId });
 								});
 						});
 				});
@@ -220,16 +214,16 @@ export function slashCommand(name: string) {
 }
 
 client.on(Events.ShardError, (e) => {
-	dcb.log(`Shard Error: ${e}`);
+	log.error("Discord connection error", { error: e });
 });
 
 event.on("reloadCommands", () => {
-	globalApp.important("Reloading commands");
 	try {
 		commands = loadCommands("slash");
 		contextCommands = loadCommands("context");
 	} catch (e) {
-		globalApp.err(e);
+		log.error("Could not reload the commands", { error: e });
+		return;
 	}
-	globalApp.important("Reloaded commands");
+	log.info(`Reloaded ${commands.size} slash and ${contextCommands.size} context commands`);
 });

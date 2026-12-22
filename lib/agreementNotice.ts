@@ -10,7 +10,9 @@ import type { Language } from "./interaction";
 import { languageText } from "./language";
 import { privacyChoices } from "./privacyChoices";
 import { setUserSetting, userSetting } from "./userSetting";
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
+
+const log = logger("commands");
 
 /**
  * Agreeing to the terms, in Discord: the Agree button shown instead of
@@ -55,7 +57,7 @@ export async function onVoiceAgree(interaction: ButtonInteraction, language: Lan
 			setUserSetting(userId, { privacy: { ...privacy, voiceCommands: true } });
 			voiceUsersChanged();
 		}
-		if (newlyAgreed) globalApp.important(`${interaction.user.username} agreed to the terms (voice button)`);
+		if (newlyAgreed) log.info(`${interaction.user.username} agreed to the terms (voice button)`);
 	}
 	await interaction
 		.reply({
@@ -97,7 +99,7 @@ export function termsGate(language: Language) {
 /** They pressed Agree: they are an Amhra user from now on, and run their command again. */
 export async function onTermsAgree(interaction: ButtonInteraction, language: Language) {
 	const newlyAgreed = agree(interaction.user.id);
-	if (newlyAgreed) globalApp.important(`${interaction.user.username} agreed to the terms`);
+	if (newlyAgreed) log.info(`${interaction.user.username} agreed to the terms`);
 	const content = languageText(newlyAgreed ? "terms_agreed_reply" : "terms_already_agreed", language);
 	await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
 }

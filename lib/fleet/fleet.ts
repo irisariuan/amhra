@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { dcb, globalApp } from "../misc";
+import { logger, relayProgramLine } from "../log/logger";
 import { cacheDir } from "../voice/cache";
 import { nativeBinary } from "../voice/nativeBinary";
 import { parseEvent, sidecarBin, type SidecarCommand, type SidecarEvent } from "../voice/sidecar";
@@ -27,6 +27,8 @@ import type {
 	FleetCommand as WireCommand,
 	FleetEvent as WireEvent,
 } from "../../rust/amhra-fleet/bindings/fleet";
+
+const log = logger("helpers");
 
 /**
  * Client for `amhra-fleet`, the Rust process that runs the helper bots.
@@ -209,20 +211,20 @@ export class Fleet extends EventEmitter {
 		const args = ["--sidecar", sidecarBin.path(), ...helperModelArgs(), "--", "--cache-dir", cacheDir(), ...helperVoiceArgs()];
 		const clients = `${process.cwd()}/data/youtube-clients.json`;
 		if (existsSync(clients)) args.push("--profiles", clients);
-		dcb.log(`Starting the helper fleet: ${binary}`);
+		log.debug(`Starting the helper fleet: ${binary}`);
 		const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"] });
 		this.child = child;
 		this.binary = binary;
 		this.startedAt = Date.now();
 
-		child.stdin.on("error", (error) => dcb.log(`fleet stdin: ${error}`));
+		child.stdin.on("error", (error) => log.warn("Could not write to the helper fleet", { error }));
 		child.stdout.on("data", (chunk: Buffer) => this.consume(chunk));
 		child.stderr.on("data", (chunk: Buffer) => {
 			for (const line of chunk.toString().split("\n")) {
-				if (line.trim()) dcb.log(`fleet: ${line.trim()}`);
+				if (line.trim()) relayProgramLine(log, line);
 			}
 		});
-		child.on("error", (error) => globalApp.err(`The helper fleet failed to run: ${binary}`, error));
+		child.on("error", (error) => log.error(`The helper fleet failed to run: ${binary}`, { error }));
 		child.on("close", (code) => {
 			if (this.child !== child) return;
 			this.child = null;
@@ -243,7 +245,7 @@ export class Fleet extends EventEmitter {
 			}
 			if (this.stopping) return;
 			if (Date.now() - this.startedAt >= STABLE_UPTIME_MS) this.backoff = MIN_BACKOFF_MS;
-			globalApp.warn(`The helper fleet exited (${code}), restarting in ${this.backoff}ms`);
+			log.warn(`The helper fleet exited (${code}), restarting in ${this.backoff}ms`);
 			setTimeout(() => {
 				if (!this.stopping) this.start();
 			}, this.backoff);
@@ -335,7 +337,7 @@ export class Fleet extends EventEmitter {
 			try {
 				parsed = parseFleetEvent(JSON.parse(body.toString("utf8")));
 			} catch (error) {
-				globalApp.err(`Unrecognised fleet event: ${body.toString("utf8").slice(0, 200)}`, error as Error);
+				log.error(`Unrecognised fleet event: ${body.toString("utf8").slice(0, 200)}`, { error });
 				continue;
 			}
 			this.handle(parsed);
@@ -346,9 +348,9 @@ export class Fleet extends EventEmitter {
 		switch (payload.type) {
 			case "hello":
 				if (payload.version !== FLEET_PROTOCOL_VERSION) {
-					globalApp.warn(`The helper fleet speaks protocol ${payload.version}, this bot speaks ${FLEET_PROTOCOL_VERSION}`);
+					log.warn(`The helper fleet speaks protocol ${payload.version}, this bot speaks ${FLEET_PROTOCOL_VERSION}`);
 				}
-				dcb.log(`Helper fleet ready (pid ${payload.pid})`);
+				log.info(`Helper fleet ready (pid ${payload.pid})`);
 				this.send({ type: "setBots", bots: this.configs });
 				break;
 			case "bots":
@@ -384,7 +386,7 @@ export class Fleet extends EventEmitter {
 				this.emit("voice", payload as { botId: string; event: SidecarEvent });
 				break;
 			case "error":
-				globalApp.err(`Helper fleet error${payload.botId ? ` (${payload.botId})` : ""}: ${payload.message}`);
+				log.error(`Helper fleet error${payload.botId ? ` (${payload.botId})` : ""}: ${payload.message}`);
 				break;
 		}
 	}
@@ -425,7 +427,7 @@ export function sweepFleetUpgrade() {
 	if (!running?.running || !running.binary) return;
 	const latest = fleetBin.path();
 	if (latest === running.binary || !existsSync(latest) || running.busy()) return;
-	dcb.log(`No helper is playing: moving the helper fleet to ${latest}`);
+	log.info(`No helper is playing: moving the helper fleet to ${latest}`);
 	running.restart();
 }
 

@@ -1,8 +1,10 @@
 import { prisma } from "./db/core";
 import { hasPermission, Permission } from "./db/permission";
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { type Forgotten, forgetPerson } from "./privacy";
 import { deleteTicketsOf } from "./tickets";
+
+const log = logger("data");
 
 /** The parts of the database deleting an account touches (tests pass a fake). */
 export type AccountDb = Pick<typeof prisma, "discordIdentity" | "account">;
@@ -42,7 +44,7 @@ export async function deleteAccount(discordId: string, db: AccountDb = prisma): 
 			}
 		}
 	} catch (error) {
-		globalApp.err(`Could not look up the dashboard account of ${discordId} to delete it: ${error}`);
+		log.error(`Could not look up the dashboard account of ${discordId} to delete it`, { error });
 		return { ...forgetPerson(discordId), dashboardAccount: "failed" };
 	}
 	const deleted = forgetPerson(discordId);
@@ -54,7 +56,7 @@ export async function deleteAccount(discordId: string, db: AccountDb = prisma): 
 		deleteTicketsOf(identity.accountId);
 		return { ...deleted, dashboardAccount: true };
 	} catch (error) {
-		globalApp.err(`Could not delete dashboard account ${identity.accountId} of ${discordId}: ${error}`);
+		log.error(`Could not delete dashboard account ${identity.accountId} of ${discordId}`, { error });
 		return { ...deleted, dashboardAccount: "failed" };
 	}
 }

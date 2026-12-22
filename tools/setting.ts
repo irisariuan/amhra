@@ -2,14 +2,13 @@ import { confirm, input, password } from "@inquirer/prompts";
 import chalk from "chalk";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { LogFile, Setting } from "../lib/setting";
+import type { Setting } from "../lib/setting";
 import { writeJsonSync } from "../lib/setting";
 import {
 	isHost,
 	isHttpUrl,
 	isSnowflake,
 	envValueProblem,
-	parseLogFiles,
 	parsePositive,
 	parseWholeNumber,
 	runTool,
@@ -47,7 +46,6 @@ runTool(async () => {
 		WEBSITE: null,
 		HTTPS: false,
 		PREFIX: "!",
-		PRELOAD: [],
 		REDIRECT_URI: "",
 		SEEK: true,
 		USE_YOUTUBE_DL: false,
@@ -153,7 +151,7 @@ runTool(async () => {
 	) as number;
 	if (
 		await confirm({
-			message: "Limit how many log lines are kept in memory?",
+			message: "Change how many log lines the dashboard shows (2000)?",
 			default: false,
 		})
 	) {
@@ -214,17 +212,6 @@ runTool(async () => {
 			validate: (v) => isHttpUrl(v) || "A full http:// or https:// address",
 		})
 	).trim();
-	setting.PRELOAD = parseLogFiles(
-		await input({
-			message: "Log files to load at start (comma separated)",
-			default: "errim,error,errwn,express,main",
-			validate: (v) => {
-				const parsed = parseLogFiles(v);
-				return typeof parsed === "string" ? parsed : true;
-			},
-		}),
-	) as LogFile[];
-
 	secrets.OAUTH_TOKEN = (
 		await password({
 			message: "OAuth2 client secret (leave blank to skip the dashboard login)",

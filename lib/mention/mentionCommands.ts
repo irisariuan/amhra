@@ -14,7 +14,7 @@ import {
 import type { CustomClient } from "../custom";
 import { type Command, Language } from "../interaction";
 import { languageText } from "../language";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { readSetting } from "../setting";
 import { userSetting } from "../userSetting";
 import { recogniserLanguage } from "../voice/intent";
@@ -31,6 +31,8 @@ import { ReplyStream } from "./replyStream";
 import { canReadNames, namesUnreadReason } from "./messageContent";
 import { isAmhraUser } from "../agreement";
 import { termsGate } from "../agreementNotice";
+
+const log = logger("assistant");
 
 /**
  * Commands typed in plain words to the bot by mentioning it: "@Amhra play
@@ -97,7 +99,7 @@ export function bindMentionCommands(client: CustomClient, lookup: Lookup) {
 	startIntentServer();
 	warnByName(client);
 	client.on(Events.MessageCreate, (message) => {
-		onMessage(client, lookup, message).catch((error) => globalApp.err("Mention command failed", error));
+		onMessage(client, lookup, message).catch((error) => log.error("Chat command failed", { guild: message.guildId, error }));
 	});
 }
 
@@ -113,7 +115,7 @@ async function onMessage(client: CustomClient, lookup: Lookup, message: Message)
 	// Without the intent untagged text comes empty, so say why once
 	if (byName && !warnedNoContent && !canReadNames(client)) {
 		warnedNoContent = true;
-		globalApp.warn(`Hearing the bot's name is on, but it cannot read plain messages. ${namesUnreadReason(client)?.text}`);
+		log.warn(`Hearing the bot's name is on, but it cannot read plain messages. ${namesUnreadReason(client)?.text}`);
 	}
 	// Named without a tag: only with the model, which decides if it was for the bot.
 	const named =
@@ -240,9 +242,7 @@ async function answer(
 	}
 	// Without the model nothing decides it was for the bot.
 	if (named && read.by !== "model") {
-		dcb.log(
-			`(Guild ID: ${guildId}) ${member.user.tag} named the bot, but the model at VOICE_INTENT_MODEL_URL did not answer (still starting, or too slow), so it was left alone`,
-		);
+		log.info(`${member.user.tag} named the bot, but the command model did not answer, so nothing was done`, { guild: guildId });
 		return;
 	}
 	const { intents, by, turns, reactions = [] } = read;
@@ -256,12 +256,10 @@ async function answer(
 
 	if (!intents.length) {
 		if (reactions.length) {
-			dcb.log(`(Guild ID: ${guildId}) Reacted ${reactions.join("")} to ${member.user.tag}'s mention`);
+			log.debug(`Reacted ${reactions.join("")} to ${member.user.tag}'s mention`, { guild: guildId });
 			return;
 		}
-		dcb.log(
-			`(Guild ID: ${guildId}) ${member.user.tag} ${named ? "named" : "mentioned"} the bot, but the model read it as not for a command`,
-		);
+		log.info(`${member.user.tag} ${named ? "named" : "mentioned"} the bot without asking for a command`, { guild: guildId });
 		// A reply to one of its messages that asks nothing ("lol") is chatter,
 		// not a request: only someone who named the bot is told what it does.
 		if (!new RegExp(`<@!?${message.client.user.id}>`).test(message.content)) return;
@@ -270,9 +268,7 @@ async function answer(
 			.catch(() => {});
 		return;
 	}
-	dcb.log(
-		`(Guild ID: ${guildId}) ${member.user.tag} asked by mention for ${intents.map((intent) => intent.command).join(", ")} (read by the ${by})`,
-	);
+	log.info(`${member.user.tag} asked in chat for ${intents.map((intent) => intent.command).join(", ")} (read by the ${by})`, { guild: guildId });
 
 	// Plain answers held back for the model to put in its own words; only
 	// when it read the request, as it is answering now.
@@ -341,7 +337,7 @@ async function answer(
 			}
 		} catch (error) {
 			// What came after it may have counted on it.
-			globalApp.err(`Mention command ${intent.command} failed; not doing the rest`, error);
+			log.error(`Chat command ${intent.command} failed; not doing the rest`, { guild: guildId, error });
 			// A deferred reply still spinning stops: nothing will replace it.
 			await abandonReply(interaction);
 			const kept = heldReplies(interaction);
@@ -388,10 +384,10 @@ async function naturalAnswer(
 		await writeWithModel(replyPrompt({ request, outcomes: ran, language, said, chat })),
 	);
 	if (!written) {
-		for (const each of kept) await each.release().catch((error) => globalApp.err("Posting a mention command's answer failed", error));
+		for (const each of kept) await each.release().catch((error) => log.error("Could not post a chat command's answer", { guild: message.guildId, error }));
 		return;
 	}
-	dcb.log(`(Guild ID: ${message.guildId}) Answered ${member.user.tag}'s mention in the model's own words`);
+	log.debug(`Answered ${member.user.tag}'s mention in the model's own words`, { guild: message.guildId });
 	const content = languageText("mention_ran", language, {
 		user: `<@${member.id}>`,
 		command: ran.map((outcome) => escapeMarkdown(outcome.command)).join(" · "),
@@ -405,7 +401,7 @@ async function naturalAnswer(
 		const posted = await message.reply(payload).catch(() => null);
 		// Neither way worked: the fixed answers, rather than nothing at all
 		if (!posted) {
-			for (const each of kept) await each.release().catch((error) => globalApp.err("Posting a mention command's answer failed", error));
+			for (const each of kept) await each.release().catch((error) => log.error("Could not post a chat command's answer", { guild: message.guildId, error }));
 			return;
 		}
 		if (target) rest.push(target);
@@ -482,10 +478,10 @@ function warnByName(client: CustomClient) {
 	const setting = readSetting();
 	const wanted = setting.MENTION_BY_NAME as unknown;
 	if (wanted !== undefined && wanted !== false && wanted !== true) {
-		globalApp.warn(`MENTION_BY_NAME is ${JSON.stringify(wanted)}; it must be true or false (not in quotes)`);
+		log.warn(`MENTION_BY_NAME is ${JSON.stringify(wanted)}; it must be true or false (not in quotes)`);
 	}
 	if (wanted !== false && !setting.VOICE_INTENT_MODEL_URL) {
-		globalApp.warn("VOICE_INTENT_MODEL_URL is not set: only the model can tell a plain message naming the bot is for it, so none are answered (tagging still works)");
+		log.warn("VOICE_INTENT_MODEL_URL is not set: only the model can tell a plain message naming the bot is for it, so none are answered (tagging still works)");
 	}
 	// enableContentIntent already said why the intent is missing
 }

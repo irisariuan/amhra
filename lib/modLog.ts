@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { escapeMarkdown, type Client } from "discord.js";
 import { Language } from "./interaction";
 import { languageText, parseLocale } from "./language";
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { LOG_KEEP_MS, withEntry, type LogEntry, type LogKind } from "./moderationPlan";
 import { serverValue } from "./serverSetting";
+
+const log = logger("data");
 
 /**
  * The moderation log: what was banned, blocked, refused, skipped or capped in
@@ -44,7 +46,7 @@ function entriesOf(guildId: string): LogEntry[] {
 		try {
 			entries = existsSync(fileOf(guildId)) ? (JSON.parse(readFileSync(fileOf(guildId), "utf8")) as LogEntry[]) : [];
 		} catch (error) {
-			globalApp.warn(`Could not read the moderation log of ${guildId}: ${error}`);
+			log.warn("Could not read the moderation log", { guild: guildId, error });
 			entries = [];
 		}
 		loaded.set(guildId, entries);
@@ -90,7 +92,7 @@ export function modLog(guildId: string | null | undefined, kind: LogKind, fields
 				try {
 					flushModLog();
 				} catch (error) {
-					globalApp.warn(`Could not write the moderation log: ${error}`);
+					log.warn("Could not write the moderation log", { error });
 				}
 			}, 1000);
 			// Not what keeps the process up: the exit hook below writes what is left
@@ -98,7 +100,7 @@ export function modLog(guildId: string | null | undefined, kind: LogKind, fields
 		}
 		post(guildId, entry);
 	} catch (error) {
-		globalApp.warn(`Could not note a moderation event: ${error}`);
+		log.warn("Could not note a moderation event", { error });
 	}
 }
 
@@ -128,7 +130,7 @@ function everyGuild(): string[] {
 			}
 		}
 	} catch (error) {
-		globalApp.warn(`Could not list the moderation logs: ${error}`);
+		log.warn("Could not list the moderation logs", { error });
 	}
 	return [...ids];
 }
@@ -199,5 +201,5 @@ function post(guildId: string, entry: LogEntry) {
 	if (!channel || !("guildId" in channel) || channel.guildId !== guildId || !channel.isSendable()) return;
 	channel
 		.send({ content: logLine(entry, guildLanguage(guildId)), allowedMentions: { parse: [] } })
-		.catch((error) => globalApp.warn(`Could not post to the moderation log channel: ${error}`));
+		.catch((error) => log.warn("Could not post to the moderation log channel", { guild: guildId, error }));
 }

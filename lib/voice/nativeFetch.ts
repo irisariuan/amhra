@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { readSetting } from "../setting";
 import {
 	TooLargeToCacheError,
@@ -14,6 +14,8 @@ import {
 	tempMusicPath,
 } from "./cache";
 import { nativeBinary } from "./nativeBinary";
+
+const log = logger("download");
 
 /**
  * Downloads through the Rust fetcher (`rust/amhra-fetch`) instead of yt-dlp.
@@ -79,7 +81,7 @@ export function nativeFetchingIds() {
 /** Cancel every running download, for shutdown */
 export function killNativeFetches() {
 	for (const [id, entry] of inFlight) {
-		dcb.log(`Killing native fetch: ${id}`);
+		log.debug(`Killing native fetch: ${id}`);
 		entry.kill();
 	}
 }
@@ -123,7 +125,7 @@ export function nativeFetch(
 	const clients = `${process.cwd()}/data/youtube-clients.json`;
 	if (existsSync(clients)) args.push("--profiles", clients);
 
-	dcb.log(`Native fetch: ${id}`);
+	log.debug(`Native fetch: ${id}`);
 	// stdin is how a background fetch hears that a player joined it; any
 	// other fetch has nothing to hear, so it is closed straight away.
 	const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"] });
@@ -144,13 +146,13 @@ export function nativeFetch(
 		const lines = stderr.split("\n");
 		stderr = lines.pop() ?? "";
 		for (const line of lines) {
-			if (line.trim()) dcb.log(`amhra-fetch ${id}: ${line.trim()}`);
+			if (line.trim()) log.debug(`amhra-fetch ${id}: ${line.trim()}`);
 		}
 	});
 
 	const promise = new Promise<NativeFetchResult>((resolve, reject) => {
 		child.on("error", (error) => {
-			globalApp.err(`Failed to run ${binary}`, error);
+			log.error(`Failed to run ${binary}`, { error });
 			reject(error);
 		});
 		child.on("close", (code) => {
@@ -173,9 +175,7 @@ export function nativeFetch(
 
 			if (parsed?.tooLarge && typeof parsed.bytes === "number") {
 				markOversized(id, parsed.bytes);
-				dcb.log(
-					`Native fetch: ${id} is ${parsed.bytes} bytes, over the cache limit; it will be streamed`,
-				);
+				log.info(`${id} is over the size limit (${Math.round(parsed.bytes / 1024 / 1024)} MB); streaming it instead`);
 				return reject(
 					new TooLargeToCacheError(id, parsed.bytes, parsed.limit ?? limit ?? 0),
 				);
@@ -184,17 +184,13 @@ export function nativeFetch(
 			if (code !== 0 || !parsed?.ok) {
 				const reason =
 					parsed?.error ?? (stderr.trim() || `exit code ${code}`);
-				globalApp.err(`Native fetch failed for ${id}: ${reason}`);
+				log.error(`Download of ${id} failed: ${reason}`);
 				return reject(new Error(`amhra-fetch failed for ${id}: ${reason}`));
 			}
 
-			dcb.log(
-				`Native fetch done: ${id} via ${parsed.source} in ${parsed.elapsedMs}ms`,
-			);
+			log.info(`Downloaded ${id} in ${(parsed.elapsedMs / 1000).toFixed(1)} s`, { detail: `Source: ${parsed.source}` });
 			if (parsed.fallbackReason) {
-				globalApp.warn(
-					`Native extraction fell back to yt-dlp for ${id}: ${parsed.fallbackReason}`,
-				);
+				log.warn(`Used yt-dlp for ${id}: ${parsed.fallbackReason}`);
 			}
 			resolve(parsed);
 		});
@@ -218,7 +214,7 @@ export function nativeFetch(
 		join() {
 			if (!entry.background) return;
 			entry.background = false;
-			dcb.log(`Native fetch: a player joined the prefetch of ${id}`);
+			log.debug(`Native fetch: a player joined the prefetch of ${id}`);
 			child.stdin.end("play\n");
 		},
 	};
@@ -272,9 +268,7 @@ export async function nativeFetchReady(
 		if (settled && "result" in settled) return settled.result;
 
 		if (Date.now() > deadline) {
-			globalApp.warn(
-				`Native fetch for ${id} produced no data in ${READY_TIMEOUT_MS}ms, playing anyway`,
-			);
+			log.warn(`No data for ${id} after ${READY_TIMEOUT_MS / 1000} s; starting anyway`);
 			return null;
 		}
 	}

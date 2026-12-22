@@ -1,7 +1,7 @@
 import type { VoiceBasedChannel } from "discord.js";
 import { getVoiceConnection } from "@discordjs/voice";
 import type { CustomAudioPlayer, CustomClient } from "../custom";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { readSetting } from "../setting";
 import { cachedVideoTitle, getYouTubeVideoId } from "../youtube";
 import { isCached, oversizedBytes, streamsDirect } from "./cache";
@@ -24,6 +24,8 @@ import {
 	type SidecarCommand,
 	type SidecarEvent,
 } from "./sidecar";
+
+const log = logger("voice");
 
 /**
  * The playback path that runs through the Rust sidecar.
@@ -66,9 +68,7 @@ export function nativeVoiceActive() {
 	}
 	if (!warnedMissing) {
 		warnedMissing = true;
-		globalApp.warn(
-			"USE_RUST_VOICE is on but the Rust binaries are missing, so playback stays on the discord.js path. Build them with: cargo build --release --manifest-path rust/Cargo.toml",
-		);
+		log.warn("USE_RUST_VOICE is on but the Rust binaries are missing, so playback stays on the discord.js path. Build them with: cargo build --release --manifest-path rust/Cargo.toml");
 	}
 	return false;
 }
@@ -336,7 +336,7 @@ export function joinHelperVoice(channel: VoiceBasedChannel): Promise<NativeConne
 			seat,
 		);
 		connections.set(connection.key, connection);
-		dcb.log(`Helper ${seat.botId} joined ${channel.id} in ${guildId}`);
+		log.info(`Helper ${seat.botId} joined channel ${channel.id}`, { guild: guildId });
 		return connection;
 	})().finally(() => helperJoins.delete(joinKey));
 	helperJoins.set(joinKey, join);
@@ -369,7 +369,7 @@ export function joinVoiceNative(channel: VoiceBasedChannel) {
 		{
 			onMoved: (movedTo) => {
 				if (!owns()) return;
-				dcb.log(`Moved to ${movedTo} in ${guildId}`);
+				log.info(`Moved to channel ${movedTo}`, { guild: guildId });
 				connection.channelId = movedTo;
 			},
 			onRemoved: () => {
@@ -382,7 +382,7 @@ export function joinVoiceNative(channel: VoiceBasedChannel) {
 	);
 	const connected = join.connected.catch((error: Error) => {
 		if (!(error instanceof LeftVoiceError)) {
-			globalApp.err(`Failed to join voice via the sidecar in ${guildId}`, error);
+			log.error("Could not join voice", { guild: guildId, error });
 		}
 		// Leaving a connection registered that never came up would make every
 		// later command believe the bot is in the channel.
@@ -619,13 +619,11 @@ export function bindNativeVoice(client: CustomClient) {
 		(queueId === "1" ? client.player.get(guildId) : findQueue(guildId, Number(queueId))) ?? null;
 
 	bus.on("ready", (payload: { guildId: string; daveVersion: number }) => {
-		dcb.log(
-			`Voice ready in ${payload.guildId}${payload.daveVersion ? ` (DAVE v${payload.daveVersion})` : ""}`,
-		);
+		log.info("Joined voice", { guild: payload.guildId });
 	});
 
 	bus.on("started", (payload: { guildId: string; queueId: string; trackId: string }) => {
-		dcb.log(`Sidecar started ${payload.trackId} on queue ${payload.queueId} in ${payload.guildId}`);
+		log.debug(`Sidecar started ${payload.trackId} on queue ${payload.queueId}`, { guild: payload.guildId });
 	});
 
 	bus.on("position", (payload: { guildId: string; queueId: string; positionMs: number }) => {
@@ -637,9 +635,7 @@ export function bindNativeVoice(client: CustomClient) {
 	});
 
 	bus.on("starved", (payload: { guildId: string; queueId: string; trackId: string }) => {
-		globalApp.warn(
-			`Queue ${payload.queueId} stalled waiting on the download of ${payload.trackId} in ${payload.guildId}`,
-		);
+		log.warn(`Playback stalled: ${payload.trackId} is still downloading`, { guild: payload.guildId });
 	});
 
 	bus.on("disconnected", (payload: { guildId: string; reason: string }) => {
@@ -657,7 +653,7 @@ export function bindNativeVoice(client: CustomClient) {
 			connection?.dropped();
 			const player = client.player.get(payload.guildId);
 			if (!player?.nativePlayback) return;
-			globalApp.warn(`Voice disconnected in ${payload.guildId}: ${payload.reason}`);
+			log.warn(`Lost the voice connection: ${payload.reason}`, { guild: payload.guildId });
 			player.nativePlayback.clear();
 			player.clearSongTimeouts();
 			player.reset();
@@ -728,7 +724,7 @@ export function bindHelperVoice(
 				onFinished(playerFor(key, event.queueId), event.trackId);
 				break;
 			case "starved":
-				globalApp.warn(`Helper ${botId} stalled waiting on the download of ${event.trackId} in ${event.guildId}`);
+				log.warn(`Playback stalled on helper ${botId}: ${event.trackId} is still downloading`, { guild: event.guildId });
 				break;
 			default:
 				break;
@@ -742,7 +738,7 @@ export function bindHelperVoice(
 		connections.delete(key);
 		const player = dropHelperPlayer(key);
 		if (player) {
-			dcb.log(`Helper ${botId} left ${guildId}: ${reason}`);
+			log.info(`Helper ${botId} left voice: ${reason}`, { guild: guildId });
 			onLeft(player, reason);
 		}
 	});

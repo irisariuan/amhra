@@ -1,6 +1,6 @@
 import { ChannelType } from "discord.js";
 import type { CustomAudioPlayer, CustomClient } from "../custom";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { serverValue } from "../serverSetting";
 import {
 	keepsSeat,
@@ -15,6 +15,8 @@ import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
 import { topUpRadio } from "./suggest";
 import { guildLanguage } from "./voiceCommands";
+
+const log = logger("voice");
 
 /**
  * 24/7 mode, live: reads each server's state on the leave sweep and acts on
@@ -115,12 +117,12 @@ function join(client: CustomClient, guildId: string, channelId: string, state: G
 	if (!guild || channel?.type !== ChannelType.GuildVoice || !channel.joinable) {
 		if (state.warned !== channelId) {
 			state.warned = channelId;
-			globalApp.warn(`24/7 mode in ${guildId}: cannot join channel ${channelId}`);
+			log.warn(`24/7 mode: cannot join channel ${channelId}`, { guild: guildId });
 		}
 		return false;
 	}
 	state.warned = null;
-	dcb.log(`(Guild ID: ${guildId}) 24/7 mode: joining ${channelId}`);
+	log.info(`24/7 mode: joining channel ${channelId}`, { guild: guildId });
 	const connection = joinVoice(channel, guild);
 	const player = getAudioPlayer(client, guildId, channel, guildLanguage(guild));
 	if (!player) return false;
@@ -159,13 +161,13 @@ function startRadio(client: CustomClient, guildId: string, state: GuildState, no
 			}
 			// Someone may have started something meanwhile
 			if (player.closed || active(player) || !player.queue.length) return;
-			dcb.log(`(Guild ID: ${guildId}) 24/7 mode: starting the radio`);
+			log.info("24/7 mode: starting the radio", { guild: guildId });
 			await playNext(player);
 			// A pick that failed to load, or was refused, left nothing playing:
 			// wait before the next try rather than going again every sweep
 			if (!player.isPlaying) state.retryAt = Date.now() + RADIO_RETRY_MS;
 		} catch (error) {
-			globalApp.warn(`24/7 mode could not start the radio in ${guildId}: ${error}`);
+			log.warn("24/7 mode could not start the radio", { guild: guildId, error });
 			state.retryAt = Date.now() + RADIO_RETRY_MS;
 		} finally {
 			state.starting = false;
@@ -188,7 +190,7 @@ export function quietRadio(player: CustomAudioPlayer) {
 	) {
 		return;
 	}
-	dcb.log(`(Guild ID: ${player.guildId}) 24/7 mode: nobody is listening, stopping the radio`);
+	log.info("24/7 mode: nobody is listening, stopping the radio", { guild: player.guildId });
 	player.queue = [];
 	clearRadioPicks(player.guildId);
 	// Ended outright: a skip would tell the radio the song was not liked

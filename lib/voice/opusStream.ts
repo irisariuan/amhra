@@ -1,9 +1,11 @@
 import type { Readable } from "node:stream";
 import { Readable as ReadableStream } from "node:stream";
-import { globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { type VolumeControl } from "./volume";
 import { createOpusEngine, type OpusEngine } from "./opus";
 import { WebmOpusDemuxer } from "./webm";
+
+const log = logger("download");
 
 /** Every Opus packet YouTube muxes is one 20ms frame */
 export const PACKET_MS = 20;
@@ -315,9 +317,7 @@ export class OpusStream extends ReadableStream implements VolumeControl {
 	private refill() {
 		const bytes = this.openCache?.();
 		if (!bytes) {
-			globalApp.warn(
-				"OpusStream seeked outside the buffer with no cache file to fall back on",
-			);
+			log.warn("Cannot seek: that part is neither in memory nor in the cache");
 			this.push(null);
 			return;
 		}

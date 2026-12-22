@@ -1,70 +1,5 @@
-import type { GuildMember } from "discord.js";
-import chalk from "chalk";
-import { event } from "./server/event";
-import { appendFile } from "node:fs/promises";
-import removeAnsi from "strip-ansi";
 import { Language } from "./interaction";
 import { languageText } from "./language";
-
-// appendFile creates a missing file itself, so every line costs one write
-// rather than a blocking existence check first
-export async function addLogLine(data: string, logCategory: string) {
-	await appendFile(
-		`${process.cwd()}/data/log/${logCategory}.log`,
-		`T${Date.now()}: ${data}\n`,
-		{
-			encoding: "utf8",
-		},
-	);
-}
-export function baseLog(...data: unknown[]) {
-	console.log(chalk.gray.italic(`T${Date.now()}`), ...data);
-}
-
-export function baseError(...data: unknown[]) {
-	console.error(chalk.gray.italic(`T${Date.now()}`), ...data);
-}
-
-export const exp = {
-	log(...args: unknown[]) {
-		baseLog(chalk.magenta("[EXPRESS] ") + args.join());
-		event.emit("log", removeAnsi(args.join()), "explog");
-		addLogLine(removeAnsi(args.join()), "express");
-	},
-	error(...args: unknown[]) {
-		baseLog(chalk.redBright("[EXPRESS_ERROR] ") + args.join());
-		event.emit("log", removeAnsi(args.join()), "experr");
-		addLogLine(`Express: ${removeAnsi(args.join())}`, "error");
-	},
-};
-
-export const dcb = {
-	log(...args: unknown[]) {
-		baseLog(chalk.blue("[DISCORD] ") + args.join());
-		event.emit("log", removeAnsi(args.join()), "dcblog");
-		addLogLine(removeAnsi(args.join()), "main");
-	},
-};
-
-export const globalApp = {
-	err(...args: unknown[]) {
-		baseError(chalk.red("[ERROR]"), ...args);
-		event.emit("log", removeAnsi(args.join()), "error");
-		addLogLine(removeAnsi(args.join()), "error");
-	},
-	warn(...args: unknown[]) {
-		baseLog(chalk.yellow("[WARN] ") + args.join());
-		event.emit("log", removeAnsi(args.join()), "warn");
-		addLogLine(`Warn: ${removeAnsi(args.join())}`, "errwn");
-	},
-	important(...args: unknown[]) {
-		baseLog(
-			`${chalk.bgYellowBright.whiteBright.bold("[IMPORTANT]")} ${args.join()}`,
-		);
-		event.emit("log", removeAnsi(args.join()), "important");
-		addLogLine(`Important: ${removeAnsi(args.join())}`, "errim");
-	},
-};
 
 export const misc = {
 	errorMessageObj(language: Language) {
@@ -72,15 +7,6 @@ export const misc = {
 			content: languageText("error", language),
 			ephemeral: true,
 		};
-	},
-	prefixFormatter(format: string): (input: string) => string {
-		return (input) => {
-			return `${format} ${input}`;
-		};
-	},
-	addLogLine,
-	createFormattedName(member: GuildMember) {
-		return `${member?.nickname ?? member?.user?.displayName} (${member?.user?.tag}, ID: ${member?.user?.id})`;
 	},
 	/**
 	 * A random token of n letters and digits, for session and visitor logins.

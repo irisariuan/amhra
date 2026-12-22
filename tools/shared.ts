@@ -1,20 +1,10 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import type { LogFile } from "../lib/setting";
 
 /**
  * Pieces the command-line tools share: input checks, the `.env` writer and a
  * wrapper that gives every tool the same exit codes. Kept free of prompts and
  * of the bot's own startup, so tests can import it.
  */
-
-/** Log files the server can preload, as `GlobalSettingSchema` allows them. */
-export const LOG_FILES: readonly LogFile[] = [
-	"errim",
-	"error",
-	"errwn",
-	"express",
-	"main",
-];
 
 /** A Discord id: 17 to 20 digits, nothing else. */
 export function isSnowflake(value: string): boolean {
@@ -66,23 +56,6 @@ export function isHost(value: string): boolean {
 	} catch {
 		return false;
 	}
-}
-
-/**
- * Comma-separated log file names. Returns the list, or a message naming the
- * first unknown one.
- */
-export function parseLogFiles(value: string): LogFile[] | string {
-	const names = value
-		.split(",")
-		.map((name) => name.trim())
-		.filter((name) => name.length > 0);
-	for (const name of names) {
-		if (!LOG_FILES.includes(name as LogFile)) {
-			return `Unknown log file "${name}". Use any of: ${LOG_FILES.join(", ")}`;
-		}
-	}
-	return [...new Set(names)] as LogFile[];
 }
 
 /**

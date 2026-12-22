@@ -1,8 +1,10 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { secret } from "../secrets";
 import { helperPresence } from "../botProfile";
 import type { BotConfig } from "../../rust/amhra-fleet/bindings/fleet";
+
+const log = logger("helpers");
 
 /**
  * The helper bots' tokens, kept in the database and encrypted there.
@@ -106,7 +108,7 @@ export async function helperConfigs(): Promise<BotConfig[]> {
 	for (const row of rows) {
 		const token = openToken(row.token, k);
 		if (!token) {
-			globalApp.warn(`Helper ${row.id}'s token cannot be read with this HELPER_TOKEN_KEY; it stays offline`);
+			log.warn(`Helper ${row.id}'s token cannot be read with this HELPER_TOKEN_KEY; it stays offline`);
 			continue;
 		}
 		const presence = helperPresence(row.id);

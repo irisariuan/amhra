@@ -33,7 +33,7 @@ import {
 } from "../youtube";
 import { CustomAudioPlayer, type CustomClient, type Resource } from "../custom";
 import { Language } from "../interaction";
-import { dcb, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { event } from "../server/event";
 import { serverLocked } from "../serverSetting";
 import { readSetting } from "../setting";
@@ -69,6 +69,8 @@ import { nativeFetchReady } from "./nativeFetch";
 import { helperPlayers } from "../fleet/players";
 import { scopedChannel } from "../fleet/scope";
 import { TooLargeToCacheError, markUsed } from "./cache";
+
+const log = logger("player");
 
 const setting = readSetting();
 
@@ -120,10 +122,9 @@ async function advance(player: CustomAudioPlayer) {
 	// this catches the radio being switched on with nothing queued.
 	if (player.queue.length === 0 && player.nowPlaying) await topUpRadio(player);
 	if (player.queue.length === 0) {
-		dcb.log("Finished playing all music");
+		log.info(`Queue ${player.queueId} finished`, { guild: player.guildId });
 		return player.endPlayback();
 	}
-	dcb.log("Finished music playing");
 	if (gapBefore(after, player.gapMs, player.queue[0]) > 0) {
 		// Silent until the sweep below finds the next song due
 		player.endPlayback();
@@ -139,14 +140,14 @@ export async function playNext(player: CustomAudioPlayer) {
 		const next = player.shiftQueue();
 		const nextUrl = next?.url;
 		if (!nextUrl) {
-			globalApp.err("No next URL found");
+			log.debug("Nothing left to play", { guild: player.guildId });
 			return player.endPlayback();
 		}
 		const resource = await createResource(nextUrl, next.seek);
 		// The queue may have been dropped while the lookup ran
 		if (player.closed) return;
 		if (!resource) {
-			globalApp.err("Failed to create resource");
+			log.error(`Could not load ${nextUrl}; moving on`, { guild: player.guildId });
 			// Moved on from, as a skip would, rather than leaving the queue stuck
 			player.endPlayback();
 			if (player.queue.length) player.wait = { from: Date.now(), after: "skip" };
@@ -156,15 +157,14 @@ export async function playNext(player: CustomAudioPlayer) {
 		// Refused (banned, AI review, a play limit): it has already moved on
 		if (!player.playResource(resource)) return;
 		event.emit("songInfo", nextUrl);
-		dcb.log(`Playing next music on queue ${player.queueId}`);
 		if (resource.segments && player.customSetting.autoSkipSegment) {
 			await player.skipCurrentSegment();
 			if (!(await sendSkipMessage(player))) {
-				globalApp.warn("Failed to send skip message");
+				log.debug("No skip message sent for the next song", { guild: player.guildId });
 			}
 		}
 	} catch (error) {
-		dcb.log(`Error: ${error}`);
+		log.error("Could not play the next song", { guild: player.guildId, error });
 		player.endPlayback();
 	}
 }
@@ -373,13 +373,7 @@ export async function createStream(
 	if (setting.USE_YOUTUBE_DL) {
 		const stream = await createYtDlpStream(url, skipCache);
 		if (seek && seek > 0) {
-			const { copied, proc } = clipAudio(stream, seek);
-			copied.once("end", () => {
-				if (proc.exitCode === null) {
-					dcb.log(`Seek quitted early, killing process`);
-					// proc.kill();
-				}
-			});
+			const { copied } = clipAudio(stream, seek);
 			return {
 				stream: copied,
 				type: StreamType.Arbitrary,
@@ -486,7 +480,7 @@ export async function createResource(
 		if (seek && seek > 0) opus.relocate(seek * 1000);
 		volume = opus;
 	} else {
-		globalApp.warn(`Not WebM, falling back to ffmpeg decode: ${url}`);
+		log.info(`${url} is not WebM; decoding it with ffmpeg`);
 		const seeked =
 			seek && seek > 0 ? clipAudio(stream, seek).copied : stream;
 		const { stream: pcm, kill } = decodeToPcm(seeked);
@@ -578,14 +572,12 @@ export function joinVoice(
 			try {
 				connection.destroy();
 			} catch {
-				globalApp.err(
-					"[Auto Disconnection] Failed to destroy connection",
-				);
+				log.warn("Could not close a dropped voice connection", { guild: guild.id });
 			}
 		}
 	});
 	if (record) {
-		dcb.log("Recording started");
+		log.info("Recording started");
 		// startRecord(interaction)
 	}
 	return connection;

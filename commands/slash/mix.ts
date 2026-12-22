@@ -1,7 +1,8 @@
 import { MessageFlags, SlashCommandBuilder, type SlashCommandIntegerOption } from "discord.js";
 import { type Command, type Language } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
-import { dcb, misc } from "../../lib/misc";
+import { misc } from "../../lib/misc";
+import { logger } from "../../lib/log/logger";
 import { searchYouTube, type YouTubeVideo } from "../../lib/youtube";
 import {
 	ensureVoiceConnection,
@@ -34,6 +35,8 @@ import type { CustomAudioPlayer } from "../../lib/custom";
 import { offerTrackAlternatives } from "../../lib/voice/searchPick";
 import { QUEUE_OPTION, queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
 import { addAllowance, cappedVolume, djRefused, guildMemberOf, memberIsDj, noteAdded } from "../../lib/moderation";
+
+const log = logger("commands");
 
 /** Songs shown under each track by `/mix list`, so a long queue fits a message. */
 const LIST_QUEUE_SHOWN = 5;
@@ -284,7 +287,7 @@ export default {
 			const trackNumber = result.track.queueId;
 			const queuedAt = result.track.queue.indexOf(result.song);
 			const playsNow = !result.track.isPlaying && queuedAt === 0;
-			dcb.log(`Queued ${result.song.url} on queue ${result.track.queueId} in ${guildId} from /mix`);
+			log.info(`Queued ${result.song.url} on queue ${result.track.queueId}`, { guild: guildId });
 			const reply = await interaction.editReply({
 				content: languageText(
 					result.created ? "mix_added_track" : playsNow ? "mix_playing_on" : "mix_queued",

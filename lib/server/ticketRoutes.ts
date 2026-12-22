@@ -2,7 +2,7 @@ import type { Express, Response } from "express";
 import bodyParser from "body-parser";
 import { Permission, hasPermission, type Account } from "../db/account";
 import { prisma } from "../db/core";
-import { exp, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import {
 	NewTicketSchema,
 	ReplySchema,
@@ -25,6 +25,8 @@ import {
 	waitingCount,
 } from "../tickets";
 import { auth, getRequestAccount } from "./auth";
+
+const log = logger("dashboard");
 
 /**
  * Help tickets, from the dashboard's /help page. Any signed-in web account
@@ -63,9 +65,9 @@ export function registerTicketRoutes(app: Express) {
 	const sweep = () => {
 		try {
 			const gone = sweepTickets();
-			if (gone) exp.log(`Deleted ${gone} help ticket(s) closed over a year ago`);
+			if (gone) log.info(`Deleted ${gone} help tickets closed over a year ago`);
 		} catch (error) {
-			exp.error(`Help ticket sweep failed: ${error}`);
+			log.error("Help ticket sweep failed", { error });
 		}
 	};
 	sweep();
@@ -95,7 +97,7 @@ export function registerTicketRoutes(app: Express) {
 			parsed.data,
 		);
 		if (typeof made === "string") return refuse(res, made);
-		globalApp.important(`New help ticket ${made.id} (${made.category}): ${made.subject}`);
+		log.info(`New help ticket ${made.id} (${made.category}): ${made.subject}`);
 		res.status(201).json({ ...forOwner(made), view: "owner" });
 	});
 
@@ -125,7 +127,7 @@ export function registerTicketRoutes(app: Express) {
 		const after = replyTo(id, { from, accountId: account.id, authorName: account.displayName, body: parsed.data.body });
 		if (typeof after === "string") return refuse(res, after);
 		if (from === "user" && found!.status !== "open") {
-			globalApp.important(`Help ticket ${id} has a new message: ${after.subject}`);
+			log.info(`Help ticket ${id} has a new message: ${after.subject}`);
 		}
 		res.json(visible(account, after));
 	});

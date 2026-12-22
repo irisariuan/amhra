@@ -1,10 +1,12 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Channel } from "discord.js";
 import type { CustomAudioPlayer, Resource } from "../custom";
-import { globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { allows } from "../privacyChoices";
 import { getYouTubeVideoId } from "../youtube";
 import type { ListenEvent } from "./radioPlan";
+
+const log = logger("data");
 
 /**
  * What each guild, and each member, has listened to: what radio mode learns
@@ -45,7 +47,7 @@ function load(): HistoryFile {
 			? (JSON.parse(readFileSync(file, "utf8")) as HistoryFile)
 			: { guilds: {}, users: {} };
 	} catch (error) {
-		globalApp.warn(`Listen history unreadable, starting afresh: ${error}`);
+		log.warn("Listen history unreadable, starting afresh", { error });
 		data = { guilds: {}, users: {} };
 	}
 	data.guilds ??= {};
@@ -62,7 +64,7 @@ export function flushHistory() {
 		writeFileSync(`${file}.tmp`, JSON.stringify(data));
 		renameSync(`${file}.tmp`, file);
 	} catch (error) {
-		globalApp.warn(`Failed to save listen history: ${error}`);
+		log.warn("Failed to save listen history", { error });
 	}
 }
 
@@ -261,7 +263,7 @@ export function noteTrackStart(player: CustomAudioPlayer, resource: Resource) {
 			player.voiceKey,
 		);
 	} catch (error) {
-		globalApp.warn(`Failed to record a listen: ${error}`);
+		log.warn("Failed to record a listen", { error });
 	}
 }
 

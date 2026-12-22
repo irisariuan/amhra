@@ -7,7 +7,7 @@ import {
 import { Channel, Client, Message, type ClientOptions } from "discord.js";
 import { type YouTubeChannel, type YouTubeVideo } from "./youtube";
 import { SearchCache } from "./cache";
-import { dcb, globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { readSetting } from "./setting";
 import { createResource, Stream } from "./voice/core";
 import type { VolumeControl } from "./voice/volume";
@@ -53,6 +53,8 @@ import { announceLimited, countPlay, limitHit, prejudgeTopics } from "./playLimi
 import { tooLongHere } from "./moderation";
 import { announceModerated } from "./moderationNotice";
 import { modLog } from "./modLog";
+
+const log = logger("player");
 
 const setting = readSetting();
 
@@ -792,7 +794,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 						? { detail: refused.reason }
 						: {}),
 			});
-			dcb.log(`Not playing ${resource.url} in ${this.guildId}: ${why}`);
+			if (!repeat) log.info(`Not playing "${resource.title}" (${resource.videoId ?? resource.url}): ${why.replaceAll("_", " ")}`, { guild: this.guildId });
 			// Opened for nothing: let the download and decode behind it go
 			resource.stream?.stream.destroy();
 			this.endPlayback();
@@ -816,6 +818,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (!replay) {
 			this.history.push(resource.url);
 			noteTrackStart(this, resource);
+			const lane = this.queueId === 1 ? "" : ` on queue ${this.queueId}`;
+			log.info(`${resource.resumed ? "Resumed" : "Playing"} "${resource.title}" (${resource.videoId ?? resource.url})${lane}`, { guild: this.guildId });
 			// Radio mode: the last song has started, so find the one after it
 			// now, while it plays, rather than in silence once it ends
 			if (!this.queue.length) void topUpRadio(this);
@@ -868,7 +872,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		const startMs = Math.max(0, Math.round(resource.startFrom ?? 0));
 		playback.anchorAt(startMs, Date.now());
 		if (!trackId) {
-			globalApp.err(`No cache id for ${resource.url}; nothing to play`);
+			log.error(`Cannot play ${resource.url}: it has no video id`, { guild: this.guildId });
 			return;
 		}
 		// Re-sent per track rather than only on join, so a reconnect, a sidecar

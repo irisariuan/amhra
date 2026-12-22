@@ -2,7 +2,7 @@ import { checkoutSha } from "../checkoutSha";
 import { autoUpgradeEnabled, guildActivity, supervised } from "../autoUpgrade";
 import type { CustomClient } from "../custom";
 import { handPulled, readDeployState } from "../deploy";
-import type { Log } from "../log/load";
+import { troubleSince } from "../log/logger";
 import { type ServerStatus, summariseStatus } from "./statusSummary";
 import { currentWindow, hasUpdate, repeatingWindow } from "../maintenance";
 import { readSetting } from "../setting";
@@ -68,7 +68,7 @@ async function cachedFolderSize(now: number): Promise<number | null> {
 }
 
 /** The whole overview, as GET /api/admin/status serves it. */
-export async function collectStatus(client: CustomClient, recentLogs: readonly Log[]) {
+export async function collectStatus(client: CustomClient) {
 	const now = Date.now();
 	const deploy = readDeployState();
 	const servers = serverStatuses(client);
@@ -87,7 +87,7 @@ export async function collectStatus(client: CustomClient, recentLogs: readonly L
 		hasUpdate: update,
 		nextWindow: window,
 		repeating: repeatingWindow(),
-		recentLogs,
+		trouble: troubleSince(now),
 	});
 	const setting = readSetting();
 	const pool = runningSidecar();

@@ -9,7 +9,9 @@
  * them. A failed lookup is tried again every few minutes.
  */
 import type { Client } from "discord.js";
-import { dcb, globalApp } from "./misc";
+import { logger } from "./log/logger";
+
+const log = logger("bot");
 
 export const LOADING_EMOJI_NAMES = ["loading1", "loading2", "loading3"] as const;
 
@@ -53,9 +55,7 @@ export const LOADING_EMOJI_RETRY_MS = 5 * 60_000;
  */
 export async function findLoadingEmojis(client: Client<true>, retryMs = LOADING_EMOJI_RETRY_MS) {
 	const own = await client.application.emojis.fetch().catch((error) => {
-		globalApp.warn(
-			`Could not fetch the application's emoji, trying again in ${Math.round(retryMs / 1000)} s: ${error}`,
-		);
+		log.warn(`Could not fetch the application's emoji, trying again in ${Math.round(retryMs / 1000)} s`, { error });
 		return null;
 	});
 	if (!own) {
@@ -63,9 +63,7 @@ export async function findLoadingEmojis(client: Client<true>, retryMs = LOADING_
 		return;
 	}
 	found = loadingEmojiText(own.values());
-	dcb.log(
-		found.length
+	log.info(found.length
 			? `Loading emoji: ${found.join(" ")}`
-			: `No loading emoji (${LOADING_EMOJI_NAMES.join(", ")}) found; using "…"`,
-	);
+			: `No loading emoji (${LOADING_EMOJI_NAMES.join(", ")}) found; using "…"`);
 }

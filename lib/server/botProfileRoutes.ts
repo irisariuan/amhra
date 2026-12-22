@@ -22,8 +22,10 @@ import { Permission } from "../db/account";
 import { runningFleet } from "../fleet/fleet";
 import { helperToken, listHelpers } from "../fleet/helpers";
 import { refreshHelpers } from "../fleet/manager";
-import { exp, globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { auth, getRequestAccount } from "./auth";
+
+const log = logger("dashboard");
 
 /**
  * The dashboard's Bot profile page: how the main bot and each helper show in
@@ -77,7 +79,7 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 			const status = new Map((runningFleet()?.status() ?? []).map((bot) => [bot.id, bot]));
 			const overrides = helperOverrides();
 			const records = await listHelpers().catch((error) => {
-				exp.error(`Could not list helpers for the bot profile page: ${error}`);
+				log.error("Could not list helpers for the bot profile page", { error });
 				return [];
 			});
 			// Only a logged-in helper's banner is asked for; the rest show none
@@ -117,7 +119,7 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 				}),
 			});
 		} catch (error) {
-			exp.error(`Failed to read the bot profile: ${error}`);
+			log.error("Failed to read the bot profile", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -133,13 +135,13 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 			}
 			savePresence(target, presence);
 			const account = getRequestAccount(res);
-			globalApp.important(`Presence of ${target} changed from the dashboard by account ${account?.id}`);
+			log.info(`Presence of ${target} changed from the dashboard by account ${account?.id}`);
 			if (target === "main") applyMainPresence(client);
 			// The fleet gets every helper's presence with the helper list
 			else await refreshHelpers();
 			return res.sendStatus(200);
 		} catch (error) {
-			exp.error(`Failed to change a presence: ${error}`);
+			log.error("Failed to change a presence", { error });
 			return res.sendStatus(500);
 		}
 	});
@@ -166,7 +168,7 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 						banner: me.banner ?? null,
 					});
 				} catch (error) {
-					exp.error(`Could not copy the main bot's picture: ${error}`);
+					log.error("Could not copy the main bot's picture", { error });
 					return res.status(502).json({ error: "main-picture-failed" });
 				}
 			} else change = request as ProfileChange;
@@ -186,9 +188,7 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 					forgetHelperBanner(target);
 				}
 			}
-			globalApp.important(
-				`Profile of ${target} (${Object.keys(change).join(", ")}) changed from the dashboard by account ${account?.id}`,
-			);
+			log.info(`Profile of ${target} (${Object.keys(change).join(", ")}) changed from the dashboard by account ${account?.id}`);
 			return res.sendStatus(200);
 		} catch (error) {
 			if (error instanceof ProfileRefused) return sendRefusal(res, error);
@@ -196,7 +196,7 @@ export function registerBotProfileRoutes(app: Express, client: CustomClient) {
 				// Not a plain failure: a retry could use up the username limit
 				return res.status(504).json({ error: "maybe-applied", message: error.message, retryAfter: null });
 			}
-			exp.error(`Failed to change a bot profile: ${error}`);
+			log.error("Failed to change a bot profile", { error });
 			return res.sendStatus(500);
 		}
 	});

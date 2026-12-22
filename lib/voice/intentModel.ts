@@ -4,7 +4,7 @@ import {
 	type SlashCommandBuilder,
 } from "discord.js";
 import { type Command, Language } from "../interaction";
-import { globalApp } from "../misc";
+import { logger } from "../log/logger";
 import { readSetting, type Setting } from "../setting";
 import {
 	MUSIC_COMMANDS,
@@ -18,6 +18,8 @@ import type { YouTubeVideo } from "../youtube";
 import { defaultIntentModel, intentServer, modelEndpoint } from "./intentServer";
 import { quickMatches } from "./quickMatch";
 import { VOICE_LANGUAGES, type VoiceLanguage } from "./voiceSetting";
+
+const log = logger("assistant");
 
 /**
  * Reading a command with a language model running on the bot's own machine.
@@ -724,9 +726,7 @@ async function askModel(
 		if (typeof content !== "string") throw new Error("no answer in the reply");
 		return content;
 	} catch (error) {
-		// "fetch failed" alone does not say whether anything was listening.
-		const cause = error instanceof Error && error.cause ? ` (${error.cause})` : "";
-		globalApp.warn(`Voice command model at ${url} did not answer, falling back to command names: ${error}${cause}`);
+		log.warn("The command model did not answer; using command names", { error });
 		return undefined;
 	}
 }

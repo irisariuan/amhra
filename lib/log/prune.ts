@@ -2,15 +2,19 @@ import { once } from "node:events";
 import { createReadStream, createWriteStream } from "node:fs";
 import { readdir, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { globalApp } from "../misc";
+import { logDir, logger } from "./logger";
 import { LOG_KEEP_DAYS, logLineKeeper } from "../privacyPlan";
 
-const DEFAULT_DIR = join(process.cwd(), "data/log");
-let dir = DEFAULT_DIR;
+const log = logger("data");
+const DAY_MS = 24 * 60 * 60_000;
 
-/** Point the log sweep somewhere else (tests); no path puts it back. */
-export function useLogDir(path = DEFAULT_DIR) {
-	dir = path;
+/**
+ * Whether a day's file (`2026-12-22.jsonl`) is past its keep. Counted from the
+ * start of its day, so no line in it is ever kept longer than promised.
+ */
+export function dayIsOver(name: string, now: number, keepDays = LOG_KEEP_DAYS) {
+	const day = /^(\d{4}-\d\d-\d\d)\.jsonl$/.exec(name)?.[1];
+	return day !== undefined && Date.parse(day) + keepDays * DAY_MS <= now;
 }
 
 /**
@@ -56,27 +60,36 @@ async function pruneLog(path: string, now: number, keepDays: number) {
 let pruning = false;
 
 /**
- * Delete lines older than `LOG_KEEP_DAYS` from every log file in data/log.
- * Returns how many files were trimmed. A line appended between the read and
+ * Delete logs older than `LOG_KEEP_DAYS` from data/log: each day's file as a
+ * whole, and old lines out of the `.log` files the bot wrote before it kept a
+ * file a day. Returns how many files were trimmed or deleted. A line appended between the read and
  * the swap would be lost; the sweep runs every six hours, so that is a rare,
  * small loss. A log that cannot be trimmed is skipped with a warning.
  */
 export async function pruneLogs(now = Date.now(), keepDays = LOG_KEEP_DAYS) {
 	if (pruning) return 0;
+	const dir = logDir();
+	if (!dir) return 0;
 	pruning = true;
 	try {
 		let names: string[];
 		try {
-			names = (await readdir(dir)).filter((name) => name.endsWith(".log"));
+			names = await readdir(dir);
 		} catch {
 			return 0;
 		}
 		let trimmed = 0;
 		for (const name of names) {
 			try {
+				if (dayIsOver(name, now, keepDays)) {
+					await unlink(join(dir, name));
+					trimmed++;
+					continue;
+				}
+				if (!name.endsWith(".log")) continue;
 				if (await pruneLog(join(dir, name), now, keepDays)) trimmed++;
 			} catch (error) {
-				globalApp.warn(`Could not trim old lines from log ${name}: ${error}`);
+				log.warn(`Could not trim old lines from log ${name}`, { error });
 			}
 		}
 		return trimmed;

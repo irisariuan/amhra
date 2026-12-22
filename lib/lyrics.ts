@@ -1,8 +1,10 @@
 import { parseVideoId } from "@distube/ytdl-core";
 import z from "zod";
-import { globalApp } from "./misc";
+import { logger } from "./log/logger";
 import { readSetting } from "./setting";
 import { settingStore } from "./settingStore";
+
+const log = logger("player");
 
 /**
  * Lyrics from LRCLIB (https://lrclib.net), a free, keyless lyrics database
@@ -473,7 +475,7 @@ export async function getLyrics(
 			return value;
 		})
 		.catch((error) => {
-			globalApp.warn(`Lyrics lookup failed for ${key}: ${error}`);
+			log.warn(`Lyrics lookup failed for ${key}`, { error });
 			throw error;
 		})
 		.finally(() => pending.delete(key));
