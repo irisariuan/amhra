@@ -9,7 +9,7 @@ built-in), locks and role flags. The rules are in `lib/moderationPlan.ts` (pure,
 | --- | --- | --- |
 | `queueLimit` | Songs one person may have waiting at once. A playlist (YouTube, Spotify or Apple Music) is cut to fit. | 0 (none) |
 | `maxSongMinutes` | Longer songs are refused by `/play`, left out of playlists (a Spotify or Apple Music song is skipped before it is searched when its own length is too long) and passed over by `playResource`. | 0 (none) |
-| `djOnly` | Only DJs stop, disconnect, change the volume, reorder the queue, remove others' songs, change mix tracks or skip at once. Others vote. | off |
+| `djOnly` | Only DJs stop, disconnect, change the volume, reorder the queue, remove others' songs, change mix tracks, schedule songs or skip at once. Others vote. | off |
 | `voteSkipPercent` | Share of listeners whose votes skip a song. The asker's own vote counts, but with others listening at least two votes are needed. With DJ only on, 0 means only DJs skip. | 50 |
 | `playCooldownSec` | Wait between one person's song adds. | 0 (none) |
 | `musicChannels` | Commands and @mentions work only in these text channels (and their threads). Admins are not held to it. One server at a time. | all |
@@ -22,9 +22,12 @@ dashboard) web admins. DJs skip the queue limit and the wait, and may open the p
 voice channel in the server on the dashboard ([ACCOUNTS.md](ACCOUNTS.md)).
 
 With DJ only on, others cannot `/disconnect`, change `/mix` tracks (`/mix remove` of a song of
-their own aside), or reorder the queue from the dashboard. `/mix add` is held to the queue limit
-and the wait as `/play` is. The wait starts when a `/play` is accepted, before the search, and is
-taken back when nothing gets added, so several `/play`s sent at once cannot all get through.
+their own aside), or reorder the queue from the dashboard. Nor can they schedule a song, with
+`/schedule add` or from the dashboard, since it cuts in on what plays. That includes adding a
+premiere that has not started yet, where the bot would schedule it. `/mix add` is held to the
+queue limit and the wait as `/play` is. The wait starts when a `/play` is accepted, before the
+search, and is taken back when nothing gets added, so several `/play`s sent at once cannot all
+get through.
 
 **Dashboard links.** A `/dashboard` link is held to the rules of the member who made it:
 `lib/dashboardLinkOwner.ts` notes their Discord id against the link's account (in

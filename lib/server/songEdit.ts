@@ -74,6 +74,9 @@ const DJ_ACTIONS = new Set<SongEditType>([
 	SongEditType.SetQueue,
 ]);
 
+/** Whether the server keeps things to DJs and this is not one. */
+export const heldToDjs = (guildId: string, who: DashboardMember) => serverValue(guildId, "djOnly") === true && !who.dj;
+
 /** Adds songs, and so is held to the queue limit and the wait between songs. */
 const ADD_ACTIONS = new Set<SongEditType>([SongEditType.AddSong, SongEditType.AddPlaylist, SongEditType.AddMixSong]);
 
@@ -148,7 +151,7 @@ async function editSong(
 	}
 	// The server's moderation, as for the same commands in Discord
 	if (who.blocked) return refused(403, "blocked");
-	const djOnly = serverValue(guildId, "djOnly") === true && !who.dj;
+	const djOnly = heldToDjs(guildId, who);
 	if (djOnly && DJ_ACTIONS.has(action)) return refused(403, "dj-only");
 	if (djOnly && action === SongEditType.RemoveSong) {
 		const target = player.queue[data.detail.index];
@@ -214,6 +217,8 @@ async function editSong(
 			if (serverValue(guildId, "autoSchedulePremieres") !== false) {
 				const upcoming = await findUpcoming(data.detail.url);
 				if (upcoming) {
+					// It would cut in on what plays then, as any scheduled song
+					if (djOnly) return refused(403, "dj-only");
 					const result = await requestSchedule({
 						guildId,
 						voiceKey: key,

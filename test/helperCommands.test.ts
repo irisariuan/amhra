@@ -1,10 +1,11 @@
-import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChannelType, Collection } from "discord.js";
 import mixCommand from "../commands/slash/mix";
+import playCommand from "../commands/slash/play";
 import radioCommand from "../commands/slash/radio";
 import scheduleCommand from "../commands/slash/schedule";
 import type { CustomAudioPlayer, CustomClient } from "../lib/custom";
@@ -14,6 +15,9 @@ import { withVoiceScope } from "../lib/fleet/scope";
 import { replaceGuildSetting, useGuildSettingFile } from "../lib/guildSetting";
 import { Language } from "../lib/interaction";
 import { languageText } from "../lib/language";
+import { type DashboardMember, handleSongInterruption } from "../lib/server/songEdit";
+import { SongEditType } from "../lib/server/event";
+import { SongEditRequestSchema } from "../lib/server/schema";
 import * as core from "../lib/voice/core";
 import { helperResting } from "../lib/voice/alwaysOn";
 import { queueOnTrack } from "../lib/voice/mix";
@@ -21,6 +25,7 @@ import { sweepLeave } from "../lib/voice/leave";
 import * as youtube from "../lib/youtube";
 import * as native from "../lib/voice/native";
 import { extraQueues } from "../lib/voice/queues";
+import * as scheduleModule from "../lib/voice/schedule";
 import { addSchedule, bindSchedules, clearSchedules, listSchedules } from "../lib/voice/schedule";
 
 /** Every command works on a helper: its own mix, radio and schedules, apart from the main bot's. */
@@ -376,6 +381,69 @@ describe("schedules on a helper", () => {
 			expect(onMain).not.toHaveBeenCalled();
 		} finally {
 			for (const spy of [resource, quick, time]) spy.mockRestore();
+		}
+	});
+});
+
+describe("scheduling where the server keeps things to DJs", () => {
+	const url = "https://www.youtube.com/watch?v=aaaaaaaaaaa";
+	const DJ_ROLE = "300000000000000011";
+	const refusal = languageText("dj_only_command", Language.English);
+	const someone: DashboardMember = { discordId: "u1", dj: false, blocked: false, author: {} };
+	const premieres = () =>
+		spyOn(scheduleModule, "findUpcoming").mockResolvedValue({ url, title: "Premiere", startsAt: Date.now() + 60 * MINUTE } as never);
+	/** Gives whoever types the commands these roles */
+	const holds = (...roles: string[]) =>
+		guild.members.cache.set("u1", { guild, permissions: { has: () => false }, roles: { cache: new Map(roles.map((id) => [id, {}])) } });
+	const addFromDashboard = (who: DashboardMember) =>
+		handleSongInterruption(client, SongEditRequestSchema.parse({ action: SongEditType.AddSong, guildId: G, helperId: "h1", detail: { url } }), who);
+
+	beforeEach(() => {
+		replaceGuildSetting(G, { djOnly: true, roles: { [DJ_ROLE]: ["dj"] } });
+		holds();
+	});
+	afterEach(() => void guild.members.cache.clear());
+
+	test("/schedule add is for DJs, and brings no helper for others", async () => {
+		expect(await run(scheduleCommand, { sub: "add", search: url, time: inAnHour() })).toBe(refusal);
+		expect(fleet.seats.size).toBe(0);
+		holds(DJ_ROLE);
+		await run(scheduleCommand, { sub: "add", search: url, time: inAnHour() });
+		expect(listSchedules(KEY)).toHaveLength(1);
+	});
+
+	test("/schedule add is for everyone while the setting is off", async () => {
+		replaceGuildSetting(G, {});
+		await run(scheduleCommand, { sub: "add", search: url, time: inAnHour() });
+		expect(listSchedules(KEY)).toHaveLength(1);
+	});
+
+	test("/play of a premiere schedules it for DJs only", async () => {
+		const found = premieres();
+		try {
+			expect(await run(playCommand, { search: url })).toBe(refusal);
+			expect(listSchedules(KEY)).toHaveLength(0);
+			expect(playerHere().queue).toHaveLength(0);
+			holds(DJ_ROLE);
+			await run(playCommand, { search: url });
+			expect(listSchedules(KEY)).toHaveLength(1);
+		} finally {
+			found.mockRestore();
+		}
+	});
+
+	test("so does adding a premiere from the dashboard", async () => {
+		await seat();
+		const here = playerHere();
+		const found = premieres();
+		try {
+			expect(await addFromDashboard(someone)).toEqual({ status: 403, error: "dj-only" });
+			expect(listSchedules(KEY)).toHaveLength(0);
+			expect(here.queue).toHaveLength(0);
+			expect(await addFromDashboard({ ...someone, dj: true })).toBe(202);
+			expect(listSchedules(KEY)).toHaveLength(1);
+		} finally {
+			found.mockRestore();
 		}
 	});
 });
