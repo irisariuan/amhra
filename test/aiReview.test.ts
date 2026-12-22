@@ -6,19 +6,30 @@ import {
 	activeRules,
 	cachedVerdict,
 	forgetVerdicts,
+	knownRefused,
+	overriddenVerdict,
+	recentReviews,
+	removeOverride,
 	replaceAiReviewLevel,
+	reviewAfterStart,
 	reviewInGuild,
+	setOverride,
+	skipNowBlocked,
 	useAiReviewFile,
 } from "../lib/aiReview";
 import {
 	checkRules,
 	isAllowed,
 	makeCooldown,
+	MAX_OVERRIDES,
+	overrideFor,
 	parseVerdict,
 	reviewPrompt,
 	reviewsOn,
 	rulesFor,
 	verdictKey,
+	withOverride,
+	type AiOverride,
 } from "../lib/aiReviewPlan";
 import { GLOBAL_SERVER_ID } from "../lib/guildSetting";
 import { provideSetting, readSetting } from "../lib/setting";
@@ -37,6 +48,34 @@ describe("switches", () => {
 		expect(reviewsOn({ allowed: true, rules: ["x"] }, {})).toBe(false);
 		expect(reviewsOn({ enabled: true }, { allowed: true, rules: ["g"] })).toBe(true);
 		expect(rulesFor({ rules: ["s"] }, { rules: ["g"] })).toEqual(["g", "s"]);
+	});
+});
+
+describe("overrides", () => {
+	const id = "abcdefghijk";
+	const set = (allow: boolean, videoId = id): AiOverride => ({ videoId, allow, by: "A", at: 1 });
+	test("blocked everywhere wins, then the server's choice, then allowed everywhere", () => {
+		const pick = (own?: boolean, all?: boolean) => {
+			const found = overrideFor(
+				own === undefined ? {} : { overrides: [set(own)] },
+				all === undefined ? {} : { overrides: [set(all)] },
+				id,
+			);
+			return found && [found.allow, found.override];
+		};
+		expect(pick()).toBeNull();
+		expect(pick(true)).toEqual([true, "server"]);
+		expect(pick(false)).toEqual([false, "server"]);
+		expect(pick(undefined, true)).toEqual([true, "global"]);
+		expect(pick(false, true)).toEqual([false, "server"]);
+		expect(pick(true, false)).toEqual([false, "global"]);
+		expect(overrideFor({ overrides: [set(true)] }, {}, null)).toBeNull();
+	});
+	test("one per song, up to the cap; a full list can still change one", () => {
+		expect(withOverride([set(true)], set(false))).toEqual([set(false)]);
+		const full = Array.from({ length: MAX_OVERRIDES }, (_, i) => set(true, `v${i}`));
+		expect(withOverride(full, set(true))).toBeNull();
+		expect(withOverride(full, set(false, "v3"))).toHaveLength(MAX_OVERRIDES);
 	});
 });
 
@@ -168,5 +207,88 @@ describe("reviewing with a model", () => {
 		answer = '{"allow": true}';
 		expect(await reviewInGuild("1", song)).toMatchObject({ allow: true });
 		expect(asked).toBe(2);
+	});
+
+	describe("overrides", () => {
+		const id = song.videoId;
+		const url = `https://www.youtube.com/watch?v=${id}`;
+		const refuse = '{"allow": false, "rule": 1, "reason": "explicit"}';
+		beforeEach(() => {
+			replaceAiReviewLevel(GLOBAL_SERVER_ID, { allowed: true });
+			replaceAiReviewLevel("1", { enabled: true, rules: ["no explicit songs"] });
+			answer = refuse;
+		});
+		/** A stand-in for a player with the song on. */
+		const playerOn = (guildId = "1") => {
+			const resource = { url, title: song.title, videoId: id };
+			const player = {
+				guildId,
+				nowPlaying: resource,
+				isPlaying: true,
+				queue: [],
+				stops: 0,
+				stop() {
+					this.stops++;
+					this.isPlaying = false;
+				},
+			};
+			return { player: player as typeof player & Parameters<typeof reviewAfterStart>[0], resource: resource as Parameters<typeof reviewAfterStart>[1] };
+		};
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+		test("always allow beats a refusal already cached, and the model is not asked", async () => {
+			await reviewInGuild("1", song);
+			expect(cachedVerdict("1", song)?.allow).toBe(false);
+			setOverride("1", { videoId: id, allow: true, by: "A", at: 1 });
+			expect(cachedVerdict("1", song)?.allow).toBe(true);
+			expect(knownRefused("1", url)).toBe(false);
+			asked = 0;
+			// New rules ask about every other song again, not this one
+			replaceAiReviewLevel("1", { enabled: true, rules: ["other"], overrides: [{ videoId: id, allow: true, by: "A", at: 1 }] });
+			expect((await reviewInGuild("1", song))?.allow).toBe(true);
+			expect(asked).toBe(0);
+		});
+
+		test("always block works with no rules, but not where review is off", () => {
+			replaceAiReviewLevel("1", { enabled: true });
+			setOverride("1", { videoId: id, allow: false, by: "A", at: 1 });
+			expect(cachedVerdict("1", song)).toMatchObject({ allow: false, override: "server" });
+			expect(knownRefused("1", url)).toBe(true);
+			replaceAiReviewLevel("1", { overrides: [{ videoId: id, allow: false, by: "A", at: 1 }] });
+			expect(overriddenVerdict("1", id)).toBeNull();
+		});
+
+		test("removing it leaves the song to the AI again and keeps the rest", () => {
+			setOverride("1", { videoId: id, allow: true, by: "A", at: 1 });
+			expect(removeOverride("1", id)?.allow).toBe(true);
+			expect(removeOverride("1", id)).toBeNull();
+			expect(overriddenVerdict("1", id)).toBeNull();
+			expect(activeRules("1")).toEqual(["no explicit songs"]);
+		});
+
+		test("a song allowed while the model was thinking is not stopped", async () => {
+			const { player, resource } = playerOn();
+			reviewAfterStart(player, resource);
+			setOverride("1", { videoId: id, allow: true, by: "A", at: 1 });
+			await settle();
+			expect(asked).toBe(1);
+			expect(player.stops).toBe(0);
+		});
+
+		test("without an override the refusal stops it, and is listed as recent", async () => {
+			const { player, resource } = playerOn();
+			reviewAfterStart(player, resource);
+			await settle();
+			expect(player.stops).toBe(1);
+			expect(recentReviews("1")).toMatchObject([{ videoId: id, title: song.title, allow: false, reason: "explicit" }]);
+		});
+
+		test("blocking stops it where it plays now, only at that level", () => {
+			const here = playerOn("1").player;
+			const other = playerOn("2").player;
+			setOverride("1", { videoId: id, allow: false, by: "A", at: 1 });
+			skipNowBlocked([here, other], "1", id);
+			expect([here.stops, other.stops]).toEqual([1, 0]);
+		});
 	});
 });

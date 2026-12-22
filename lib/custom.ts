@@ -48,7 +48,7 @@ import { Language } from "./interaction";
 import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHistory";
 import { topUpRadio } from "./voice/suggest";
 import { announceBanned, songBanFor, songFacts } from "./songBan";
-import { announceRefused, cachedVerdict, reviewAfterStart, reviewSongOf, reviewSongOfUrl } from "./aiReview";
+import { announceRefused, cachedVerdict, refusalEntry, reviewAfterStart, reviewSongOf, reviewSongOfUrl } from "./aiReview";
 import { announceLimited, countPlay, limitHit, prejudgeTopics } from "./playLimit";
 import { tooLongHere } from "./moderation";
 import { announceModerated } from "./moderationNotice";
@@ -778,7 +778,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			const why = banned
 				? "song_banned"
 				: refused?.allow === false
-					? "ai_refused"
+					? refusalEntry(refused).kind
 					: limited
 						? "play_limited"
 						: long
@@ -790,8 +790,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 				url: resource.url,
 				...(banned
 					? { scope: banned.scope, ...(banned.ban.kind === "name" ? { detail: banned.ban.value } : {}) }
-					: refused?.allow === false && refused.reason
-						? { detail: refused.reason }
+					: refused?.allow === false
+						? refusalEntry(refused).fields
 						: {}),
 			});
 			if (!repeat) log.info(`Not playing "${resource.title}" (${resource.videoId ?? resource.url}): ${why.replaceAll("_", " ")}`, { guild: this.guildId });
