@@ -538,6 +538,37 @@ describe("swapping a release in and out", () => {
 		expect(git(live, "stash", "list").split("\n")).toHaveLength(1);
 	});
 
+	test("a release that turns a file into a folder goes in", async () => {
+		git(origin, "rm", "-q", "code.ts");
+		mkdirSync(join(origin, "code.ts"));
+		const third = commit(origin, "code.ts/index.ts", "three");
+		git(staging, "fetch", "-q", "origin");
+		git(staging, "checkout", "-q", "--detach", third);
+		writeDeployState({
+			applied: { sha: first, appliedAt: "" },
+			pending: { sha: third, subject: "three", builtAt: "" },
+		});
+		expect(await applyPending(live)).toBe(third);
+		expect(read(join(live, "code.ts/index.ts"))).toBe("three");
+		expect(git(live, "stash", "list")).toBe("");
+	});
+
+	test("an ignored folder where the release has a file is kept", async () => {
+		const third = commit(origin, "models", "from the release");
+		git(staging, "fetch", "-q", "origin");
+		git(staging, "checkout", "-q", "--detach", third);
+		writeDeployState({
+			applied: { sha: first, appliedAt: "" },
+			pending: { sha: third, subject: "three", builtAt: "" },
+		});
+		writeFileSync(join(live, ".git/info/exclude"), "models/\n");
+		mkdirSync(join(live, "models"));
+		writeFileSync(join(live, "models/big.bin"), "mine");
+		expect(await applyPending(live)).toBeNull();
+		expect(read(join(live, "models/big.bin"))).toBe("mine");
+		expect(readDeployHistory()[0].detail).toContain("models");
+	});
+
 	test("a file removed with git rm does not keep the release out", async () => {
 		git(live, "rm", "-q", "code.ts");
 		expect(await applyPending(live)).toBe(second);

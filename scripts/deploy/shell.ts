@@ -138,7 +138,12 @@ async function newestStash(live: string): Promise<string | null> {
 
 /** Whether something other than a directory is at `path`, a dead link included. */
 function isFile(path: string): boolean {
-	return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === false;
+	try {
+		return !lstatSync(path).isDirectory();
+	} catch {
+		// Not there, or a folder on the way to it is a file here.
+		return false;
+	}
 }
 
 /**
@@ -163,24 +168,30 @@ export async function fastForward(live: string, sha: string): Promise<string[]> 
 		return raw.split("\0").filter(Boolean);
 	};
 	const top = await git(live, "rev-parse", "--show-toplevel");
+	const spec = (files: string[]) => files.map((file) => `:(top,literal)${file}`);
+	const listed = async (files: string[], ...args: string[]) =>
+		files.length
+			? (await capture("git", ["ls-files", ...args, "--full-name", "-z", "--", ...spec(files)], live)).raw
+					.split("\0")
+					.filter(Boolean)
+			: [];
 	const changes = new Set(await names("HEAD", sha));
+	const inTheWay = (await names("--diff-filter=A", "HEAD", sha)).filter((file) => isFile(join(top, file)));
 	const aside = [
 		...new Set([
 			...(await names("HEAD")).filter((file) => changes.has(file)),
 			// Files here that the release brings its own of. Git would write
-			// over an ignored one without a word.
-			...(await names("--diff-filter=A", "HEAD", sha)).filter((file) => isFile(join(top, file))),
+			// over an ignored one without a word. Git is asked too, as a path
+			// through a symlink is not a file of this checkout.
+			...(await listed(inTheWay, "--others")),
 		]),
 	];
-	const spec = (files: string[]) => files.map((file) => `:(top,literal)${file}`);
 	const before = await newestStash(live);
 	let merging = false;
 	try {
 		if (aside.length) {
 			// `git rm`: a stash cannot name a file that is gone from the index too.
-			const tracked = new Set(
-				(await capture("git", ["ls-files", "--full-name", "-z", "--", ...spec(aside)], live)).raw.split("\0"),
-			);
+			const tracked = new Set(await listed(aside));
 			const removed = aside.filter((file) => !tracked.has(file) && !isFile(join(top, file)));
 			if (removed.length) await step("reset", "reset", "--quiet", "--", ...spec(removed));
 			await step(
@@ -194,7 +205,13 @@ export async function fastForward(live: string, sha: string): Promise<string[]> 
 		}
 		merging = true;
 		// No hooks: one that leaves something running would hold the apply up.
-		await step("merge", "-c", "core.hooksPath=/dev/null", "merge", "--quiet", "--ff-only", sha);
+		// An ignored folder where the release has a file makes git refuse
+		// rather than delete the folder.
+		await step(
+			"merge",
+			"-c", "core.hooksPath=/dev/null",
+			"merge", "--quiet", "--ff-only", "--no-overwrite-ignore", sha,
+		);
 	} catch (error) {
 		// It may have written the new files already and failed on the branch
 		// after: put the old ones back, leaving edits it did not touch.
