@@ -59,6 +59,13 @@ export interface HelperView {
 	}[];
 }
 
+/** A helper's picture on Discord; null without one, or while it is not signed in. */
+function avatarUrl(bot: { userId: string | null; avatar: string | null } | undefined) {
+	return bot?.userId && bot.avatar
+		? `https://cdn.discordapp.com/avatars/${bot.userId}/${bot.avatar}.png?size=64`
+		: null;
+}
+
 export function collectHelpers(client: CustomClient) {
 	return async () => {
 		const records = await listHelpers();
@@ -75,8 +82,7 @@ export function collectHelpers(client: CustomClient) {
 				error: bot?.error ?? null,
 				userId,
 				username: bot?.username ?? null,
-				avatarUrl:
-					userId && bot?.avatar ? `https://cdn.discordapp.com/avatars/${userId}/${bot.avatar}.png?size=64` : null,
+				avatarUrl: avatarUrl(bot),
 				inviteUrl: userId ? helperInvite(userId) : null,
 				serverCount: bot?.guildIds.length ?? 0,
 				seats: (bot?.seats ?? []).map((seat) => {
@@ -180,10 +186,12 @@ export function helpersIn(client: CustomClient, guildId: string) {
 		.filter((connection) => connection.guildId === guildId && connection.helper)
 		.map((connection) => {
 			const botId = connection.helper?.botId ?? "";
+			const bot = status.get(botId);
 			const player = helperPlayers.get(connection.key);
 			return {
 				botId,
-				name: status.get(botId)?.username ?? null,
+				name: bot?.username ?? null,
+				avatarUrl: avatarUrl(bot),
 				channelId: connection.channelId,
 				channelName: guild?.channels.cache.get(connection.channelId)?.name ?? null,
 				nowPlaying: player?.nowPlaying?.title ?? null,
