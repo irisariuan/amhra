@@ -76,7 +76,8 @@ describe("trimConsoleFile", () => {
 			process.env.AMHRA_CONSOLE_LOG = join(dir, "none.log");
 			await sweepConsoleFile();
 			await sweepConsoleFile();
-			expect(said).toHaveBeenCalledTimes(1);
+			// Only its own line: a late save from another test file may print too
+			expect(said.mock.calls.filter(([line]) => String(line).includes("AMHRA_CONSOLE_LOG"))).toHaveLength(1);
 		} finally {
 			if (before === undefined) delete process.env.AMHRA_CONSOLE_LOG;
 			else process.env.AMHRA_CONSOLE_LOG = before;

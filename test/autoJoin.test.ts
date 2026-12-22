@@ -253,6 +253,23 @@ describe("auto-join with helpers", () => {
 		expect(fleet.seatedChannels()).toEqual([B]);
 	});
 
+	test("nor does a failed /play or /join there", async () => {
+		for (const refuse of ["botLost", "timedOut"] as const) {
+			mainMayJoin = false;
+			replaceGuildSetting(G, { autoJoin: true, alwaysOn: true, alwaysOnChannel: [B] });
+			fleet.refuse = refuse;
+			const called = callHelper(client, channel(B)).catch((error: Error) => error.message);
+			sweepLeave(client, now);
+			expect(await called).toContain(refuse);
+			fleet.refuse = null;
+			await sweep(3);
+			expect(fleet.seatedChannels()).toEqual([B]);
+			for (const seat of helperConnections()) seat.disconnect();
+			replaceGuildSetting(G, {});
+			await sweep();
+		}
+	});
+
 	test("one moved away says whether it had music", async () => {
 		for (const queue of [[], [{ url: "x" }]]) {
 			arrive(B);

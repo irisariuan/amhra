@@ -44,13 +44,15 @@ export interface SeatState {
 	strandedIn: string | null;
 	/** Channels a helper sits in, or is on its way to */
 	helpersIn: string[];
+	/** Those of them a helper is only on its way to: its join may still fail */
+	helpersGoing: string[];
 	/** Whether the main bot can join and be heard in a channel */
 	reachable: (channelId: string) => boolean;
 }
 
 export interface SeatPlan {
 	seen: string[] | null;
-	/** Still waiting for a bot, those in `send` included until a helper is seated */
+	/** Still waiting for a bot, those in `send` or with a helper on its way included until it is seated */
 	wanted: string[];
 	/** The channel the main bot joins now, if any */
 	join: string | null;
@@ -72,7 +74,8 @@ export function planSeats(state: SeatState): SeatPlan {
 	const added = channels.filter((id) => !seen?.includes(id));
 	const covered = new Set(state.helpersIn);
 	if (connected && state.connectedTo) covered.add(state.connectedTo);
-	const waiting = channels.filter((id) => (state.wanted.includes(id) || added.includes(id)) && !covered.has(id));
+	const asked = channels.filter((id) => state.wanted.includes(id) || added.includes(id));
+	const waiting = asked.filter((id) => !covered.has(id));
 
 	// Seated with no connection behind it (a restart, or a session that
 	// dropped): sit down properly again where it is meant to be.
@@ -93,7 +96,7 @@ export function planSeats(state: SeatState): SeatPlan {
 	const send = waiting.filter((id) => id !== join);
 	return {
 		seen: [...channels],
-		wanted: send,
+		wanted: asked.filter((id) => send.includes(id) || state.helpersGoing.includes(id)),
 		join,
 		send,
 		arm: added,

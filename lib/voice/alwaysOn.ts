@@ -21,6 +21,7 @@ import {
 	helperConnections,
 	helperJoinPending,
 	joinHelperVoice,
+	pendingHelperChannels,
 	type NativeConnection,
 } from "./native";
 import { extraQueues } from "./queues";
@@ -214,6 +215,7 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 			seatedIn: seatOf(client, guildId),
 			strandedIn: state.strandedIn,
 			helpersIn: channels.filter((id) => !!helperConnectionIn(guildId, id) || helperJoinPending(guildId, id)),
+			helpersGoing: pendingHelperChannels(guildId),
 			reachable: (id) => !!playable(client, guildId, id)?.joinable,
 		});
 		state.seen = plan.seen;
