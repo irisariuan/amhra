@@ -15,16 +15,12 @@ import {
 	createResource,
 	ensureVoiceConnection,
 	getAudioPlayer,
-	getBotVoiceChannel,
-	getConnection,
 	getVideoInfo,
 	isPlaylist,
 	isVideo,
-	needsHelper,
-	scopedHelper,
+	serverQueues,
 } from "../../lib/voice/core";
-import { callHelper, claimHelper, helperAvailable } from "../../lib/voice/alwaysOn";
-import { runningFleet } from "../../lib/fleet/fleet";
+import { botForCaller } from "../../lib/voice/callerBot";
 import { sendInteractionSkipMessage } from "../../lib/voice/segment";
 import { offerQueueAlternatives } from "../../lib/voice/searchPick";
 import {
@@ -47,7 +43,6 @@ import {
 } from "../../lib/voice/musicLinkQueue";
 import { addAllowance, guildMemberOf, memberIsDj, noteAdded, tooLongHere } from "../../lib/moderation";
 import { modLog } from "../../lib/modLog";
-import { guildQueues } from "../../lib/voice/core";
 
 const log = logger("commands");
 
@@ -99,34 +94,11 @@ export default {
 			return await interaction.reply({
 				content: languageText("user_not_in_voice", language),
 			});
-		const botVoiceChannel = getBotVoiceChannel(interaction.guild, client);
-		// The main bot is playing in another channel: a free helper bot comes
-		// to this one instead (lib/fleet/).
-		const wantsHelper = needsHelper(interaction.guild, interaction.member.voice.channel.id);
-		const helpers = runningFleet();
-		if (
-			botVoiceChannel &&
-			// existing connection
-			getConnection(interaction.guild.id) &&
-			interaction.member.voice.channel.id !== botVoiceChannel.id &&
-			!(
-				wantsHelper &&
-				helperAvailable(client, interaction.guild.id, interaction.member.voice.channel.id)
-			)
-		) {
-			return await interaction.reply({
-				content: languageText(helpers?.status().length ? "no_free_helper" : "not_same_voice", language),
-			});
-		}
-		// Before anything is awaited, so the helper here is not lent away meanwhile
-		claimHelper(interaction.guild.id, interaction.member.voice.channel.id);
+		const bot = botForCaller(client, interaction.guild, interaction.member.voice.channel, language);
+		if ("refusal" in bot) return await interaction.reply({ content: bot.refusal });
 		const queue = queueOf(interaction);
 		const refusal = queueRefusal(queue, language);
 		if (refusal) return interaction.reply({ content: refusal });
-		// A helper plays one queue; the extra ones mix into the main bot.
-		if ((wantsHelper || scopedHelper(interaction.guild.id)) && queue !== null && queue !== 1) {
-			return interaction.reply({ content: languageText("helper_one_queue", language) });
-		}
 		// The server's limits on how much one person queues, and how often
 		// (lib/moderation.ts). DJs are held to neither.
 		const dj = memberIsDj(guildMemberOf(interaction.guild, interaction.user));
@@ -134,7 +106,7 @@ export default {
 			interaction.guild.id,
 			interaction.user.id,
 			dj,
-			guildQueues(client, interaction.guild.id),
+			serverQueues(client, interaction.guild.id),
 			language,
 		);
 		if ("refusal" in allowance) {
@@ -156,15 +128,9 @@ export default {
 		const input = interaction.options.getString("search", true);
 		const force = interaction.options.getBoolean("force") ?? false;
 		const next = interaction.options.getBoolean("next") ?? false;
-		const voiceChannel = interaction.member.voice.channel;
-		if (wantsHelper) {
-			try {
-				await callHelper(client, voiceChannel);
-			} catch (error) {
-				log.warn(`No helper could join channel ${voiceChannel.id}`, { guild: interaction.guildId, error });
-				unmark();
-				return interaction.editReply(languageText("no_free_helper", language));
-			}
+		if (!(await bot.bring())) {
+			unmark();
+			return interaction.editReply(languageText("no_free_helper", language));
 		}
 		const connection = ensureVoiceConnection(interaction);
 
@@ -379,6 +345,7 @@ export default {
 				if (upcoming) {
 					const result = await requestSchedule({
 						guildId: interaction.guild.id,
+						voiceKey: player.voiceKey,
 						url: input,
 						at: null,
 						channelId: interaction.channelId,

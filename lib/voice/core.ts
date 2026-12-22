@@ -59,16 +59,16 @@ import { addQueue, allExtraQueues, extraQueues, findQueue, removeQueue } from ".
 import {
 	getNativeConnection,
 	helperConnectionIn,
-	helperKey,
+	guildOfKey,
+	helperOfKey,
 	joinVoiceNative,
 	nativeNoCache,
 	nativeVoiceActive,
 	type NativeConnection,
 } from "./native";
 import { nativeFetchReady } from "./nativeFetch";
-import { helperPlayers } from "../fleet/players";
+import { helperHasLeft, helperPlayers } from "../fleet/players";
 import { scopedChannel } from "../fleet/scope";
-import { helperKeepsRadio } from "./alwaysOnSetting";
 import { TooLargeToCacheError, markUsed } from "./cache";
 
 const log = logger("player");
@@ -93,9 +93,10 @@ function createAudioPlayer(
 	channel: Channel | null,
 	createOpts?: CreateAudioPlayerOptions,
 	queueId = 1,
+	helper: CustomAudioPlayer["helper"] = null,
 ) {
 	//create a player and initialize it if there isn't one
-	const player = new CustomAudioPlayer(guildId, channel, createOpts, queueId);
+	const player = new CustomAudioPlayer(guildId, channel, createOpts, queueId, helper);
 
 	// Nothing arms a leave timer here any more: lib/voice/leave.ts sweeps every
 	// player and decides from the state it finds. See leavePlan.ts for why.
@@ -202,20 +203,22 @@ export interface QueueOptions {
 }
 
 /**
- * Open another queue for the guild, mixed in over the others. Only the
- * sidecar can play two things at once, so this is null without it, and when
- * the guild already has as many queues as it may.
+ * Open another queue on the bot whose queue 1 is `main`, mixed in over the
+ * others. Only the sidecar can play two things at once, so this is null
+ * without it, when the bot already has as many queues as it may, and when it
+ * is a helper that has left.
  */
 export function createQueue(
-	guildId: string,
+	main: CustomAudioPlayer,
 	channel: Channel | null,
 	{ volume, gapMs, loop }: QueueOptions = {},
 	/** The number to give it, when it is free; the lowest free one otherwise. */
 	number?: number,
 ) {
-	if (!nativeVoiceActive()) return null;
-	return addQueue(guildId, number, (n) => {
-		const player = createAudioPlayer(guildId, channel, {}, n);
+	if (!nativeVoiceActive() || helperHasLeft(main)) return null;
+	const { guildId } = main;
+	return addQueue(main.voiceKey, number, (n) => {
+		const player = createAudioPlayer(guildId, channel, {}, n, main.helper);
 		if (gapMs !== undefined) player.gapMs = clampGap(gapMs);
 		// A web admin's loop lock keeps new queues as they start
 		if (loop && !serverLocked(guildId, "loop")) player.customSetting.looping = true;
@@ -224,18 +227,18 @@ export function createQueue(
 	});
 }
 
-/** Drop one of the guild's queues past the first. */
+/** Drop one of a bot's queues past the first. */
 export function closeQueue(player: CustomAudioPlayer) {
 	if (removeQueue(player)) player.close();
 }
 
 /**
- * Pause every queue the guild has, as a pause that names no queue does.
+ * Pause every queue the bot has, as a pause that names no queue does.
  * True when queue 1 paused, or any other that was playing or waiting did.
  */
 export function pauseAll(main: CustomAudioPlayer) {
 	let paused = main.pause();
-	for (const queue of extraQueues(main.guildId)) {
+	for (const queue of extraQueues(main.voiceKey)) {
 		if ((queue.isPlaying || queue.wait) && queue.pause()) paused = true;
 	}
 	return paused;
@@ -244,22 +247,46 @@ export function pauseAll(main: CustomAudioPlayer) {
 /** Undo `pauseAll`. True when any queue was paused. */
 export function unpauseAll(main: CustomAudioPlayer) {
 	let resumed = main.unpause();
-	for (const queue of extraQueues(main.guildId)) {
+	for (const queue of extraQueues(main.voiceKey)) {
 		if (queue.isPaused && queue.unpause()) resumed = true;
 	}
 	return resumed;
 }
 
-/** Every queue the guild has, queue 1 first. */
+/**
+ * The name of the bot a command acts on (its players' `voiceKey`): the helper
+ * in the caller's channel, or the main bot.
+ */
+export function callerKey(guildId: string): string {
+	return scopedHelper(guildId)?.key ?? guildId;
+}
+
+/** A queue of the bot named `key`, by its number, if it is there. */
+export function queueAt(client: CustomClient, key: string, n = 1): CustomAudioPlayer | undefined {
+	if (n !== 1) return findQueue(key, n);
+	return helperOfKey(key) ? helperPlayers.get(key) : client.player.get(key);
+}
+
+function queuesOf(client: CustomClient, key: string): CustomAudioPlayer[] {
+	const first = queueAt(client, key);
+	return [...(first ? [first] : []), ...extraQueues(key)];
+}
+
+/** Every queue of the bot a command acts on, queue 1 first. */
 export function guildQueues(client: CustomClient, guildId: string): CustomAudioPlayer[] {
-	const main = client.player.get(guildId);
-	return [...(main ? [main] : []), ...extraQueues(guildId)];
+	return queuesOf(client, callerKey(guildId));
+}
+
+/** Every queue in the server, the main bot's and each helper's, for limits that count per person. */
+export function serverQueues(client: CustomClient, guildId: string): CustomAudioPlayer[] {
+	const helpers = [...helperPlayers.keys()].filter((key) => guildOfKey(key) === guildId);
+	return [guildId, ...helpers].flatMap((key) => queuesOf(client, key));
 }
 
 interface GetAudioPlayerOption {
 	createPlayer: boolean;
 	/**
-	 * Which of the guild's queues, as a command's `queue` option names it;
+	 * Which of the bot's queues, as a command's `queue` option names it;
 	 * queue 1 when null or left out. A queue past the first is only made with
 	 * the sidecar, which is the only backend that can play two at once.
 	 */
@@ -274,34 +301,21 @@ export function getAudioPlayer(
 	option: GetAudioPlayerOption = { createPlayer: true },
 ): CustomAudioPlayer | null {
 	const queue = option.queue ?? 1;
-	// A helper sitting in the caller's channel plays for them. It has queue 1
-	// only: the extra queues mix into the main bot.
+	// A helper sitting in the caller's channel plays for them.
 	const helper = scopedHelper(guildId);
-	if (helper?.helper) {
-		if (queue !== 1) return null;
-		const key = helperKey(guildId, helper.helper.botId);
-		let player = helperPlayers.get(key) ?? null;
-		if (!player && option.createPlayer) {
-			player = createAudioPlayer(guildId, channel, {});
-			player.helper = helper.helper;
-			// Radio stays with the main bot, except in a 24/7 channel
-			player.customSetting.autoSuggest = helperKeepsRadio(player);
-			helperPlayers.set(key, player);
-		}
-		if (channel) player?.setChannel(channel);
-		if (player && player.currentLanguage !== language) player.currentLanguage = language;
-		return player;
-	}
-	let player = client.player.get(guildId) ?? null;
-	if (!player && option.createPlayer) {
-		// Made for queue 1 as well when another is asked for: the guild's own
+	const key = helper?.key ?? guildId;
+	const players = helper ? helperPlayers : client.player;
+	let first = players.get(key) ?? null;
+	if (!first && option.createPlayer) {
+		// Made for queue 1 as well when another is asked for: the bot's own
 		// state (its volume, the leave sweep) lives on queue 1.
-		player = createAudioPlayer(guildId, channel, {});
-		client.player.set(guildId, player);
+		first = createAudioPlayer(guildId, channel, {}, 1, helper?.helper);
+		players.set(key, first);
 	}
+	let player = first;
 	if (queue !== 1) {
-		player = findQueue(guildId, queue) ?? null;
-		if (!player && option.createPlayer) player = createQueue(guildId, channel, {}, queue);
+		player = findQueue(key, queue) ?? null;
+		if (!player && first && option.createPlayer) player = createQueue(first, channel, {}, queue);
 	}
 	if (channel) player?.setChannel(channel);
 	if (player && player.currentLanguage !== language) {
@@ -315,11 +329,9 @@ export function destroyAudioPlayer(
 	guildId: string,
 ): boolean {
 	const helper = scopedHelper(guildId);
-	if (helper?.helper) {
-		const key = helperKey(guildId, helper.helper.botId);
-		const player = helperPlayers.get(key);
-		player?.resetAll();
-		return helperPlayers.delete(key);
+	if (helper) {
+		helperPlayers.get(helper.key)?.resetAll();
+		return helperPlayers.delete(helper.key);
 	}
 	// Called by someone in a channel the main bot is not in (a helper's, which
 	// may have just left): the main bot's player is not theirs to reset.

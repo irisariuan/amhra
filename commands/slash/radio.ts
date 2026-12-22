@@ -5,13 +5,10 @@ import {
 	createResource,
 	ensureVoiceConnection,
 	getAudioPlayer,
-	getBotVoiceChannel,
-	getConnection,
-	scopedHelper,
 } from "../../lib/voice/core";
 import { languageText } from "../../lib/language";
 import { misc } from "../../lib/misc";
-import { helperStays } from "../../lib/voice/alwaysOn";
+import { botForCaller } from "../../lib/voice/callerBot";
 import { topUpRadio } from "../../lib/voice/suggest";
 
 /**
@@ -50,29 +47,19 @@ export default {
 			return await interaction.reply({
 				content: languageText("user_not_in_voice", language),
 			});
-		const botVoiceChannel = getBotVoiceChannel(interaction.guild, client);
-		if (
-			botVoiceChannel &&
-			getConnection(interaction.guild.id) &&
-			interaction.member.voice.channel.id !== botVoiceChannel.id
-		) {
-			return await interaction.reply({
-				content: languageText("not_same_voice", language),
-			});
-		}
-		// Radio stays with the main bot, except on a helper keeping a 24/7 channel
-		const helper = scopedHelper(interaction.guild.id);
-		if (helper && !helperStays(helper))
-			return await interaction.reply({
-				content: languageText("helper_main_only", language),
-				flags: MessageFlags.Ephemeral,
-			});
-		const existing = getAudioPlayer(client, interaction.guild.id, null, language, { createPlayer: false });
+		const bot = botForCaller(client, interaction.guild, interaction.member.voice.channel, language);
+		if ("refusal" in bot) return await interaction.reply({ content: bot.refusal });
+		// A helper still to come has no radio on yet; the main bot's, in another channel, is not theirs
+		const existing = bot.wantsHelper
+			? null
+			: getAudioPlayer(client, interaction.guild.id, null, language, { createPlayer: false });
 		const wanted =
 			interaction.options.getBoolean("enabled") ??
 			!existing?.customSetting.autoSuggest;
 
 		if (!wanted) {
+			if (bot.wantsHelper)
+				return await interaction.reply({ content: languageText("not_same_voice", language) });
 			if (existing) existing.customSetting.autoSuggest = false;
 			return await interaction.reply({
 				content: languageText("radio_off", language),
@@ -80,6 +67,8 @@ export default {
 		}
 
 		await interaction.deferReply();
+		if (!(await bot.bring()))
+			return interaction.editReply(languageText("no_free_helper", language));
 		const connection = ensureVoiceConnection(interaction);
 		const player = getAudioPlayer(
 			client,

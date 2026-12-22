@@ -178,11 +178,11 @@ describe("personal settings: one store, defaults shown as such", () => {
 describe("personal start choices", () => {
 	const none = () => false;
 	test("unset leaves the server's choice", () => {
-		expect(personalStart({}, none, { helper: false })).toEqual({});
+		expect(personalStart({}, none)).toEqual({});
 	});
 
 	test("chosen on or off wins over the server's", () => {
-		expect(personalStart({ startRadio: true, startLoop: false }, none, { helper: false })).toEqual({
+		expect(personalStart({ startRadio: true, startLoop: false }, none)).toEqual({
 			radio: true,
 			loop: false,
 		});
@@ -190,13 +190,9 @@ describe("personal start choices", () => {
 
 	test("a server lock wins over theirs", () => {
 		const locked = (key: string) => key === "loop";
-		expect(personalStart({ startLoop: true, startAutoSkip: true }, locked, { helper: false })).toEqual({
+		expect(personalStart({ startLoop: true, startAutoSkip: true }, locked)).toEqual({
 			autoSkip: true,
 		});
-	});
-
-	test("radio stays with the main bot", () => {
-		expect(personalStart({ startRadio: true }, none, { helper: true })).toEqual({});
 	});
 });
 

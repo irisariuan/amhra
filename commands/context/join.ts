@@ -1,73 +1,11 @@
 import type { Command } from "../../lib/interaction";
 
 import { ApplicationCommandType, ContextMenuCommandBuilder } from "discord.js";
-import { joinVoice, getAudioPlayer, getConnection } from "../../lib/voice/core";
-import { misc } from "../../lib/misc";
-import { languageText } from "../../lib/language";
+import { joinCaller } from "../../lib/voice/joinCaller";
 
 export default {
 	data: new ContextMenuCommandBuilder()
 		.setName("join")
 		.setType(ApplicationCommandType.User),
-	async execute({ interaction, client, language }) {
-		if (
-			!interaction.guild ||
-			!interaction.inGuild() ||
-			!("voice" in interaction.member)
-		) {
-			return interaction.reply(misc.errorMessageObj(language));
-		}
-
-		if (!interaction.member.voice.channel) {
-			return interaction.reply({
-				content: languageText("user_not_in_voice", language),
-			});
-		}
-
-		const existingPlayer = getAudioPlayer(
-			client,
-			interaction.guildId,
-			null,
-			language,
-			{ createPlayer: false },
-		);
-		const existingConnection = getConnection(interaction.guild.id);
-		if (
-			existingConnection &&
-			existingPlayer &&
-			(existingPlayer.isPlaying || existingPlayer.queue.length > 0)
-		) {
-			return interaction.reply({
-				content: languageText("already_connected", language),
-			});
-		} else if (existingPlayer) {
-			existingConnection?.destroy();
-			const newConnection = joinVoice(
-				interaction.member.voice.channel,
-				interaction.guild,
-			);
-			newConnection.subscribe(existingPlayer);
-			return interaction.reply({
-				content: languageText("joined_voice", language),
-			});
-		}
-		const connection = joinVoice(
-			interaction.member.voice.channel,
-			interaction.guild,
-		);
-		if (!connection) return;
-
-		const player = getAudioPlayer(
-			client,
-			interaction.guildId,
-			interaction.channel,
-			language,
-		);
-		if (!player) return;
-		connection.subscribe(player);
-
-		await interaction.reply({
-			content: languageText("joined_voice", language),
-		});
-	},
+	execute: joinCaller,
 } as Command<ContextMenuCommandBuilder>;

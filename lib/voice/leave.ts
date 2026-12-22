@@ -123,15 +123,19 @@ function sweepHelpers(client: CustomClient, now: number) {
 		const listeners =
 			channel?.isVoiceBased() ? channel.members.filter((member) => !member.user.bot).size : null;
 		const carried = player ?? bareHelpers.get(connection.key);
-		const busy = !!player && !player.isPaused && (player.isPlaying || player.wait !== null);
+		const extras = extraQueues(connection.key);
+		const busy = [...(player ? [player] : []), ...extras].some(
+			(queue) => !queue.isPaused && (queue.isPlaying || queue.wait !== null),
+		);
+		const scheduled = hasSchedule(connection.key);
 		// The main bot was moved into this channel: a helper with nothing
 		// but the radio steps aside, so commands here reach the main bot again and
-		// the two do not play over each other. A paused song or
-		// a queue is kept; the normal idle timeout handles those.
+		// the two do not play over each other. A paused song, a queue or a
+		// schedule is kept; the normal idle timeout handles those.
 		const mainHere =
 			client.guilds.cache.get(connection.guildId)?.members.me?.voice.channelId === connection.channelId;
 		const empty = !busy && (!player || (!player.nowPlaying && player.queue.length === 0));
-		if (mainHere && (empty || (player && onlyRadio(player)))) {
+		if (mainHere && !scheduled && extras.every((queue) => !queue.nowPlaying && !queue.queue.length) && (empty || (player && onlyRadio(player)))) {
 			log.info(`Helper leaving channel ${connection.channelId}: the main bot is here`, { guild: connection.guildId });
 			connection.disconnect();
 			continue;
@@ -142,6 +146,7 @@ function sweepHelpers(client: CustomClient, now: number) {
 				listeners,
 				idleSince: carried?.idleSince ?? null,
 				aloneSince: carried?.aloneSince ?? null,
+				scheduled,
 			},
 			limits(connection.guildId),
 			now,

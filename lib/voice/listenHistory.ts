@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Channel } from "discord.js";
+import { voiceChannelOf } from "./native";
 import type { CustomAudioPlayer, Resource } from "../custom";
 import { logger } from "../log/logger";
 import { allows } from "../privacyChoices";
@@ -217,14 +218,17 @@ export function guildHistory(guildId: string): ListenEvent[] {
  * The people, not bots, in the voice channel this player plays in: the main
  * bot's, or for a helper's player the helper's own.
  */
-export function listenersOf(player: Pick<CustomAudioPlayer, "channel" | "helper"> | null | undefined): string[] {
+export function listenersOf(player: Pick<CustomAudioPlayer, "channel" | "helper" | "guildId" | "voiceKey"> | null | undefined): string[] {
 	const channel: Channel | null = player?.channel ?? null;
 	if (!channel || !("guild" in channel) || !channel.guild) return [];
 	const { guild } = channel;
 	// A helper's voice state is known from the gateway even if its member is not cached
-	const voice = player?.helper
+	const seen = player?.helper
 		? guild.voiceStates.cache.get(player.helper.userId)?.channel
 		: guild.members.me?.voice.channel;
+	// Just joined: the bridge knows the channel before the gateway says so
+	const joining = seen || !player ? null : guild.channels?.cache.get(voiceChannelOf(player) ?? "");
+	const voice = seen ?? (joining?.isVoiceBased() ? joining : null);
 	if (!voice) return [];
 	return [...voice.members.filter((member) => !member.user.bot).keys()];
 }

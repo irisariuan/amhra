@@ -128,12 +128,10 @@ export function fromAccountSetting(row: {
 export function personalStart(
 	setting: Partial<UserSetting>,
 	locked: (key: "radio" | "loop" | "autoSkip") => boolean,
-	{ helper }: { helper: boolean },
 ): { radio?: boolean; loop?: boolean; autoSkip?: boolean } {
 	const chosen = chosenValues(setting);
 	const out: { radio?: boolean; loop?: boolean; autoSkip?: boolean } = {};
-	// Radio stays with the main bot
-	if (chosen.startRadio !== undefined && !helper && !locked("radio")) out.radio = chosen.startRadio;
+	if (chosen.startRadio !== undefined && !locked("radio")) out.radio = chosen.startRadio;
 	if (chosen.startLoop !== undefined && !locked("loop")) out.loop = chosen.startLoop;
 	if (chosen.startAutoSkip !== undefined && !locked("autoSkip")) out.autoSkip = chosen.startAutoSkip;
 	return out;

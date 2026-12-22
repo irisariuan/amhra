@@ -5,17 +5,19 @@ import { misc } from "../../lib/misc";
 import { logger } from "../../lib/log/logger";
 import { searchYouTube, type YouTubeVideo } from "../../lib/youtube";
 import {
+	callerKey,
 	ensureVoiceConnection,
 	getAudioPlayer,
 	getBotVoiceChannel,
 	getConnection,
-	guildQueues,
-	scopedHelper,
+	queueAt,
+	serverQueues,
 	isPlaylist,
 	isVideo,
 	timeFormat,
 } from "../../lib/voice/core";
 import { indexChoices } from "../../lib/autocompletePlan";
+import { botForCaller } from "../../lib/voice/callerBot";
 import { nativeVoiceActive } from "../../lib/voice/native";
 import {
 	isFull,
@@ -155,7 +157,7 @@ export default {
 		const guildId = interaction.guildId;
 		const focused = interaction.options.getFocused(true);
 		if (focused.name === "song") {
-			const track = guildId ? trackAt(guildId, queueOf(interaction) ?? 0) : undefined;
+			const track = guildId ? trackAt(callerKey(guildId), queueOf(interaction) ?? 0) : undefined;
 			const labels = (track?.queue ?? []).map((song) => song.title ?? song.url);
 			return interaction.respond(indexChoices(labels, String(focused.value)));
 		}
@@ -179,10 +181,9 @@ export default {
 		const subcommand = interaction.options.getSubcommand(true);
 
 		if (subcommand === "list") {
-			// The main bot's own queue 1, also when asked from a helper's channel
-			const main = client.player.get(guildId);
+			const key = callerKey(guildId);
 			return interaction.reply({
-				content: listText(guildId, main?.mainVolume ?? 100, language),
+				content: listText(key, queueAt(client, key)?.mainVolume ?? 100, language),
 				flags: ["SuppressEmbeds"],
 			});
 		}
@@ -197,30 +198,18 @@ export default {
 			return await interaction.reply({
 				content: languageText("user_not_in_voice", language),
 			});
-		const botVoiceChannel = getBotVoiceChannel(interaction.guild, client);
-		if (
-			botVoiceChannel &&
-			getConnection(guildId) &&
-			interaction.member.voice.channel.id !== botVoiceChannel.id
-		) {
-			return await interaction.reply({
-				content: languageText("not_same_voice", language),
-			});
-		}
-		if (scopedHelper(interaction.guild.id))
-			return await interaction.reply({
-				content: languageText("helper_main_only", language),
-				flags: MessageFlags.Ephemeral,
-			});
-
 		const member = guildMemberOf(interaction.guild, interaction.user);
 		if (subcommand === "add") {
+			const bot = botForCaller(client, interaction.guild, interaction.member.voice.channel, language);
+			if ("refusal" in bot) return await interaction.reply({ content: bot.refusal });
+			// Which bot's mix: nothing is mixed yet on a helper still to come
+			const key = bot.wantsHelper ? null : callerKey(guildId);
 			// The server's queue limit and wait between songs, as for /play (lib/moderation.ts)
 			const allowance = addAllowance(
 				guildId,
 				interaction.user.id,
 				memberIsDj(member),
-				guildQueues(client, guildId),
+				serverQueues(client, guildId),
 				language,
 			);
 			if ("refusal" in allowance) {
@@ -233,17 +222,19 @@ export default {
 			const gap = interaction.options.getNumber("gap");
 			// A number that is not a queue yet starts one under it
 			const number = queueOf(interaction) ?? undefined;
-			const track = number === undefined ? undefined : trackAt(guildId, number);
+			const track = number === undefined || !key ? undefined : trackAt(key, number);
 			if (isPlaylist(input))
 				return interaction.reply(languageText("mix_video_only", language));
 			// Changing an existing queue's volume or gap is a DJ's, as /mix volume and /mix gap are
 			if (track && (volume !== null || gap !== null) && djRefused(guildId, guildMemberOf(interaction.guild, interaction.user))) {
 				return interaction.reply({ content: languageText("dj_only_command", language) });
 			}
-			if (!track && isFull(guildId))
+			if (!track && key && isFull(key))
 				return interaction.reply(languageText("mix_full", language));
 
 			await interaction.deferReply();
+			if (!(await bot.bring()))
+				return interaction.editReply(languageText("no_free_helper", language));
 			// Joined before the download, so the voice handshake and the
 			// fetch overlap instead of queueing behind each other.
 			const connection = ensureVoiceConnection(interaction);
@@ -261,7 +252,7 @@ export default {
 					return interaction.editReply(languageText("mix_not_found", language));
 				url = searchResults[0].url;
 			}
-			const result = await queueOnTrack(guildId, url, {
+			const result = await queueOnTrack(player, url, {
 				track,
 				volume: volume ?? undefined,
 				gapMs: gap === null ? undefined : gap * 1000,
@@ -275,7 +266,9 @@ export default {
 						? languageText("mix_full", language)
 						: result.error === "queue_full"
 							? languageText("mix_queue_full", language)
-							: languageText("mix_not_found", language),
+							: result.error === "left"
+								? languageText("not_connected", language)
+								: languageText("mix_not_found", language),
 				);
 			}
 			noteAdded(guildId, interaction.user.id);
@@ -315,6 +308,17 @@ export default {
 			return reply;
 		}
 
+		const botVoiceChannel = getBotVoiceChannel(interaction.guild, client);
+		if (
+			botVoiceChannel &&
+			getConnection(guildId) &&
+			interaction.member.voice.channel.id !== botVoiceChannel.id
+		) {
+			return await interaction.reply({
+				content: languageText("not_same_voice", language),
+			});
+		}
+		const key = callerKey(guildId);
 		if (!getConnection(guildId))
 			return interaction.reply({
 				content: languageText("not_connected", language),
@@ -324,7 +328,7 @@ export default {
 		// Taking out a song of their own is the one thing left to everyone.
 		const ownSong =
 			subcommand === "remove" &&
-			trackAt(guildId, interaction.options.getInteger(QUEUE_OPTION, true))?.queue[
+			trackAt(key, interaction.options.getInteger(QUEUE_OPTION, true))?.queue[
 				(interaction.options.getInteger("song") ?? 0) - 1
 			]?.by === interaction.user.id;
 		if (!ownSong && djRefused(guildId, member)) {
@@ -343,7 +347,7 @@ export default {
 		}
 
 		const index = interaction.options.getInteger(QUEUE_OPTION, true);
-		const track = trackAt(guildId, index);
+		const track = trackAt(key, index);
 		if (!track)
 			return interaction.reply(languageText("mix_no_track", language, { index }));
 
@@ -401,9 +405,9 @@ export default {
 	},
 } as Command<SlashCommandBuilder>;
 
-/** Every track, what it is playing and the start of its queue. */
-function listText(guildId: string, mainVolume: number, language: Language) {
-	const tracks = mixTracks(guildId);
+/** Every track of the bot named `key`, what it is playing and the start of its queue. */
+function listText(key: string, mainVolume: number, language: Language) {
+	const tracks = mixTracks(key);
 	const lines = [languageText("mix_main_volume", language, { volume: mainVolume })];
 	if (!tracks.length) lines.push(languageText("mix_empty", language));
 	tracks.forEach((track) => {

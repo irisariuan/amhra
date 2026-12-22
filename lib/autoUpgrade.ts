@@ -12,7 +12,7 @@ import {
 } from "./upgradePlan";
 import { listenersIn } from "./voice/leave";
 import { extraQueues } from "./voice/queues";
-import { hasSchedule } from "./voice/schedule";
+import { guildHasSchedule } from "./voice/schedule";
 import { helperPlayers } from "./fleet/players";
 import { sweepFleetUpgrade } from "./fleet/fleet";
 import { helperIdle } from "./voice/alwaysOn";
@@ -52,14 +52,17 @@ export function guildActivity(client: CustomClient): GuildActivity[] {
 		const player = client.player.get(guildId);
 		// Helpers' players too: a full upgrade restarts them along with the bot.
 		const helpers = [...helperPlayers.values()].filter((helper) => helper.guildId === guildId);
-		const queues = [...(player ? [player] : []), ...extraQueues(guildId), ...helpers];
+		const queues = [...(player ? [player] : []), ...helpers].flatMap((first) => [
+			first,
+			...extraQueues(first.voiceKey),
+		]);
 		activity.push({
 			guildId,
 			busy: queues.some(
 				(queue) => !queue.isPaused && (queue.isPlaying || queue.wait !== null),
 			),
 			listeners: listenersIn(client, guildId),
-			scheduled: hasSchedule(guildId),
+			scheduled: guildHasSchedule(guildId),
 		});
 	}
 	return activity;

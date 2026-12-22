@@ -1092,8 +1092,11 @@ accounts that play in other channels of the same server at the same time.
   freed too.
 - **Which bot a command means.** A command acts on the bot in the caller's
   voice channel: a helper if one sits there, otherwise the main bot
-  (`lib/fleet/scope.ts`). Helpers play queue 1 only; extra queues mix into the
-  main bot. Radio stays with the main bot. Each helper hears voice commands said in its
+  (`lib/fleet/scope.ts`). Every command works on a helper: each has its own
+  queues, mix, radio and schedules, which go when it leaves its channel. With
+  the main bot busy in another channel, `/play`, `/join`, `/radio`, `/mix add`
+  and `/schedule add` send a free helper to the caller's
+  (`lib/voice/callerBot.ts`). Each helper hears voice commands said in its
   own channel, through its own sidecar (same wake word and recogniser).
   `HELPER_WAKE_MODEL` and `HELPER_RECOGNISER_MODEL` (each `pooled` or
   `separate`; defaults separate and pooled) choose which of those models the

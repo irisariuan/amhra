@@ -47,7 +47,7 @@ import { prefetch } from "./voice/stream";
 import { Language } from "./interaction";
 import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHistory";
 import { topUpRadio } from "./voice/suggest";
-import { helperKeepsRadio } from "./voice/alwaysOnSetting";
+import { keeps247Channel } from "./voice/alwaysOnSetting";
 import { announceBanned, songBanFor, songFacts } from "./songBan";
 import { announceRefused, cachedVerdict, refusalEntry, reviewAfterStart, reviewSongOf, reviewSongOfUrl } from "./aiReview";
 import { announceLimited, countPlay, limitHit, prejudgeTopics } from "./playLimit";
@@ -371,9 +371,11 @@ export class CustomAudioPlayer extends AudioPlayer {
 		channel: Channel | null = null,
 		options?: CreateAudioPlayerOptions,
 		queueId = 1,
+		helper: CustomAudioPlayer["helper"] = null,
 	) {
 		super(options);
 		this.guildId = guildId;
+		this.helper = helper;
 		this.queueId = queueId;
 		this.gapMs = 0;
 		this.wait = null;
@@ -422,7 +424,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * Set on a helper's player: the helper bot that plays it, in another
 	 * channel of the same server as the main bot (lib/fleet/).
 	 */
-	helper: { botId: string; userId: string } | null = null;
+	readonly helper: { botId: string; userId: string } | null;
 
 	/**
 	 * Its name in the voice bridge: the guild for the main bot, and
@@ -500,8 +502,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.nativePlayback.promoted = null;
 		this.wait = null;
 		nativeStop(this.voiceKey, this.sidecarQueue);
-		// Stopping queue 1 outright stops the guild: the other queues go too.
-		if (!keepMix && this.queueId === 1 && !this.helper) dropExtraQueues(this.guildId);
+		// Stopping queue 1 outright stops the bot: its other queues go too.
+		if (!keepMix && this.queueId === 1) dropExtraQueues(this.voiceKey);
 		return wasPlaying;
 	}
 
@@ -582,13 +584,11 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.beforeStart = null;
 		if (this.queueId !== 1) return choices;
 		if (serverValue(this.guildId, "autoSkip")) choices.autoSkipSegment = true;
-		// Radio stays with the main bot, except on a helper that keeps a 24/7
-		// channel; a helper's player is reset with this too. 24/7 mode keeps the
-		// radio going, so it starts on there.
+		// 24/7 mode keeps the radio going, so it starts on there; for a helper,
+		// only in a 24/7 channel.
 		if (
-			this.helper
-				? helperKeepsRadio(this)
-				: serverValue(this.guildId, "radio") || serverValue(this.guildId, "alwaysOn")
+			serverValue(this.guildId, "radio") ||
+			(this.helper ? keeps247Channel(this) : serverValue(this.guildId, "alwaysOn"))
 		) {
 			choices.autoSuggest = true;
 		}
@@ -612,9 +612,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			before.setting.push({ key, before: this.customSetting[key], wrote: value });
 			this.customSetting[key] = value;
 		};
-		const start = personalStart(userSetting(userId), (key) => serverLocked(this.guildId, key), {
-			helper: !!this.helper,
-		});
+		const start = personalStart(userSetting(userId), (key) => serverLocked(this.guildId, key));
 		if (start.radio !== undefined) write("autoSuggest", start.radio);
 		if (start.autoSkip !== undefined) write("autoSkipSegment", start.autoSkip);
 		if (start.loop !== undefined) {
@@ -1056,7 +1054,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			canMix: this.native,
 			mix: this.mixData(),
 			gapMs: this.gapMs,
-			queues: [this.laneData(), ...(this.helper ? [] : extraQueues(this.guildId)).map((queue) => queue.laneData())],
+			queues: [this.laneData(), ...extraQueues(this.voiceKey).map((queue) => queue.laneData())],
 		};
 	}
 
@@ -1065,7 +1063,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		return {
 			mainVolume: this.mainVolume / 100,
 			maxTracks: MAX_QUEUES - 1,
-			tracks: (this.helper ? [] : extraQueues(this.guildId)).map((queue) => queue.laneData()),
+			tracks: extraQueues(this.voiceKey).map((queue) => queue.laneData()),
 		};
 	}
 

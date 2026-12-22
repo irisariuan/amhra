@@ -26,6 +26,14 @@ export function withVoiceScope<T>(scope: VoiceScope | null, body: () => T): T {
 	return scope ? storage.run(scope, body) : body();
 }
 
+/**
+ * Run `body` as nobody's command. A timer started inside a command keeps that
+ * command's scope for as long as it runs, long after the caller has moved on.
+ */
+export function withoutVoiceScope<T>(body: () => T): T {
+	return storage.exit(body);
+}
+
 /** The caller's voice channel in this server, if a command is running. */
 export function scopedChannel(guildId: string | null | undefined): string | null {
 	const scope = storage.getStore();

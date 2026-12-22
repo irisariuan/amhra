@@ -429,7 +429,7 @@ export async function initServer(client: CustomClient) {
 				queue,
 			});
 			if ("error" in result) {
-				const status = { not_found: 404, need_time: 422, past: 400 }[
+				const status = { not_found: 404, need_time: 422, past: 400, left: 409 }[
 					result.error
 				];
 				return res.status(status).json({ error: result.error });
