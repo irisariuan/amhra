@@ -507,7 +507,7 @@
 								"usageHistory": "使用紀錄（你的指令統計）",
 								"wakeClips": "語音片段（幫我聽懂我的名字）",
 								"transcriptLogs": "機器人紀錄中的語音轉錄",
-								"voiceMemory": "接續指令（記住最近一分鐘的語音與標註）",
+								"voiceMemory": "接續指令（記住最近一分鐘的語音與聊天要求）",
 								"chatContext": "聊天脈絡（有人標記我時你最近的訊息）"
 							}
 						},
@@ -677,6 +677,7 @@
 	"MENTION_RAN": "-# 💬 {user}: {command}\n{answer}",
 	"MENTION_UNMATCHED": "我只負責音樂。試試 {bot} 播放 lofi,或 {bot} 跳過",
 	"MENTION_NOT_ALLOWED": "你不能在這裡使用 {command}",
+	"MENTION_FOLLOW_UPS": "-# {user} 新功能:我在聊天中回答你後的 {seconds} 秒內,即使沒有標註,也會讀取你在該頻道接下來的訊息,是對我說的就會回答。要關閉:`/privacy set` 的「接續指令」",
 	"MENTION_TOO_LONG": "太長了,我讀不了。請用一兩句話",
 	"VOICE_SAY_PLAY": "播放{title}。",
 	"VOICE_SAY_PLAY_NEXT": "下一首播放{title}。",
@@ -733,7 +734,7 @@
 	"PRIVACY_STORED_CLIPS": "已保存 {count} 段,每段 {days} 天後刪除;用於訓練而取走的副本,會保留到你關閉此選項或刪除為止",
 	"PRIVACY_STORED_USES": "已保存 {count} 次使用",
 	"PRIVACY_STORED_LISTENS": "已保存 {count} 首歌",
-	"PRIVACY_DESC_VOICEMEMORY": "記住你最近一分鐘的要求(語音或標註我),讓「再大聲一點」能接著「音量 40」。只在記憶體中,不會保存。",
+	"PRIVACY_DESC_VOICEMEMORY": "記住你最近一分鐘的要求(語音或聊天),讓「再大聲一點」能接著「音量 40」。我在聊天中回答你後的一分鐘內,也會讀取你在該頻道接下來沒有標註的訊息。只在記憶體中,不會保存。",
 	"PRIVACY_DESC_CHATCONTEXT": "有人在文字頻道標記機器人時,把你在那裡最近的幾則訊息給機器人的語言模型看,讓它跟得上對話。只在當下讀取,不會保存。",
 	"PRIVACY_DESC_TRANSCRIPTLOGS": "擁有者調整語音指令時,你在名字後說的話可能會寫進機器人的日誌。",
 	"PRIVACY_DESC_WAKECLIPS": "你說我名字時那一秒多的聲音,用來訓練我更聽得懂名字。",

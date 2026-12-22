@@ -147,11 +147,18 @@ the copies it already took. Clips are deleted after `VOICE_WAKE_CLIP_DAYS` (90 u
 ### Commands by mention
 
 Mention the bot with a request in plain words, or reply to one of its messages
-(keep the reply's @ ping on, or the bot cannot read it):
+(keep the reply's @ ping on if Message Content Intent is off, or the bot cannot read it):
 `@Amhra play some lofi`, `@Amhra skip this and turn it down to 40`,
 `@Amhra what's playing?`. It is read like a voice command: plain phrases at once,
 the rest by the model at `VOICE_INTENT_MODEL_URL` (without one, only a command's
 own name, such as `@Amhra skip`). On unless `MENTION_COMMANDS` is `false`.
+
+The model is shown the message a reply is about. After an answer, that person's next
+messages in the channel are read too for `MENTION_FOLLOW_UP_SECONDS` (60 unless set,
+0 for never), with no tag: only what the model reads as meant for the bot is
+answered, and two in a row that are not end it. Each person is told once, under the bot's
+first answer to them, and nothing of theirs is read this way before that. This needs Message Content Intent,
+the server's "Hear its name" switch, and the person's "follow-ups" privacy choice.
 
 A message cannot make the bot do more than its sender could type:
 

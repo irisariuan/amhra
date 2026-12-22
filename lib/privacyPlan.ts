@@ -58,8 +58,9 @@ export const PRIVACY_DEFAULTS: PrivacyChoices = {
 	transcriptLogs: false,
 	/**
 	 * What they asked by voice, or typed when tagging the bot, in the last
-	 * minute, so "a bit louder" follows "set the volume to 40". In memory
-	 * only. On.
+	 * minute, so "a bit louder" follows "set the volume to 40". Also lets
+	 * the bot read their next chat messages for a minute after it answers
+	 * them, untagged (lib/mention/followUps.ts). In memory only. On.
 	 */
 	voiceMemory: true,
 	/**

@@ -20,7 +20,7 @@ const OPTION_NAMES: Record<PrivacyOption, string> = {
 	usageHistory: "Usage history (your command stats)",
 	wakeClips: "Voice clips (help me hear my name)",
 	transcriptLogs: "Voice transcripts in the bot's log",
-	voiceMemory: "Follow-ups (remember what you asked, by voice or tag, for a minute)",
+	voiceMemory: "Follow-ups (remember what you asked, by voice or in chat, for a minute)",
 	chatContext: "Chat context (your recent messages when someone tags me)",
 };
 
