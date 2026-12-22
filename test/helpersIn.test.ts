@@ -1,8 +1,14 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import type { CustomClient } from "../lib/custom";
 import * as fleetModule from "../lib/fleet/fleet";
-import { helpersIn } from "../lib/server/helperRoutes";
 import * as native from "../lib/voice/native";
+
+// The routes reach the database module, which only wants a URL to exist; nothing connects.
+const hadUrl = process.env.DATABASE_URL;
+process.env.DATABASE_URL ||= "postgresql://test:test@localhost:5432/test";
+const { helpersIn } = await import("../lib/server/helperRoutes");
+if (hadUrl === undefined) delete process.env.DATABASE_URL;
+else process.env.DATABASE_URL = hadUrl;
 
 /** The helpers a server's player page lists beside the main bot. */
 
