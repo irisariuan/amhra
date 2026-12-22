@@ -3,7 +3,7 @@ import chalk from "chalk";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Setting } from "../lib/setting";
-import { writeJsonSync } from "../lib/setting";
+import { upToDate, writeJsonSync } from "../lib/setting";
 import {
 	isHost,
 	isHttpUrl,
@@ -45,7 +45,6 @@ runTool(async () => {
 		QUEUE_SIZE: 0,
 		WEBSITE: null,
 		HTTPS: false,
-		PREFIX: "!",
 		REDIRECT_URI: "",
 		SEEK: true,
 		USE_YOUTUBE_DL: false,
@@ -200,11 +199,6 @@ runTool(async () => {
 			}),
 			0,
 		) as number) * 1000;
-	setting.PREFIX = await input({
-		message: "Command prefix",
-		default: "!",
-		validate: (v) => v.trim().length > 0 || "The prefix cannot be empty",
-	});
 	setting.REDIRECT_URI = (
 		await input({
 			message: "OAuth2 redirect URI",
@@ -230,7 +224,7 @@ runTool(async () => {
 	// A bot set up before keeps what this setup does not ask about, such as
 	// voice and crossfade settings changed from the dashboard since.
 	const existing: Partial<Setting> = existsSync(settingPath)
-		? JSON.parse(readFileSync(settingPath, "utf8"))
+		? upToDate(JSON.parse(readFileSync(settingPath, "utf8")))
 		: {};
 	// Defaults for what was not asked go in only where nothing is saved yet:
 	// a rerun must not empty the ban list or forget the development bot.
