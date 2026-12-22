@@ -198,31 +198,3 @@ async function fetchLinkedUserGuilds(
 	}
 	return ((await res.json()) as Guild[] | null) ?? [];
 }
-
-export async function getAllPlayingGuilds() {
-	// Loaded here rather than at the top of the file. `lib/client` builds its
-	// command map while it is being imported, and that map loads every command
-	// module — one of which reaches this file. Importing the client up here
-	// closes that circle: whichever of the two is loaded first sees the other
-	// half-built, and the command that started it has no `default` yet.
-	const { client } = await import("../client.js");
-	return Promise.all(
-		Array.from(client.player.keys()).map(async v => ({
-			id: v,
-			// A guild the bot was removed from while its player was still
-			// around would otherwise throw, and fail the whole list
-			name: (await client.guilds.fetch(v).catch(() => null))?.name ?? null,
-		})),
-	);
-}
-
-/** Playing guilds visible to a Discord-linked account (intersection). */
-export async function getPlayingGuildsForAccount(
-	accountId: string,
-): Promise<{ id: string; name: string | null }[]> {
-	const playing = await getAllPlayingGuilds();
-	const userGuilds = await getLinkedUserGuilds(accountId);
-	if (!userGuilds) return [];
-	const ids = new Set(userGuilds.map(g => g.id));
-	return playing.filter(g => ids.has(g.id));
-}

@@ -138,16 +138,33 @@ export type ProfileChange = z.infer<typeof profileSchema>;
 
 /** As the dashboard may send it: "main" copies the main bot's picture to a helper. */
 const imageOrMain = z.union([z.literal("main"), z.string().max(MAX_IMAGE_CHARS).regex(IMAGE_DATA_URL)]).nullable().optional();
-export const profileRequestSchema = z
+const pictureOrNameSchema = z
 	.object({
 		username: z.string().trim().min(2).max(32).optional(),
 		avatar: imageOrMain,
 		banner: imageOrMain,
+		description: z.never().optional(),
 	})
 	.refine((value) => value.username !== undefined || value.avatar !== undefined || value.banner !== undefined, {
 		message: "nothing-to-change",
 	});
-export type ProfileRequest = z.infer<typeof profileRequestSchema>;
+export type ProfileRequest = z.infer<typeof pictureOrNameSchema>;
+
+/** Discord refuses a longer description. */
+export const MAX_DESCRIPTION = 400;
+/**
+ * The text under "About me", which may be empty. Discord keeps it on the app
+ * and not the user, so it goes by itself: with a name or picture in the same
+ * request, one could be taken and the other refused.
+ */
+const descriptionSchema = z.object({
+	description: z.string().trim().max(MAX_DESCRIPTION),
+	username: z.never().optional(),
+	avatar: z.never().optional(),
+	banner: z.never().optional(),
+});
+/** Either names and pictures, or the description. */
+export const profileRequestSchema = z.union([descriptionSchema, pictureOrNameSchema]);
 
 /** The main bot's picture hashes, for copying them to a helper. */
 export interface MainPictures {
@@ -215,7 +232,17 @@ export async function editHelperProfile(
 	change: ProfileChange,
 	fetcher: typeof fetch = fetch,
 ): Promise<{ username: string; avatar: string | null }> {
-	const response = await fetcher("https://discord.com/api/v10/users/@me", {
+	const body = await patchDiscord("/users/@me", token, change, fetcher);
+	return { username: String(body.username ?? ""), avatar: (body.avatar as string | null) ?? null };
+}
+
+/** Change a bot's description ("About me") with its own token. */
+export async function editDescription(token: string, description: string, fetcher: typeof fetch = fetch) {
+	await patchDiscord("/applications/@me", token, { description }, fetcher);
+}
+
+async function patchDiscord(path: string, token: string, change: object, fetcher: typeof fetch) {
+	const response = await fetcher(`https://discord.com/api/v10${path}`, {
 		method: "PATCH",
 		headers: { Authorization: `Bot ${token}`, "Content-Type": "application/json" },
 		body: JSON.stringify(change),
@@ -228,7 +255,7 @@ export async function editHelperProfile(
 	});
 	const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 	if (!response.ok) throw refusal(response.status, body);
-	return { username: String(body.username ?? ""), avatar: (body.avatar as string | null) ?? null };
+	return body;
 }
 
 /** Turn Discord's error body into one line a person can read. */
@@ -248,43 +275,52 @@ export function refusal(status: number, body: Record<string, unknown>): ProfileR
 }
 
 /**
- * Helpers' banner hashes, read over REST with each helper's own token: the
- * gateway does not reliably carry banners. Kept a minute, and dropped as soon
- * as the dashboard changes that helper's profile.
+ * Something only Discord's REST API tells about a bot, read with the bot's own
+ * token. Kept a minute, and dropped as soon as the dashboard changes it.
  */
-const BANNER_TTL_MS = 60_000;
-const helperBanners = new Map<string, { hash: string | null; at: number }>();
-// Bumped on every forget, so a read that raced a change is not cached
-const bannerGenerations = new Map<string, number>();
+const KEEP_MS = 60_000;
 
-export async function helperBanner(
-	id: string,
-	token: string | null,
-	fetcher: typeof fetch = fetch,
-	now = Date.now(),
-): Promise<string | null> {
-	const cached = helperBanners.get(id);
-	if (cached && now - cached.at < BANNER_TTL_MS) return cached.hash;
-	if (!token) return null;
-	const generation = bannerGenerations.get(id) ?? 0;
-	try {
-		const response = await fetcher("https://discord.com/api/v10/users/@me", {
-			headers: { Authorization: `Bot ${token}` },
-			signal: AbortSignal.timeout(5_000),
-		});
-		if (!response.ok) return cached?.hash ?? null;
-		const body = (await response.json()) as { banner?: string | null };
-		const hash = body.banner ?? null;
-		if ((bannerGenerations.get(id) ?? 0) === generation) helperBanners.set(id, { hash, at: now });
-		return hash;
-	} catch {
-		// The page still loads; the banner just isn't shown this time
-		return cached?.hash ?? null;
+function cachedRead<V>(path: string, pick: (body: Record<string, unknown>) => V) {
+	const kept = new Map<string, { value: V; at: number }>();
+	// Bumped on every forget, so a read that raced a change is not cached
+	const generations = new Map<string, number>();
+
+	/** Null when it could not be read; the page still loads without it */
+	async function read(id: string, token: string | null, fetcher: typeof fetch = fetch, now = Date.now()): Promise<V | null> {
+		const cached = kept.get(id);
+		if (cached && now - cached.at < KEEP_MS) return cached.value;
+		if (!token) return null;
+		const generation = generations.get(id) ?? 0;
+		try {
+			const response = await fetcher(`https://discord.com/api/v10${path}`, {
+				headers: { Authorization: `Bot ${token}` },
+				signal: AbortSignal.timeout(5_000),
+			});
+			if (!response.ok) return cached?.value ?? null;
+			const value = pick((await response.json()) as Record<string, unknown>);
+			if ((generations.get(id) ?? 0) === generation) kept.set(id, { value, at: now });
+			return value;
+		} catch {
+			return cached?.value ?? null;
+		}
 	}
+
+	function forget(id: string) {
+		kept.delete(id);
+		generations.set(id, (generations.get(id) ?? 0) + 1);
+	}
+
+	return { read, forget };
 }
 
+// The gateway does not reliably carry banners
+const banners = cachedRead("/users/@me", (body) => (body.banner as string | null | undefined) ?? null);
+/** A helper's banner hash. */
+export const helperBanner = banners.read;
 /** Forget a helper's cached banner, after a change or on removal. */
-export function forgetHelperBanner(id: string) {
-	helperBanners.delete(id);
-	bannerGenerations.set(id, (bannerGenerations.get(id) ?? 0) + 1);
-}
+export const forgetHelperBanner = banners.forget;
+
+const descriptions = cachedRead("/applications/@me", (body) => String(body.description ?? ""));
+/** A bot's description, by "main" or the helper's id. Empty when it has none, null when unknown. */
+export const botDescription = descriptions.read;
+export const forgetBotDescription = descriptions.forget;

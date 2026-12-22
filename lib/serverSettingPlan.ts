@@ -20,6 +20,13 @@
 export const SERVER_LANGUAGES = ["en", "zhTw", "ja", "ko"] as const;
 export type ServerLanguage = (typeof SERVER_LANGUAGES)[number];
 
+/**
+ * When a bot goes back to its 24/7 channel by itself. A restart is not one of
+ * them: it always does then.
+ */
+export const RETURN_CAUSES = ["connection", "session", "disconnect", "move", "leave"] as const;
+export type ReturnCause = (typeof RETURN_CAUSES)[number];
+
 /** Everything a server can set for itself. */
 export interface ServerValues {
 	/** Listen for the bot's name in this guild's voice channels. */
@@ -76,6 +83,8 @@ export interface ServerValues {
 	 * be several: read it through {@link storedValue}.
 	 */
 	alwaysOnChannel?: string[];
+	/** When a bot goes back to its 24/7 channel by itself. */
+	alwaysOnReturn?: ReturnCause[];
 }
 
 export type ServerSettingKey = keyof ServerValues;
@@ -111,10 +120,11 @@ export const SERVER_CHUNK_KEYS = Object.keys(SERVER_CHUNKS) as ServerChunk[];
 
 /**
  * What a role can be given in a server: one flag per chunk, to change its
- * settings; "dj", to skip, stop and set the volume when only DJs may; and
+ * settings; "dj", to skip, stop and set the volume when only DJs may;
+ * "players", to open the players of voice channels they are not in; and
  * "roles", to change which roles hold which flags.
  */
-export const ROLE_FLAGS = [...SERVER_CHUNK_KEYS, "dj", "roles"] as const;
+export const ROLE_FLAGS = [...SERVER_CHUNK_KEYS, "dj", "players", "roles"] as const;
 export type RoleFlag = (typeof ROLE_FLAGS)[number];
 
 export function isRoleFlag(flag: unknown): flag is RoleFlag {
@@ -125,8 +135,9 @@ interface Spec {
 	/**
 	 * "channel" is a list of the server's voice channels, by id; "textChannel" is one
 	 * text channel's id, "textChannels" a list of them. All belong to one server.
+	 * "choices" is any number of the `options`, none included.
 	 */
-	type: "boolean" | "integer" | "number" | "enum" | "channel" | "textChannel" | "textChannels";
+	type: "boolean" | "integer" | "number" | "enum" | "channel" | "textChannel" | "textChannels" | "choices";
 	/** Means something only in one server, such as a channel: not set for every server. */
 	serverOnly?: boolean;
 	/** The chunk it is shown and permitted under */
@@ -134,12 +145,14 @@ interface Spec {
 	label: string;
 	description: string;
 	/** The value with nothing set anywhere; undefined when there is none. */
-	builtin?: boolean | number | string;
+	builtin?: boolean | number | string | readonly string[];
 	/** The key of setting.json that gives the value when no level set one. */
 	settingKey?: string;
 	min?: number;
 	max?: number;
 	options?: readonly string[];
+	/** The options in words, for "choices". */
+	optionLabels?: Record<string, string>;
 }
 
 export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
@@ -343,6 +356,21 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		label: "24/7 channels",
 		description: "The voice channels 24/7 mode stays in, one bot in each: up to the helper bots in this server plus the main bot. The bots go back to them after a restart. Unset, the main bot stays wherever it is.",
 	},
+	alwaysOnReturn: {
+		type: "choices",
+		chunk: "voice",
+		label: "Auto reconnect",
+		description: "When a bot goes back to its 24/7 channel by itself. It always does after a restart. If it keeps losing its place, it waits longer each time, up to 5 minutes. A main bot that was moved plays members' songs to the end first.",
+		options: RETURN_CAUSES,
+		optionLabels: {
+			connection: "It lost its connection",
+			session: "The main bot was used in another channel and is done there",
+			disconnect: "Someone disconnected it in Discord",
+			move: "Someone moved it to another channel",
+			leave: "Someone used /disconnect or the dashboard's disconnect button",
+		} satisfies Record<ReturnCause, string>,
+		builtin: ["connection", "session"],
+	},
 };
 
 export const SERVER_SETTING_KEYS = Object.keys(SERVER_SETTINGS) as ServerSettingKey[];
@@ -414,11 +442,11 @@ export interface ServerActor {
 export const NO_FLAGS: ReadonlySet<RoleFlag> = new Set();
 
 /**
- * Whether they may change anything at all in the server. The DJ flag alone
- * does not count: it is for the player, and is often given widely.
+ * Whether they may change anything at all in the server. The DJ and players
+ * flags do not count: they are for the player, and are often given widely.
  */
 export function managesServer(actor: ServerActor) {
-	return actor.webAdmin || actor.admin || [...actor.flags].some((flag) => flag !== "dj");
+	return actor.webAdmin || actor.admin || [...actor.flags].some((flag) => flag !== "dj" && flag !== "players");
 }
 
 /** Whether they may change the settings of a chunk, locks aside. */
@@ -433,6 +461,11 @@ export function holdsChunk(actor: ServerActor, chunk: ServerChunk) {
  */
 export function isDj(actor: ServerActor) {
 	return actor.webAdmin || actor.admin || actor.flags.has("dj") || actor.flags.has("moderation");
+}
+
+/** Whether they may open every player of the server on the dashboard, not only the one in their voice channel. */
+export function opensAnyPlayer(actor: ServerActor) {
+	return isDj(actor) || actor.flags.has("players");
 }
 
 /** Whether they may change which roles hold which flags. */
@@ -465,6 +498,10 @@ export function parseServerValue(key: ServerSettingKey, value: unknown) {
 		if (!Array.isArray(value) || value.length > MAX_CHANNELS) return undefined;
 		if (!value.every((id) => typeof id === "string" && SNOWFLAKE.test(id))) return undefined;
 		return [...new Set(value as string[])];
+	}
+	if (spec.type === "choices") {
+		if (!Array.isArray(value) || !value.every((choice) => spec.options?.includes(choice))) return undefined;
+		return spec.options?.filter((option) => (value as string[]).includes(option));
 	}
 	if (spec.type === "enum") {
 		return typeof value === "string" && spec.options?.includes(value) ? value : undefined;

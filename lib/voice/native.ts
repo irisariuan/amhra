@@ -13,6 +13,7 @@ import { limitHit } from "../playLimit";
 import { mayArmModerated } from "../moderation";
 import { gapBefore } from "./queuePlan";
 import { dropExtraQueues, extraQueues, findQueue } from "./queues";
+import { seatLost } from "./seatLoss";
 import { JoinRefused, runningFleet, type HelperSeat } from "../fleet/fleet";
 import { helperGone, helperPlayers } from "../fleet/players";
 import { guildListens } from "./voiceSetting";
@@ -100,6 +101,11 @@ export function helperKey(guildId: string, botId: string) {
 	return `${guildId}/${botId}`;
 }
 
+/** The connection name of a server's main bot, or of the helper given. */
+export function keyOf({ guildId, helperId }: { guildId: string; helperId?: string }) {
+	return helperId ? helperKey(guildId, helperId) : guildId;
+}
+
 /** The server a connection's name belongs to. */
 export function guildOfKey(key: string) {
 	return key.split("/")[0] as string;
@@ -131,7 +137,7 @@ export class NativeConnection {
 	/** Give up the bot's seat in the channel, which the sidecar cannot do. */
 	private readonly leaveGateway: () => void;
 	/** Set once the gateway reports the bot was disconnected by someone else. */
-	private removed = false;
+	removed = false;
 	/** A lost socket waiting to see whether a move follows it. */
 	private pendingDrop: { timer: ReturnType<typeof setTimeout>; run: () => void } | null = null;
 
@@ -381,6 +387,7 @@ export function joinVoiceNative(channel: VoiceBasedChannel) {
 			onMoved: (movedTo) => {
 				if (!owns()) return;
 				log.info(`Moved to channel ${movedTo}`, { guild: guildId });
+				seatLost({ guildId, channelId: connection.channelId, cause: "move", main: true });
 				connection.channelId = movedTo;
 			},
 			onRemoved: () => {
@@ -397,7 +404,10 @@ export function joinVoiceNative(channel: VoiceBasedChannel) {
 		}
 		// Leaving a connection registered that never came up would make every
 		// later command believe the bot is in the channel.
-		if (connections.get(guildId) === connection) connections.delete(guildId);
+		if (connections.get(guildId) === connection) {
+			connections.delete(guildId);
+			seatLost({ guildId, channelId: connection.channelId, cause: "connection", main: true });
+		}
 		throw error;
 	});
 	// Nothing else awaits this, and a rejection with no handler would take the
@@ -662,6 +672,10 @@ export function bindNativeVoice(client: CustomClient) {
 			// stay seated in the channel, silent, with nothing left that could
 			// make it leave.
 			connection?.dropped();
+			if (connection) {
+				const { guildId, channelId, removed } = connection;
+				seatLost({ guildId, channelId, cause: removed ? "disconnect" : "connection", main: true });
+			}
 			const player = client.player.get(payload.guildId);
 			if (!player?.nativePlayback) return;
 			log.warn(`Lost the voice connection: ${payload.reason}`, { guild: payload.guildId });

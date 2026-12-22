@@ -60,6 +60,8 @@ const log = logger("player");
 const setting = readSetting();
 
 export interface Resource {
+	/** The radio picked it, not a member */
+	radio?: boolean;
 	channel: YouTubeChannel;
 	title: string;
 	details: YouTubeVideo;
@@ -813,6 +815,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		)
 			this.playCounter++;
 		this.radioRefusalNoted.clear();
+		resource.radio ||= radioPick;
 		this.nowPlaying = resource;
 		this.isPlaying = true;
 		this.isPaused = false;

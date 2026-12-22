@@ -1,24 +1,25 @@
 import { type LogEntry } from "../log/entry";
+import { parsePlayerId, playerId, type PlayerRef } from "./playerPlan";
 
 /**
  * The pure half of the dashboard's live connection (stream.ts): what may be
  * asked for, and what counts as news.
  */
 
-export type Topic = { kind: "player"; guildId: string } | { kind: "logs" } | { kind: "status" };
+export type Topic = ({ kind: "player" } & PlayerRef) | { kind: "logs" } | { kind: "status" };
 
 /** More than any page watches at once. */
 const MAX_TOPICS = 8;
 
-/** Reads `?topics=player:<server id>,logs,status`; null when any of it makes no sense. */
+/** Reads `?topics=player:<player id>,logs,status`; null when any of it makes no sense. */
 export function parseTopics(value: unknown): Topic[] | null {
 	if (typeof value !== "string") return null;
 	const names = [...new Set(value.split(","))];
 	if (names.length > MAX_TOPICS) return null;
 	const topics: Topic[] = [];
 	for (const name of names) {
-		const guildId = /^player:(\d{15,21})$/.exec(name)?.[1];
-		if (guildId) topics.push({ kind: "player", guildId });
+		const player = name.startsWith("player:") ? parsePlayerId(name.slice("player:".length)) : null;
+		if (player) topics.push({ kind: "player", ...player });
 		else if (name === "logs" || name === "status") topics.push({ kind: name });
 		else return null;
 	}
@@ -26,7 +27,7 @@ export function parseTopics(value: unknown): Topic[] | null {
 }
 
 export function topicName(topic: Topic) {
-	return topic.kind === "player" ? `player:${topic.guildId}` : topic.kind;
+	return topic.kind === "player" ? `player:${playerId(topic)}` : topic.kind;
 }
 
 /** The clocks in one of a player's lanes. */

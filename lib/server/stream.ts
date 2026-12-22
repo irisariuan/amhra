@@ -4,10 +4,16 @@ import type { CustomClient } from "../custom";
 import { hasAnyAdminFlag, hasPermission, Permission } from "../db/account";
 import type { LogEntry } from "../log/entry";
 import { logger, onLog, recentLog } from "../log/logger";
+import { logCounts } from "../log/search";
+import { queueAt } from "../voice/core";
+import { keyOf } from "../voice/native";
 import { publicSchedules } from "../voice/schedule";
-import { accountCanAccessGuild, authenticate } from "./auth";
-import { helpersIn } from "./helperRoutes";
+import { authenticate } from "./auth";
+import { botsBeside } from "./helperRoutes";
 import { lookAt, oldType, parseTopics, type PlayerLook, playerChanged, type Topic, topicName } from "./live";
+import { canOpenPlayer } from "./playerAccess";
+import type { PlayerRef } from "./playerPlan";
+import { parseLines } from "./logQuery";
 import { collectStatus } from "./status";
 
 /**
@@ -15,13 +21,16 @@ import { collectStatus } from "./status";
  * bot tells it what changed (server-sent events), in place of the page asking
  * every few seconds.
  *
- *     ?topics=player:<server id>,logs,status
+ *     ?topics=player:<player id>,logs,status&lines=100
  *
+ * A player's id is its server's, and `.<helper id>` after it for a helper bot's.
  * Every message is `{ topic, data }`:
  *   - `player:<id>`: the whole of GET /api/song/get/<id>, when it changed
  *   - `status`: the whole of GET /api/admin/status, every few seconds
  *   - `logs`: `{ all: [...] }` first, then `{ add: [...] }`; a line with an id
- *     already sent takes that one's place (it was counted up)
+ *     already sent takes that one's place (it was counted up). With `lines`,
+ *     `all` is only the newest so many, and `next` is what GET /api/log takes
+ *     as `before` for the ones before them. `counts` is about all in memory
  *   - `ping`: nothing new, but still here
  *
  * The bot looks at each player once however many pages watch it, and at none
@@ -37,6 +46,8 @@ const LOG_BATCH_MS = 250;
 const PING_MS = 15_000;
 /** How soon a sign-out or a lost permission ends a connection already open. */
 const RECHECK_MS = 60_000;
+/** The same where a player is watched, as leaving its voice channel ends that right. */
+const PLAYER_RECHECK_MS = 10_000;
 /** Pages one account may have open at once. */
 const MAX_PER_ACCOUNT = 20;
 /** A page this far behind is let go; it connects again and starts afresh. */
@@ -45,6 +56,8 @@ const MAX_UNSENT_BYTES = 4 * 1024 * 1024;
 interface Page {
 	res: Response;
 	accountId: string;
+	/** How many lines of the log it begins with; null for all */
+	lines: number | null;
 }
 
 /** A topic someone watches, and how it is kept up. */
@@ -71,10 +84,10 @@ function send(page: Page, text: string) {
 
 const message = (topic: string, data: unknown) => `data: ${JSON.stringify({ topic, data })}\n\n`;
 
-/** A server's player as the dashboard gets it, or null without one. */
-export function playerData(client: CustomClient, guildId: string) {
-	const data = client.player.get(guildId)?.getData();
-	return data ? { ...data, schedules: publicSchedules(guildId), helpers: helpersIn(client, guildId) } : null;
+/** A bot's player as the dashboard gets it, or null without one. */
+export function playerData(client: CustomClient, ref: PlayerRef) {
+	const data = queueAt(client, keyOf(ref))?.getData();
+	return data ? { ...data, schedules: publicSchedules(keyOf(ref)), helpers: botsBeside(client, ref) } : null;
 }
 
 /** A log line as the dashboard gets it: with its server's name, and the type older dashboards read. */
@@ -83,12 +96,12 @@ export function servedEntry(client: CustomClient, entry: LogEntry) {
 	return { ...entry, type: oldType(entry), ...(guildName ? { guildName } : {}) };
 }
 
-function watchPlayer(client: CustomClient, guildId: string): Watch {
-	const name = topicName({ kind: "player", guildId });
+function watchPlayer(client: CustomClient, ref: PlayerRef): Watch {
+	const name = topicName({ kind: "player", ...ref });
 	const watching = new Set<Page>();
 	let last: PlayerLook | null = null;
 	const look = () => {
-		const data = playerData(client, guildId);
+		const data = playerData(client, ref);
 		const now = lookAt(data, Date.now());
 		if (last && !playerChanged(last, now)) return;
 		last = now;
@@ -99,7 +112,7 @@ function watchPlayer(client: CustomClient, guildId: string): Watch {
 		try {
 			look();
 		} catch (error) {
-			log.error("Could not read a player for the dashboard", { guild: guildId, error });
+			log.error("Could not read a player for the dashboard", { guild: ref.guildId, error });
 		}
 	}, PLAYER_LOOK_MS);
 	return {
@@ -107,7 +120,7 @@ function watchPlayer(client: CustomClient, guildId: string): Watch {
 		greet: (page) => {
 			// So the others, and the next look, start from what this page is told
 			look();
-			send(page, message(name, playerData(client, guildId)));
+			send(page, message(name, playerData(client, ref)));
 		},
 		look,
 		stop: () => clearInterval(timer),
@@ -154,7 +167,7 @@ function watchLogs(client: CustomClient): Watch {
 		if (!waiting.size) return;
 		const add = [...waiting.values()].map((entry) => servedEntry(client, entry));
 		waiting = new Map();
-		const text = message("logs", { add });
+		const text = message("logs", { add, counts: logCounts() });
 		for (const page of watching) send(page, text);
 	};
 	const stopHearing = onLog((entry) => {
@@ -163,7 +176,12 @@ function watchLogs(client: CustomClient): Watch {
 	});
 	return {
 		pages: watching,
-		greet: (page) => send(page, message("logs", { all: recentLog().map((entry) => servedEntry(client, entry)) })),
+		greet: (page) => {
+			const lines = page.lines === null ? recentLog() : recentLog().slice(-page.lines);
+			const all = lines.map((entry) => servedEntry(client, entry));
+			// Older ones may be in the files, which is only known once they are asked for
+			send(page, message("logs", page.lines === null ? { all } : { all, next: lines[0]?.id ?? null, counts: logCounts() }));
+		},
 		look,
 		stop: () => {
 			stopHearing();
@@ -178,7 +196,7 @@ function watchOf(client: CustomClient, topic: Topic) {
 	if (!watch) {
 		watch =
 			topic.kind === "player"
-				? watchPlayer(client, topic.guildId)
+				? watchPlayer(client, topic)
 				: topic.kind === "logs"
 					? watchLogs(client)
 					: watchStatus(client);
@@ -187,16 +205,16 @@ function watchOf(client: CustomClient, topic: Topic) {
 	return watch;
 }
 
-/** Look at a server's player now: something was just done to it. */
-export function nudgePlayer(guildId: string) {
-	void watches.get(topicName({ kind: "player", guildId }))?.look();
+/** Look at a player now: something was just done to it. */
+export function nudgePlayer(ref: PlayerRef) {
+	void watches.get(topicName({ kind: "player", ...ref }))?.look();
 }
 
 /** Whether an account may watch all of these: the same rules as the routes they stand in for. */
 export async function mayWatch(client: CustomClient, account: Account, topics: readonly Topic[]) {
 	for (const topic of topics) {
 		if (topic.kind === "player") {
-			if (!(await accountCanAccessGuild(client, account, topic.guildId))) return false;
+			if (!(await canOpenPlayer(client, account, topic))) return false;
 		} else if (account.type !== "web") {
 			return false;
 		} else if (topic.kind === "logs" ? !hasPermission(account, Permission.Logs) : !hasAnyAdminFlag(account)) {
@@ -225,7 +243,7 @@ export function registerStream(app: Express, client: CustomClient, rights = { au
 			"cache-control": "no-cache, no-transform",
 			"x-accel-buffering": "no",
 		});
-		const page: Page = { res, accountId: account.id };
+		const page: Page = { res, accountId: account.id, lines: parseLines(req.query.lines) };
 		pages.add(page);
 		const ping = setInterval(() => send(page, message("ping", null)), PING_MS);
 		const recheck = setInterval(async () => {
@@ -235,7 +253,7 @@ export function registerStream(app: Express, client: CustomClient, rights = { au
 			} catch {
 				// The database is away: asked again in a minute
 			}
-		}, RECHECK_MS);
+		}, topics.some((topic) => topic.kind === "player") ? PLAYER_RECHECK_MS : RECHECK_MS);
 		const joined = topics.map((topic) => ({ name: topicName(topic), watch: watchOf(client, topic) }));
 		res.on("close", () => {
 			clearInterval(ping);

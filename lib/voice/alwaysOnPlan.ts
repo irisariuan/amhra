@@ -12,8 +12,9 @@
  *     left it goes back to the 24/7 channel it last held.
  *   - Each channel gets a bot when the mode is switched on, when the channel is
  *     added, and when the bot starts: the main bot takes the first if it is
- *     free, helpers the rest. A bot sent away with /leave, or moved or
- *     disconnected in Discord, is not replaced until one of those.
+ *     free, helpers the rest. One that lost its place in between
+ *     goes back after the causes the server chose (`alwaysOnReturn`): by default
+ *     a lost connection, but not a person sending it away or moving it.
  *   - While people are listening and nothing plays, the radio picks a song.
  *     A pause is left alone, and so is a radio a member turned off.
  *
@@ -154,6 +155,9 @@ export function shouldQuietRadio(state: QuietState) {
 
 /** How long to wait after the radio found nothing to play (no listening history yet). */
 export const RADIO_RETRY_MS = 5 * 60 * 1000;
+
+/** How long a main bot that was moved sits idle before it goes back: a song may still be loading. */
+export const TAKE_BACK_IDLE_MS = 60_000;
 
 /** The longest wait before sending a helper to the same channel again. */
 export const HELPER_RETRY_MS = 5 * 60 * 1000;

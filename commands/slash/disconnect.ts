@@ -4,6 +4,7 @@ import {
 	disconnectConnection,
 	getConnection,
 } from "../../lib/voice/core";
+import { sentAway } from "../../lib/voice/seatLoss";
 import type { Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { djRefused, guildMemberOf } from "../../lib/moderation";
@@ -19,6 +20,8 @@ export default {
 		}
 		const connection = getConnection(interaction.guildId);
 		if (connection) {
+			// First: the discord.js path forgets its channel once disconnected
+			sentAway(connection);
 			disconnectConnection(connection);
 			await interaction.reply({
 				content: languageText("disconnected", language),
