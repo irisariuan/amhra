@@ -343,8 +343,9 @@ impl Fleet {
 		match event {
 			GatewayEvent::Ready { user } => {
 				// A fresh session: Discord drops voice held by the old one, so
-				// nothing seated before it is still playing.
-				end_all(bot, LeaveReason::Removed, &mut effects);
+				// nothing seated before it is still playing. Nobody sent the
+				// helper away, so it is not `Removed`.
+				end_all(bot, LeaveReason::BotGone, &mut effects);
 				bot.guilds.clear();
 				bot.unavailable.clear();
 				bot.strays.clear();
@@ -440,7 +441,7 @@ impl Fleet {
 				// helper does not follow), or lost for good. The voice socket
 				// often closes before the gateway's voice state arrives, so the
 				// seat waits briefly for it to tell moved from removed; `tick`
-				// ends it as removed if nothing comes.
+				// ends it as the bot's own loss if nothing comes.
 				if reason == ASKED_TO_LEAVE {
 					return effects;
 				}
@@ -486,7 +487,9 @@ impl Fleet {
 			for (guild_id, phase) in due {
 				match phase {
 					Phase::Clearing => start_join(bot, &guild_id, now, &mut effects),
-					_ => end_seat(bot, &guild_id, LeaveReason::Removed, true, &mut effects),
+					Phase::Joining => end_seat(bot, &guild_id, LeaveReason::Removed, true, &mut effects),
+					// A person removing it arrives as a voice state; none came.
+					Phase::Connected => end_seat(bot, &guild_id, LeaveReason::BotGone, true, &mut effects),
 				}
 				self.dirty = true;
 			}
@@ -797,7 +800,21 @@ mod tests {
 		assert!(fleet.tick(now + Duration::from_millis(500)).is_empty());
 		let effects = fleet.tick(now + MOVE_GRACE);
 		assert!(effects.iter().any(|e| matches!(e, Effect::VoiceState { channel_id: None, .. })));
-		assert!(matches!(emitted(&effects)[..], [FleetEvent::Left { reason: LeaveReason::Removed, .. }]));
+		assert!(matches!(emitted(&effects)[..], [FleetEvent::Left { reason: LeaveReason::BotGone, .. }]));
+	}
+
+	#[test]
+	fn a_fresh_login_loses_the_seat_without_anyone_removing_it() {
+		let now = Instant::now();
+		let mut fleet = two_bots(now);
+		fleet.join("r1".into(), "g".into(), "c1".into(), false, now);
+		seat(&mut fleet, "a", "g", "c1", now);
+		let effects = fleet.on_gateway(
+			"a",
+			GatewayEvent::Ready { user: BotUser { id: "user-a".into(), username: "a".into(), avatar: None } },
+			now,
+		);
+		assert!(matches!(emitted(&effects)[..], [FleetEvent::Left { reason: LeaveReason::BotGone, .. }]));
 	}
 
 	#[test]
