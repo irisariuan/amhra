@@ -55,6 +55,7 @@ export interface HelperView {
 		channelName: string | null;
 		ready: boolean;
 		nowPlaying: string | null;
+		nowPlayingUrl: string | null;
 	}[];
 }
 
@@ -89,6 +90,7 @@ export function collectHelpers(client: CustomClient) {
 						channelName: guild?.channels.cache.get(seat.channelId)?.name ?? null,
 						ready: seat.ready,
 						nowPlaying: player?.nowPlaying?.title ?? null,
+						nowPlayingUrl: player?.nowPlaying?.url ?? null,
 					};
 				}),
 			};
@@ -185,6 +187,7 @@ export function helpersIn(client: CustomClient, guildId: string) {
 				channelId: connection.channelId,
 				channelName: guild?.channels.cache.get(connection.channelId)?.name ?? null,
 				nowPlaying: player?.nowPlaying?.title ?? null,
+				nowPlayingUrl: player?.nowPlaying?.url ?? null,
 				queueLength: player?.queue.length ?? 0,
 			};
 		});
