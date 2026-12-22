@@ -31,6 +31,8 @@ export const MAX_CHAT_LINES = 10;
 export const MAX_LINE_CHARS = 200;
 /** All lines together are kept under this; the oldest go first. */
 export const MAX_CHAT_CHARS = 1500;
+/** The bot's message someone replies to is cut to this. */
+export const MAX_REPLIED_CHARS = 500;
 /** The most kinds of reaction shown on a line; the most used first. */
 export const MAX_REACTIONS = 5;
 /** Names are cut to this. */
@@ -146,4 +148,22 @@ export function chatContext(
 	const kept = lines.slice(-MAX_CHAT_LINES);
 	while (kept.length && kept.join("\n").length > MAX_CHAT_CHARS) kept.shift();
 	return kept.length ? kept.join("\n") : null;
+}
+
+/**
+ * The bot's own message a request replies to, as one line for the model, or
+ * null when it may not be shown: like the lines above, nothing the bot said
+ * to someone who said no. `answered` is whom that message itself replied to;
+ * undefined when that is not known, such as when their message is gone.
+ */
+export function repliedTo(
+	message: ChatMessage,
+	answered: string | undefined,
+	{ botId, botName = "Amhra", allows }: { botId: string; botName?: string; allows: (userId: string) => boolean },
+): string | null {
+	if (!message.fromBot) return null;
+	if (message.command && !allows(message.command.userId)) return null;
+	if (message.replyTo && (answered === undefined || (answered !== botId && !allows(answered)))) return null;
+	const words = [plain(readable(message, botId, botName, allows)), plain(message.embedText ?? "")].filter(Boolean).join(" ");
+	return words ? cut(words, MAX_REPLIED_CHARS) : null;
 }

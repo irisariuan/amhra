@@ -168,7 +168,7 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		type: "boolean",
 		chunk: "chat",
 		label: "Hear its name",
-		description: "Also answer plain messages that name the bot without tagging it (\"Amhra, what is playing?\"), when they read as meant for it. Needs @mention commands on.",
+		description: "Also answer plain messages that name the bot without tagging it (\"Amhra, what is playing?\"), and what someone writes in the minute after the bot answers them, when it reads as meant for the bot. Needs @mention commands on.",
 		builtin: true,
 		settingKey: "MENTION_BY_NAME",
 	},

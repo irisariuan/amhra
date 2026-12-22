@@ -221,6 +221,13 @@
    "default": true,
    "description": "The default for each server's \"Hear its name\" switch (Server settings, Chat): also answer plain messages that name the bot without tagging it (\"amhra skip\", \"Amhra, what is playing?\"), only those the model reads as a command or as talking to the bot. A server's own choice wins. Needs VOICE_INTENT_MODEL_URL, and Message Content Intent turned on under Bot in the Discord developer portal; the bot checks the portal at start and asks for the intent only when it is on. Default on. Restart to apply a portal change"
   },
+  "MENTION_FOLLOW_UP_SECONDS": {
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 600,
+   "default": 60,
+   "description": "After the bot answers someone in chat, also read that person's next messages in the channel for this many seconds, without a tag, its name or a reply (\"a bit louder\"). Each answer starts the time again; two messages in a row that are not for the bot end it. Only what the model reads as meant for the bot is answered. Needs the same as MENTION_BY_NAME, and applies where a server's \"Hear its name\" is on. 0 turns it off. Default 60. Applies at once"
+  },
   "MENTION_NATURAL_REPLIES": {
    "type": "boolean",
    "default": true,
