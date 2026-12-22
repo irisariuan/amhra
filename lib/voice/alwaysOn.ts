@@ -21,6 +21,7 @@ import {
 	helperConnections,
 	helperJoinPending,
 	joinHelperVoice,
+	pendingHelperChannels,
 	type NativeConnection,
 } from "./native";
 import { extraQueues } from "./queues";
@@ -147,6 +148,47 @@ export function helperSeatLost(guildId: string, channelId: string, reason: strin
 	sendAgain(guildId, channelId);
 }
 
+/** Whether helpers failed to get into, or last in, this 24/7 channel and none is sent for now. */
+export function heldOff(guildId: string, channelId: string, now = Date.now()) {
+	return now < (states.get(guildId)?.tries.get(channelId)?.retryAt ?? 0);
+}
+
+/**
+ * How a helper join that 24/7 mode did not start went, for a channel that was
+ * waiting for a bot: a sweep since may have taken it for one in the channel,
+ * so after a failure it is asked for again.
+ */
+export function noteHelperJoin(guildId: string, channelId: string, error?: unknown) {
+	if (!helperStays({ guildId, channelId })) return;
+	if (error !== undefined) sendAgain(guildId, channelId, passing(error) ? undefined : HELPER_RETRY_MS);
+	else triesOf(stateOf(guildId), channelId).seatedAt = Date.now();
+}
+
+/**
+ * Whether a failed join may work the next moment. No answer in time is Discord
+ * not letting the helper in: that takes a while to change.
+ */
+export function passing(error: unknown) {
+	return error instanceof JoinRefused && error.reason !== "timedOut";
+}
+
+/**
+ * 24/7 channels waiting for a bot that a helper could go to now, so auto-join
+ * leaves enough helpers for them. Before the first sweep, that is all of them.
+ */
+export function channelsAwaitingBot(client: CustomClient, guildId: string, now = Date.now()): string[] {
+	const { channels } = alwaysOnSetting(guildId);
+	const state = states.get(guildId);
+	return channels.filter(
+		(id) =>
+			(!state?.seen?.includes(id) || state.wanted.includes(id)) &&
+			!heldOff(guildId, id, now) &&
+			seatOf(client, guildId) !== id &&
+			!helperConnectionIn(guildId, id) &&
+			!!playable(client, guildId, id),
+	);
+}
+
 /** One pass over every server the bot is in. Called from the leave sweep. */
 export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 	for (const guildId of client.guilds.cache.keys()) {
@@ -173,6 +215,7 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 			seatedIn: seatOf(client, guildId),
 			strandedIn: state.strandedIn,
 			helpersIn: channels.filter((id) => !!helperConnectionIn(guildId, id) || helperJoinPending(guildId, id)),
+			helpersGoing: pendingHelperChannels(guildId),
 			reachable: (id) => !!playable(client, guildId, id)?.joinable,
 		});
 		state.seen = plan.seen;
@@ -250,17 +293,15 @@ function sendHelper(client: CustomClient, guildId: string, channelId: string, st
 		},
 		(error: unknown) => {
 			// A sweep since took the join on its way for a bot in the channel, so
-			// it is asked for again. No answer in time is Discord not letting the
-			// helper in: that takes a while to change. The rest may pass at once.
-			const refused = error instanceof JoinRefused && error.reason !== "timedOut";
-			sendAgain(guildId, channelId, refused ? undefined : HELPER_RETRY_MS);
-			if (!refused) warnOnce(error instanceof Error ? error.message : String(error));
+			// it is asked for again
+			sendAgain(guildId, channelId, passing(error) ? undefined : HELPER_RETRY_MS);
+			if (!passing(error)) warnOnce(error instanceof Error ? error.message : String(error));
 		},
 	);
 }
 
-/** The player of a helper in a 24/7 channel, made if it has none yet. */
-function seatHelper(client: CustomClient, seat: NativeConnection): CustomAudioPlayer | null {
+/** The player of a helper seated with no command behind it (24/7 mode, auto-join), made if it has none yet. */
+export function seatHelper(client: CustomClient, seat: NativeConnection): CustomAudioPlayer | null {
 	const guild = client.guilds.cache.get(seat.guildId);
 	const channel = playable(client, seat.guildId, seat.channelId);
 	if (!guild || !channel) return null;
@@ -308,42 +349,78 @@ export function helperResting(client: CustomClient, guildId: string, channelId: 
 	return overdue.has(seat) && player.wait === null && (player.isPaused || !player.isPlaying);
 }
 
-/** A helper resting in a 24/7 channel other than this one, if any. */
-function restingHelper(client: CustomClient, guildId: string, channelId: string) {
-	return helperConnections().find(
-		(seat) => seat.guildId === guildId && seat.channelId !== channelId && helperResting(client, guildId, seat.channelId),
-	);
+/** Helpers auto-join sent that nobody has asked anything of yet. */
+const uncalled = new WeakSet<NativeConnection>();
+
+/** Auto-join seated this helper: it may be taken away until someone wants it there. */
+export function noteAutoJoined(seat: NativeConnection) {
+	uncalled.add(seat);
 }
 
-/** Whether a helper can come to a channel: a free one, one on its way, or one resting in a 24/7 channel. */
+/**
+ * Someone asked for music, or for a bot, in this channel: a helper that
+ * auto-join sent there is theirs now, and is not lent to another channel.
+ */
+export function claimHelper(guildId: string, channelId: string) {
+	const seat = helperConnectionIn(guildId, channelId);
+	if (seat) uncalled.delete(seat);
+}
+
+/**
+ * Whether auto-join sent this helper and it has not been used since: no song
+ * so far and none queued. People may be in the channel; nothing they hear stops.
+ */
+export function helperUnused(seat: NativeConnection) {
+	if (!uncalled.has(seat) || helperStays(seat)) return false;
+	const player = helperPlayers.get(seat.key);
+	return !player || (!player.playCounter && !active(player) && !player.queue.length);
+}
+
+/** Whether restarting the helpers takes nothing from anyone in this channel. */
+export function helperIdle(client: CustomClient, guildId: string, channelId: string) {
+	const seat = helperConnectionIn(guildId, channelId);
+	return !!seat && (helperUnused(seat) || helperResting(client, guildId, channelId));
+}
+
+/** A helper another channel can spare: resting in a 24/7 channel, else sent by auto-join and unused. */
+function spareHelper(client: CustomClient, guildId: string, channelId: string) {
+	const others = helperConnections().filter((seat) => seat.guildId === guildId && seat.channelId !== channelId);
+	return others.find((seat) => helperResting(client, guildId, seat.channelId)) ?? others.find(helperUnused);
+}
+
+/** Whether a helper can come to a channel: a free one, one on its way, or one another channel can spare. */
 export function helperAvailable(client: CustomClient, guildId: string, channelId: string) {
 	return (
 		!!runningFleet()?.hasFreeHelper(guildId) ||
 		helperJoinPending(guildId, channelId) ||
-		!!restingHelper(client, guildId, channelId)
+		!!spareHelper(client, guildId, channelId)
 	);
 }
 
 /**
  * Bring a helper to the channel someone asked for music in. With none free,
- * one is borrowed from an empty 24/7 channel; that channel gets a bot again
- * as soon as one is free, such as this one once it leaves.
+ * one is borrowed from an empty 24/7 channel, which gets a bot again as soon
+ * as one is free, such as this one once it leaves; or one is taken that
+ * auto-join sent somewhere and nobody used.
  */
-export function callHelper(client: CustomClient, channel: VoiceBasedChannel): Promise<NativeConnection> {
+export async function callHelper(client: CustomClient, channel: VoiceBasedChannel): Promise<NativeConnection> {
 	const guildId = channel.guild.id;
 	if (
 		!helperConnectionIn(guildId, channel.id) &&
 		!helperJoinPending(guildId, channel.id) &&
 		!runningFleet()?.hasFreeHelper(guildId)
 	) {
-		const lent = restingHelper(client, guildId, channel.id);
+		const lent = spareHelper(client, guildId, channel.id);
 		if (lent) {
-			log.info(`24/7 mode: lending the helper in channel ${lent.channelId} to ${channel.id}`, { guild: guildId });
-			want(guildId, lent.channelId);
+			log.info(`Lending the helper in channel ${lent.channelId} to ${channel.id}`, { guild: guildId });
+			if (helperStays(lent)) want(guildId, lent.channelId);
 			lent.disconnect();
 		}
 	}
-	return joinHelperVoice(channel);
+	const seat = await joinHelperVoice(channel);
+	// The join may have been auto-join's, already on its way
+	uncalled.delete(seat);
+	return seat;
 }
 
 function startRadio(client: CustomClient, player: CustomAudioPlayer, channelId: string | null, now: number) {

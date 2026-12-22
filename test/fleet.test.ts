@@ -171,6 +171,33 @@ describe("seats a join gave", () => {
 		const seat = await join;
 		expect(fleet.isSeated(seat.botId, "g1")).toBe(false);
 	});
+
+	test("free helpers and taken channels are counted per server", () => {
+		const { fleet, feed } = fakeFleet();
+		const bot = (id: string, guildIds: string[], seats: [string, string][], state = "online") => ({
+			id,
+			state,
+			error: null,
+			userId: id,
+			username: id,
+			avatar: null,
+			guildIds,
+			seats: seats.map(([guildId, channelId]) => ({ guildId, channelId, ready: false })),
+		});
+		feed({
+			type: "bots",
+			bots: [
+				bot("b1", ["g1", "g2"], [["g1", "c1"]]),
+				bot("b2", ["g1"], []),
+				bot("b3", ["g1"], [], "connecting"),
+			],
+		});
+		expect(fleet.freeHelpers("g1")).toBe(1);
+		expect(fleet.freeHelpers("g2")).toBe(1);
+		expect(fleet.freeHelpers("g3")).toBe(0);
+		expect(fleet.seatedChannels("g1")).toEqual(["c1"]);
+		expect(fleet.seatedChannels("g2")).toEqual([]);
+	});
 });
 
 const describeBuilt = built ? describe : describe.skip;

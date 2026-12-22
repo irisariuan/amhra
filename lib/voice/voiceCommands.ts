@@ -27,6 +27,7 @@ import type { CustomAudioPlayer } from "../custom";
 import { type Fleet, runningFleet } from "../fleet/fleet";
 import { helperPlayers } from "../fleet/players";
 import { withVoiceScope } from "../fleet/scope";
+import { claimHelper } from "./alwaysOn";
 import { getNativeConnection, helperConnectionIn, helperKey } from "./native";
 import {
 	alsoSendSettingsTo,
@@ -440,6 +441,8 @@ async function onUtterance(
 	// Said to a helper, it is a command from that helper's channel: it acts on
 	// that helper, as a typed one from there would (lib/fleet/scope.ts).
 	const channelId = ear.botId ? helperChannel(ear.botId, guildId) : null;
+	// Not lent to another channel while this is read and answered
+	if (channelId) claimHelper(guildId, channelId);
 	try {
 		answered = await withVoiceScope(channelId ? { guildId, channelId } : null, () =>
 			handleUtterance(client, lookup, { guildId, userId, text, lang }, ear),

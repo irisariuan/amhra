@@ -154,7 +154,7 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		type: "boolean",
 		chunk: "voice",
 		label: "Auto-join",
-		description: "Join a voice channel when someone joins one, if not in another.",
+		description: "Join a voice channel when someone joins one. If the bot is in another channel, a free helper bot joins instead.",
 		builtin: false,
 	},
 	mentionCommands: {

@@ -218,14 +218,24 @@ export class Fleet extends EventEmitter {
 
 	/** Whether some helper could be sent to this server now. */
 	hasFreeHelper(guildId: string): boolean {
-		return (
-			this.running &&
-			this.bots.some(
-				(bot) =>
-					bot.state === "online" &&
-					bot.guildIds.includes(guildId) &&
-					!bot.seats.some((seat) => seat.guildId === guildId),
-			)
+		return this.freeHelpers(guildId) > 0;
+	}
+
+	/** How many helpers could be sent to this server now. */
+	freeHelpers(guildId: string): number {
+		if (!this.running) return 0;
+		return this.bots.filter(
+			(bot) =>
+				bot.state === "online" &&
+				bot.guildIds.includes(guildId) &&
+				!bot.seats.some((seat) => seat.guildId === guildId),
+		).length;
+	}
+
+	/** The channels of this server a helper is seated in, or being seated in. */
+	seatedChannels(guildId: string): string[] {
+		return this.bots.flatMap((bot) =>
+			bot.seats.filter((seat) => seat.guildId === guildId).map((seat) => seat.channelId),
 		);
 	}
 

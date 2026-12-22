@@ -28,9 +28,10 @@ function onHelperLeft(
 	{ guildId, channelId }: { guildId: string; channelId: string },
 	reason: string,
 	player: CustomAudioPlayer | null,
+	hadMusic: boolean,
 ) {
 	helperSeatLost(guildId, channelId, reason);
-	if (!player || reason !== "moved") return;
+	if (!player || !hadMusic || reason !== "moved") return;
 	const channel = player.channel;
 	if (!channel?.isSendable()) return;
 	channel

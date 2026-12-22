@@ -305,6 +305,12 @@ export function helperJoinPending(guildId: string, channelId: string) {
 	return helperJoins.has(`${guildId}:${channelId}`);
 }
 
+/** The channels of a server a helper is on its way to. */
+export function pendingHelperChannels(guildId: string): string[] {
+	const prefix = `${guildId}:`;
+	return [...helperJoins.keys()].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+}
+
 /**
  * Seat a free helper in this channel and register its connection. Resolves
  * once the fleet has handed the helper's sidecar its credentials, so commands
@@ -702,6 +708,8 @@ export type HelperLeft = (
 	seat: { guildId: string; channelId: string },
 	reason: string,
 	player: CustomAudioPlayer | null,
+	/** Whether something was playing, paused or queued */
+	hadMusic: boolean,
 ) => void;
 
 /**
@@ -741,8 +749,11 @@ export function bindHelperVoice(
 		const key = helperKey(guildId, botId);
 		const connection = connections.get(key);
 		connections.delete(key);
+		// Asked first: dropping the player clears it
+		const had = helperPlayers.get(key);
+		const hadMusic = !!had && (had.isPlaying || had.isPaused || had.wait !== null || had.queue.length > 0);
 		const player = dropHelperPlayer(key);
 		if (player) log.info(`Helper ${botId} left voice: ${reason}`, { guild: guildId });
-		if (connection) onLeft({ guildId, channelId: connection.channelId }, reason, player);
+		if (connection) onLeft({ guildId, channelId: connection.channelId }, reason, player, hadMusic);
 	});
 }

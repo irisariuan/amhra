@@ -15,7 +15,7 @@ import { extraQueues } from "./voice/queues";
 import { hasSchedule } from "./voice/schedule";
 import { helperPlayers } from "./fleet/players";
 import { sweepFleetUpgrade } from "./fleet/fleet";
-import { helperResting } from "./voice/alwaysOn";
+import { helperIdle } from "./voice/alwaysOn";
 
 const log = logger("update");
 
@@ -101,7 +101,7 @@ export function startAutoUpgrade(
 		if (supervised()) {
 			void sweepNativeUpgrade();
 			// The helpers' process moves on once none of them is playing.
-			sweepFleetUpgrade((guildId, channelId) => helperResting(client, guildId, channelId));
+			sweepFleetUpgrade((guildId, channelId) => helperIdle(client, guildId, channelId));
 		}
 		let plan: UpgradePlan;
 		try {
