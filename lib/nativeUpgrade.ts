@@ -3,6 +3,7 @@ import { type NativeBuild, readDeployState, stagedNative, updateDeployState } fr
 import { recordDeployEvent } from "./deployHistory";
 import { logger } from "./log/logger";
 import { readSetting } from "./setting";
+import { versionLabel } from "./version";
 import { runningSidecar } from "./voice/sidecar";
 
 const log = logger("update");
@@ -51,7 +52,7 @@ function watchNewBuild(
 	const onExit = (binary: string) => {
 		if (binary !== newBinary) return;
 		stop();
-		log.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} fell over; going back to the ones before`);
+		log.warn(`The Rust binaries of ${versionLabel(staged.sha)} fell over; going back to the ones before`);
 		void pool
 			.upgradeTo(previousBinary)
 			.then((outcome) => {
@@ -100,7 +101,7 @@ export async function sweepNativeUpgrade(): Promise<void> {
 				// A newer build may have been staged while this one started.
 				nativeStaged: s.nativeStaged?.sha === staged.sha ? undefined : s.nativeStaged,
 			}));
-			log.info(`Rust binaries now ${staged.sha.slice(0, 7)} for every server that joins voice from now on`);
+			log.info(`Rust binaries now ${versionLabel(staged.sha)} for every server that joins voice from now on`);
 			if (outcome === "upgraded") {
 				recordDeployEvent({ kind: "native-switched", sha: staged.sha, from: previousNative?.sha ?? staged.basedOn });
 			}
@@ -110,13 +111,13 @@ export async function sweepNativeUpgrade(): Promise<void> {
 			slowStarts.set(staged.sha, (slowStarts.get(staged.sha) ?? 0) + 1);
 			if ((slowStarts.get(staged.sha) ?? 0) >= MAX_SLOW_STARTS) {
 				updateDeployState((s) => (s.nativeStaged?.sha === staged.sha ? { ...s, nativeStaged: undefined } : s));
-				log.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} were too slow to start ${MAX_SLOW_STARTS} times; they wait for the full upgrade`);
+				log.warn(`The Rust binaries of ${versionLabel(staged.sha)} were too slow to start ${MAX_SLOW_STARTS} times; they wait for the full upgrade`);
 				recordDeployEvent({ kind: "native-refused", sha: staged.sha, detail: "too slow to start" });
 			}
 		} else if (outcome === "refused") {
 			// Only this build: a newer one may have been staged meanwhile.
 			updateDeployState((s) => (s.nativeStaged?.sha === staged.sha ? { ...s, nativeStaged: undefined } : s));
-			log.warn(`The Rust binaries of ${staged.sha.slice(0, 7)} would not start here; they wait for the full upgrade`);
+			log.warn(`The Rust binaries of ${versionLabel(staged.sha)} would not start here; they wait for the full upgrade`);
 			recordDeployEvent({ kind: "native-refused", sha: staged.sha, detail: "would not start" });
 		}
 	} catch (error) {

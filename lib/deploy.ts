@@ -124,7 +124,7 @@ export interface DeployState {
 	 * A release being built in staging right now (`pending` is cleared while
 	 * it builds). A window starting then still has an update to wait for.
 	 */
-	staging?: { sha: string; startedAt: string };
+	staging?: { sha: string; startedAt: string; tag?: string };
 	/** The Rust binaries the bot switched to, until the next full apply. */
 	native?: NativeBuild;
 	/** What `native` was before the last switch: where a crashing build goes back to. */
@@ -160,7 +160,7 @@ export interface DashboardDeployState {
 	/** A release that failed to build here, or kept crashing once applied. */
 	failed?: { sha: string; failedAt: string; step: string };
 	/** A release being built right now. */
-	staging?: { sha: string; startedAt: string };
+	staging?: { sha: string; startedAt: string; tag?: string };
 	/** Failed builds of a release so far, so a passing outage is tried again. */
 	attempts?: { sha: string; n: number };
 	lastCheck?: LastCheck;

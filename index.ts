@@ -21,19 +21,20 @@ import { bindMentionCommands } from "./lib/mention/mentionCommands";
 import { enableContentIntent } from "./lib/mention/messageContent";
 import { startAutoUpgrade, supervised } from "./lib/autoUpgrade";
 import { startMaintenance } from "./lib/maintenance";
+import { runningSha, versionLabel } from "./lib/version";
 
 const log = logger("bot");
 
 const setting = readSetting();
 
 (async () => {
-	const hash = await calculateHash();
+	const version = versionLabel(runningSha());
 	configureLog({
 		detail: () => readSetting().DETAIL_LOGGING === true,
 		size: () => readSetting().QUEUE_SIZE ?? 0,
 	});
 	await loadLog();
-	log.info(`Starting version ${hash}`);
+	log.info(`Starting version ${version}`);
 	let result: "prod" | "dev";
 	if (process.argv.includes("--prod") && hasSecret("TOKEN")) {
 		console.log(chalk.bgGreen.whiteBright("Flagged Production Mode"));
@@ -63,13 +64,13 @@ const setting = readSetting();
 		process.on("unhandledRejection", (error) => {
 			log.error("Unhandled promise rejection", { error });
 		});
-		const watchHandler = async () => {
-			const newHash = await calculateHash();
-			if (newHash !== hash) {
-				log.warn(`Running version ${hash}, but the files are now ${newHash}`);
-			}
-		};
 		if (process.argv.includes("--version-warning")) {
+			const hash = await calculateHash();
+			const watchHandler = async () => {
+				if ((await calculateHash()) !== hash) {
+					log.warn(`Running version ${version}, but its files have changed since it started`);
+				}
+			};
 			watch("index.ts", { recursive: true }, watchHandler);
 			watch("lib", { recursive: true }, watchHandler);
 			watch("commands", { recursive: true }, watchHandler);

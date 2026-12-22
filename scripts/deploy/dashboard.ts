@@ -8,6 +8,7 @@ import {
 	updateDeployState,
 } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
+import { versionLabel } from "../../lib/version";
 import {
 	type ReleaseManifest,
 	type StageDecision,
@@ -141,8 +142,8 @@ export async function stageDashboard(live: string): Promise<DashboardStageResult
 	if (!decision.stage) return { outcome: decision.reason === "failed" ? "failed" : "running", sha: manifest.sha };
 
 	const dir = dashboardStagingDir();
-	log(`Dashboard: staging ${manifest.tag} (${manifest.sha.slice(0, 7)}: ${manifest.subject})`);
-	updateDash((d) => ({ ...d, staging: { sha: manifest.sha, startedAt: new Date().toISOString() } }));
+	log(`Dashboard: staging ${versionLabel(manifest.sha, manifest.tag)}: ${manifest.subject}`);
+	updateDash((d) => ({ ...d, staging: { sha: manifest.sha, tag: manifest.tag, startedAt: new Date().toISOString() } }));
 	try {
 		if (!existsSync(join(dir, ".git"))) {
 			rmSync(dir, { recursive: true, force: true });
@@ -174,7 +175,7 @@ export async function stageDashboard(live: string): Promise<DashboardStageResult
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "stage";
 		const message = String((error as Error)?.message ?? error);
-		log(`Dashboard: staging ${manifest.sha.slice(0, 7)} failed at ${step}: ${message}`);
+		log(`Dashboard: staging ${versionLabel(manifest.sha, manifest.tag)} failed at ${step}: ${message}`);
 		const before = dashState().attempts;
 		const counted = step === "install" || step === "build";
 		const tries = (before?.sha === manifest.sha ? before.n : 0) + (counted ? 1 : 0);
@@ -235,7 +236,7 @@ export async function applyDashboard(
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "apply";
 		const message = String((error as Error)?.message ?? error);
-		log(`Dashboard: applying ${release.sha.slice(0, 7)} failed: ${message}`);
+		log(`Dashboard: applying ${versionLabel(release.sha, release.tag)} failed: ${message}`);
 		if (swapped) for (const name of BUILT) copy(join(backup, name), join(live, name));
 		updateDash((d) => ({ ...d, failed: { sha: release.sha, failedAt: new Date().toISOString(), step } }));
 		recordDeployEvent({ part: "dashboard", kind: "apply-failed", sha: release.sha, tag: release.tag, step, detail: message.slice(0, 300) });
@@ -247,7 +248,7 @@ export async function applyDashboard(
 		previous: { sha: before },
 	}));
 	recordDeployEvent({ part: "dashboard", kind: "applied", sha: release.sha, from: before, tag: release.tag, subject: release.subject, ...asideNote(aside) });
-	log(`Dashboard: applied ${release.sha.slice(0, 7)}, was ${before.slice(0, 7)}`);
+	log(`Dashboard: applied ${versionLabel(release.sha, release.tag)}, was ${versionLabel(before)}`);
 	return release.sha;
 }
 
@@ -277,7 +278,7 @@ export async function rollBackDashboard(live: string, broken: string): Promise<b
 		failed: { sha: broken, failedAt: new Date().toISOString(), step: "startup" },
 	}));
 	recordDeployEvent({ part: "dashboard", kind: "rolled-back", sha: previous, from: broken });
-	log(`Dashboard: rolled back from ${broken.slice(0, 7)} to ${previous.slice(0, 7)}`);
+	log(`Dashboard: rolled back from ${versionLabel(broken)} to ${versionLabel(previous)}`);
 	return true;
 }
 
@@ -381,7 +382,7 @@ export class DashboardRunner {
 				if (this.probation.strikes >= STRIKES) {
 					const broken = this.probation.sha;
 					this.probation = null;
-					log(`Dashboard: ${broken.slice(0, 7)} keeps falling over; rolling back`);
+					log(`Dashboard: ${versionLabel(broken)} keeps falling over; rolling back`);
 					if (!(await this.exclusive(() => (this.busy = rollBackDashboard(this.live, broken))))) {
 						updateDash((d) => ({ ...d, failed: { sha: broken, failedAt: new Date().toISOString(), step: "rollback" } }));
 						recordDeployEvent({ part: "dashboard", kind: "rollback-failed", sha: broken, step: "rollback" });
