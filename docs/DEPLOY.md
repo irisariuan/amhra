@@ -234,6 +234,10 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.amhra.bot.plist
 tail -f ~/.amhra/bot.log
 ```
 
+The bot trims that file to the last 30 days, at start and every six hours, as
+the privacy policy promises for its logs. If you send the output to another file
+(`StandardOutPath`), set `AMHRA_CONSOLE_LOG` to it in the plist.
+
 ### Linux (systemd)
 
 ```ini
@@ -255,6 +259,10 @@ WantedBy=default.target
 systemctl --user enable --now amhra
 ```
 
+The output goes to the journal, which the bot does not trim. For the same 30 days
+there, set `MaxRetentionSec=30day` in `/etc/systemd/journald.conf` (it applies to
+the whole journal).
+
 ### Options
 
 | Variable | Default | |
@@ -271,5 +279,6 @@ systemctl --user enable --now amhra
 | `AMHRA_DASHBOARD_START` | `bun run start` | how the dashboard is started |
 | `AMHRA_DASHBOARD_UPDATE` | on | `0` runs the dashboard but never updates it |
 | `AMHRA_DEPLOY_HOME` | `~/.amhra` | staging, backup and state |
+| `AMHRA_CONSOLE_LOG` | `bot.log` in the above | the file of console output the bot trims to 30 days |
 
 To stage by hand, from the bot's live checkout (it refuses any other folder): `bun scripts/deploy/stage.ts`.
