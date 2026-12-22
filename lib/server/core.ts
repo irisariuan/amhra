@@ -41,6 +41,7 @@ import {
 	lyricsForTrack,
 } from "../lyrics";
 import { logger, recentLog } from "../log/logger";
+import { logCounts, searchLog } from "../log/search";
 import { readSetting, reloadSetting, writeJsonSync } from "../setting";
 import { applySettingPatch, unsetKeysFrom } from "../settingPatch";
 import { versionLabel } from "../version";
@@ -84,6 +85,7 @@ import { requestApply, requestRestart } from "../deploy";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
 import { checkPlayerMiddleware, playersFor, requestedPlayer } from "./playerAccess";
+import { LogQuerySchema } from "./logQuery";
 import { nudgePlayer, playerData, registerStream, servedEntry } from "./stream";
 import { registerPipelineRoutes } from "./pipelineRoutes";
 import { registerServerRoutes } from "./serverRoutes";
@@ -360,8 +362,25 @@ export async function initServer(client: CustomClient) {
 
 	// ---- Logs (admin) ----
 
-	app.get("/api/log", auth(Permission.Logs, false), (_req, res) => {
-		res.json({ content: recentLog().map((entry) => servedEntry(client, entry)) });
+	// A part of it, newest or from a line back, and searched (LogQuerySchema).
+	// Without a limit it is all that is in memory, as older dashboards ask for it.
+	// Oldest first both ways
+	app.get("/api/log", auth(Permission.Logs, false), async (req, res) => {
+		if (req.query.limit === undefined) {
+			return res.json({ content: recentLog().map((entry) => servedEntry(client, entry)) });
+		}
+		const parsed = LogQuerySchema.safeParse(req.query);
+		if (!parsed.success) return res.sendStatus(400);
+		const gone = new AbortController();
+		res.on("close", () => gone.abort());
+		try {
+			const guildName = (id: string) => client.guilds.cache.get(id)?.name;
+			const { entries, next, oldest } = await searchLog({ ...parsed.data, guildName }, { signal: gone.signal });
+			res.json({ content: entries.toReversed().map((entry) => servedEntry(client, entry)), next, oldest, counts: logCounts() });
+		} catch (error) {
+			log.error("Could not search the log", { error });
+			res.sendStatus(500);
+		}
 	});
 
 	// ---- Player control ----

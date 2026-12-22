@@ -156,8 +156,13 @@ const isArea = (value: unknown): value is LogArea => LOG_AREAS.includes(value as
  * cut short by a crash is passed over.
  */
 export function parseLogFile(text: string): LogEntry[] {
+	return [...parseLogLines(text.split("\n")).values()].sort((a, b) => a.id - b.id);
+}
+
+/** Some lines of such a file, by id. */
+export function parseLogLines(lines: readonly string[]): Map<number, LogEntry> {
 	const entries = new Map<number, LogEntry>();
-	for (const line of text.split("\n")) {
+	for (const line of lines) {
 		if (!line) continue;
 		try {
 			const entry = JSON.parse(line) as LogEntry;
@@ -172,7 +177,7 @@ export function parseLogFile(text: string): LogEntry[] {
 			}
 		} catch {}
 	}
-	return [...entries.values()].sort((a, b) => a.id - b.id);
+	return entries;
 }
 
 /**

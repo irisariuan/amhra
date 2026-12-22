@@ -125,6 +125,18 @@ describe("GET /api/stream", () => {
 		quiet.mockRestore();
 	});
 
+	test("logs: with lines only the newest, and where the older ones begin", async () => {
+		const quiet = spyOn(console, "log").mockImplementation(() => {});
+		const log = logger("bot");
+		for (const text of ["one", "two", "three"]) log.info(text);
+		const page = await open("logs&lines=2");
+		const { data } = await page.next();
+		expect(data.all.map((line: { message: string }) => line.message)).toEqual(["two", "three"]);
+		expect(data.next).toBe(data.all[0].id);
+		expect(data.counts).toEqual({ lines: 3, errors: 0, warnings: 0 });
+		page.close();
+		quiet.mockRestore();
+	});
 	test("holds one account to twenty pages", async () => {
 		account = { id: "many", type: "web", permission: Permission.Admin } as unknown as Account;
 		const open20 = await Promise.all(Array.from({ length: 20 }, () => open("logs")));
