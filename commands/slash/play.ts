@@ -23,7 +23,7 @@ import {
 	needsHelper,
 	scopedHelper,
 } from "../../lib/voice/core";
-import { helperJoinPending, joinHelperVoice } from "../../lib/voice/native";
+import { callHelper, helperAvailable } from "../../lib/voice/alwaysOn";
 import { runningFleet } from "../../lib/fleet/fleet";
 import { sendInteractionSkipMessage } from "../../lib/voice/segment";
 import { offerQueueAlternatives } from "../../lib/voice/searchPick";
@@ -111,8 +111,7 @@ export default {
 			interaction.member.voice.channel.id !== botVoiceChannel.id &&
 			!(
 				wantsHelper &&
-				(helpers?.hasFreeHelper(interaction.guild.id) ||
-					helperJoinPending(interaction.guild.id, interaction.member.voice.channel.id))
+				helperAvailable(client, interaction.guild.id, interaction.member.voice.channel.id)
 			)
 		) {
 			return await interaction.reply({
@@ -158,7 +157,7 @@ export default {
 		const voiceChannel = interaction.member.voice.channel;
 		if (wantsHelper) {
 			try {
-				await joinHelperVoice(voiceChannel);
+				await callHelper(client, voiceChannel);
 			} catch (error) {
 				log.warn(`No helper could join channel ${voiceChannel.id}`, { guild: interaction.guildId, error });
 				unmark();

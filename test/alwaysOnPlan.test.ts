@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+	HELPER_RETRY_MS,
+	helperRetryMs,
 	keepsSeat,
 	planSeats,
 	type RadioState,
@@ -193,4 +195,8 @@ describe("stopping the radio in an empty 24/7 channel", () => {
 	test("not when nothing plays (already stopped, or paused)", () => {
 		expect(shouldQuietRadio({ radio: true, playing: false, onlyRadioQueued: true })).toBe(false);
 	});
+});
+
+test("a helper that keeps failing is sent at once, then less and less often", () => {
+	expect([1, 2, 3, 4, 5, 20].map(helperRetryMs)).toEqual([0, 60_000, 120_000, 240_000, HELPER_RETRY_MS, HELPER_RETRY_MS]);
 });
