@@ -1,8 +1,8 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { printedAt, trimConsoleFile } from "../lib/log/consoleFile";
+import { printedAt, sweepConsoleFile, trimConsoleFile } from "../lib/log/consoleFile";
 import { consoleLine, makeEntry } from "../lib/log/entry";
 
 const DAY = 24 * 60 * 60_000;
@@ -47,8 +47,41 @@ describe("trimConsoleFile", () => {
 		const kept = [bot(1, "new")];
 		expect(await trimmed([bot(40, "old"), bot(-400, "forged"), ...kept])).toEqual([true, kept]);
 	});
-	test("no file is no trouble", async () => {
-		expect(await trimConsoleFile(join(dir, "none.log"), now, 30)).toBe(false);
+	test("finds old lines behind new ones, as a trim that was cut short leaves them", async () => {
+		expect(await trimmed([bot(2, "a"), "a2", bot(40, "old"), "old2", bot(3, "b"), bot(50, "old"), bot(1, "c")])).toEqual([
+			true, [bot(2, "a"), "a2", bot(3, "b"), bot(1, "c")],
+		]);
+	});
+	test("keeps undated lines at the top", async () => {
+		const fresh = ["GET / 200", bot(1, "a")];
+		expect(await trimmed(fresh)).toEqual([false, fresh]);
+	});
+	test("leaves a file alone that this process does not print to", async () => {
+		writeFileSync(path, `${bot(40, "old")}\n`);
+		expect(await trimConsoleFile(path, now, 30, true)).toBe(false);
+		// And trims it from the one that does
+		const fd = openSync(path, "a");
+		const script = `
+			const { trimConsoleFile } = await import(${JSON.stringify(join(import.meta.dir, "../lib/log/consoleFile.ts"))});
+			await trimConsoleFile(${JSON.stringify(path)}, ${now}, 30, true);
+			console.log("after");`;
+		Bun.spawnSync([process.execPath, "-e", script], { stdout: fd, stderr: "ignore", env: { ...process.env, NODE_ENV: "test" } });
+		closeSync(fd);
+		expect(readFileSync(path, "utf8")).toBe("after\n");
+	});
+	test("a missing file is told once, and only when one was named", async () => {
+		const said = spyOn(console, "log").mockImplementation(() => {});
+		const before = process.env.AMHRA_CONSOLE_LOG;
+		try {
+			process.env.AMHRA_CONSOLE_LOG = join(dir, "none.log");
+			await sweepConsoleFile();
+			await sweepConsoleFile();
+			expect(said).toHaveBeenCalledTimes(1);
+		} finally {
+			if (before === undefined) delete process.env.AMHRA_CONSOLE_LOG;
+			else process.env.AMHRA_CONSOLE_LOG = before;
+			said.mockRestore();
+		}
 	});
 
 	test("keeps the file its writers have open, and what they add meanwhile", async () => {

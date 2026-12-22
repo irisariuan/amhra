@@ -18,7 +18,7 @@ import { collectsWakeClips, voiceCommandsAllowed } from "./voice/voiceSetting";
 import { isAmhraUser, voiceUsersChanged } from "./agreement";
 import { readSetting } from "./setting";
 import { forgetModLog, modLogOf } from "./modLog";
-import { trimConsoleFile } from "./log/consoleFile";
+import { sweepConsoleFile } from "./log/consoleFile";
 import { pruneLogs } from "./log/prune";
 
 const log = logger("data");
@@ -176,7 +176,7 @@ export function startPrivacySweeps() {
 			if (deleted) log.info(`Deleted ${deleted} wake clips past their keep or no longer agreed to`);
 			pruneUsage();
 			pruneLogs().catch((error) => log.warn("Log sweep failed", { error }));
-			trimConsoleFile().catch((error) => log.warn("Could not trim the console's log file", { error }));
+			void sweepConsoleFile();
 		} catch (error) {
 			log.warn("Privacy sweep failed", { error });
 		}
