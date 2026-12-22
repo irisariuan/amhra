@@ -70,6 +70,22 @@ helper's. Anyone else is answered 403 `{ "error": "other-channel" }`.
 Roles are asked of Discord afresh, at most once a minute per person. A player's data also names
 the other bots playing in the server (`helpers`), but only in channels @everyone can view.
 
+### Who may send a bot to a voice channel
+
+The dashboard can bring a bot into voice (`lib/server/joinRoutes.ts`, `lib/voice/bringBot.ts`), as
+`/join` does: the main bot, or a helper when the main bot is in another channel.
+
+| Who | Where |
+| --- | --- |
+| A member of the server | the voice channel they are in |
+| A DJ, a role with the `players` flag | also any voice channel Discord lets them join |
+| A server admin, a web admin with all eight flags | any voice channel |
+
+`GET /api/joinable` lists the channels without a bot that the account may send one to.
+`POST /api/join` takes `{ guildId, channelId }` and answers `{ id }`, the player's id. Otherwise it
+answers `{ error }`: 403 `other-channel` (not theirs to send a bot to) or `blocked`, 404 `no-channel`,
+409 `no-access` (the bot may not join it) or `busy` (no bot is free), 502 `failed`.
+
 ### Server settings
 
 What a server can set for itself comes in five chunks (`lib/serverSettingPlan.ts`):
@@ -147,7 +163,7 @@ Files from before are read as they are.
 | `/api/auth/discord/unlink` | POST | Session | Unlink Discord from the current account |
 
 ### Player & data (auth via Session or Anon)
-`/api/players`, `/api/song/get/:playerId`, `/api/song/edit`, `/api/live`, `/api/search`, `/api/getVideoDetail`,
+`/api/players`, `/api/joinable`, `/api/join`, `/api/song/get/:playerId`, `/api/song/edit`, `/api/live`, `/api/search`, `/api/getVideoDetail`,
 `/api/getPlaylistDetail`, `/api/suggestions/:playerId`, `/api/lyrics/:playerId`, `/api/playingGuildIds` (older dashboards), `/api/setting` (GET/POST).
 
 `/api/setting` reads and writes the signed-in person's own settings in `data/userSetting.json`,
