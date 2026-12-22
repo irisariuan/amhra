@@ -38,7 +38,7 @@ describe("the autoSkip edit", () => {
 
 	test("is turned down where a web admin locked it", async () => {
 		const { player, set } = playerIn("locked");
-		expect(await set(true)).toBe(403);
+		expect(await set(true)).toEqual({ status: 403, error: "locked" });
 		expect(player.getData().autoSkip).toBe(false);
 	});
 
