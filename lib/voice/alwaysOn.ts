@@ -6,6 +6,7 @@ import { withVoiceScope } from "../fleet/scope";
 import { logger } from "../log/logger";
 import {
 	HELPER_RETRY_MS,
+	helperRetryMs,
 	keepsSeat,
 	planSeats,
 	RADIO_RETRY_MS,
@@ -44,8 +45,17 @@ interface GuildState {
 	strandedIn: string | null;
 	/** Channels we could not join, so the log says it once */
 	warned: Set<string>;
-	/** Channels no helper is sent to before a time, after one could not get in */
-	retryAt: Map<string, number>;
+	/** How sending helpers to each channel has gone */
+	tries: Map<string, HelperTries>;
+}
+
+interface HelperTries {
+	/** Times in a row a helper could not get in, or did not last */
+	failures: number;
+	/** No helper is sent before this */
+	retryAt: number;
+	/** When the last one was seated */
+	seatedAt: number | null;
 }
 
 const states = new Map<string, GuildState>();
@@ -53,7 +63,7 @@ const states = new Map<string, GuildState>();
 function stateOf(guildId: string): GuildState {
 	let state = states.get(guildId);
 	if (!state) {
-		state = { seen: null, wanted: [], home: null, strandedIn: null, warned: new Set(), retryAt: new Map() };
+		state = { seen: null, wanted: [], home: null, strandedIn: null, warned: new Set(), tries: new Map() };
 		states.set(guildId, state);
 	}
 	return state;
@@ -92,6 +102,32 @@ function want(guildId: string, channelId: string) {
 	if (!state.wanted.includes(channelId)) state.wanted.push(channelId);
 }
 
+function triesOf(state: GuildState, channelId: string): HelperTries {
+	let tries = state.tries.get(channelId);
+	if (!tries) {
+		tries = { failures: 0, retryAt: 0, seatedAt: null };
+		state.tries.set(channelId, tries);
+	}
+	return tries;
+}
+
+/**
+ * A helper did not get into its 24/7 channel, or did not last there: wait
+ * longer each time, so one that keeps failing does not join and leave forever.
+ */
+function sendAgain(guildId: string, channelId: string, waitMs?: number) {
+	// Switched off, or the channel taken off the list, meanwhile
+	if (!helperStays({ guildId, channelId })) return;
+	want(guildId, channelId);
+	const now = Date.now();
+	const tries = triesOf(stateOf(guildId), channelId);
+	// One that held its seat for a while was fine
+	if (tries.seatedAt !== null && now - tries.seatedAt >= HELPER_RETRY_MS) tries.failures = 0;
+	tries.seatedAt = null;
+	tries.failures++;
+	tries.retryAt = now + (waitMs ?? helperRetryMs(tries.failures));
+}
+
 /**
  * The leave sweep took the main bot out of a channel. If it held a 24/7
  * channel before, that is a session elsewhere ending, and it goes back.
@@ -102,13 +138,13 @@ export function returnAfterLeave(guildId: string) {
 }
 
 /**
- * A helper lost its seat. When the helper itself went (its process or login),
+ * A helper lost its seat. When the helper itself went (its process, login or connection),
  * its 24/7 channel gets a bot again; when someone moved or disconnected it,
  * that is obeyed.
  */
 export function helperSeatLost(guildId: string, channelId: string, reason: string) {
 	if (reason !== "sidecarExited" && reason !== "botGone") return;
-	if (helperStays({ guildId, channelId })) want(guildId, channelId);
+	sendAgain(guildId, channelId);
 }
 
 /** One pass over every server the bot is in. Called from the leave sweep. */
@@ -149,7 +185,7 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 			const player = helperPlayers.get(seat.key);
 			if (player && seat.guildId === guildId && plan.arm.includes(seat.channelId)) arm(player);
 		}
-		for (const id of plan.arm) state.retryAt.delete(id);
+		for (const id of plan.arm) state.tries.delete(id);
 
 		if (plan.join) {
 			if (!join(client, guildId, plan.join) && channels.includes(plan.join)) want(guildId, plan.join);
@@ -201,7 +237,7 @@ function sendHelper(client: CustomClient, guildId: string, channelId: string, st
 	};
 	const channel = playable(client, guildId, channelId);
 	if (!channel) return warnOnce("it is gone, or not a voice channel");
-	if (now < (state.retryAt.get(channelId) ?? 0)) return;
+	if (now < triesOf(state, channelId).retryAt) return;
 	// None yet, such as right after a start while they log in
 	if (!runningFleet()?.hasFreeHelper(guildId)) return;
 	log.info(`24/7 mode: sending a helper to channel ${channelId}`, { guild: guildId });
@@ -209,14 +245,16 @@ function sendHelper(client: CustomClient, guildId: string, channelId: string, st
 		(seat) => {
 			state.warned.delete(channelId);
 			state.wanted = state.wanted.filter((id) => id !== channelId);
+			triesOf(state, channelId).seatedAt = Date.now();
 			seatHelper(client, seat);
 		},
 		(error: unknown) => {
-			// Taken by another channel first, or its helper went: the next sweep
-			// looks again. No answer in time is Discord not letting it in.
-			if (error instanceof JoinRefused && error.reason !== "timedOut") return;
-			state.retryAt.set(channelId, Date.now() + HELPER_RETRY_MS);
-			warnOnce(error instanceof Error ? error.message : String(error));
+			// A sweep since took the join on its way for a bot in the channel, so
+			// it is asked for again. No answer in time is Discord not letting the
+			// helper in: that takes a while to change. The rest may pass at once.
+			const refused = error instanceof JoinRefused && error.reason !== "timedOut";
+			sendAgain(guildId, channelId, refused ? undefined : HELPER_RETRY_MS);
+			if (!refused) warnOnce(error instanceof Error ? error.message : String(error));
 		},
 	);
 }
@@ -247,15 +285,65 @@ function listenersAt(client: CustomClient, guildId: string, channelId: string) {
 	return channel?.isVoiceBased() ? channel.members.filter((member) => !member.user.bot).size : null;
 }
 
+/** Helpers in a 24/7 channel past the time they would have left any other one. */
+const overdue = new WeakSet<NativeConnection>();
+
+/** What the leave sweep found for a helper in a 24/7 channel: due to leave, or not (any more). */
+export function noteOverdue(seat: NativeConnection, due: boolean) {
+	if (due) overdue.add(seat);
+	else overdue.delete(seat);
+}
+
 /**
  * Whether a helper only keeps a 24/7 channel warm: nobody is there and nothing
- * is on, so a restart of the helpers cuts nobody off. It is sent back after.
+ * is on, so taking it away cuts nobody off. It is sent back after. A paused
+ * song or a queue left behind counts as nothing once the helper would have
+ * left any other channel, and lost it.
  */
 export function helperResting(client: CustomClient, guildId: string, channelId: string) {
 	const seat = helperConnectionIn(guildId, channelId);
 	if (!seat || !helperStays(seat) || listenersAt(client, guildId, channelId) !== 0) return false;
 	const player = helperPlayers.get(seat.key);
-	return !player || (!active(player) && !player.queue.length);
+	if (!player || (!active(player) && !player.queue.length)) return true;
+	return overdue.has(seat) && player.wait === null && (player.isPaused || !player.isPlaying);
+}
+
+/** A helper resting in a 24/7 channel other than this one, if any. */
+function restingHelper(client: CustomClient, guildId: string, channelId: string) {
+	return helperConnections().find(
+		(seat) => seat.guildId === guildId && seat.channelId !== channelId && helperResting(client, guildId, seat.channelId),
+	);
+}
+
+/** Whether a helper can come to a channel: a free one, one on its way, or one resting in a 24/7 channel. */
+export function helperAvailable(client: CustomClient, guildId: string, channelId: string) {
+	return (
+		!!runningFleet()?.hasFreeHelper(guildId) ||
+		helperJoinPending(guildId, channelId) ||
+		!!restingHelper(client, guildId, channelId)
+	);
+}
+
+/**
+ * Bring a helper to the channel someone asked for music in. With none free,
+ * one is borrowed from an empty 24/7 channel; that channel gets a bot again
+ * as soon as one is free, such as this one once it leaves.
+ */
+export function callHelper(client: CustomClient, channel: VoiceBasedChannel): Promise<NativeConnection> {
+	const guildId = channel.guild.id;
+	if (
+		!helperConnectionIn(guildId, channel.id) &&
+		!helperJoinPending(guildId, channel.id) &&
+		!runningFleet()?.hasFreeHelper(guildId)
+	) {
+		const lent = restingHelper(client, guildId, channel.id);
+		if (lent) {
+			log.info(`24/7 mode: lending the helper in channel ${lent.channelId} to ${channel.id}`, { guild: guildId });
+			want(guildId, lent.channelId);
+			lent.disconnect();
+		}
+	}
+	return joinHelperVoice(channel);
 }
 
 function startRadio(client: CustomClient, player: CustomAudioPlayer, channelId: string | null, now: number) {
@@ -306,18 +394,19 @@ function startRadio(client: CustomClient, player: CustomAudioPlayer, channelId: 
  * queued plays out. The radio starts again once someone joins (startRadio).
  */
 export function quietRadio(player: CustomAudioPlayer) {
-	if (
-		!shouldQuietRadio({
-			radio: player.customSetting.autoSuggest === true,
-			playing: player.isPlaying && !player.isPaused,
-			onlyRadioQueued: player.queue.every((item) => isRadioPick(player.voiceKey, item.url)),
-		})
-	) {
-		return;
-	}
+	if (!onlyRadio(player)) return;
 	log.info("24/7 mode: nobody is listening, stopping the radio", { guild: player.guildId });
 	player.queue = [];
 	clearRadioPicks(player.voiceKey);
 	// Ended outright: a skip would tell the radio the song was not liked
 	player.endPlayback();
+}
+
+/** Whether the radio is all a bot has on: it plays, and no person's song waits. */
+export function onlyRadio(player: CustomAudioPlayer) {
+	return shouldQuietRadio({
+		radio: player.customSetting.autoSuggest === true,
+		playing: player.isPlaying && !player.isPaused,
+		onlyRadioQueued: player.queue.every((item) => isRadioPick(player.voiceKey, item.url)),
+	});
 }

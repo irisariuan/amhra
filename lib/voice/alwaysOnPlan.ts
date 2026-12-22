@@ -152,5 +152,13 @@ export function shouldQuietRadio(state: QuietState) {
 /** How long to wait after the radio found nothing to play (no listening history yet). */
 export const RADIO_RETRY_MS = 5 * 60 * 1000;
 
-/** How long to wait before sending a helper again to a channel Discord did not let one into. */
+/** The longest wait before sending a helper to the same channel again. */
 export const HELPER_RETRY_MS = 5 * 60 * 1000;
+
+/**
+ * How long to wait before sending a helper again to a channel, after this many
+ * failures in a row: at once the first time, then a minute, doubling.
+ */
+export function helperRetryMs(failures: number) {
+	return failures < 2 ? 0 : Math.min(HELPER_RETRY_MS, 60_000 * 2 ** (failures - 2));
+}
