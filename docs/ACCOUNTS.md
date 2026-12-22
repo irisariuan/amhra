@@ -32,7 +32,7 @@ keep exactly what they had and nothing is migrated.
 | --- | --- | --- |
 | `GlobalSettings` | 8 | `/api/admin/settings` (the bot's `setting.json`) |
 | `Servers` | 16 | every server's settings, the every-server level, and locks |
-| `Logs` | 32 | `/api/log` |
+| `Logs` | 32 | `/api/log`, searchable a part at a time (`?limit=…`, lib/server/logQuery.ts) |
 | `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/api/admin/helpers` (helper bots) |
 | `ManageAdmins` | 128 | `/api/admin/accounts`: give and take these flags on other accounts |
 | `BotProfile` | 256 | `/api/admin/botProfile`: the main bot's and helpers' status, activity, name, avatar and banner |

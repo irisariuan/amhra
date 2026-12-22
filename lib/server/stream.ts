@@ -4,10 +4,12 @@ import type { CustomClient } from "../custom";
 import { hasAnyAdminFlag, hasPermission, Permission } from "../db/account";
 import type { LogEntry } from "../log/entry";
 import { logger, onLog, recentLog } from "../log/logger";
+import { logCounts } from "../log/search";
 import { publicSchedules } from "../voice/schedule";
 import { accountCanAccessGuild, authenticate } from "./auth";
 import { helpersIn } from "./helperRoutes";
 import { lookAt, oldType, parseTopics, type PlayerLook, playerChanged, type Topic, topicName } from "./live";
+import { parseLines } from "./logQuery";
 import { collectStatus } from "./status";
 
 /**
@@ -15,13 +17,15 @@ import { collectStatus } from "./status";
  * bot tells it what changed (server-sent events), in place of the page asking
  * every few seconds.
  *
- *     ?topics=player:<server id>,logs,status
+ *     ?topics=player:<server id>,logs,status&lines=100
  *
  * Every message is `{ topic, data }`:
  *   - `player:<id>`: the whole of GET /api/song/get/<id>, when it changed
  *   - `status`: the whole of GET /api/admin/status, every few seconds
  *   - `logs`: `{ all: [...] }` first, then `{ add: [...] }`; a line with an id
- *     already sent takes that one's place (it was counted up)
+ *     already sent takes that one's place (it was counted up). With `lines`,
+ *     `all` is only the newest so many, and `next` is what GET /api/log takes
+ *     as `before` for the ones before them. `counts` is about all in memory
  *   - `ping`: nothing new, but still here
  *
  * The bot looks at each player once however many pages watch it, and at none
@@ -45,6 +49,8 @@ const MAX_UNSENT_BYTES = 4 * 1024 * 1024;
 interface Page {
 	res: Response;
 	accountId: string;
+	/** How many lines of the log it begins with; null for all */
+	lines: number | null;
 }
 
 /** A topic someone watches, and how it is kept up. */
@@ -154,7 +160,7 @@ function watchLogs(client: CustomClient): Watch {
 		if (!waiting.size) return;
 		const add = [...waiting.values()].map((entry) => servedEntry(client, entry));
 		waiting = new Map();
-		const text = message("logs", { add });
+		const text = message("logs", { add, counts: logCounts() });
 		for (const page of watching) send(page, text);
 	};
 	const stopHearing = onLog((entry) => {
@@ -163,7 +169,12 @@ function watchLogs(client: CustomClient): Watch {
 	});
 	return {
 		pages: watching,
-		greet: (page) => send(page, message("logs", { all: recentLog().map((entry) => servedEntry(client, entry)) })),
+		greet: (page) => {
+			const lines = page.lines === null ? recentLog() : recentLog().slice(-page.lines);
+			const all = lines.map((entry) => servedEntry(client, entry));
+			// Older ones may be in the files, which is only known once they are asked for
+			send(page, message("logs", page.lines === null ? { all } : { all, next: lines[0]?.id ?? null, counts: logCounts() }));
+		},
 		look,
 		stop: () => {
 			stopHearing();
@@ -225,7 +236,7 @@ export function registerStream(app: Express, client: CustomClient, rights = { au
 			"cache-control": "no-cache, no-transform",
 			"x-accel-buffering": "no",
 		});
-		const page: Page = { res, accountId: account.id };
+		const page: Page = { res, accountId: account.id, lines: parseLines(req.query.lines) };
 		pages.add(page);
 		const ping = setInterval(() => send(page, message("ping", null)), PING_MS);
 		const recheck = setInterval(async () => {
