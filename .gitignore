@@ -34,6 +34,8 @@ data/memberBlocks.json.tmp
 data/modLog/
 data/dashboardLinks.json
 data/dashboardLinks.json.tmp
+data/usageHistory.json
+data/usageHistory.json.tmp
 data/userSetting.json
 data/userSetting.json.tmp
 data/botPresence.json

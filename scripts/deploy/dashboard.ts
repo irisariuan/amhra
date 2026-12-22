@@ -15,7 +15,7 @@ import {
 	latestRelease,
 	readManifest,
 } from "./releases";
-import { StepError, copy, deployHome, git, gitOk, log, move, run, sleep } from "./shell";
+import { StepError, asideNote, copy, deployHome, fastForward, git, gitOk, log, move, run, sleep } from "./shell";
 
 /**
  * The dashboard's half of the supervisor: it runs the dashboard (a Next.js
@@ -213,6 +213,7 @@ export async function applyDashboard(
 	const backup = dashboardBackupDir();
 	let before: string;
 	let swapped = false;
+	let aside: string[] = [];
 	try {
 		before = await git(live, "rev-parse", "HEAD");
 	} catch (error) {
@@ -231,7 +232,7 @@ export async function applyDashboard(
 		for (const name of BUILT) move(join(live, name), join(backup, name));
 		swapped = true;
 		for (const name of BUILT) move(join(staging, name), join(live, name));
-		await run("apply", "git", ["merge", "--quiet", "--ff-only", release.sha], live);
+		aside = await fastForward(live, release.sha);
 	} catch (error) {
 		const step = error instanceof StepError ? error.step : "apply";
 		const message = String((error as Error)?.message ?? error);
@@ -246,7 +247,7 @@ export async function applyDashboard(
 		applied: { sha: release.sha, appliedAt: new Date().toISOString() },
 		previous: { sha: before },
 	}));
-	recordDeployEvent({ part: "dashboard", kind: "applied", sha: release.sha, from: before, tag: release.tag, subject: release.subject });
+	recordDeployEvent({ part: "dashboard", kind: "applied", sha: release.sha, from: before, tag: release.tag, subject: release.subject, ...asideNote(aside) });
 	log(`Dashboard: applied ${versionLabel(release.sha, release.tag)}, was ${versionLabel(before)}`);
 	return release.sha;
 }
