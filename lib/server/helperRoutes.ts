@@ -60,6 +60,13 @@ export interface HelperView {
 	}[];
 }
 
+/** A helper's picture on Discord; null without one, or while it is not signed in. */
+function avatarUrl(bot: { userId: string | null; avatar: string | null } | undefined) {
+	return bot?.userId && bot.avatar
+		? `https://cdn.discordapp.com/avatars/${bot.userId}/${bot.avatar}.png?size=64`
+		: null;
+}
+
 export function collectHelpers(client: CustomClient) {
 	return async () => {
 		const records = await listHelpers();
@@ -76,8 +83,7 @@ export function collectHelpers(client: CustomClient) {
 				error: bot?.error ?? null,
 				userId,
 				username: bot?.username ?? null,
-				avatarUrl:
-					userId && bot?.avatar ? `https://cdn.discordapp.com/avatars/${userId}/${bot.avatar}.png?size=64` : null,
+				avatarUrl: avatarUrl(bot),
 				inviteUrl: userId ? helperInvite(userId) : null,
 				serverCount: bot?.guildIds.length ?? 0,
 				seats: (bot?.seats ?? []).map((seat) => {
@@ -177,10 +183,11 @@ export function registerHelperRoutes(app: Express, client: CustomClient) {
 export function botsBeside(client: CustomClient, { guildId, helperId }: PlayerRef) {
 	const status = new Map((runningFleet()?.status() ?? []).map((bot) => [bot.id, bot]));
 	const guild = client.guilds.cache.get(guildId);
-	const beside = (id: string | undefined, name: string | null, channelId: string, player?: CustomAudioPlayer) => ({
+	const beside = (id: string | undefined, name: string | null, picture: string | null, channelId: string, player?: CustomAudioPlayer) => ({
 		playerId: playerId({ guildId, helperId: id }),
 		botId: id ?? client.user?.id ?? "",
 		name,
+		avatarUrl: picture,
 		channelId,
 		channelName: guild?.channels.cache.get(channelId)?.name ?? null,
 		nowPlaying: player?.nowPlaying?.title ?? null,
@@ -190,12 +197,23 @@ export function botsBeside(client: CustomClient, { guildId, helperId }: PlayerRe
 	const main = client.player.get(guildId);
 	const mainChannel = guild?.members.me?.voice.channelId;
 	return [
-		...(helperId && main && mainChannel ? [beside(undefined, client.user?.username ?? null, mainChannel, main)] : []),
+		...(helperId && main && mainChannel
+			? [
+					beside(
+						undefined,
+						client.user?.username ?? null,
+						client.user?.displayAvatarURL({ size: 64, extension: "png", forceStatic: true }) ?? null,
+						mainChannel,
+						main,
+					),
+				]
+			: []),
 		...helperConnections()
 			.filter(({ guildId: id, helper }) => id === guildId && helper && helper.botId !== helperId)
 			.map(({ helper, channelId, key }) => {
 				const botId = helper?.botId ?? "";
-				return beside(botId, status.get(botId)?.username ?? null, channelId, helperPlayers.get(key));
+				const bot = status.get(botId);
+				return beside(botId, bot?.username ?? null, avatarUrl(bot), channelId, helperPlayers.get(key));
 			}),
 	];
 }

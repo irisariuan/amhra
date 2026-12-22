@@ -59,7 +59,7 @@ const guildOf = (id: string) => ({
 });
 const guilds = new Map([G, OTHER].map((id) => [id, guildOf(id)]));
 const client = {
-	user: { id: "main", username: "Amhra" },
+	user: { id: "main", username: "Amhra", displayAvatarURL: () => "https://cdn.example/amhra.png" },
 	guilds: { cache: guilds, fetch: async (id: string) => guilds.get(id) },
 	player: new Map<string, CustomAudioPlayer>(),
 } as unknown as CustomClient;
@@ -194,7 +194,7 @@ describe("a helper's player", () => {
 		addSchedule({ ...entry, voiceKey: KEY });
 		expect(playerData(client, helper)).toMatchObject({
 			schedules: [{ title: "Later" }],
-			helpers: [{ playerId: G, name: "Amhra", channelName: "Lounge" }],
+			helpers: [{ playerId: G, name: "Amhra", avatarUrl: "https://cdn.example/amhra.png", channelName: "Lounge" }],
 		});
 		expect(playerData(client, main)).toMatchObject({ schedules: [], helpers: [{ playerId: `${G}.h1`, channelName: "Studio" }] });
 		expect(publicSchedules(G)).toEqual([]);
