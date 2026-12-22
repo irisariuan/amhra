@@ -194,10 +194,11 @@ export function botsBeside(client: CustomClient, { guildId, helperId }: PlayerRe
 		nowPlayingUrl: player?.nowPlaying?.url ?? null,
 		queueLength: player?.queue.length ?? 0,
 	});
-	const main = client.player.get(guildId);
+	// The main bot is beside only a helper
+	const main = helperId ? client.player.get(guildId) : undefined;
 	const mainChannel = guild?.members.me?.voice.channelId;
 	return [
-		...(helperId && main && mainChannel
+		...(main && mainChannel
 			? [
 					beside(
 						undefined,
