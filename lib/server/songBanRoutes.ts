@@ -45,13 +45,13 @@ function bansView(id: string, actor: ServerActor) {
 const BAN_ID = /^[\w-]{1,64}$/;
 
 /** A video's title, to show which song a video ban is; null if it cannot be looked up. */
-async function titleOf(videoId: string) {
+export async function titleOf(videoId: string) {
 	const info = await getVideoInfo(`https://www.youtube.com/watch?v=${videoId}`).catch(() => null);
 	return info?.video_details.title ?? null;
 }
 
 /** How the person who made a change is shown. */
-const byName = (account: Account | null | undefined) =>
+export const byName = (account: Account | null | undefined) =>
 	account?.displayName ?? `account ${account?.id.slice(0, 8) ?? "?"}`;
 
 export function registerSongBanRoutes(app: Express, client: CustomClient) {
