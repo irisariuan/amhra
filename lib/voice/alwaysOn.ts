@@ -10,11 +10,19 @@ import {
 	keepsSeat,
 	planSeats,
 	RADIO_RETRY_MS,
+	TAKE_BACK_IDLE_MS,
 	shouldQuietRadio,
 	shouldStartRadio,
 } from "./alwaysOnPlan";
-import { alwaysOnSetting } from "./alwaysOnSetting";
-import { getAudioPlayer, getConnection, joinVoice, playNext } from "./core";
+import { alwaysOnSetting, returnsAfter } from "./alwaysOnSetting";
+import {
+	destroyAudioPlayer,
+	disconnectConnection,
+	getAudioPlayer,
+	getConnection,
+	joinVoice,
+	playNext,
+} from "./core";
 import { clearRadioPicks, isRadioPick } from "./listenHistory";
 import {
 	helperConnectionIn,
@@ -26,6 +34,7 @@ import {
 } from "./native";
 import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
+import { onSeatLost, type SeatLoss } from "./seatLoss";
 import { topUpRadio } from "./suggest";
 import { guildLanguage } from "./voiceCommands";
 
@@ -42,18 +51,22 @@ interface GuildState {
 	wanted: string[];
 	/** The 24/7 channel the main bot last held: where it goes back to */
 	home: string | null;
+	/** The 24/7 channel the main bot was moved out of, to go back to */
+	movedFrom: string | null;
+	/** With no channel picked: where the main bot was when it lost its place */
+	back: string | null;
 	/** A seat seen with no connection behind it on the last sweep */
 	strandedIn: string | null;
 	/** Channels we could not join, so the log says it once */
 	warned: Set<string>;
-	/** How sending helpers to each channel has gone */
-	tries: Map<string, HelperTries>;
+	/** How sending a bot to each channel has gone */
+	tries: Map<string, SeatTries>;
 }
 
-interface HelperTries {
-	/** Times in a row a helper could not get in, or did not last */
+interface SeatTries {
+	/** Times in a row a bot could not get in, or did not last */
 	failures: number;
-	/** No helper is sent before this */
+	/** No bot is sent before this */
 	retryAt: number;
 	/** When the last one was seated */
 	seatedAt: number | null;
@@ -64,7 +77,16 @@ const states = new Map<string, GuildState>();
 function stateOf(guildId: string): GuildState {
 	let state = states.get(guildId);
 	if (!state) {
-		state = { seen: null, wanted: [], home: null, strandedIn: null, warned: new Set(), tries: new Map() };
+		state = {
+			seen: null,
+			wanted: [],
+			home: null,
+			movedFrom: null,
+			back: null,
+			strandedIn: null,
+			warned: new Set(),
+			tries: new Map(),
+		};
 		states.set(guildId, state);
 	}
 	return state;
@@ -103,7 +125,7 @@ function want(guildId: string, channelId: string) {
 	if (!state.wanted.includes(channelId)) state.wanted.push(channelId);
 }
 
-function triesOf(state: GuildState, channelId: string): HelperTries {
+function triesOf(state: GuildState, channelId: string): SeatTries {
 	let tries = state.tries.get(channelId);
 	if (!tries) {
 		tries = { failures: 0, retryAt: 0, seatedAt: null };
@@ -113,15 +135,20 @@ function triesOf(state: GuildState, channelId: string): HelperTries {
 }
 
 /**
- * A helper did not get into its 24/7 channel, or did not last there: wait
+ * A bot did not get into its 24/7 channel, or did not last there: wait
  * longer each time, so one that keeps failing does not join and leave forever.
  */
 function sendAgain(guildId: string, channelId: string, waitMs?: number) {
 	// Switched off, or the channel taken off the list, meanwhile
 	if (!helperStays({ guildId, channelId })) return;
 	want(guildId, channelId);
+	holdOff(stateOf(guildId), channelId, waitMs);
+}
+
+/** Count a failure for a channel, and wait before the next try. */
+function holdOff(state: GuildState, channelId: string, waitMs?: number) {
 	const now = Date.now();
-	const tries = triesOf(stateOf(guildId), channelId);
+	const tries = triesOf(state, channelId);
 	// One that held its seat for a while was fine
 	if (tries.seatedAt !== null && now - tries.seatedAt >= HELPER_RETRY_MS) tries.failures = 0;
 	tries.seatedAt = null;
@@ -134,21 +161,55 @@ function sendAgain(guildId: string, channelId: string, waitMs?: number) {
  * channel before, that is a session elsewhere ending, and it goes back.
  */
 export function returnAfterLeave(guildId: string) {
-	const home = states.get(guildId)?.home;
-	if (home) want(guildId, home);
+	const state = states.get(guildId);
+	if (!state) return;
+	const { movedFrom } = state;
+	state.movedFrom = null;
+	if (movedFrom) want(guildId, movedFrom);
+	else if (state.home && returnsAfter(guildId, "session")) want(guildId, state.home);
 }
+
+/** A bot lost its place in a channel: it goes back where the server asks for that. */
+export function noteSeatLost({ guildId, channelId, cause, main }: SeatLoss) {
+	const { on, channels } = alwaysOnSetting(guildId);
+	if (!on) return;
+	const returns = returnsAfter(guildId, cause);
+	if (!main) {
+		if (returns) sendAgain(guildId, channelId);
+		return;
+	}
+	const state = stateOf(guildId);
+	if (cause === "move") {
+		// It follows the move and plays on there; the sweep takes it back
+		if (returns && channels.includes(channelId)) state.movedFrom ??= channelId;
+		return;
+	}
+	state.movedFrom = null;
+	state.back = null;
+	if (!returns) return;
+	if (channels.includes(channelId)) sendAgain(guildId, channelId);
+	else if (channels.length) {
+		// Lost in another channel, it goes back to the 24/7 one it held
+		if (state.home) want(guildId, state.home);
+	} else {
+		state.back = channelId;
+		holdOff(state, channelId);
+	}
+}
+onSeatLost(noteSeatLost);
 
 /**
- * A helper lost its seat. When the helper itself went (its process, login or connection),
- * its 24/7 channel gets a bot again; when someone moved or disconnected it,
- * that is obeyed.
+ * A helper lost its seat, for one of the fleet's reasons: someone removed or
+ * moved it, or the helper itself went (its process, login or connection).
  */
 export function helperSeatLost(guildId: string, channelId: string, reason: string) {
-	if (reason !== "sidecarExited" && reason !== "botGone") return;
-	sendAgain(guildId, channelId);
+	// Restarted on purpose, on a newer build: not a loss, whatever was chosen
+	if (reason === "restarted") return sendAgain(guildId, channelId);
+	const cause = reason === "removed" ? "disconnect" : reason === "moved" ? "move" : "connection";
+	noteSeatLost({ guildId, channelId, cause, main: false });
 }
 
-/** Whether helpers failed to get into, or last in, this 24/7 channel and none is sent for now. */
+/** Whether bots failed to get into, or last in, this 24/7 channel and none is sent for now. */
 export function heldOff(guildId: string, channelId: string, now = Date.now()) {
 	return now < (states.get(guildId)?.tries.get(channelId)?.retryAt ?? 0);
 }
@@ -204,7 +265,11 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 			: "channelId" in connection
 				? connection.channelId
 				: connection.joinConfig.channelId;
+		if (connection) state.back = null;
 		if (connectedTo && channels.includes(connectedTo)) state.home = connectedTo;
+		if (connectedTo && keepsSeat(on, channels, connectedTo)) triesOf(state, connectedTo).seatedAt ??= now;
+		if (takeBack(client, guildId, state, connectedTo, now)) continue;
+		const mayTry = (id: string) => now >= (state.tries.get(id)?.retryAt ?? 0);
 		const plan = planSeats({
 			on,
 			channels,
@@ -216,7 +281,7 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 			strandedIn: state.strandedIn,
 			helpersIn: channels.filter((id) => !!helperConnectionIn(guildId, id) || helperJoinPending(guildId, id)),
 			helpersGoing: pendingHelperChannels(guildId),
-			reachable: (id) => !!playable(client, guildId, id)?.joinable,
+			reachable: (id) => mayTry(id) && !!playable(client, guildId, id)?.joinable,
 		});
 		state.seen = plan.seen;
 		state.strandedIn = plan.strandedIn;
@@ -232,6 +297,8 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 
 		if (plan.join) {
 			if (!join(client, guildId, plan.join) && channels.includes(plan.join)) want(guildId, plan.join);
+		} else if (state.back && !channels.length && mayTry(state.back)) {
+			if (!join(client, guildId, state.back)) state.back = null;
 		} else if (main && connection) {
 			startRadio(client, main, seatOf(client, guildId), now);
 		}
@@ -245,6 +312,51 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 	for (const guildId of states.keys()) {
 		if (!client.guilds.cache.has(guildId)) states.delete(guildId);
 	}
+}
+
+/**
+ * Take the main bot out of the channel someone moved it to, for the 24/7 one it
+ * was moved from; it joins that on the next sweep. Members' songs play out first.
+ */
+function takeBack(
+	client: CustomClient,
+	guildId: string,
+	state: GuildState,
+	connectedTo: string | null,
+	now: number,
+) {
+	const { movedFrom } = state;
+	if (!movedFrom || !connectedTo) return false;
+	if (
+		connectedTo === movedFrom ||
+		// A helper holds it by now, or the server changed its mind
+		helperConnectionIn(guildId, movedFrom) ||
+		!returnsAfter(guildId, "move") ||
+		!helperStays({ guildId, channelId: movedFrom })
+	) {
+		state.movedFrom = null;
+		return false;
+	}
+	const main = client.player.get(guildId);
+	if (main && neededHere(main, now)) return false;
+	const connection = getConnection(guildId);
+	if (!connection) return false;
+	log.info(`24/7 mode: going back to channel ${movedFrom} after a move`, { guild: guildId });
+	state.movedFrom = null;
+	destroyAudioPlayer(client, guildId);
+	disconnectConnection(connection);
+	sendAgain(guildId, movedFrom);
+	// Moved between two 24/7 channels: the helper there made way for it
+	if (helperStays({ guildId, channelId: connectedTo })) want(guildId, connectedTo);
+	return true;
+}
+
+/** Whether members still have something on, waiting or scheduled with the main bot. */
+function neededHere(main: CustomAudioPlayer, now: number) {
+	if (hasSchedule(main.guildId)) return true;
+	if (extraQueues(main.guildId).some((queue) => queue.isPlaying || queue.wait !== null || queue.queue.length)) return true;
+	if (active(main)) return !onlyRadio(main) || !main.nowPlaying?.radio;
+	return main.queue.length > 0 || now - (main.idleSince ?? now) < TAKE_BACK_IDLE_MS;
 }
 
 function arm(player: CustomAudioPlayer) {

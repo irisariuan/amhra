@@ -5,6 +5,7 @@ import {
     getVoiceConnection,
     joinVoiceChannel,
     StreamType,
+    VoiceConnectionDisconnectReason,
     VoiceConnectionStatus,
     type CreateAudioPlayerOptions,
     type DiscordGatewayAdapterCreator,
@@ -70,6 +71,7 @@ import {
 import { nativeFetchReady } from "./nativeFetch";
 import { helperHasLeft, helperPlayers } from "../fleet/players";
 import { scopedChannel, withoutVoiceScope } from "../fleet/scope";
+import { seatLost } from "./seatLoss";
 import { TooLargeToCacheError, markUsed } from "./cache";
 
 const log = logger("player");
@@ -572,7 +574,7 @@ export function joinVoice(
 		selfMute: false,
 	});
 	connection.once(VoiceConnectionStatus.Ready, () => log.info("Joined voice", { guild: guild.id }));
-	connection.on(VoiceConnectionStatus.Disconnected, async () => {
+	connection.on(VoiceConnectionStatus.Disconnected, async (_, lost) => {
 		try {
 			await Promise.race([
 				entersState(
@@ -588,12 +590,18 @@ export function joinVoice(
 			]);
 			// Seems to be reconnecting to a new channel - ignore disconnect
 		} catch {
+			// Closed by the bot itself meanwhile, such as by /disconnect
+			if (connection.state.status === VoiceConnectionStatus.Destroyed) return;
 			// Seems to be a real disconnect which SHOULDN'T be recovered from
 			try {
 				connection.destroy();
 			} catch {
 				log.warn("Could not close a dropped voice connection", { guild: guild.id });
 			}
+			// 4014 is how Discord closes the socket of a bot someone disconnected
+			const kicked = lost.reason === VoiceConnectionDisconnectReason.WebSocketClose && lost.closeCode === 4014;
+			const channelId = connection.joinConfig.channelId ?? voiceChannel.id;
+			seatLost({ guildId: guild.id, channelId, cause: kicked ? "disconnect" : "connection", main: true });
 		}
 	});
 	if (record) {

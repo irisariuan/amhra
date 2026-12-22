@@ -20,6 +20,13 @@
 export const SERVER_LANGUAGES = ["en", "zhTw", "ja", "ko"] as const;
 export type ServerLanguage = (typeof SERVER_LANGUAGES)[number];
 
+/**
+ * When a bot goes back to its 24/7 channel by itself. A restart is not one of
+ * them: it always does then.
+ */
+export const RETURN_CAUSES = ["connection", "session", "disconnect", "move", "leave"] as const;
+export type ReturnCause = (typeof RETURN_CAUSES)[number];
+
 /** Everything a server can set for itself. */
 export interface ServerValues {
 	/** Listen for the bot's name in this guild's voice channels. */
@@ -76,6 +83,8 @@ export interface ServerValues {
 	 * be several: read it through {@link storedValue}.
 	 */
 	alwaysOnChannel?: string[];
+	/** When a bot goes back to its 24/7 channel by itself. */
+	alwaysOnReturn?: ReturnCause[];
 }
 
 export type ServerSettingKey = keyof ServerValues;
@@ -126,8 +135,9 @@ interface Spec {
 	/**
 	 * "channel" is a list of the server's voice channels, by id; "textChannel" is one
 	 * text channel's id, "textChannels" a list of them. All belong to one server.
+	 * "choices" is any number of the `options`, none included.
 	 */
-	type: "boolean" | "integer" | "number" | "enum" | "channel" | "textChannel" | "textChannels";
+	type: "boolean" | "integer" | "number" | "enum" | "channel" | "textChannel" | "textChannels" | "choices";
 	/** Means something only in one server, such as a channel: not set for every server. */
 	serverOnly?: boolean;
 	/** The chunk it is shown and permitted under */
@@ -135,12 +145,14 @@ interface Spec {
 	label: string;
 	description: string;
 	/** The value with nothing set anywhere; undefined when there is none. */
-	builtin?: boolean | number | string;
+	builtin?: boolean | number | string | readonly string[];
 	/** The key of setting.json that gives the value when no level set one. */
 	settingKey?: string;
 	min?: number;
 	max?: number;
 	options?: readonly string[];
+	/** The options in words, for "choices". */
+	optionLabels?: Record<string, string>;
 }
 
 export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
@@ -344,6 +356,21 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		label: "24/7 channels",
 		description: "The voice channels 24/7 mode stays in, one bot in each: up to the helper bots in this server plus the main bot. The bots go back to them after a restart. Unset, the main bot stays wherever it is.",
 	},
+	alwaysOnReturn: {
+		type: "choices",
+		chunk: "voice",
+		label: "Auto reconnect",
+		description: "When a bot goes back to its 24/7 channel by itself. It always does after a restart. If it keeps losing its place, it waits longer each time, up to 5 minutes. A main bot that was moved plays members' songs to the end first.",
+		options: RETURN_CAUSES,
+		optionLabels: {
+			connection: "It lost its connection",
+			session: "The main bot was used in another channel and is done there",
+			disconnect: "Someone disconnected it in Discord",
+			move: "Someone moved it to another channel",
+			leave: "Someone used /disconnect or the dashboard's disconnect button",
+		} satisfies Record<ReturnCause, string>,
+		builtin: ["connection", "session"],
+	},
 };
 
 export const SERVER_SETTING_KEYS = Object.keys(SERVER_SETTINGS) as ServerSettingKey[];
@@ -471,6 +498,10 @@ export function parseServerValue(key: ServerSettingKey, value: unknown) {
 		if (!Array.isArray(value) || value.length > MAX_CHANNELS) return undefined;
 		if (!value.every((id) => typeof id === "string" && SNOWFLAKE.test(id))) return undefined;
 		return [...new Set(value as string[])];
+	}
+	if (spec.type === "choices") {
+		if (!Array.isArray(value) || !value.every((choice) => spec.options?.includes(choice))) return undefined;
+		return spec.options?.filter((option) => (value as string[]).includes(option));
 	}
 	if (spec.type === "enum") {
 		return typeof value === "string" && spec.options?.includes(value) ? value : undefined;

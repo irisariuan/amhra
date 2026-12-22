@@ -124,6 +124,7 @@ function serverView(client: CustomClient, id: string, actor: ServerActor, viewer
 				// 24/7 channels: as many as there are bots in the server
 				max: spec.type === "channel" ? (guild ? alwaysOnLimit(guild.id) : null) : (spec.max ?? null),
 				options: spec.options ?? null,
+				optionLabels: spec.optionLabels ?? null,
 				// Why the setting cannot work as things stand, whatever it is set to
 				note: settingNote(client, key, guild, scope === "server" ? (storedValue(key, stored) ?? null) : null),
 				value: storedValue(key, stored) ?? null,
