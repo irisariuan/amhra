@@ -23,7 +23,7 @@ import {
 	needsHelper,
 	scopedHelper,
 } from "../../lib/voice/core";
-import { callHelper, helperAvailable } from "../../lib/voice/alwaysOn";
+import { callHelper, claimHelper, helperAvailable } from "../../lib/voice/alwaysOn";
 import { runningFleet } from "../../lib/fleet/fleet";
 import { sendInteractionSkipMessage } from "../../lib/voice/segment";
 import { offerQueueAlternatives } from "../../lib/voice/searchPick";
@@ -118,6 +118,8 @@ export default {
 				content: languageText(helpers?.status().length ? "no_free_helper" : "not_same_voice", language),
 			});
 		}
+		// Before anything is awaited, so the helper here is not lent away meanwhile
+		claimHelper(interaction.guild.id, interaction.member.voice.channel.id);
 		const queue = queueOf(interaction);
 		const refusal = queueRefusal(queue, language);
 		if (refusal) return interaction.reply({ content: refusal });

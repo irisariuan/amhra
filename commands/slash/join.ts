@@ -3,7 +3,7 @@ import type { Command } from "../../lib/interaction";
 import { SlashCommandBuilder } from "discord.js";
 import { joinVoice, getAudioPlayer, getConnection, needsHelper } from "../../lib/voice/core";
 import { helperConnectionIn } from "../../lib/voice/native";
-import { callHelper, helperAvailable } from "../../lib/voice/alwaysOn";
+import { callHelper, claimHelper, helperAvailable } from "../../lib/voice/alwaysOn";
 import { misc } from "../../lib/misc";
 import { languageText } from "../../lib/language";
 
@@ -64,6 +64,7 @@ export default {
 			)
 		) {
 			// An idle helper already sits here: keep it.
+			claimHelper(interaction.guild.id, interaction.member.voice.channel.id);
 			getAudioPlayer(client, interaction.guildId, interaction.channel, language);
 			return interaction.reply({
 				content: languageText("joined_voice", language),

@@ -708,6 +708,8 @@ export type HelperLeft = (
 	seat: { guildId: string; channelId: string },
 	reason: string,
 	player: CustomAudioPlayer | null,
+	/** Whether something was playing, paused or queued */
+	hadMusic: boolean,
 ) => void;
 
 /**
@@ -747,8 +749,11 @@ export function bindHelperVoice(
 		const key = helperKey(guildId, botId);
 		const connection = connections.get(key);
 		connections.delete(key);
+		// Asked first: dropping the player clears it
+		const had = helperPlayers.get(key);
+		const hadMusic = !!had && (had.isPlaying || had.isPaused || had.wait !== null || had.queue.length > 0);
 		const player = dropHelperPlayer(key);
 		if (player) log.info(`Helper ${botId} left voice: ${reason}`, { guild: guildId });
-		if (connection) onLeft({ guildId, channelId: connection.channelId }, reason, player);
+		if (connection) onLeft({ guildId, channelId: connection.channelId }, reason, player, hadMusic);
 	});
 }

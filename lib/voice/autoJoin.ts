@@ -3,7 +3,16 @@ import type { CustomClient } from "../custom";
 import { JoinRefused, runningFleet } from "../fleet/fleet";
 import { serverValue } from "../serverSetting";
 import { logger } from "../log/logger";
-import { channelsAwaitingBot, seatHelper } from "./alwaysOn";
+import {
+	channelsAwaitingBot,
+	heldOff,
+	helperUnused,
+	noteAutoJoined,
+	noteHelperJoin,
+	passing,
+	seatHelper,
+} from "./alwaysOn";
+import { HELPER_RETRY_MS } from "./alwaysOnPlan";
 import { planFollow } from "./autoJoinPlan";
 import { getAudioPlayer, getConnection, joinVoice } from "./core";
 import { joinHelperVoice, pendingHelperChannels } from "./native";
@@ -40,16 +49,17 @@ function follow(client: CustomClient, before: VoiceState, after: VoiceState) {
 		connection && ("channelId" in connection ? connection.channelId : connection.joinConfig.channelId);
 	const seatedIn = guild.members.me?.voice.channelId;
 	const fleet = runningFleet();
+	const awaiting = channelsAwaitingBot(client, guild.id);
 	const bot = planFollow({
 		channelId: channel.id,
 		mainIn: [connectedTo, seatedIn].filter((id) => !!id) as string[],
 		helpersIn: fleet?.seatedChannels(guild.id) ?? [],
 		helpersGoing: pendingHelperChannels(guild.id),
 		freeHelpers: fleet?.freeHelpers(guild.id) ?? 0,
-		awaiting: channelsAwaitingBot(client, guild.id),
+		awaiting,
 	});
 	if (bot === "main") sendMain(client, channel);
-	else if (bot === "helper") sendHelper(client, channel);
+	else if (bot === "helper") sendHelper(client, channel, awaiting.includes(channel.id));
 }
 
 function sendMain(client: CustomClient, channel: VoiceBasedChannel) {
@@ -60,18 +70,38 @@ function sendMain(client: CustomClient, channel: VoiceBasedChannel) {
 	if (player) connection.subscribe(player);
 }
 
-function sendHelper(client: CustomClient, channel: VoiceBasedChannel) {
+/** Channels a helper could not get into, and until when none is sent there. */
+const refusedUntil = new Map<string, number>();
+
+function sendHelper(client: CustomClient, channel: VoiceBasedChannel, awaited: boolean) {
 	// A stage would take a helper in as audience
 	if (channel.type !== ChannelType.GuildVoice) return;
 	const guild = channel.guild.id;
+	// Each try keeps a helper busy until it times out
+	if (Date.now() < (refusedUntil.get(channel.id) ?? 0) || heldOff(guild, channel.id)) return;
+	refusedUntil.delete(channel.id);
 	log.info(`Auto-join: sending a helper to channel ${channel.id}`, { guild });
 	joinHelperVoice(channel).then(
 		(seat) => {
-			seatHelper(client, seat);
+			if (awaited) noteHelperJoin(guild, channel.id);
+			noteAutoJoined(seat);
+			// After whoever shares this join has said so (callHelper): their
+			// helper stays, even if they stepped out meanwhile
+			setImmediate(() => {
+				const empty = !channel.members.some((member) => !member.user.bot);
+				if (empty && helperUnused(seat)) {
+					log.info(`Auto-join: everyone left channel ${channel.id} meanwhile`, { guild });
+					seat.disconnect();
+				} else {
+					seatHelper(client, seat);
+				}
+			});
 		},
 		(error: unknown) => {
+			if (awaited) noteHelperJoin(guild, channel.id, error);
 			// Another channel took the last one first: nothing is wrong
 			if (error instanceof JoinRefused && error.reason === "noFreeBot") return;
+			if (!passing(error)) refusedUntil.set(channel.id, Date.now() + HELPER_RETRY_MS);
 			log.warn(`Auto-join: no helper could join channel ${channel.id}`, { guild, error });
 		},
 	);

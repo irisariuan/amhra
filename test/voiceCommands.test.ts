@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,10 @@ mock.module("../lib/voice/core", () => ({
 	pauseAll: () => false,
 	unpauseAll: () => false,
 }));
+// Put back for the files after this one, which may need the real players
+afterAll(() => {
+	mock.module("../lib/voice/core", () => realCore);
+});
 type Handler = Command<import("discord.js").SlashCommandBuilder>;
 const pause: Handler = (await import("../commands/slash/pause")).default;
 const resume: Handler = (await import("../commands/slash/continue")).default;
