@@ -11,7 +11,7 @@ import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
 import { helperConnections } from "./native";
 import { helperPlayers } from "../fleet/players";
-import { quietRadio, returnAfterLeave, staysInVoice, sweepAlwaysOn } from "./alwaysOn";
+import { helperStays, noteOverdue, onlyRadio, quietRadio, returnAfterLeave, staysInVoice, sweepAlwaysOn } from "./alwaysOn";
 
 const log = logger("voice");
 
@@ -124,13 +124,14 @@ function sweepHelpers(client: CustomClient, now: number) {
 			channel?.isVoiceBased() ? channel.members.filter((member) => !member.user.bot).size : null;
 		const carried = player ?? bareHelpers.get(connection.key);
 		const busy = !!player && !player.isPaused && (player.isPlaying || player.wait !== null);
-		// The main bot was moved into this channel: a helper with nothing at all
-		// steps aside, so commands here reach the main bot again. A paused song or
+		// The main bot was moved into this channel: a helper with nothing
+		// but the radio steps aside, so commands here reach the main bot again and
+		// the two do not play over each other. A paused song or
 		// a queue is kept; the normal idle timeout handles those.
 		const mainHere =
 			client.guilds.cache.get(connection.guildId)?.members.me?.voice.channelId === connection.channelId;
 		const empty = !busy && (!player || (!player.nowPlaying && player.queue.length === 0));
-		if (mainHere && empty) {
+		if (mainHere && (empty || (player && onlyRadio(player)))) {
 			log.info(`Helper leaving channel ${connection.channelId}: the main bot is here`, { guild: connection.guildId });
 			connection.disconnect();
 			continue;
@@ -145,6 +146,8 @@ function sweepHelpers(client: CustomClient, now: number) {
 			limits(connection.guildId),
 			now,
 		);
+		const stays = helperStays(connection);
+		if (stays) noteOverdue(connection, plan.action === "leave");
 		if (plan.action === "wait") {
 			if (player) {
 				player.idleSince = plan.idleSince;
@@ -152,6 +155,11 @@ function sweepHelpers(client: CustomClient, now: number) {
 			} else {
 				bareHelpers.set(connection.key, { idleSince: plan.idleSince, aloneSince: plan.aloneSince });
 			}
+			continue;
+		}
+		if (stays) {
+			// A 24/7 channel left alone: the helper stays, without the radio
+			if (player) quietRadio(player);
 			continue;
 		}
 		log.info(`Helper leaving channel ${connection.channelId}: ${plan.reason}`, { guild: connection.guildId });

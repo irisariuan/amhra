@@ -11,6 +11,7 @@ import {
 } from "../../lib/voice/core";
 import { languageText } from "../../lib/language";
 import { misc } from "../../lib/misc";
+import { helperStays } from "../../lib/voice/alwaysOn";
 import { topUpRadio } from "../../lib/voice/suggest";
 
 /**
@@ -59,12 +60,14 @@ export default {
 				content: languageText("not_same_voice", language),
 			});
 		}
-		if (scopedHelper(interaction.guild.id))
+		// Radio stays with the main bot, except on a helper keeping a 24/7 channel
+		const helper = scopedHelper(interaction.guild.id);
+		if (helper && !helperStays(helper))
 			return await interaction.reply({
 				content: languageText("helper_main_only", language),
 				flags: MessageFlags.Ephemeral,
 			});
-		const existing = client.player.get(interaction.guild.id);
+		const existing = getAudioPlayer(client, interaction.guild.id, null, language, { createPlayer: false });
 		const wanted =
 			interaction.options.getBoolean("enabled") ??
 			!existing?.customSetting.autoSuggest;

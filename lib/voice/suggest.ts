@@ -1,6 +1,7 @@
 import { getYouTubeVideoId, searchYouTube, type YouTubeVideo } from "../youtube";
 import { logger } from "../log/logger";
 import type { CustomAudioPlayer } from "../custom";
+import { helperKeepsRadio } from "./alwaysOnSetting";
 import { guildHistory, historyFor, listenersOf, markRadioPick } from "./listenHistory";
 import {
 	agoToDays,
@@ -161,7 +162,7 @@ export async function topUpRadio(
 	player: CustomAudioPlayer,
 ): Promise<string | null> {
 	if (
-		player.helper ||
+		(player.helper && !helperKeepsRadio(player)) ||
 		player.queueId !== 1 ||
 		!player.customSetting.autoSuggest ||
 		player.queue.length > 0 ||
@@ -193,7 +194,7 @@ async function pickFor(player: CustomAudioPlayer): Promise<string | null> {
 			!player.customSetting.autoSuggest
 		)
 			return null;
-		markRadioPick(player.guildId, pick.url);
+		markRadioPick(player.voiceKey, pick.url);
 		player.addToQueue(pick.url);
 		const last = player.queue.at(-1);
 		if (last) {

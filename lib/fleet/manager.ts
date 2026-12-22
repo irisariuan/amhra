@@ -2,6 +2,7 @@ import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { languageText } from "../language";
 import { logger } from "../log/logger";
 import { withTimeout } from "../serverAccess";
+import { helperSeatLost } from "../voice/alwaysOn";
 import { bindHelperVoice, nativeVoiceActive } from "../voice/native";
 import { bindHelperVoiceCommands } from "../voice/voiceCommands";
 import { fleet, runningFleet, stopFleet, type Fleet } from "./fleet";
@@ -23,8 +24,13 @@ let boundClient: CustomClient | null = null;
 let boundFleet: Fleet | null = null;
 
 /** Tell a helper's channel why its music stopped, when it was not asked to. */
-function onHelperLeft(player: CustomAudioPlayer, reason: string) {
-	if (reason !== "moved") return;
+function onHelperLeft(
+	{ guildId, channelId }: { guildId: string; channelId: string },
+	reason: string,
+	player: CustomAudioPlayer | null,
+) {
+	helperSeatLost(guildId, channelId, reason);
+	if (!player || reason !== "moved") return;
 	const channel = player.channel;
 	if (!channel?.isSendable()) return;
 	channel

@@ -19,7 +19,10 @@ import {
 	resolveServerValue,
 	SERVER_CHUNK_KEYS,
 	SERVER_SETTING_KEYS,
+	parseServerValue,
+	refuseChannels,
 	SERVER_SETTINGS,
+	storedValue,
 	type RoleFlag,
 	type ServerActor,
 	type StoredLevel,
@@ -249,16 +252,49 @@ describe("guildSetting.json from before the rework", () => {
 	});
 });
 
-describe("24/7 channel", () => {
-	test("takes a channel id and nothing else", () => {
-		expect(applyServerPatch({}, { values: { alwaysOnChannel: "123456789012345678" } }, admin, "server", {})).toEqual({
-			next: { alwaysOnChannel: "123456789012345678" },
-		});
-		for (const bad of ["general", 123456789012345678, "", "12"]) {
-			expect(applyServerPatch({}, { values: { alwaysOnChannel: bad } }, admin, "server", {})).toMatchObject({
-				status: 400,
-			});
+describe("24/7 channels", () => {
+	const A = "123456789012345678";
+	const B = "223456789012345678";
+	const set = (alwaysOnChannel: unknown) =>
+		applyServerPatch({}, { values: { alwaysOnChannel } }, admin, "server", {});
+
+	test("takes a list of channel ids, each once, and nothing else", () => {
+		expect(set([A, B, A])).toEqual({ next: { alwaysOnChannel: [A, B] } });
+		for (const bad of ["general", 123456789012345678, "", "12", ["general"], [1], {}]) {
+			expect(set(bad)).toMatchObject({ status: 400 });
 		}
+	});
+
+	test("one id, as dashboards sent it before, is a list of one", () => {
+		expect(parseServerValue("alwaysOnChannel", A)).toEqual([A]);
+	});
+
+	test("one channel is stored as a plain id, so an older release still reads it", () => {
+		expect(set([A])).toEqual({ next: { alwaysOnChannel: A } as unknown as StoredLevel });
+		expect(set(A)).toEqual(set([A]));
+	});
+
+	test("as many as the server has bots, each one the person may pick", () => {
+		const any = () => true;
+		expect(refuseChannels([A, B], [A], 2, any)).toBeNull();
+		expect(refuseChannels([A, B], [A], 1, any)).toBe("tooMany");
+		expect(refuseChannels([A, B], [A], 2, (id) => id !== B)).toBe("unknown");
+	});
+
+	test("a list over the limit, or with a hidden channel, can still be edited", () => {
+		const C = "323456789012345678";
+		// A helper left: shorter is fine, and so is a swap
+		expect(refuseChannels([A, B], [A, B, C], 1, () => false)).toBeNull();
+		expect(refuseChannels([A, C], [A, B], 1, () => true)).toBeNull();
+		// One already there stays, though this person cannot see it
+		expect(refuseChannels([A, B], [A], 2, (id) => id === B)).toBeNull();
+	});
+
+	test("one stored before there could be several still works", () => {
+		const old = { alwaysOnChannel: A } as unknown as StoredLevel;
+		expect(storedValue("alwaysOnChannel", old)).toEqual([A]);
+		expect(resolveServerValue("alwaysOnChannel", {}, old)).toEqual([A]);
+		expect(resolveServerValue("alwaysOnChannel", {}, {})).toBeUndefined();
 	});
 
 	test("is one server's own: never set for every server", () => {

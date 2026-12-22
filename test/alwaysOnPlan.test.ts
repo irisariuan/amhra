@@ -1,88 +1,148 @@
 import { describe, expect, test } from "bun:test";
 import {
+	HELPER_RETRY_MS,
+	helperRetryMs,
 	keepsSeat,
-	planSeat,
+	planSeats,
 	type RadioState,
 	type SeatState,
 	shouldQuietRadio,
 	shouldStartRadio,
 } from "../lib/voice/alwaysOnPlan";
 
-/** 24/7 mode: staying, going back to its channel, and starting the radio. */
+/** 24/7 mode: staying, going back to its channels, and starting the radio. */
 
+/** The main bot settled in its one 24/7 channel. */
 const seat = (over: Partial<SeatState> = {}): SeatState => ({
 	on: true,
-	channelId: "c1",
-	seen: "c1",
-	pending: false,
+	channels: ["c1"],
+	seen: ["c1"],
+	wanted: [],
 	connected: true,
+	connectedTo: "c1",
 	seatedIn: "c1",
 	strandedIn: null,
+	helpersIn: [],
+	reachable: () => true,
 	...over,
 });
+/** The main bot in no channel at all. */
+const out = { connected: false, connectedTo: null, seatedIn: null };
+/** Its connection gone, its seat still shown by Discord. */
+const stale = { connected: false, connectedTo: null };
 
 describe("keeping its seat", () => {
-	test("in the 24/7 channel, or anywhere with none picked", () => {
-		expect(keepsSeat(true, "c1", "c1")).toBe(true);
-		expect(keepsSeat(true, null, "c9")).toBe(true);
+	test("in a 24/7 channel, or anywhere with none picked", () => {
+		expect(keepsSeat(true, ["c1", "c2"], "c2")).toBe(true);
+		expect(keepsSeat(true, [], "c9")).toBe(true);
 	});
 	test("not elsewhere, and not with the mode off", () => {
-		expect(keepsSeat(true, "c1", "c2")).toBe(false);
-		expect(keepsSeat(false, null, "c1")).toBe(false);
+		expect(keepsSeat(true, ["c1"], "c2")).toBe(false);
+		expect(keepsSeat(true, ["c1"], null)).toBe(false);
+		expect(keepsSeat(false, [], "c1")).toBe(false);
 	});
 });
 
-describe("going to the 24/7 channel", () => {
+describe("the main bot going to a 24/7 channel", () => {
 	test("on start-up, or when the mode is switched on", () => {
-		const plan = planSeat(seat({ seen: null, connected: false, seatedIn: null }));
-		expect(plan).toEqual({ seen: "c1", pending: false, join: "c1", arm: true, strandedIn: null });
+		expect(planSeats(seat({ ...out, seen: null }))).toEqual({
+			seen: ["c1"],
+			wanted: [],
+			join: "c1",
+			send: [],
+			arm: ["c1"],
+			armMain: true,
+			strandedIn: null,
+		});
 	});
 
 	test("when the channel is changed, once the bot is free", () => {
-		const busy = planSeat(seat({ channelId: "c2", seatedIn: "c1" }));
-		expect(busy).toMatchObject({ join: null, pending: true, arm: true, seen: "c2" });
-		const free = planSeat(seat({ channelId: "c2", seen: "c2", pending: true, connected: false, seatedIn: null }));
-		expect(free).toMatchObject({ join: "c2", pending: false, arm: false });
+		const busy = planSeats(seat({ channels: ["c2"] }));
+		expect(busy).toMatchObject({ join: null, wanted: ["c2"], arm: ["c2"], seen: ["c2"] });
+		const free = planSeats(seat({ ...out, channels: ["c2"], seen: ["c2"], wanted: busy.wanted }));
+		expect(free).toMatchObject({ join: "c2", wanted: [], arm: [] });
 	});
 
 	test("not after someone sent it away", () => {
-		expect(planSeat(seat({ connected: false, seatedIn: null })).join).toBeNull();
+		expect(planSeats(seat(out))).toMatchObject({ join: null, send: [] });
 	});
 
 	test("again when seated there with no connection behind it, on a second sweep", () => {
-		const first = planSeat(seat({ connected: false, seatedIn: "c1" }));
+		const first = planSeats(seat(stale));
 		expect(first).toMatchObject({ join: null, strandedIn: "c1" });
-		const second = planSeat(seat({ connected: false, seatedIn: "c1", strandedIn: first.strandedIn }));
+		const second = planSeats(seat({ ...stale, strandedIn: first.strandedIn }));
 		expect(second).toMatchObject({ join: "c1", strandedIn: null });
 	});
 
 	test("not right after /leave, while Discord still shows the old seat", () => {
 		// The connection is gone, the voice state update has not arrived yet
-		const stale = planSeat(seat({ connected: false, seatedIn: "c1" }));
-		expect(stale.join).toBeNull();
+		const shown = planSeats(seat(stale));
+		expect(shown.join).toBeNull();
 		// It arrives before the next sweep: the bot stays out
-		const gone = planSeat(seat({ connected: false, seatedIn: null, strandedIn: stale.strandedIn }));
+		const gone = planSeats(seat({ ...out, strandedIn: shown.strandedIn }));
 		expect(gone).toMatchObject({ join: null, strandedIn: null });
 		// The same with no channel picked
-		const anywhere = planSeat(seat({ channelId: null, seen: "", connected: false, seatedIn: "c5" }));
-		expect(anywhere.join).toBeNull();
+		expect(planSeats(seat({ ...stale, channels: [], seen: [], seatedIn: "c5" })).join).toBeNull();
 	});
 
 	test("with no channel picked, only to sit down properly where it is", () => {
-		expect(
-			planSeat(seat({ channelId: null, seen: "", connected: false, seatedIn: "c5", strandedIn: "c5" })).join,
-		).toBe("c5");
-		expect(planSeat(seat({ channelId: null, seen: "", connected: false, seatedIn: null })).join).toBeNull();
+		const anywhere = { channels: [], seen: [] };
+		expect(planSeats(seat({ ...stale, ...anywhere, seatedIn: "c5", strandedIn: "c5" })).join).toBe("c5");
+		expect(planSeats(seat({ ...out, ...anywhere })).join).toBeNull();
 	});
 
 	test("never with the mode off, and forgets what it saw", () => {
-		expect(planSeat(seat({ on: false, connected: false, pending: true }))).toEqual({
+		expect(planSeats(seat({ ...out, on: false, wanted: ["c1"] }))).toEqual({
 			seen: null,
-			pending: false,
+			wanted: [],
 			join: null,
-			arm: false,
+			send: [],
+			arm: [],
+			armMain: false,
 			strandedIn: null,
 		});
+	});
+});
+
+describe("several 24/7 channels, a bot in each", () => {
+	const three = { channels: ["c1", "c2", "c3"] };
+
+	test("on start-up the main bot takes the first and helpers the rest", () => {
+		const plan = planSeats(seat({ ...three, ...out, seen: null }));
+		expect(plan).toMatchObject({ join: "c1", send: ["c2", "c3"] });
+		// They stay wanted until a helper sits there
+		expect(plan.wanted).toEqual(["c2", "c3"]);
+	});
+
+	test("after a restart the main bot takes the one it still sits in", () => {
+		expect(planSeats(seat({ ...three, ...stale, seen: null, seatedIn: "c2" }))).toMatchObject({
+			join: "c2",
+			send: ["c1", "c3"],
+		});
+	});
+
+	test("a channel with a bot in it, or on its way, gets no second one", () => {
+		const plan = planSeats(seat({ ...three, seen: ["c1", "c2", "c3"], wanted: ["c1", "c2", "c3"], helpersIn: ["c2"] }));
+		expect(plan).toMatchObject({ join: null, send: ["c3"] });
+	});
+
+	test("the main bot busy elsewhere leaves them all to helpers", () => {
+		const busy = { connectedTo: "x", seatedIn: "x", seen: null };
+		expect(planSeats(seat({ ...three, ...busy }))).toMatchObject({ join: null, send: ["c1", "c2", "c3"] });
+	});
+
+	test("one the main bot may not join goes to a helper", () => {
+		const plan = planSeats(seat({ ...three, ...out, seen: null, reachable: (id) => id !== "c1" }));
+		expect(plan).toMatchObject({ join: "c2", send: ["c1", "c3"] });
+	});
+
+	test("adding a channel fills only that one: a bot sent away from another stays away", () => {
+		const plan = planSeats(seat({ ...three, seen: ["c1", "c2"] }));
+		expect(plan).toMatchObject({ send: ["c3"], arm: ["c3"], armMain: false });
+	});
+
+	test("one taken off the list is no longer waited for", () => {
+		expect(planSeats(seat({ wanted: ["c2"] })).wanted).toEqual([]);
 	});
 });
 
@@ -135,4 +195,8 @@ describe("stopping the radio in an empty 24/7 channel", () => {
 	test("not when nothing plays (already stopped, or paused)", () => {
 		expect(shouldQuietRadio({ radio: true, playing: false, onlyRadioQueued: true })).toBe(false);
 	});
+});
+
+test("a helper that keeps failing is sent at once, then less and less often", () => {
+	expect([1, 2, 3, 4, 5, 20].map(helperRetryMs)).toEqual([0, 60_000, 120_000, 240_000, HELPER_RETRY_MS, HELPER_RETRY_MS]);
 });

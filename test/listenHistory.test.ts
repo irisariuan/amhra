@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	clearRadioPicks,
 	flushHistory,
 	forgetListens,
 	guildHistory,
@@ -56,6 +57,16 @@ describe("listen history", () => {
 		recordListen("g3", [], track("ddddddddddd"));
 		expect(guildHistory("g3")[0]?.radio).toBe(true);
 		expect(isRadioPick("g3", url("ddddddddddd"))).toBe(false);
+	});
+
+	test("each bot's radio picks are its own", () => {
+		markRadioPick("g8", url("hhhhhhhhhhh"));
+		markRadioPick("g8/helper", url("iiiiiiiiiii"));
+		clearRadioPicks("g8");
+		expect(isRadioPick("g8", url("hhhhhhhhhhh"))).toBe(false);
+		expect(isRadioPick("g8/helper", url("iiiiiiiiiii"))).toBe(true);
+		recordListen("g8", [], track("iiiiiiiiiii"), 1_000, "g8/helper");
+		expect(guildHistory("g8").at(-1)?.radio).toBe(true);
 	});
 
 	test("kept to a limit, oldest dropped", () => {

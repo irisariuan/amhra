@@ -212,11 +212,12 @@ pub enum LeaveReason {
 	Asked,
 	/// Someone moved it to another channel. It stops rather than follows.
 	Moved,
-	/// Someone disconnected it, or the voice connection ended for good.
+	/// Someone disconnected it, or it is no longer in the server.
 	Removed,
 	/// Its sidecar exited; the music it was playing is gone.
 	SidecarExited,
-	/// Its login was dropped from `SetBots`, or lost for good.
+	/// Its login was dropped from `SetBots`, renewed or lost for good, or its
+	/// voice connection ended with nobody removing it.
 	BotGone,
 }
 

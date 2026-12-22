@@ -40,13 +40,16 @@ import {
 	SERVER_CHUNK_KEYS,
 	SERVER_CHUNKS,
 	SERVER_SETTING_KEYS,
+	refuseChannels,
 	SERVER_SETTINGS,
+	storedValue,
 	type ServerActor,
 	type ServerSettingKey,
 	type StoredLevel,
 } from "../serverSettingPlan";
 import { namesUnreadReason } from "../mention/messageContent";
 import { readSetting } from "../setting";
+import { alwaysOnLimit } from "../voice/alwaysOnSetting";
 import { applyGuildListening } from "../voice/voiceCommands";
 import { guildListens } from "../voice/voiceSetting";
 import { auth, getRequestAccount } from "./auth";
@@ -118,11 +121,12 @@ function serverView(client: CustomClient, id: string, actor: ServerActor, viewer
 				label: spec.label,
 				description: spec.description,
 				min: spec.min ?? null,
-				max: spec.max ?? null,
+				// 24/7 channels: as many as there are bots in the server
+				max: spec.type === "channel" ? (guild ? alwaysOnLimit(guild.id) : null) : (spec.max ?? null),
 				options: spec.options ?? null,
 				// Why the setting cannot work as things stand, whatever it is set to
-				note: settingNote(client, key, guild, scope === "server" ? (stored[key] ?? null) : null),
-				value: stored[key] ?? null,
+				note: settingNote(client, key, guild, scope === "server" ? (storedValue(key, stored) ?? null) : null),
+				value: storedValue(key, stored) ?? null,
 				inherited: (fromGlobal ? global[key] : base) ?? null,
 				inheritedFrom: fromGlobal ? "global" : "default",
 				effective: (scope === "server" ? serverValue(id, key) : (stored[key] ?? base)) ?? null,
@@ -150,7 +154,7 @@ function serverView(client: CustomClient, id: string, actor: ServerActor, viewer
 			: [],
 		// The server's text channels, for the channel settings
 		guildChannels: textChannelsFor(guild, actor, viewer),
-		// The voice channels this person may pick from, for settings that pick one (24/7 mode)
+		// The voice channels this person may pick from, for settings that pick some (24/7 mode)
 		voiceChannels: guild
 			? guild.channels.cache
 					.filter((channel) => mayPick(channel, actor, viewer))
@@ -185,16 +189,19 @@ function settingNote(
 	value: unknown,
 ): { code: string; text: string } | null {
 	if (SERVER_SETTINGS[key].type === "channel") {
-		if (!guild || typeof value !== "string") return null;
-		const channel = guild.channels.cache.get(value);
-		if (!channel?.isVoiceBased()) {
-			return { code: "channelGone", text: "Not working: this channel no longer exists." };
+		if (!guild || !Array.isArray(value)) return null;
+		const channels = value.map((id: string) => guild.channels.cache.get(id));
+		if (channels.some((channel) => !channel?.isVoiceBased())) {
+			return { code: "channelsGone", text: "One of these channels no longer exists." };
 		}
-		if (channel.type !== ChannelType.GuildVoice) {
-			return { code: "channelStage", text: "Not working: the bot cannot play in a stage channel." };
+		if (channels.some((channel) => channel?.type !== ChannelType.GuildVoice)) {
+			return { code: "channelsStage", text: "One of these is a stage channel, where the bots cannot play." };
 		}
-		if (!channel.joinable) {
-			return { code: "channelLocked", text: "Not working: the bot may not join this channel." };
+		if (channels.some((channel) => channel?.isVoiceBased() && !channel.joinable)) {
+			return { code: "channelsLocked", text: "The main bot may not join one of these channels." };
+		}
+		if (channels.length > alwaysOnLimit(guild.id)) {
+			return { code: "channelsOver", text: "There are more channels here than bots in this server, so some stay empty." };
 		}
 		return null;
 	}
@@ -351,15 +358,23 @@ export function registerServerRoutes(app: Express, client: CustomClient) {
 			if ("error" in patched) {
 				return res.status(patched.status).json({ error: patched.error });
 			}
-			// A channel setting takes one of this server's voice channels that
-			// this person may see
+			// A channel setting takes this server's voice channels that this person
+			// may see, as many as it has bots
 			const viewer = await viewerFor(res, id, actor);
-			for (const [key, value] of Object.entries(values)) {
+			for (const key of Object.keys(values)) {
 				if (!isServerSettingKey(key) || SERVER_SETTINGS[key].type !== "channel") continue;
-				const channel =
-					typeof value === "string" ? client.guilds.cache.get(id)?.channels.cache.get(value) : undefined;
-				if (!channel || !mayPick(channel, actor, viewer)) {
-					return res.status(400).json({ error: `${key} must be a voice channel in this server` });
+				const chosen = storedValue(key, patched.next) as string[];
+				const before = (storedValue(key, guildSetting(storeId(id)) as StoredLevel) ?? []) as string[];
+				const limit = alwaysOnLimit(id);
+				const refused = refuseChannels(chosen, before, limit, (channelId) => {
+					const channel = client.guilds.cache.get(id)?.channels.cache.get(channelId);
+					return !!channel && mayPick(channel, actor, viewer);
+				});
+				if (refused === "unknown") {
+					return res.status(400).json({ error: `${key} must be voice channels in this server` });
+				}
+				if (refused === "tooMany") {
+					return res.status(400).json({ error: `This server has ${limit} bot(s), so up to ${limit} 24/7 channel(s)` });
 				}
 			}
 			try {
