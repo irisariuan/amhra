@@ -35,7 +35,7 @@ keep exactly what they had and nothing is migrated.
 | `Logs` | 32 | `/api/log`, searchable a part at a time (`?limit=…`, lib/server/logQuery.ts) |
 | `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/api/admin/helpers` (helper bots) |
 | `ManageAdmins` | 128 | `/api/admin/accounts`: give and take these flags on other accounts |
-| `BotProfile` | 256 | `/api/admin/botProfile`: the main bot's and helpers' status, activity, name, avatar and banner |
+| `BotProfile` | 256 | `/api/admin/botProfile`: the main bot's and helpers' status, activity, name, avatar, banner and description |
 | `AiReview` | 512 | `/api/servers/:id/ai-review`: let a server (or every server) use AI song review, and set the every-server review rules |
 | `Tickets` | 1024 | `/api/admin/tickets`: read and answer everyone's help tickets |
 
@@ -45,9 +45,30 @@ them (all eight are stored as `Admin`). Nobody changes their own flags, so whoev
 admins stays one. `tools/grantAdmin.ts` still makes the first admin.
 
 Opening the player of a server you are not a member of (`accountCanAccessGuild` in
-`lib/server/auth.ts`, and `/api/playingGuildIds`) still needs the full `Admin`, that is all
+`lib/server/auth.ts`) still needs the full `Admin`, that is all
 eight flags. A web admin with only some of them, `Servers` included, sees the players of the
 servers their linked Discord account is in, like any other member.
+
+### Which player someone may open
+
+A server has one player per bot in voice: the main bot's and each helper's. The dashboard's
+Player and Tracks pages open the one in the voice channel the person is in
+(`lib/server/playerAccess.ts`, rules in `playerPlan.ts`):
+
+| Who | May open |
+| --- | --- |
+| A member of the server | the player in their voice channel |
+| A DJ (the `dj` or `moderation` flag), a role with the `players` flag, a server admin | every player in the server |
+| A web admin with all eight flags | every player everywhere |
+
+A `/dashboard` link follows the member it was made for. If that is not known (a link made before
+it was noted), it opens the main bot's player only.
+
+A player's id is its server's id, with `.<helper id>` after it for a helper's. Paths and stream
+topics take the id; `/api/song/edit` and `/api/schedule/*` take `guildId`, and `helperId` for a
+helper's. Anyone else is answered 403 `{ "error": "other-channel" }`.
+Roles are asked of Discord afresh, at most once a minute per person. A player's data also names
+the other bots playing in the server (`helpers`), but only in channels @everyone can view.
 
 ### Server settings
 
@@ -73,7 +94,8 @@ every server makes all of them run the every-server value; either lock stops eve
 a web admin from changing it, members' commands included.
 
 A server admin gives roles flags: one per chunk, plus `dj` (skip, stop and set the volume
-where the server keeps those to DJs) and `roles`, which lets the role change the role table
+where the server keeps those to DJs, and open every player), `players` (only open every
+player) and `roles`, which lets the role change the role table
 itself. This is done on the dashboard's Server settings page; there are no
 Discord commands for server settings.
 
@@ -125,8 +147,8 @@ Files from before are read as they are.
 | `/api/auth/discord/unlink` | POST | Session | Unlink Discord from the current account |
 
 ### Player & data (auth via Session or Anon)
-`/api/song/get/:guildId`, `/api/song/edit`, `/api/live`, `/api/search`, `/api/getVideoDetail`,
-`/api/getPlaylistDetail`, `/api/suggestions/:guildId`, `/api/playingGuildIds`, `/api/setting` (GET/POST).
+`/api/players`, `/api/song/get/:playerId`, `/api/song/edit`, `/api/live`, `/api/search`, `/api/getVideoDetail`,
+`/api/getPlaylistDetail`, `/api/suggestions/:playerId`, `/api/lyrics/:playerId`, `/api/playingGuildIds` (older dashboards), `/api/setting` (GET/POST).
 
 `/api/setting` reads and writes the signed-in person's own settings in `data/userSetting.json`,
 under their linked Discord id: the same store `/transcript`, `/voicefeedback` and

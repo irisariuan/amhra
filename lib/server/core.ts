@@ -1,5 +1,5 @@
 import bodyParser from "body-parser";
-import { nativeVoiceActive } from "../voice/native";
+import { keyOf, nativeVoiceActive } from "../voice/native";
 import { readFileSync } from "node:fs";
 import express, { type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -14,7 +14,6 @@ import {
 import type { CustomClient } from "../custom";
 import {
 	getLinkedDiscordId,
-	getPlayingGuildsForAccount,
 	resolveDiscordLogin,
 	unlinkDiscord,
 } from "../auth/discord";
@@ -47,7 +46,6 @@ import { readSetting, reloadSetting, writeJsonSync } from "../setting";
 import { applySettingPatch, unsetKeysFrom } from "../settingPatch";
 import { versionLabel } from "../version";
 import {
-	accountCanAccessGuild,
 	auth,
 	authenticate,
 	basicCheckBuilder,
@@ -75,7 +73,7 @@ import { applyPersonalPatch, fromAccountSetting, type PersonalPatch, personalRep
 import { replaceUserSetting, setUserSetting, userSetting } from "../userSetting";
 import { pinnedLanguage } from "../voice/voiceSetting";
 import { languageText } from "../language";
-import { getConnection } from "../voice/core";
+import { connectionAt, queueAt } from "../voice/core";
 import {
 	publicSchedules,
 	requestSchedule,
@@ -86,6 +84,7 @@ import { exitCleanly, supervised } from "../autoUpgrade";
 import { requestApply, requestRestart } from "../deploy";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
+import { checkPlayerMiddleware, playersFor, requestedPlayer } from "./playerAccess";
 import { LogQuerySchema } from "./logQuery";
 import { nudgePlayer, playerData, registerStream, servedEntry } from "./stream";
 import { registerPipelineRoutes } from "./pipelineRoutes";
@@ -391,7 +390,7 @@ export async function initServer(client: CustomClient) {
 		jsonParser,
 		auth(Permission.User),
 		basicCheckBuilder(["action", "guildId"]),
-		checkGuildMiddleware(client),
+		checkPlayerMiddleware(client),
 		async (req: Request, res: Response) => {
 			const parsed = SongEditRequestSchema.safeParse(req.body);
 			if (!parsed.success) {
@@ -407,7 +406,7 @@ export async function initServer(client: CustomClient) {
 				: undefined;
 			const result = await handleSongInterruption(client, parsed.data, who);
 			// Everyone watching sees it at once, not at the next look
-			nudgePlayer(parsed.data.guildId);
+			nudgePlayer(requestedPlayer(res));
 			// A moderation refusal says why, for the dashboard to show
 			if (typeof result !== "number") return res.status(result.status).json({ error: result.error });
 			return res.sendStatus(result);
@@ -421,16 +420,18 @@ export async function initServer(client: CustomClient) {
 		jsonParser,
 		auth(Permission.User),
 		basicCheckBuilder(["guildId", "url"]),
-		checkGuildMiddleware(client),
+		checkPlayerMiddleware(client),
 		async (req, res) => {
 			const parsed = ScheduleAddSchema.safeParse(req.body);
 			if (!parsed.success) return res.sendStatus(400);
-			const { guildId, url, at, queue } = parsed.data;
+			const { url, at, queue } = parsed.data;
+			const { guildId } = requestedPlayer(res);
 			// Only the sidecar plays more than one queue
 			if (queue !== undefined && queue !== 1 && !nativeVoiceActive()) return res.sendStatus(501);
-			const player = client.player.get(guildId);
+			const key = keyOf(requestedPlayer(res));
+			const player = queueAt(client, key);
 			// A schedule waits in the bot's voice seat, so there has to be one
-			if (!player || !getConnection(guildId)) return res.sendStatus(409);
+			if (!player || !connectionAt(key)) return res.sendStatus(409);
 			const account = getRequestAccount(res);
 			const dashboard = languageText(
 				"schedule_from_dashboard",
@@ -438,6 +439,7 @@ export async function initServer(client: CustomClient) {
 			);
 			const result = await requestSchedule({
 				guildId,
+				voiceKey: key,
 				url,
 				at: at ?? null,
 				channelId: player.channel?.id ?? null,
@@ -454,7 +456,7 @@ export async function initServer(client: CustomClient) {
 				return res.status(status).json({ error: result.error });
 			}
 			return res.json(
-				publicSchedules(guildId).find((e) => e.id === result.entry.id),
+				publicSchedules(key).find((e) => e.id === result.entry.id),
 			);
 		},
 	);
@@ -464,12 +466,16 @@ export async function initServer(client: CustomClient) {
 		jsonParser,
 		auth(Permission.User),
 		basicCheckBuilder(["guildId", "id", "action"]),
-		checkGuildMiddleware(client),
+		checkPlayerMiddleware(client),
 		async (req, res) => {
 			const parsed = ScheduleRespondSchema.safeParse(req.body);
 			if (!parsed.success) return res.sendStatus(400);
-			const { guildId, id, action } = parsed.data;
-			const player = client.player.get(guildId);
+			const { id, action } = parsed.data;
+			const { guildId } = requestedPlayer(res);
+			const key = keyOf(requestedPlayer(res));
+			// Another bot's schedule is not this player's to answer
+			if (!publicSchedules(key).some((e) => e.id === id)) return res.sendStatus(404);
+			const player = queueAt(client, key);
 			const account = getRequestAccount(res);
 			const dashboard = languageText(
 				"schedule_from_dashboard",
@@ -756,7 +762,7 @@ export async function initServer(client: CustomClient) {
 		},
 	);
 
-	// Each guild's last suggestions, and the songs they were made for
+	// Each player's last suggestions, and the songs they were made for
 	const SUGGESTION_CACHE_MS = 60_000;
 	const suggestionCache = new Map<
 		string,
@@ -765,32 +771,22 @@ export async function initServer(client: CustomClient) {
 
 	// Song suggestions for a guild's current/recent tracks (dashboard panel).
 	app.get(
-		"/api/suggestions/:guildId",
+		"/api/suggestions/:playerId",
 		auth(Permission.User),
-		async (req, res) => {
-			// Express 5 types every param as string | string[] for the sake of *splat
-			const guildId = req.params.guildId as string;
-			const account = getRequestAccount(res);
-			if (
-				!account ||
-				!(await accountCanAccessGuild(
-					client,
-					account,
-					guildId,
-				))
-			) {
-				return res.sendStatus(403);
-			}
+		checkPlayerMiddleware(client),
+		async (_req, res) => {
+			const ref = requestedPlayer(res);
+			const key = keyOf(ref);
 			// From what this server and the people listening have played,
 			// not only the song on now, so it works between songs too
 			// Each look costs several YouTube searches, and the dashboard asks
 			// every 30 s: reuse the last answer until the songs change
-			const player = client.player.get(guildId);
+			const player = queueAt(client, key);
 			const songs = JSON.stringify([
 				player?.nowPlaying?.url ?? null,
 				player?.queue.map((item) => item.url) ?? [],
 			]);
-			const cached = suggestionCache.get(guildId);
+			const cached = suggestionCache.get(key);
 			if (
 				cached &&
 				cached.songs === songs &&
@@ -798,8 +794,8 @@ export async function initServer(client: CustomClient) {
 			) {
 				return res.json({ content: cached.content });
 			}
-			const content = await getSuggestions(player, guildId);
-			suggestionCache.set(guildId, { songs, at: Date.now(), content });
+			const content = await getSuggestions(player, ref.guildId);
+			suggestionCache.set(key, { songs, at: Date.now(), content });
 			return res.json({ content });
 		},
 	);
@@ -809,16 +805,8 @@ export async function initServer(client: CustomClient) {
 	// from a fresh one. `?q=` replaces the automatic match with a search, for
 	// when the title was read wrong. Synced times already include the playing
 	// song's lyrics delay, which is echoed as `delayMs` for display.
-	app.get("/api/lyrics/:guildId", auth(Permission.User), async (req, res) => {
-		const guildId = req.params.guildId as string;
-		const account = getRequestAccount(res);
-		if (
-			!account ||
-			!(await accountCanAccessGuild(client, account, guildId))
-		) {
-			return res.sendStatus(403);
-		}
-		const player = client.player.get(guildId);
+	app.get("/api/lyrics/:playerId", auth(Permission.User), checkPlayerMiddleware(client), async (req, res) => {
+		const player = queueAt(client, keyOf(requestedPlayer(res)));
 		const track = player?.isPlaying ? player.nowPlaying : null;
 		const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
 		if (!track && !query) return res.json({ link: null, content: null });
@@ -848,19 +836,12 @@ export async function initServer(client: CustomClient) {
 	// track, so a nudge sent just as the song changed lands on nothing rather
 	// than on the next song.
 	app.post(
-		"/api/lyrics/:guildId/delay",
+		"/api/lyrics/:playerId/delay",
 		jsonParser,
 		auth(Permission.User),
+		checkPlayerMiddleware(client),
 		basicCheckBuilder(["link", "delayMs"]),
 		async (req, res) => {
-			const guildId = req.params.guildId as string;
-			const account = getRequestAccount(res);
-			if (
-				!account ||
-				!(await accountCanAccessGuild(client, account, guildId))
-			) {
-				return res.sendStatus(403);
-			}
 			const { link, delayMs } = req.body;
 			if (
 				delayMs !== null &&
@@ -868,7 +849,7 @@ export async function initServer(client: CustomClient) {
 			) {
 				return res.sendStatus(400);
 			}
-			const player = client.player.get(guildId);
+			const player = queueAt(client, keyOf(requestedPlayer(res)));
 			const track = player?.isPlaying ? player.nowPlaying : null;
 			if (!track || track.url !== link) return res.sendStatus(409);
 			return res.json({
@@ -889,41 +870,32 @@ export async function initServer(client: CustomClient) {
 		},
 	);
 
-	app.get(
-		"/api/playingGuildIds",
-		auth(Permission.User),
-		async (_req, res) => {
-			const account = getRequestAccount(res);
-			if (!account) return res.sendStatus(401);
-			if (hasPermission(account, Permission.Admin)) {
-				const content = await Promise.all(
-					Array.from(client.player.keys()).map(async (id) => ({
-						id,
-						name:
-								(await client.guilds.fetch(id).catch(() => null))?.name ??
-								null,
-					})),
-				);
-				return res.json({ content });
-			}
-			if (account.type === "anonymous") {
-				const content = await Promise.all(
-					account.guildScope
-						.filter((id) => client.player.has(id))
-						.map(async (id) => ({
-							id,
-							name:
-								(await client.guilds.fetch(id).catch(() => null))?.name ??
-								null,
-						})),
-				);
-				return res.json({ content });
-			}
-			return res.json({
-				content: await getPlayingGuildsForAccount(account.id),
-			});
-		},
-	);
+	// The players an account may open: the one in their voice channel first,
+	// and the others for those with the right to (playerAccess.ts)
+	const listPlayers = async (res: Response) => {
+		const account = getRequestAccount(res);
+		if (!account) return void res.sendStatus(401);
+		try {
+			return await playersFor(client, account);
+		} catch (error) {
+			// Not an empty list: the page would say they are not in voice
+			log.warn("Could not list the players someone may open", { error });
+			res.sendStatus(502);
+		}
+	};
+	app.get("/api/players", auth(Permission.User), async (_req, res) => {
+		const players = await listPlayers(res);
+		if (players) res.json(players);
+	});
+
+	// The same for dashboards from before helpers had a page: the main bot's only
+	app.get("/api/playingGuildIds", auth(Permission.User), async (_req, res) => {
+		const players = await listPlayers(res);
+		if (!players) return;
+		res.json({
+			content: players.content.filter((player) => !player.helperId).map(({ guildId, guildName }) => ({ id: guildId, name: guildName })),
+		});
+	});
 
 	app.get(
 		"/api/guildIds/all",
@@ -937,24 +909,8 @@ export async function initServer(client: CustomClient) {
 		},
 	);
 
-	app.get(
-		"/api/song/get/:guildId",
-		auth(Permission.User),
-		async (req, res) => {
-				const guildId = req.params.guildId as string;
-			const account = getRequestAccount(res);
-			if (
-				!account ||
-				!(await accountCanAccessGuild(
-					client,
-					account,
-					guildId,
-				))
-			) {
-				return res.sendStatus(403);
-			}
-			return res.json(playerData(client, guildId));
-		},
+	app.get("/api/song/get/:playerId", auth(Permission.User), checkPlayerMiddleware(client), (_req, res) =>
+		res.json(playerData(client, requestedPlayer(res))),
 	);
 
 	// ---- Privacy: what the bot keeps about the linked Discord user ----

@@ -1,12 +1,14 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { LOG_KEEP_DAYS } from "../privacyPlan";
-import { type LogArea, type LogEntry, type LogLevel, logFileOf, parseLogFile } from "./entry";
+import { type LogArea, type LogEntry, type LogLevel, logFileOf, parseLogLines } from "./entry";
 import { flushLog, logDir, recentLog } from "./logger";
 
 const DAY_MS = 24 * 60 * 60_000;
 /** A search that finds little stops here and says where to go on, so none holds the bot up for long. */
 const MAX_MS = 1500;
+/** Lines of a file gone through before everything else gets its turn. */
+const LINES_AT_ONCE = 1000;
 
 export interface LogQuery {
 	/** Only lines older than the one with this id */
@@ -36,60 +38,94 @@ export function logMatches(entry: LogEntry, query: Omit<LogQuery, "limit" | "bef
 	return query.words.every((word) => text.includes(word));
 }
 
+/** What a search found. `next` goes in `before` for the lines after these; null once there are no more. */
+export interface LogPart {
+	/** Newest first */
+	entries: LogEntry[];
+	next: number | null;
+	/** About where the log begins, as an id, to tell how far that is */
+	oldest: number | null;
+}
+
+/** Lets everything else that waits have its turn. */
+const giveWay = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+let lastRead: Promise<unknown> = Promise.resolve();
+/**
+ * One search at a time reads the files. Several at once would always have one
+ * more file ready to go through, and nothing else would get its turn: music is
+ * sent from this same process.
+ */
+function inTurn<T>(read: () => Promise<T>): Promise<T> {
+	const mine = lastRead.then(read);
+	lastRead = mine.catch(() => {});
+	return mine;
+}
+
 /**
  * Lines of the log, newest first: from memory, and past that from the files of
- * the last 30 days, a day at a time and only as far back as it takes. `next`
- * goes in `before` for the ones after these; null once there are no more.
- * `oldest` is about where the log begins, as an id, to tell how far that is.
+ * the last 30 days, a day at a time and only as far back as it takes.
  */
 export async function searchLog(
 	query: LogQuery,
 	{ signal, now = Date.now(), maxMs = MAX_MS }: { signal?: AbortSignal; now?: number; maxMs?: number } = {},
-): Promise<{ entries: LogEntry[]; next: number | null; oldest: number | null }> {
-	const found: LogEntry[] = [];
-	const before = query.before ?? Number.POSITIVE_INFINITY;
-	/** Takes them in, newest first; true once there are enough */
-	const take = (lines: readonly LogEntry[], until: number) => {
-		for (let i = lines.length - 1; i >= 0; i--) {
-			const line = lines[i];
-			if (line.id >= until || !logMatches(line, query)) continue;
-			found.push(line);
-			if (found.length >= query.limit) return true;
-		}
-		return false;
-	};
-
+): Promise<LogPart> {
 	const dir = logDir();
 	const from = now - LOG_KEEP_DAYS * DAY_MS;
+	// Not those of days to come, from when the clock was wrong
 	const files = (dir ? await readdir(dir).catch(() => [] as string[]) : [])
-		.filter((name) => /^\d{4}-\d\d-\d\d\.jsonl$/.test(name) && name >= logFileOf(from))
+		.filter((name) => /^\d{4}-\d\d-\d\d\.jsonl$/.test(name) && name >= logFileOf(from) && name <= logFileOf(now))
 		.sort()
 		.reverse();
-	// An id is the time in microseconds, or a little over
-	const idOf = (file: string) => Math.max(Date.parse(file.slice(0, 10)), from) * 1000;
 
 	const memory = recentLog();
 	const inMemory = memory[0]?.id ?? Number.POSITIVE_INFINITY;
-	const lastFile = files.at(-1);
-	const oldest = lastFile ? Math.min(idOf(lastFile), inMemory) : (memory[0]?.id ?? null);
-	const enough = () => ({ entries: found, next: found[found.length - 1].id, oldest });
-	if (take(memory, before)) return enough();
+	const firstFile = files.at(-1);
+	// An id is the time in microseconds, or a little over
+	const firstDay = firstFile ? Math.max(Date.parse(firstFile.slice(0, 10)), from) * 1000 : Number.POSITIVE_INFINITY;
+	const oldest = Math.min(firstDay, inMemory);
+	const part = (entries: LogEntry[], next: number | null): LogPart => ({ entries, next, oldest: Number.isFinite(oldest) ? oldest : null });
 
-	if (!dir) return { entries: found, next: null, oldest };
-	await flushLog();
-	const until = Math.min(before, inMemory);
-	const newestFile = Number.isFinite(until) ? logFileOf((until - 1) / 1000) : "9";
-	const names = files.filter((name) => name <= newestFile);
-	const began = performance.now();
-	for (const [i, name] of names.entries()) {
-		if (signal?.aborted) break;
-		const lines = parseLogFile(await readFile(join(dir, name), "utf8").catch(() => ""));
-		if (take(lines.filter((line) => line.time >= from), until)) return enough();
-		if (i < names.length - 1 && performance.now() - began > maxMs) {
-			return { entries: found, next: Date.parse(name.slice(0, 10)) * 1000, oldest };
-		}
+	const before = query.before ?? Number.POSITIVE_INFINITY;
+	const found: LogEntry[] = [];
+	for (let i = memory.length - 1; i >= 0; i--) {
+		if (memory[i].id >= before || !logMatches(memory[i], query)) continue;
+		found.push(memory[i]);
+		if (found.length >= query.limit) return part(found, memory[i].id);
 	}
-	return { entries: found, next: null, oldest };
+	if (!dir) return part(found, null);
+
+	return inTurn(async () => {
+		if (signal?.aborted) return part(found, null);
+		await flushLog();
+		const until = Math.min(before, inMemory);
+		const newest = Number.isFinite(until) ? logFileOf((until - 1) / 1000) : "9";
+		const began = performance.now();
+		// The furthest back it has looked
+		let reached = until;
+		for (const name of files) {
+			if (name > newest) continue;
+			// A part that got no further than the last one would never end
+			if (reached < until && performance.now() - began > maxMs) return part(found, reached);
+			const matching = new Map<number, LogEntry>();
+			const lines = (await readFile(join(dir, name), "utf8").catch(() => "")).split("\n");
+			for (let i = 0; i < lines.length; i += LINES_AT_ONCE) {
+				await giveWay();
+				if (signal?.aborted) return part(found, null);
+				for (const [id, line] of parseLogLines(lines.slice(i, i + LINES_AT_ONCE))) {
+					if (id >= until || line.time < from) continue;
+					reached = Math.min(reached, id);
+					// The last one of an id holds: it was counted up
+					if (logMatches(line, query)) matching.set(id, line);
+				}
+			}
+			for (const line of [...matching.values()].sort((a, b) => b.id - a.id)) {
+				found.push(line);
+				if (found.length >= query.limit) return part(found, line.id);
+			}
+		}
+		return part(found, null);
+	});
 }
 
 /** How many lines are in memory, and how many warnings and errors they stand for. */

@@ -88,6 +88,32 @@ describe("searchLog", () => {
 		}
 		expect(parts).toEqual([[], [], ["day 3"]]);
 	});
+	test("leaves room for other work while many search at once", async () => {
+		for (const ago of [1, 2, 3, 4]) day(ago, Array.from({ length: 3000 }, (_, i) => `line ${i}`));
+		let turns = 0;
+		let going = true;
+		const count = () => {
+			turns++;
+			if (going) setImmediate(count);
+		};
+		setImmediate(count);
+		const all = await Promise.all(Array.from({ length: 5 }, () => searchLog({ limit: 5, words: ["nowhere"] })));
+		going = false;
+		expect(all.every((part) => part.entries.length === 0 && part.next === null)).toBe(true);
+		// Once for each thousand lines of each search, at the least
+		expect(turns).toBeGreaterThanOrEqual(5 * 4 * 3);
+	});
+	test("stops for a page that is gone", async () => {
+		day(1, ["here"]);
+		expect((await searchLog({ limit: 5 }, { signal: AbortSignal.abort() })).entries).toEqual([]);
+		expect(await said({ limit: 5 })).toEqual(["here"]);
+	});
+	test("passes over a file from when the clock was ahead", async () => {
+		day(-300, ["from the future"]);
+		day(1, ["a", "b"]);
+		expect(await said({ limit: 1 })).toEqual(["b"]);
+		expect(await said({ limit: 5 })).toEqual(["b", "a"]);
+	});
 	test("says about where the log begins", async () => {
 		day(6, ["first"]);
 		day(1, ["last"]);
