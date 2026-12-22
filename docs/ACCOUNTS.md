@@ -35,7 +35,7 @@ keep exactly what they had and nothing is migrated.
 | `Logs` | 32 | `/api/log` |
 | `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/api/admin/helpers` (helper bots) |
 | `ManageAdmins` | 128 | `/api/admin/accounts`: give and take these flags on other accounts |
-| `BotProfile` | 256 | `/api/admin/botProfile`: the main bot's and helpers' status, activity, name, avatar and banner |
+| `BotProfile` | 256 | `/api/admin/botProfile`: the main bot's and helpers' status, activity, name, avatar, banner and description |
 | `AiReview` | 512 | `/api/servers/:id/ai-review`: let a server (or every server) use AI song review, and set the every-server review rules |
 | `Tickets` | 1024 | `/api/admin/tickets`: read and answer everyone's help tickets |
 
