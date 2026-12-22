@@ -50,7 +50,8 @@ It starts the bot and starts it again whenever it exits. Around that it:
    `data/`, `.env`, the cache and models stay where they are. A tracked file
    edited on the host that the release changes too (often `bun.lock`) is put
    in a git stash first, and the deploy history says so; `git stash pop`
-   brings the edit back.
+   brings the edit back. Wait for the two minutes below before that: a rollback
+   refuses while such a file is edited.
 3. **Rolls back** if the new version exits on its own twice within two minutes
    of starting: the old commit and build go back, and the release is marked
    failed so it is not tried again. The next release gets a fresh try.

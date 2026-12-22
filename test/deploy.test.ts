@@ -504,6 +504,64 @@ describe("swapping a release in and out", () => {
 		expect(readDeployHistory()[0]).toMatchObject({ kind: "apply-failed", detail: expect.stringContaining("lock") });
 	});
 
+	test("an edit comes back when something else is in the release's way", async () => {
+		// The release adds a file where the host has a directory: git refuses
+		// the merge, and refuses to undo it for the same reason.
+		const third = commit(origin, "notes", "from the release");
+		git(staging, "fetch", "-q", "origin");
+		git(staging, "checkout", "-q", "--detach", third);
+		writeDeployState({
+			applied: { sha: first, appliedAt: "" },
+			pending: { sha: third, subject: "three", builtAt: "" },
+		});
+		mkdirSync(join(live, "notes"));
+		writeFileSync(join(live, "notes/mine.txt"), "mine");
+		writeFileSync(join(live, "code.ts"), "edited here");
+		expect(await applyPending(live)).toBeNull();
+		expect(read(join(live, "code.ts"))).toBe("edited here");
+		expect(read(join(live, "notes/mine.txt"))).toBe("mine");
+		expect(git(live, "stash", "list")).toBe("");
+		expect(readDeployHistory()[0].detail).toContain("git merge failed");
+	});
+
+	test("an edit comes back when another file is staged, and an older stash stays", async () => {
+		writeFileSync(join(live, "code.ts"), "older");
+		git(live, "stash", "push", "-q", "-m", "someone's own");
+		writeFileSync(join(live, "code.ts"), "edited here");
+		writeFileSync(join(live, ".gitignore"), "dist\nnode_modules\nrust/target\nmine\n");
+		git(live, "add", ".gitignore");
+		writeFileSync(join(live, ".git/refs/heads/main.lock"), "");
+		expect(await applyPending(live)).toBeNull();
+		expect(read(join(live, "code.ts"))).toBe("edited here");
+		expect(read(join(live, ".gitignore"))).toContain("mine");
+		expect(git(live, "stash", "list")).toContain("someone's own");
+		expect(git(live, "stash", "list").split("\n")).toHaveLength(1);
+	});
+
+	test("a file removed with git rm does not keep the release out", async () => {
+		git(live, "rm", "-q", "code.ts");
+		expect(await applyPending(live)).toBe(second);
+		expect(read(join(live, "code.ts"))).toBe("two");
+	});
+
+	test("an ignored file the release brings its own of is put aside, not written over", async () => {
+		const third = commit(origin, " odd [name]*.txt", "from the release");
+		git(staging, "fetch", "-q", "origin");
+		git(staging, "checkout", "-q", "--detach", third);
+		writeDeployState({
+			applied: { sha: first, appliedAt: "" },
+			pending: { sha: third, subject: "three", builtAt: "" },
+		});
+		writeFileSync(join(live, ".git/info/exclude"), "*.txt\n");
+		writeFileSync(join(live, " odd [name]*.txt"), "mine");
+		writeFileSync(join(live, "other.txt"), "keep");
+		expect(await applyPending(live)).toBe(third);
+		expect(read(join(live, " odd [name]*.txt"))).toBe("from the release");
+		expect(read(join(live, "other.txt"))).toBe("keep");
+		expect(existsSync(join(live, "node_modules/mod.js"))).toBe(true);
+		expect(git(live, "show", "stash@{0}^3: odd [name]*.txt")).toBe("mine");
+	});
+
 	test("refuses to move a live checkout that has commits of its own", async () => {
 		commit(live, "local.ts", "mine");
 		expect(await applyPending(live)).toBeNull();
