@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { type Setting, upToDate } from "../lib/setting";
 import { applySettingPatch, unsetKeysFrom } from "../lib/settingPatch";
 
 /**
@@ -54,5 +55,12 @@ describe("unsetKeysFrom", () => {
 	test("rejects anything else", () => {
 		expect(unsetKeysFrom({ $unset: "SEEK" })).toBeNull();
 		expect(unsetKeysFrom({ $unset: [1] })).toBeNull();
+	});
+});
+
+describe("upToDate", () => {
+	test("drops settings that were removed, and keeps everything else", () => {
+		const saved = { CLIENT_ID: "1", PREFIX: "!", MESSAGE_LOGGING: true, VOICE_LOGGING: false, PRELOAD: [], LEGACY: 3 };
+		expect(upToDate(saved as Partial<Setting>)).toEqual({ CLIENT_ID: "1", LEGACY: 3 } as Partial<Setting>);
 	});
 });
