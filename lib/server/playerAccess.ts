@@ -8,10 +8,12 @@ import { hasPermission, Permission } from "../db/account";
 import { runningFleet } from "../fleet/fleet";
 import { helperPlayers } from "../fleet/players";
 import { logger } from "../log/logger";
+import { memberBlockFor } from "../memberBlock";
 import { Memo } from "../memo";
 import { memberActor } from "../serverAccess";
 import { opensAnyPlayer } from "../serverSettingPlan";
 import { connectionByKey, guildOfKey, helperKey, helperOfKey, keyOf } from "../voice/native";
+import { botIn, takesBot } from "../voice/bringBot";
 import { accountCanAccessGuild, getRequestAccount } from "./auth";
 import { mayOpen, parsePlayerId, type PlayerAccess, playerId, type PlayerRef } from "./playerPlan";
 
@@ -24,7 +26,7 @@ const log = logger("dashboard");
  */
 
 /** The Discord user behind an account: linked to it, or whom a /dashboard link was made for. */
-async function discordIdOf(account: Account): Promise<string | null> {
+export async function discordIdOf(account: Account): Promise<string | null> {
 	return account.type === "web" ? getLinkedDiscordId(account.id) : linkOwner(account.id);
 }
 
@@ -46,7 +48,7 @@ function voiceChannelIn(client: CustomClient, guildId: string, discordId: string
 const freshMembers = new Memo<string, GuildMember | null>(60_000, 1000);
 
 /** Someone as a member of a server, null when they are not one. Throws when Discord can't say. */
-function memberNow(client: CustomClient, guildId: string, discordId: string) {
+export function memberNow(client: CustomClient, guildId: string, discordId: string) {
 	return freshMembers.get(`${guildId}/${discordId}`, async () => {
 		const guild = client.guilds.cache.get(guildId);
 		if (!guild) return null;
@@ -61,7 +63,7 @@ function memberNow(client: CustomClient, guildId: string, discordId: string) {
 }
 
 /** What a Discord user, known to be let into the server's players, may open there. */
-async function accessOf(
+export async function accessOf(
 	client: CustomClient,
 	account: Account,
 	discordId: string | null,
@@ -100,20 +102,20 @@ export interface PlayerView {
 	nowPlaying: string | null;
 }
 
+/** Which servers an account is let into at all: every one, or those they are in or were linked to. Throws when Discord can't say. */
+export async function reachOf(account: Account, discordId: string | null): Promise<(guildId: string) => boolean> {
+	if (hasPermission(account, Permission.Admin)) return () => true;
+	if (account.type === "anonymous") return (guildId) => account.guildScope.includes(guildId);
+	const guilds = discordId ? await getLinkedUserGuilds(account.id) : [];
+	if (!guilds) throw new Error("Discord did not say which servers they are in");
+	const allowed = new Set(guilds.map((guild) => guild.id));
+	return (guildId) => allowed.has(guildId);
+}
+
 /** Every player an account may open, theirs first, and the voice channel they are in. Throws when Discord can't say. */
 export async function playersFor(client: CustomClient, account: Account) {
 	const discordId = await discordIdOf(account);
-	const everywhere = hasPermission(account, Permission.Admin);
-	let allowed: Set<string> | null = null;
-	if (!everywhere) {
-		if (account.type === "anonymous") allowed = new Set(account.guildScope);
-		else {
-			const guilds = discordId ? await getLinkedUserGuilds(account.id) : [];
-			if (!guilds) throw new Error("Discord did not say which servers they are in");
-			allowed = new Set(guilds.map((guild) => guild.id));
-		}
-	}
-	const reach = (guildId: string) => !allowed || allowed.has(guildId);
+	const reach = await reachOf(account, discordId);
 
 	const bots = new Map((runningFleet()?.status() ?? []).map((bot) => [bot.id, bot]));
 	const refs: PlayerRef[] = [
@@ -163,6 +165,7 @@ export async function playersFor(client: CustomClient, account: Account) {
 				.map((guild) => ({ guild, channelId: voiceChannelIn(client, guild.id, discordId) }))
 				.find((at) => at.channelId)
 		: undefined;
+	const seatChannel = seat?.guild.channels.cache.get(seat.channelId!);
 	return {
 		content,
 		/** Whose voice channel to look for is known */
@@ -170,7 +173,15 @@ export async function playersFor(client: CustomClient, account: Account) {
 		voice: seat
 			? {
 					guildName: seat.guild.name,
-					channelName: seat.guild.channels.cache.get(seat.channelId!)?.name ?? null,
+					channelName: seatChannel?.name ?? null,
+					guildId: seat.guild.id,
+					channelId: seat.channelId!,
+					/** A bot can be sent there from the page (joinRoutes.ts) */
+					canJoin:
+						!!seatChannel &&
+						takesBot(seatChannel) &&
+						!botIn(seat.guild.id, seatChannel.id) &&
+						(hasPermission(account, Permission.Admin) || !memberBlockFor(seat.guild.id, discordId!)),
 				}
 			: null,
 	};

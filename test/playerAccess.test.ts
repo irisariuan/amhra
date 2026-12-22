@@ -201,7 +201,7 @@ describe("the list", () => {
 		expect(await playersFor(client, visitor("m1"))).toEqual({
 			content: [],
 			linked: true,
-			voice: { guildName: "Here", channelName: "Empty" },
+			voice: { guildName: "Here", channelName: "Empty", guildId: G, channelId: EMPTY, canJoin: false },
 		});
 	});
 });

@@ -84,6 +84,7 @@ import { exitCleanly, supervised } from "../autoUpgrade";
 import { requestApply, requestRestart } from "../deploy";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
+import { registerJoinRoutes } from "./joinRoutes";
 import { checkPlayerMiddleware, playersFor, requestedPlayer } from "./playerAccess";
 import { LogQuerySchema } from "./logQuery";
 import { nudgePlayer, playerData, registerStream, servedEntry } from "./stream";
@@ -521,6 +522,7 @@ export async function initServer(client: CustomClient) {
 		}
 	});
 
+	registerJoinRoutes(app, client);
 	registerStream(app, client);
 	registerPipelineRoutes(app);
 	registerServerRoutes(app, client);

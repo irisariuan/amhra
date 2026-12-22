@@ -43,3 +43,12 @@ export function mayOpen(access: PlayerAccess | null, ref: PlayerRef, channelId: 
 	if (access.any || (access.main && !ref.helperId)) return true;
 	return channelId !== null && channelId === access.channelId;
 }
+
+/**
+ * Whether someone may send a bot to this voice channel: to the one they are
+ * in, and with the right to open every player, to any they may join themselves.
+ */
+export function mayBring(access: PlayerAccess | null, channelId: string, mayEnter: boolean): boolean {
+	if (!access) return false;
+	return access.channelId === channelId || (access.any && mayEnter);
+}
