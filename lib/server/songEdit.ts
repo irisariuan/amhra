@@ -287,6 +287,7 @@ async function editSong(
 				const upcoming = await findUpcoming(data.detail.url);
 				if (upcoming) {
 					// It would cut in on what plays then, as any scheduled song
+					if (who.off("schedule")) return refused(403, "command-off");
 					if (djOnly) return refused(403, "dj-only");
 					const result = await requestSchedule({
 						guildId,

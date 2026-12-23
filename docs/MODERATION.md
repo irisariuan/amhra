@@ -70,6 +70,9 @@ A new command must be put in a group (a test checks it); it is then off wherever
   player, by the command that does the same (`commandsFor` in `lib/server/songEdit.ts`), which
   answers 403 `command-off`. Accounts with the full `Admin` are not held on the dashboard's player.
 - `/privacy` and `/version` cannot be turned off.
+- On the dashboard, queue 2 and up belong to `/mix`: with it off they cannot be changed there, though
+  `/skip queue:2` and the like still work in Discord.
+- With `/schedule` off, a link to a premiere cannot be added either, where the bot would schedule it.
 
 ## Blocking a member (`lib/memberBlock.ts`)
 

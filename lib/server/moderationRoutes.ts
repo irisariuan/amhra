@@ -7,6 +7,7 @@ import type { CustomClient } from "../custom";
 import { hasPermission, Permission } from "../db/account";
 import { GLOBAL_SERVER_ID } from "../guildSetting";
 import { addBlock, levelBlocks, memberBlockFor, removeBlock } from "../memberBlock";
+import { memberNowOrLast } from "../memberNow";
 import { logger } from "../log/logger";
 import { COMMAND_GROUP_KEYS, COMMAND_GROUPS, commandsIn, mayTurnOff } from "../commandOffPlan";
 import { commandOff, memberIsDj } from "../moderation";
@@ -87,8 +88,7 @@ export async function dashboardMember(
 	// Nobody known is still held to what is off for everyone
 	const off = (member: GuildMember | null) => (command: string) => !!commandOff(guildId, discordId, command, member);
 	if (!discordId) return { discordId: null, dj: false, blocked: false, off: off(null), author };
-	const guild = client.guilds.cache.get(guildId);
-	const member = guild ? await guild.members.fetch(discordId).catch(() => null) : null;
+	const member = await memberNowOrLast(client, guildId, discordId);
 	return {
 		discordId,
 		dj: memberIsDj(member),
@@ -119,8 +119,11 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 		const account = getRequestAccount(res);
 		if (!mayTouch(actor, checked)) return res.status(403).json({ error: "whole-bot" });
 		// A new block takes the old one's place, which has to be theirs to take
-		const old = levelBlocks(storeId(id)).find((block) => block.userId === checked.userId);
-		if (old && !mayTouch(actor, old)) return res.status(403).json({ error: "whole-bot" });
+		const mayReplace = () => {
+			const old = levelBlocks(storeId(id)).find((block) => block.userId === checked.userId);
+			return !old || mayTouch(actor, old);
+		};
+		if (!mayReplace()) return res.status(403).json({ error: "whole-bot" });
 		if (checked.userId === client.user?.id) return res.status(400).json({ error: "bad-user" });
 		try {
 			const user = await client.users.fetch(checked.userId).catch(() => null);
@@ -136,6 +139,8 @@ export function registerModerationRoutes(app: Express, client: CustomClient) {
 					return res.status(400).json({ error: "exempt" });
 				}
 			}
+			// Asked again: one may have been made while Discord was answering
+			if (!mayReplace()) return res.status(403).json({ error: "whole-bot" });
 			const block = addBlock(storeId(id), checked, { by: byName(account), name: user?.username ?? null });
 			if (!block) return res.status(409).json({ error: "full" });
 			const from = block.commands ? ` from ${commandsIn(block.commands).join(", ")}` : "";

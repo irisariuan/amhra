@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -32,7 +32,7 @@ import type { SongEditRequest } from "../lib/server/schema";
 const hadUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL ||= "postgresql://test:test@localhost:5432/test";
 const { commandsFor, handleSongInterruption } = await import("../lib/server/songEdit");
-const { registerModerationRoutes } = await import("../lib/server/moderationRoutes");
+const { dashboardMember, registerModerationRoutes } = await import("../lib/server/moderationRoutes");
 const { registerCommandOffRoutes } = await import("../lib/server/commandOffRoutes");
 const { Permission } = await import("../lib/db/permission");
 const express = (await import("express")).default;
@@ -182,6 +182,22 @@ describe("using a command", () => {
 		expect(said).toHaveLength(1);
 		expect(mayPress("skip", Language.English)(press(ANN))).toBe(true);
 		expect(said).toHaveLength(1);
+		// Blocked from the whole bot is no less
+		block(G, BOB);
+		expect(mayPress("skip", Language.English)(press(BOB))).toBe(false);
+	});
+});
+
+describe("a broken file", () => {
+	test("turns nothing off, and is not written over", () => {
+		for (const [n, text] of ['{ "x": ', "null", JSON.stringify({ [G]: { everyone: { skip: true } } })].entries()) {
+			const path = join(dir, `broken-${n}.json`);
+			writeFileSync(path, text);
+			useCommandsOffFile(path);
+			expect(commandRefusal(G, BOB, "skip", Language.English, null, member(BOB))).toBeNull();
+			expect(() => setOff(G, { kind: "everyone" }, ["play"])).toThrow();
+			expect(readFileSync(path, "utf8")).toBe(text);
+		}
 	});
 });
 
@@ -229,6 +245,19 @@ describe("the dashboard's player", () => {
 		expect(commandsFor(ask(SongEditType.MoveMixSong, { from: { track: null }, to: { track: "1" } }))).toEqual([]);
 		expect(commandsFor(ask(SongEditType.MoveMixSong, { from: { track: "1" }, to: { track: "new" } }))).toEqual(["mix"]);
 		expect(commandsFor(ask(SongEditType.SetCrossfade, {}))).toEqual([]);
+	});
+	test("goes by the roles Discord has now, or the last known ones when it can't say", async () => {
+		setOff(G, { kind: "role", id: DJ }, ["skip"]);
+		const at = async (id: string, now: () => Promise<GuildMember>) => {
+			linked = id;
+			const members = { cache: new Map([[id, member(id)]]), fetch: now };
+			const client = { guilds: { cache: new Map([[G, { members }]]) } } as unknown as CustomClient;
+			return dashboardMember(client, { id: "web", type: "web", permission: Permission.User } as never, G);
+		};
+		const fresh = await at("400000000000000081", async () => member("400000000000000081", [DJ]));
+		expect([fresh.off("skip"), fresh.off("play")]).toEqual([true, false]);
+		const down = await at("400000000000000082", () => Promise.reject(new Error("down")));
+		expect(down.off("skip")).toBe(false);
 	});
 	test("knows a command for every action but the crossfade and the whole queue", () => {
 		const detail = { track: "2", from: { track: "2" }, to: { track: "2" }, volume: 1 };
@@ -312,8 +341,10 @@ describe("the routes", () => {
 		expect(body.roles).toEqual({ [DJ]: ["group:playback"] });
 		expect(body.groups[0]).toEqual({ id: "adding", commands: [...COMMAND_GROUPS.adding] });
 		await post({ kind: "role", id: DJ }, []);
-		expect(readModLog(G)[0]).toMatchObject({ kind: "commands_on", by: "Ann", detail: "@DJ" });
-		expect(readModLog(G)[1]!.detail).toStartWith("@DJ: /pause /resume /skip");
+		for (const [at, kind] of ["commands_on", "commands_off"].entries()) {
+			expect(readModLog(G)[at]).toMatchObject({ kind, by: "Ann" });
+			expect(readModLog(G)[at]!.detail).toStartWith("@DJ: /pause /resume /skip");
+		}
 		expect(offLevel(G)).toEqual({});
 	});
 	test("are closed to someone without the right", async () => {

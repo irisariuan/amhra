@@ -96,15 +96,16 @@ export function commandOffText({ scope, block }: CommandOff, command: string, la
 
 /**
  * Whether someone pressing a button may do what a command does. When it is
- * turned off for them they are told so, and the button waits for others: made
- * to be a component collector's `filter`.
+ * turned off for them, or they are blocked from the bot, they are told so, and
+ * the button waits for others: made to be a component collector's `filter`.
  */
 export function mayPress(command: string, language: Language) {
 	return (press: MessageComponentInteraction) => {
-		const off = commandOff(press.guildId, press.user.id, command, guildMemberOf(press.guild, press.user));
-		if (!off) return true;
+		// No channel: the music channels are for commands, not for buttons already there
+		const refusal = commandRefusal(press.guildId, press.user.id, command, language, null, guildMemberOf(press.guild, press.user));
+		if (!refusal) return true;
 		void press
-			.reply({ content: commandOffText(off, command, language), flags: MessageFlags.Ephemeral })
+			.reply({ content: refusal, flags: MessageFlags.Ephemeral })
 			.catch(() => {});
 		return false;
 	};

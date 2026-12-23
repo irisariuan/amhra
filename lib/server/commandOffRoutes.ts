@@ -86,19 +86,23 @@ export function registerCommandOffRoutes(app: Express, client: CustomClient) {
 			// Turning back on is always let through, to clear out an old choice
 			if (off.length && target.kind === "role" && exemptRole(guild, id, target.id)) return res.status(400).json({ error: "exempt" });
 			const level = storeId(id);
-			const before = commandsIn(offOf(offLevel(level), target)).join();
+			const before = commandsIn(offOf(offLevel(level), target));
 			if (!setOff(level, target, off)) return res.status(409).json({ error: "full" });
 			const now = commandsIn(off);
-			if (now.join() !== before) {
+			const turnedOff = now.filter((command) => !before.includes(command));
+			const turnedOn = before.filter((command) => !now.includes(command));
+			if (turnedOff.length || turnedOn.length) {
 				const account = getRequestAccount(res);
 				const role = target.kind === "role" ? (guild?.roles.cache.get(target.id)?.name ?? target.id) : "everyone";
 				log.info(`Commands off for @${role}${everywhere(id)}: ${now.join(", ") || "none"}, by account ${account?.id}`, { guild: id });
 				if (id !== "global") {
-					const list = now.map((command) => `/${command}`).join(" ");
-					modLog(id, now.length ? "commands_off" : "commands_on", {
-						...accountAuthor(account),
-						detail: list ? `@${role}: ${list}` : `@${role}`,
-					});
+					const note = (kind: "commands_off" | "commands_on", commands: string[]) => {
+						if (!commands.length) return;
+						const list = commands.map((command) => `/${command}`).join(" ");
+						modLog(id, kind, { ...accountAuthor(account), detail: `@${role}: ${list}` });
+					};
+					note("commands_off", turnedOff);
+					note("commands_on", turnedOn);
 				}
 			}
 			return res.json(commandsView(id));

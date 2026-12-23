@@ -1,5 +1,6 @@
 import { loadingEmoji } from "../loadingEmoji";
 import { memberBlockFor } from "../memberBlock";
+import { memberNowOrLast } from "../memberNow";
 import { commandRefusal, logBlockRefused } from "../moderation";
 import { serverValue } from "../serverSetting";
 import {
@@ -323,7 +324,7 @@ async function speaker(client: CustomClient, guildId: string, userId: string) {
 	if (readSetting().BANNED_IDS?.includes(userId)) return passOver("banned");
 	const guild = client.guilds.cache.get(guildId);
 	if (!guild) return passOver("guild not cached");
-	const member = await guild.members.fetch(userId).catch(() => null);
+	const member = await memberNowOrLast(client, guildId, userId);
 	if (!member) return passOver("member not found");
 	if (member.user.bot) return passOver("a bot");
 	if (!member.voice.channel) return passOver("not in a voice channel");

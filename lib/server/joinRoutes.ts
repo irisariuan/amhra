@@ -9,6 +9,7 @@ import { hasPermission, Permission } from "../db/account";
 import { JoinRefused } from "../fleet/fleet";
 import { logger } from "../log/logger";
 import { memberBlockFor } from "../memberBlock";
+import { memberNow } from "../memberNow";
 import { withTimeout } from "../serverAccess";
 import { claimHelper } from "../voice/alwaysOn";
 import { botIn, bringBot, mainSeat, takesBot } from "../voice/bringBot";
@@ -17,7 +18,7 @@ import { guildLanguage } from "../voice/voiceCommands";
 import { accountCanAccessGuild, auth, getRequestAccount } from "./auth";
 import { byPlace, categoryOf } from "./channelPlace";
 import { dashboardMember } from "./moderationRoutes";
-import { accessOf, discordIdOf, memberNow, reachOf } from "./playerAccess";
+import { accessOf, discordIdOf, reachOf } from "./playerAccess";
 import { mayBring, type PlayerAccess, playerId } from "./playerPlan";
 
 const log = logger("dashboard");
