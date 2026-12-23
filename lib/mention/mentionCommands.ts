@@ -1,5 +1,5 @@
 import { loadingEmoji } from "../loadingEmoji";
-import { commandRefusal, logBlockRefused } from "../moderation";
+import { commandOff, commandOffText, commandRefusal, logBlockRefused } from "../moderation";
 import { memberBlockFor } from "../memberBlock";
 import { serverValue } from "../serverSetting";
 import {
@@ -414,6 +414,13 @@ async function answer(
 		if (!mayUse(message.channel.permissionsFor(member), command.data.toJSON().default_member_permissions)) {
 			await writeBack();
 			await reply(languageText("mention_not_allowed", intent.language, { command: name }));
+			return "answered";
+		}
+		// Turned off for them (lib/moderation.ts)
+		const off = commandOff(guildId, member.id, intent.command, member);
+		if (off) {
+			await writeBack();
+			await reply(commandOffText(off, intent.command, intent.language));
 			return "answered";
 		}
 		// Where the command answers: a reply to their message, for the first.

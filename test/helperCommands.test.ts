@@ -389,7 +389,7 @@ describe("scheduling where the server keeps things to DJs", () => {
 	const url = "https://www.youtube.com/watch?v=aaaaaaaaaaa";
 	const DJ_ROLE = "300000000000000011";
 	const refusal = languageText("dj_only_command", Language.English);
-	const someone: DashboardMember = { discordId: "u1", dj: false, blocked: false, author: {} };
+	const someone: DashboardMember = { discordId: "u1", dj: false, blocked: false, off: () => false, author: {} };
 	const premieres = () =>
 		spyOn(scheduleModule, "findUpcoming").mockResolvedValue({ url, title: "Premiere", startsAt: Date.now() + 60 * MINUTE } as never);
 	/** Gives whoever types the commands these roles */

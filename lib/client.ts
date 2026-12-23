@@ -98,8 +98,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
 		if (!interaction.responded) await interaction.respond([]).catch(() => {});
 		return;
 	}
-	// A member blocked from the bot, or a command outside the server's music
-	// channels, is turned away here, before any command runs (lib/moderation.ts)
+	// A member blocked from the bot, a command turned off for them, or one
+	// outside the server's music channels, is turned away here, before any command runs (lib/moderation.ts)
 	if (interaction.isUserContextMenuCommand() || interaction.isChatInputCommand()) {
 		const refusal = commandRefusal(
 			interaction.guildId,

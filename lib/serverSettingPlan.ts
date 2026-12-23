@@ -121,10 +121,12 @@ export const SERVER_CHUNK_KEYS = Object.keys(SERVER_CHUNKS) as ServerChunk[];
 /**
  * What a role can be given in a server: one flag per chunk, to change its
  * settings; "dj", to skip, stop and set the volume when only DJs may;
- * "players", to open the players of voice channels they are not in; and
+ * "players", to open the players of voice channels they are not in;
+ * "commands", to turn commands off for others (lib/commandOffPlan.ts);
+ * "bans", to ban songs and lift song bans; and
  * "roles", to change which roles hold which flags.
  */
-export const ROLE_FLAGS = [...SERVER_CHUNK_KEYS, "dj", "players", "roles"] as const;
+export const ROLE_FLAGS = [...SERVER_CHUNK_KEYS, "dj", "players", "commands", "bans", "roles"] as const;
 export type RoleFlag = (typeof ROLE_FLAGS)[number];
 
 export function isRoleFlag(flag: unknown): flag is RoleFlag {

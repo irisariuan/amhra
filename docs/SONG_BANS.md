@@ -14,7 +14,7 @@ the title. A ban runs until a time, or for good.
 - Adding a ban stops it where it is playing now.
 
 Stored in `data/songBans.json`. Who may change them: anyone holding the server's
-Playback chunk (server admins, roles given Playback); for every server, web admins
+`bans` flag or its Playback chunk (server admins hold both); for every server, web admins
 with the Servers flag.
 
 API: `GET/POST /api/servers/:id/bans`, `POST/DELETE /api/servers/:id/bans/:banId` (POST edits)

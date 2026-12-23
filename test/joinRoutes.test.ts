@@ -199,13 +199,27 @@ describe("which channels", () => {
 	});
 	test("a member gets their own, and none out of voice or for another role", async () => {
 		expect(await joinableFor(client, member(STUDIO))).toEqual([
-			{ guildId: G, guildName: "Here", channelId: STUDIO, channelName: "Studio", mine: true, people: 1 },
+			{ guildId: G, guildName: "Here", channelId: STUDIO, channelName: "Studio", category: null, mine: true, people: 1 },
 		]);
 		expect(await names(member(null))).toEqual([]);
 		expect(await names(member(null, CHAT))).toEqual([]);
 	});
 	test("a DJ gets theirs first, then those they and the bot can enter", async () => {
 		expect(await names(member(STUDIO, DJ))).toEqual(["Studio", "Lounge"]);
+	});
+	test("they come as in Discord: without a category first, then category by category", async () => {
+		const [top, low] = [{ id: "c1", name: "Top", position: 0 }, { id: "c2", name: "Low", position: 1 }];
+		const moved = [[STUDIO, low, 0], [LOUNGE, top, 1]] as const;
+		for (const [id, parent, position] of moved) Object.assign(channels.get(id)!, { parent, position });
+		try {
+			const listed = async () => (await joinableFor(client, member(null, DJ))).map((at) => [at.channelName, at.category?.name ?? null]);
+			expect(await listed()).toEqual([["Lounge", "Top"], ["Studio", "Low"]]);
+			Object.assign(channels.get(STUDIO)!, { parent: null });
+			expect(await listed()).toEqual([["Studio", null], ["Lounge", "Top"]]);
+		} finally {
+			Object.assign(channels.get(STUDIO)!, { parent: undefined, position: 2 });
+			Object.assign(channels.get(LOUNGE)!, { parent: undefined, position: 1 });
+		}
 	});
 	test("a server admin also the hidden one; a channel with a bot is left out", async () => {
 		mainTo(LOUNGE);
