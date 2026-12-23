@@ -15,6 +15,7 @@ import { opensAnyPlayer } from "../serverSettingPlan";
 import { connectionByKey, guildOfKey, helperKey, helperOfKey, keyOf } from "../voice/native";
 import { botIn, takesBot } from "../voice/bringBot";
 import { accountCanAccessGuild, getRequestAccount } from "./auth";
+import { dashboardMember } from "./moderationRoutes";
 import { mayOpen, parsePlayerId, type PlayerAccess, playerId, type PlayerRef } from "./playerPlan";
 
 const log = logger("dashboard");
@@ -181,7 +182,8 @@ export async function playersFor(client: CustomClient, account: Account) {
 						!!seatChannel &&
 						takesBot(seatChannel) &&
 						!botIn(seat.guild.id, seatChannel.id) &&
-						(hasPermission(account, Permission.Admin) || !memberBlockFor(seat.guild.id, discordId!)),
+						(hasPermission(account, Permission.Admin) || !memberBlockFor(seat.guild.id, discordId!)) &&
+						!(await dashboardMember(client, account, seat.guild.id)).off("join"),
 				}
 			: null,
 	};

@@ -1,4 +1,5 @@
 import { loadingEmoji } from "../loadingEmoji";
+import { memberBlockFor } from "../memberBlock";
 import { commandRefusal, logBlockRefused } from "../moderation";
 import { serverValue } from "../serverSetting";
 import {
@@ -572,11 +573,11 @@ async function handleUtterance(
 	// acts on what the earlier ones did.
 	for (const [index, intent] of intents.entries()) {
 		const last = index === intents.length - 1;
-		// Someone blocked from the bot is not obeyed by voice either, nor
-		// answered aloud (lib/moderation.ts)
+		// Someone blocked from the bot, or from this command, is not obeyed by
+		// voice either, nor answered aloud (lib/moderation.ts)
 		const refusal = commandRefusal(guildId, userId, intent.command, intent.language, null, member);
 		if (refusal) {
-			logBlockRefused(guildId, userId, intent.command);
+			if (memberBlockFor(guildId, userId)) logBlockRefused(guildId, userId, intent.command);
 			await channel?.send({ content: refusal, allowedMentions: { parse: [] } }).catch(() => {});
 			if (message) await waitingStatus?.settle();
 			return answered;

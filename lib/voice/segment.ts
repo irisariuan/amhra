@@ -4,6 +4,7 @@ import { misc } from "../misc";
 import { logger } from "../log/logger";
 import { timeFormat } from "./core";
 import { languageText } from "../language";
+import { mayPress } from "../moderation";
 import {
 	ActionRowBuilder,
 	ButtonBuilder,
@@ -191,6 +192,7 @@ async function promptInteractionSkip(
 	try {
 		const confirmation = await response.awaitMessageComponent({
 			componentType: ComponentType.Button,
+			filter: mayPress("skipnonmusic", player.currentLanguage),
 			time: Math.min(10 * 1000, skipTo.segment[1] * 1000),
 		});
 		if (player.playCounter !== count) {
@@ -326,6 +328,7 @@ async function promptSkip(
 	try {
 		const confirmation = await response.awaitMessageComponent({
 			componentType: ComponentType.Button,
+			filter: mayPress("skipnonmusic", player.currentLanguage),
 			time: Math.min(10 * 1000, skipTo * 1000),
 		});
 		if (response.id !== player.activeSkipMessage?.id) {

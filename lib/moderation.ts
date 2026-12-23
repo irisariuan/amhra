@@ -1,11 +1,20 @@
-import { PermissionFlagsBits, type Guild, type GuildMember, type User } from "discord.js";
+import {
+	type Guild,
+	type GuildMember,
+	type MessageComponentInteraction,
+	MessageFlags,
+	PermissionFlagsBits,
+	type User,
+} from "discord.js";
+import { commandOffIn } from "./commandOff";
+import { ALWAYS_ALLOWED, mayTurnOff, turnsOff } from "./commandOffPlan";
 import type { CustomAudioPlayer } from "./custom";
 import type { Language } from "./interaction";
 import { languageText } from "./language";
-import { memberBlockFor } from "./memberBlock";
+import { commandBlockAt, memberBlockFor } from "./memberBlock";
 import { modLog } from "./modLog";
-import { capVolume, channelAllowed, cooldownLeft, liveChannels, queueRoom, tooLong } from "./moderationPlan";
-import { guildSetting } from "./guildSetting";
+import { capVolume, channelAllowed, cooldownLeft, liveChannels, type MemberBlock, queueRoom, tooLong } from "./moderationPlan";
+import { GLOBAL_SERVER_ID, guildSetting } from "./guildSetting";
 import { serverValue } from "./serverSetting";
 import { flagsFor, isDj, type ServerActor } from "./serverSettingPlan";
 import { cachedVideoDetails } from "./youtube";
@@ -40,8 +49,66 @@ export function memberIsDj(member: GuildMember | null | undefined): boolean {
 	return !!member && isDj(memberActor(member));
 }
 
-/** Commands someone blocked, or outside the music channels, may still use: their own data, and what version runs. */
-const ALWAYS_ALLOWED = new Set(["privacy", "version"]);
+/** Why a command may not be used: where it is off, and until when, if a block of theirs names it. */
+export interface CommandOff {
+	scope: "server" | "global";
+	block?: MemberBlock;
+}
+
+/**
+ * Why a command is off for someone (lib/commandOffPlan.ts): for everyone, for
+ * a role of theirs, or by a block naming it; null when they may use it.
+ * Someone not to hand as a member is still held to what is off for everyone,
+ * and to their own blocks.
+ */
+export function commandOff(guildId: string | null, userId: string | null, command: string, member: GuildMember | null): CommandOff | null {
+	const own = {
+		server: guildId && userId ? commandBlockAt(guildId, userId) : undefined,
+		global: userId ? commandBlockAt(GLOBAL_SERVER_ID, userId) : undefined,
+	};
+	const scope = commandOffIn(guildId, command, {
+		roles: member?.roles.cache.keys() ?? [],
+		exempt: !!member && mayTurnOff(memberActor(member)),
+		blocks: { server: own.server?.commands, global: own.global?.commands },
+	});
+	if (!scope) return null;
+	const block = own[scope];
+	return block && turnsOff(block.commands, command.toLowerCase()) ? { scope, block } : { scope };
+}
+
+/** When a block ends, as it is said to the person. */
+const untilText = (block: MemberBlock, language: Language) =>
+	block.until === null
+		? languageText("song_ban_forever", language)
+		: languageText("song_ban_until", language, { time: `<t:${Math.floor(block.until / 1000)}:R>` });
+
+/** Told to someone who used a command that is off for them. */
+export function commandOffText({ scope, block }: CommandOff, command: string, language: Language) {
+	const name = `/${command}`;
+	if (block) {
+		return languageText(scope === "global" ? "command_blocked_global" : "command_blocked", language, {
+			command: name,
+			until: untilText(block, language),
+		});
+	}
+	return languageText(scope === "global" ? "command_off_global" : "command_off", language, { command: name });
+}
+
+/**
+ * Whether someone pressing a button may do what a command does. When it is
+ * turned off for them they are told so, and the button waits for others: made
+ * to be a component collector's `filter`.
+ */
+export function mayPress(command: string, language: Language) {
+	return (press: MessageComponentInteraction) => {
+		const off = commandOff(press.guildId, press.user.id, command, guildMemberOf(press.guild, press.user));
+		if (!off) return true;
+		void press
+			.reply({ content: commandOffText(off, command, language), flags: MessageFlags.Ephemeral })
+			.catch(() => {});
+		return false;
+	};
+}
 
 /**
  * Why a member may not use a command here, as shown to them; null when they
@@ -61,12 +128,11 @@ export function commandRefusal(
 	const blocked = memberBlockFor(guildId, userId);
 	if (blocked) {
 		const { block, scope } = blocked;
-		const until =
-			block.until === null
-				? languageText("song_ban_forever", language)
-				: languageText("song_ban_until", language, { time: `<t:${Math.floor(block.until / 1000)}:R>` });
+		const until = untilText(block, language);
 		return languageText(scope === "global" ? "member_blocked_global" : "member_blocked", language, { until });
 	}
+	const off = commandOff(guildId, userId, command, member);
+	if (off) return commandOffText(off, command, language);
 	if (!guildId || !channel) return null;
 	// Channels since deleted are left out: with none left, commands work everywhere
 	const channels = liveChannels(serverValue(guildId, "musicChannels"), guild ? (id) => guild.channels.cache.has(id) : null);

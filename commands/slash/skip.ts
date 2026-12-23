@@ -15,7 +15,7 @@ import { type Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { logger } from "../../lib/log/logger";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
-import { guildMemberOf, memberIsDj } from "../../lib/moderation";
+import { guildMemberOf, mayPress, memberIsDj } from "../../lib/moderation";
 import { planSkip } from "../../lib/moderationPlan";
 import { modLog } from "../../lib/modLog";
 import { serverValue } from "../../lib/serverSetting";
@@ -122,6 +122,8 @@ export default {
 				const collector =
 					message.resource.message.createMessageComponentCollector({
 						componentType: ComponentType.Button,
+						// A vote is a skip too
+						filter: mayPress("skip", language),
 						time: 15 * 1000,
 					});
 				await new Promise<void>((resolve, reject) => {

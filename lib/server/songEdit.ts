@@ -50,12 +50,14 @@ export interface DashboardMember {
 	discordId: string | null;
 	dj: boolean;
 	blocked: boolean;
+	/** Whether a command is turned off for them there (lib/commandOffPlan.ts) */
+	off: (command: string) => boolean;
 	/** How they are shown in the moderation log (lib/modLog.ts accountAuthor) */
 	author: { by?: string; account?: string };
 }
 
 /** Why a dashboard action was turned down, by the server's moderation or a web admin's lock; the dashboard says it in its own words. */
-export type ModerationError = "blocked" | "dj-only" | "queue-limit" | "cooldown" | "unknown-member" | "locked";
+export type ModerationError = "blocked" | "dj-only" | "queue-limit" | "cooldown" | "unknown-member" | "locked" | "command-off";
 export type SongEditRefusal = { status: number; error: ModerationError };
 const refused = (status: number, error: ModerationError): SongEditRefusal => ({ status, error });
 
@@ -79,6 +81,72 @@ export const heldToDjs = (guildId: string, who: DashboardMember) => serverValue(
 
 /** Adds songs, and so is held to the queue limit and the wait between songs. */
 const ADD_ACTIONS = new Set<SongEditType>([SongEditType.AddSong, SongEditType.AddPlaylist, SongEditType.AddMixSong]);
+
+/** The command an action is on queue 1; on the others it is /mix's. */
+const COMMAND_OF: Partial<Record<SongEditType, string>> = {
+	[SongEditType.Pause]: "pause",
+	[SongEditType.Resume]: "resume",
+	[SongEditType.Skip]: "skip",
+	[SongEditType.Stop]: "stop",
+	[SongEditType.AddSong]: "play",
+	[SongEditType.AddPlaylist]: "play",
+	[SongEditType.SetTime]: "relocate",
+	[SongEditType.RemoveSong]: "remove",
+	[SongEditType.SetVolume]: "volume",
+	[SongEditType.Mute]: "volume",
+	[SongEditType.Unmute]: "volume",
+	[SongEditType.Quit]: "disconnect",
+	[SongEditType.Loop]: "loop",
+	[SongEditType.SkipSegment]: "skipnonmusic",
+	[SongEditType.AutoSuggest]: "radio",
+	[SongEditType.AutoSkip]: "autoskipnonmusic",
+	[SongEditType.SetSpeed]: "speed",
+	[SongEditType.SetMainVolume]: "mix",
+	[SongEditType.AddMixTrack]: "mix",
+	[SongEditType.RemoveMixTrack]: "mix",
+};
+
+/**
+ * The commands a dashboard action does the work of, so that one turned off in
+ * Discord is off here too. None for what no command does: the crossfade, and
+ * reordering queue 1.
+ */
+export function commandsFor(data: SongEditRequest): string[] {
+	const plain = COMMAND_OF[data.action];
+	if (plain) return [plain];
+	const onMain = (track: string | null | undefined) => track === "1" || track === null;
+	switch (data.action) {
+		case SongEditType.AddMixSong:
+			return [onMain(data.detail.track) ? "play" : "mix"];
+		case SongEditType.RemoveMixSong:
+			return [onMain(data.detail.track) ? "remove" : "mix"];
+		case SongEditType.SkipMixTrack:
+			return [onMain(data.detail.track) ? "skip" : "mix"];
+		case SongEditType.MoveMixSong:
+			return onMain(data.detail.from.track) && onMain(data.detail.to.track) ? [] : ["mix"];
+		case SongEditType.SetMixTrack: {
+			const { track, volume, gapMs, loop, paused } = data.detail;
+			return [
+				...(volume !== undefined || gapMs !== undefined ? ["mix"] : []),
+				...(loop !== undefined ? [onMain(track) ? "loop" : "mix"] : []),
+				// /mix does not pause: /pause and /resume do, on any queue
+				...(paused !== undefined ? [paused ? "pause" : "resume"] : []),
+			];
+		}
+		default:
+			return [];
+	}
+}
+
+/** Whether a queue sent back lacks a song that was in it. */
+function leavesOut(before: readonly { url: string }[], sent: readonly { url: string }[]) {
+	const left = sent.map((item) => item.url);
+	return before.some(({ url }) => {
+		const at = left.indexOf(url);
+		if (at >= 0) left.splice(at, 1);
+		return at < 0;
+	});
+}
 
 /** What each action did, for its line in the log. */
 const DID: Record<SongEditType, string> = {
@@ -139,7 +207,7 @@ export async function handleSongInterruption(
 async function editSong(
 	client: CustomClient,
 	data: SongEditRequest,
-	who: DashboardMember = { discordId: null, dj: true, blocked: false, author: {} },
+	who: DashboardMember = { discordId: null, dj: true, blocked: false, off: () => false, author: {} },
 ): Promise<number | SongEditRefusal> {
 	const action = data.action;
 	const guildId = data.guildId;
@@ -151,6 +219,7 @@ async function editSong(
 	}
 	// The server's moderation, as for the same commands in Discord
 	if (who.blocked) return refused(403, "blocked");
+	if (commandsFor(data).some(who.off)) return refused(403, "command-off");
 	const djOnly = heldToDjs(guildId, who);
 	if (djOnly && DJ_ACTIONS.has(action)) return refused(403, "dj-only");
 	if (djOnly && action === SongEditType.RemoveSong) {
@@ -386,9 +455,11 @@ async function editSong(
 		}
 		case SongEditType.SetQueue: {
 			if (data.detail.queue) {
+				// Reordering is no command; leaving songs out is /remove
+				if (who.off("remove") && leavesOut(player.queue, data.detail.queue)) return refused(403, "command-off");
 				// Who added each song is the bot's to know, not the dashboard's to
 				// send; someone held to the limits cannot add songs by naming them here
-				player.queue = carryOwners(player.queue, data.detail.queue, who.dj || !addLimitsApply(guildId));
+				player.queue = carryOwners(player.queue, data.detail.queue, !who.off("play") && (who.dj || !addLimitsApply(guildId)));
 			} else {
 				return 400;
 			}

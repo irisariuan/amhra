@@ -10,7 +10,8 @@ import {
 import { settingStore } from "./settingStore";
 
 /**
- * Members blocked from the bot, per server and for every server ("*"). A
+ * Members blocked from the bot, or from some of its commands, per server and
+ * for every server ("*"). A
  * file, like the song bans, so a check never waits on the database.
  */
 const store = settingStore<{ blocks: MemberBlock[] }>(`${process.cwd()}/data/memberBlocks.json`);
@@ -35,6 +36,7 @@ export function addBlock(
 		userId: checked.userId,
 		...(extra.name ? { name: extra.name } : {}),
 		until: checked.until,
+		...(checked.commands ? { commands: checked.commands } : {}),
 		...(checked.reason ? { reason: checked.reason } : {}),
 		by: extra.by,
 		createdAt: now,
@@ -55,7 +57,12 @@ export function removeBlock(level: string, id: string, now = Date.now()): Member
 	return found;
 }
 
-/** What keeps someone from the bot in a guild (or in DMs, with guildId null), if anything. */
+/** Someone's block from some commands only, at a level. */
+export function commandBlockAt(level: string, userId: string, now = Date.now()): MemberBlock | undefined {
+	return levelBlocks(level, now).find((block) => block.userId === userId && block.commands);
+}
+
+/** What keeps someone from all of the bot in a guild (or in DMs, with guildId null), if anything. */
 export function memberBlockFor(guildId: string | null, userId: string, now = Date.now()) {
 	return findBlock(
 		{

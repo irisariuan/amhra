@@ -60,6 +60,8 @@ export async function joinableFor(client: CustomClient, account: Account): Promi
 			.filter((guild) => hasPermission(account, Permission.Admin) || !discordId || !memberBlockFor(guild.id, discordId))
 			.map(async (guild) => {
 				try {
+					// Nor someone /join is turned off for
+					if ((await dashboardMember(client, account, guild.id)).off("join")) return [];
 					const access = await accessOf(client, account, discordId, guild.id);
 					return channelsIn(guild, access, await entry(client, account, discordId, guild.id));
 				} catch (error) {
@@ -94,7 +96,7 @@ function channelsIn(guild: Guild, access: PlayerAccess, mayEnter: (channel: Voic
 
 const JoinSchema = z.object({ guildId: z.string().regex(/^\d{15,21}$/), channelId: z.string().regex(/^\d{15,21}$/) });
 
-export type JoinError = "other-channel" | "blocked" | "no-channel" | "no-access" | "busy" | "failed";
+export type JoinError = "other-channel" | "blocked" | "command-off" | "no-channel" | "no-access" | "busy" | "failed";
 type JoinResult = { id: string } | { status: number; error: JoinError };
 
 /** Send a bot to a channel for an account; the id of its player once it is in. */
@@ -115,6 +117,7 @@ export async function joinFor(
 	}
 	const who = await dashboardMember(client, account, guildId);
 	if (who.blocked) return { status: 403, error: "blocked" };
+	if (who.off("join")) return { status: 403, error: "command-off" };
 
 	const there = botIn(guildId, channelId);
 	if (!there && !takesBot(channel)) return { status: 409, error: "no-access" };

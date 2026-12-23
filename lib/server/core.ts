@@ -66,6 +66,7 @@ import {
 	PersonalSettingUploadSchema,
 } from "./schema";
 import { handleSongInterruption, heldToDjs } from "./songEdit";
+import { registerCommandOffRoutes } from "./commandOffRoutes";
 import { dashboardMember, registerModerationRoutes } from "./moderationRoutes";
 import { Language } from "../interaction";
 import { getAccountSetting } from "../db/accountSetting";
@@ -429,8 +430,10 @@ export async function initServer(client: CustomClient) {
 			const { guildId } = requestedPlayer(res);
 			const account = getRequestAccount(res);
 			if (!account) return res.sendStatus(401);
+			const who = await dashboardMember(client, account, guildId);
+			if (who.off("schedule")) return res.status(403).json({ error: "command-off" });
 			// A scheduled song cuts in on what plays, as skipping at once does
-			if (heldToDjs(guildId, await dashboardMember(client, account, guildId))) {
+			if (heldToDjs(guildId, who)) {
 				return res.status(403).json({ error: "dj-only" });
 			}
 			// Only the sidecar plays more than one queue
@@ -483,6 +486,9 @@ export async function initServer(client: CustomClient) {
 			if (!publicSchedules(key).some((e) => e.id === id)) return res.sendStatus(404);
 			const player = queueAt(client, key);
 			const account = getRequestAccount(res);
+			if (account && (await dashboardMember(client, account, guildId)).off("schedule")) {
+				return res.status(403).json({ error: "command-off" });
+			}
 			const dashboard = languageText(
 				"schedule_from_dashboard",
 				player?.currentLanguage ?? Language.English,
@@ -530,6 +536,7 @@ export async function initServer(client: CustomClient) {
 	registerAiReviewRoutes(app, client);
 	registerPlayLimitRoutes(app, client);
 	registerModerationRoutes(app, client);
+	registerCommandOffRoutes(app, client);
 	registerHelperRoutes(app, client);
 	registerBotProfileRoutes(app, client);
 	registerTicketRoutes(app);

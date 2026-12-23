@@ -23,12 +23,12 @@ const log = logger("dashboard");
  * one (pattern, end, reason), DELETE to lift.
  *
  * Anyone who may open a server's settings may see its bans; changing them
- * takes the Playback chunk (server admins have it, and roles can be given it).
+ * takes the "bans" flag or the Playback chunk (server admins hold both).
  * "global" is every server, and only web admins with the Servers flag reach it.
  */
 
 /** May change bans at this level. */
-const mayEditBans = (actor: ServerActor) => holdsChunk(actor, "playback");
+const mayEditBans = (actor: ServerActor) => holdsChunk(actor, "playback") || actor.flags.has("bans");
 
 function bansView(id: string, actor: ServerActor) {
 	return {
