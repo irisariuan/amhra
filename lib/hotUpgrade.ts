@@ -154,16 +154,17 @@ async function takeIn(): Promise<boolean> {
 	if (!(await filesInPlace(sha))) return false;
 	try {
 		const replaced = swap(hot, false);
-		inMemory = sha;
-		lastIn = Date.now();
 		reloadLanguages();
 		event.emitReloadCommands();
+		// Last: until all of it is in, the bot is behind its files.
+		inMemory = sha;
+		lastIn = Date.now();
 		log.info(`Now ${label} (${release.subject}), without a restart`, {
 			detail: `Replaced: ${replaced.join(", ") || "nothing the bot had loaded"}`,
 		});
 		return true;
 	} catch (error) {
-		log.error(`${label} is in place but could not be run; the bot restarts once no server is listening`, { error });
+		log.error(`${label} is in place but could not be run. Only a restart puts that right: by itself once no server is listening, or with Apply update on the dashboard`, { error });
 		return false;
 	}
 }

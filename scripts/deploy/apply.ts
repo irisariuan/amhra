@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { type PendingRelease, readDeployState, updateDeployState } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
 import { versionLabel } from "../../lib/version";
+import { changedByHand, noteRunningBuild, turnedOff } from "./hot";
 import {
 	StepError,
 	asideNote,
@@ -11,6 +12,7 @@ import {
 	fastForward,
 	git,
 	gitOk,
+	keptDist,
 	log,
 	move,
 	run,
@@ -137,6 +139,8 @@ export async function applyPending(live: string): Promise<string | null> {
 		nativeStaged: undefined,
 		liveHead: undefined,
 	}));
+	// The full backup is the one to go back to now.
+	dropKept(live);
 	log(`Applied ${versionLabel(pending.sha, pending.tag)} (${pending.subject}), was ${versionLabel(ranBefore)}`);
 	recordDeployEvent({
 		kind: "applied",
@@ -149,13 +153,44 @@ export async function applyPending(live: string): Promise<string | null> {
 	return pending.sha;
 }
 
+/** Puts `incoming` where `dist` is, and `dist` at `keep`, by two renames. When it throws, `dist` is as it was. */
+function exchangeDist(live: string, incoming: string, keep: string) {
+	const dist = join(live, "dist");
+	rmSync(keep, { recursive: true, force: true });
+	mkdirSync(dirname(keep), { recursive: true });
+	renameSync(dist, keep);
+	try {
+		renameSync(incoming, dist);
+	} catch (error) {
+		renameSync(keep, dist);
+		throw error;
+	}
+}
+
+/**
+ * Finishes a swap of `dist` that was cut short, by an error or a power cut.
+ * The state is written last, so a build kept from the version it still names
+ * means the new one never counted: the kept one goes back. Without any `dist`,
+ * the one a rollback was putting back does.
+ */
+export function recoverDist(live: string) {
+	const state = readDeployState();
+	const dist = join(live, "dist");
+	const kept = (sha: string | undefined) => (sha && existsSync(keptDist(live, sha)) ? keptDist(live, sha) : null);
+	const back = kept(state?.applied?.sha) ?? (existsSync(dist) ? null : kept(state?.previous?.sha));
+	if (!back) return;
+	rmSync(dist, { recursive: true, force: true });
+	renameSync(back, dist);
+	log("Put the compiled code of the running version back: a swap of it had not finished");
+}
+
 /**
  * Puts the pending release's files in place while the bot runs, for one that
  * only replaces modules (hot.ts decides which those are). `dist` is swapped by
  * two renames; node_modules and the Rust binaries are the same in both
  * versions and are left alone. The bot, which asked for this, then runs the
  * new code (lib/hotUpgrade.ts). Returns the commit, or null when nothing was
- * done. Never throws, and a failure leaves the release pending for a restart.
+ * done. A failure puts the files back and leaves the release for a restart.
  */
 export async function applyHot(live: string): Promise<string | null> {
 	const state = readDeployState();
@@ -165,15 +200,22 @@ export async function applyHot(live: string): Promise<string | null> {
 	const done = () => updateDeployState((s) => ({ ...s, hotRequested: undefined }));
 	const ranBefore = state?.applied?.sha;
 	// A newer release may have been built, or something else applied, meanwhile.
-	if (!pending?.hot || pending.sha !== asked || pending.hot.basedOn !== ranBefore) {
+	if (!ranBefore || !pending?.hot || pending.sha !== asked || pending.hot.basedOn !== ranBefore) {
 		done();
 		return null;
 	}
 	const staging = stagingDir();
-	const next = join(live, "dist.next");
-	let swapped = false;
+	const next = join(live, ".dist", "next");
 	let aside: string[] = [];
+	let why = "its files could not be put in place while the bot ran";
 	try {
+		// Asked again: it may have been turned off, or built by hand, since it was staged.
+		const not = turnedOff() ?? changedByHand(live, pending.hot.build);
+		if (not) {
+			why = not;
+			throw new StepError("apply", not);
+		}
+		recoverDist(live);
 		const staged = await git(staging, "rev-parse", "HEAD");
 		if (staged !== pending.sha) throw new StepError("apply", `staging holds ${staged}, not ${pending.sha}`);
 		await run("apply", "git", ["fetch", "--quiet", staging, pending.sha], live);
@@ -183,36 +225,33 @@ export async function applyHot(live: string): Promise<string | null> {
 		// Copied, not moved: if the bot cannot use it, the full apply still needs it.
 		copy(join(staging, "dist"), next);
 		aside = await fastForward(live, pending.sha);
-		rmSync(backupDir(), { recursive: true, force: true });
-		swapped = true;
-		move(join(live, "dist"), join(backupDir(), "dist"));
-		move(next, join(live, "dist"));
+		exchangeDist(live, next, keptDist(live, ranBefore));
+		updateDeployState((s) => ({
+			...s,
+			applied: { sha: pending.sha, appliedAt: new Date().toISOString() },
+			previous: { sha: ranBefore, hot: true },
+			pending: undefined,
+			hotRequested: undefined,
+			liveHead: undefined,
+			// Rust did not change, so binaries that fitted the old code fit this too.
+			...(s.native?.basedOn === ranBefore ? { native: { ...s.native, basedOn: pending.sha } } : {}),
+			nativeStaged: undefined,
+		}));
 	} catch (error) {
 		log(`Putting ${versionLabel(pending.sha, pending.tag)} in without a restart failed: ${(error as Error).message}`);
-		if (swapped) {
-			copy(join(backupDir(), "dist"), join(live, "dist"));
-		}
+		recoverDist(live);
 		rmSync(next, { recursive: true, force: true });
 		updateDeployState((s) => ({
 			...s,
 			hotRequested: undefined,
 			...(s.pending?.sha === pending.sha
-				? { pending: { ...s.pending, hot: undefined, restartReason: "its files could not be put in place while the bot ran" } }
+				? { pending: { ...s.pending, hot: undefined, restartReason: why } }
 				: {}),
 		}));
 		return null;
 	}
-	updateDeployState((s) => ({
-		...s,
-		applied: { sha: pending.sha, appliedAt: new Date().toISOString() },
-		previous: { sha: pending.hot!.basedOn, hot: true },
-		pending: undefined,
-		hotRequested: undefined,
-		liveHead: undefined,
-		// Rust did not change, so binaries that fitted the old code fit this too.
-		...(s.native?.basedOn === ranBefore ? { native: { ...s.native, basedOn: pending.sha } } : {}),
-		nativeStaged: undefined,
-	}));
+	noteRunningBuild(live);
+	dropKept(live, ranBefore);
 	log(`Applied ${versionLabel(pending.sha, pending.tag)} (${pending.subject}) without a restart, was ${versionLabel(ranBefore)}`);
 	const count = pending.hot.replace.length + pending.hot.add.length;
 	const put = asideNote(aside).detail;
@@ -225,6 +264,18 @@ export async function applyHot(live: string): Promise<string | null> {
 		detail: `without a restart, ${count} ${count === 1 ? "module" : "modules"} replaced${put ? `; ${put}` : ""}`.slice(0, 300),
 	});
 	return pending.sha;
+}
+
+/** Deletes the builds kept in the checkout, but for the one to go back to. */
+function dropKept(live: string, but?: string) {
+	const home = join(live, ".dist");
+	try {
+		for (const name of existsSync(home) ? readdirSync(home) : []) {
+			if (name !== but) rmSync(join(home, name), { recursive: true, force: true });
+		}
+	} catch (error) {
+		log(`Could not delete an old build in ${home}: ${(error as Error).message}`);
+	}
 }
 
 /**
@@ -292,14 +343,16 @@ export async function rollBack(live: string): Promise<boolean> {
 	const state = readDeployState();
 	const previous = state?.previous?.sha;
 	const broken = state?.applied?.sha;
-	if (!previous || !broken || !existsSync(backupDir())) {
+	const kept = previous && state?.previous?.hot ? keptDist(live, previous) : backupDir();
+	if (!previous || !broken || !existsSync(kept)) {
 		log("Nothing to roll back to");
 		return false;
 	}
 	try {
 		// --keep refuses rather than lose a change someone made by hand.
 		await run("rollback", "git", ["reset", "--quiet", "--keep", previous], live);
-		swapIn(backupDir(), live, true);
+		if (state?.previous?.hot) exchangeDist(live, kept, join(live, ".dist", "broken"));
+		else swapIn(kept, live, true);
 	} catch (error) {
 		log(`Rolling back failed: ${(error as Error).message}`);
 		return false;

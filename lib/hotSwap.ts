@@ -55,7 +55,10 @@ function run(path: string, code: string, exports: Exports, require: NodeJS.Requi
 function remember(exports: Exports): () => void {
 	const before = Object.getOwnPropertyDescriptors(exports);
 	return () => {
-		for (const name of Object.keys(exports)) if (!(name in before)) delete exports[name];
+		// (A name passed on from another module cannot be deleted; it says nothing once that one is back.)
+		for (const name of Object.keys(exports)) {
+			if (!(name in before) && Object.getOwnPropertyDescriptor(exports, name)?.configurable) delete exports[name];
+		}
 		for (const [name, descriptor] of Object.entries(before)) {
 			if (descriptor.configurable) Object.defineProperty(exports, name, descriptor);
 		}

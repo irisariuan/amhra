@@ -63,6 +63,8 @@ export interface PendingRelease {
 export interface HotRelease {
 	/** The commit running when it was built; it only fits that one. */
 	basedOn: string;
+	/** A digest of the build it was compared with, which the bot has to have in memory. */
+	build: string;
 	/** Holds the new code of the modules below. */
 	dir: string;
 	/** Compiled modules to run again, in order, as paths in dist. */
@@ -159,7 +161,10 @@ export interface DeployState {
 	/** What ran before the last apply, kept until the new one has stayed up. */
 	previous?: {
 		sha: string;
-		/** Set when the last apply was done without a restart: only `dist` was kept, as the rest did not change. */
+		/**
+		 * Set when the last apply was done without a restart: only `dist` was
+		 * kept, beside the new one, as the rest did not change.
+		 */
 		hot?: boolean;
 	};
 	/**

@@ -81,7 +81,7 @@ import {
 import { runningSidecar, syncVoiceTimings } from "../voice/sidecar";
 import { exitCleanly, supervised } from "../autoUpgrade";
 import { pendingRelease, requestApply, requestRestart } from "../deploy";
-import { tryHotUpgrade } from "../hotUpgrade";
+import { behindItsFiles, tryHotUpgrade } from "../hotUpgrade";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
 import { registerJoinRoutes } from "./joinRoutes";
@@ -655,8 +655,12 @@ export function initServer(client: CustomClient) {
 					}
 					// They were told nobody would be cut off, so ask again rather than restart.
 					if (apply && req.body.onlyWithoutRestart === true) return res.status(409).json({ error: "needs-restart" });
-					const applied = apply ? requestApply() : (requestRestart(), null);
-					if (apply && !applied) return res.status(409).json({ error: "nothing-staged" });
+					// It may have taken minutes: only what they asked for is applied.
+					const same = apply && pendingRelease()?.sha === pending?.sha;
+					const applied = same ? requestApply() : null;
+					// Without one to apply, the files may still be newer than the code that runs.
+					if (apply && !applied && !behindItsFiles()) return res.status(409).json({ error: "nothing-staged" });
+					if (!applied) requestRestart();
 					log.info(`${applied ? `Applying ${versionLabel(applied.sha, applied.tag)}` : "Restarting"} from the dashboard ${who} (${client.player.size} playing)`);
 					res.json({ applied: applied?.sha ?? null });
 					setTimeout(() => exitCleanly(0), 1000);

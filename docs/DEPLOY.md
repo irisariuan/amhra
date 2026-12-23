@@ -132,16 +132,29 @@ If the try fails, the release waits for a restart. If the bot falls over twice
 within two minutes of a release going in, the supervisor rolls it back as after
 a restart. For the first two and a half minutes after a start, or after the last
 release that went in this way, no other does: until then that version can still
-be rolled back.
+be rolled back. The dashboard's Apply update in that time restarts the bot; the
+page says beforehand that it will.
+
+The bot also restarts when the compiled code in the checkout is no longer what
+it started from, as after a `bun run build` by hand: the supervisor then cannot
+tell what is in memory.
+
+The build to go back to is kept in `.dist/` in the checkout. `dist` is swapped by
+two renames, and one cut short (a full disk, a power cut) is put right at once or
+when the supervisor next starts.
 
 A module may keep a cache in memory and still be replaced, once it is named in
 `MAY_START_OVER` in `hotPlan.ts`: the cache then starts empty. Only name what is
 filled again by itself. New state in a module that is not named there makes it
-need a restart, so forgetting costs nothing worse.
+need a restart, so forgetting costs nothing worse. That also goes for state in a
+closure (`const slot = limiter(8)`), state changed by another name or by a helper
+function, and a module that was deleted or renamed. It is read from the code, so
+it has limits: state changed only inside a package, or handed around in ways the
+check cannot follow, is not seen.
 
 `AUTO_UPGRADE: false` stops this too; the dashboard's Apply then still puts
 such a release in without cutting anyone off. `AMHRA_HOT_UPGRADE=0` for the
-supervisor makes every release wait for a restart.
+supervisor makes every release wait for a restart, also one already built.
 
 ## 4. The Rust voice binary, per server
 

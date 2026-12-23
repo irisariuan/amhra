@@ -2,8 +2,8 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { type LastCheck, readDeployState, updateDeployState } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
 import { versionLabel } from "../../lib/version";
-import { applyHot, applyPending, rollBack } from "./apply";
-import { SUPERVISOR_FILES } from "./hot";
+import { applyHot, applyPending, recoverDist, rollBack } from "./apply";
+import { SUPERVISOR_FILES, noteRunningBuild } from "./hot";
 import { git, gitOk, killRunning, log, sleep } from "./shell";
 import { stageLatest } from "./stage";
 import { DashboardRunner, dashboardDir, recordDashboardCheckout } from "./dashboard";
@@ -120,6 +120,13 @@ async function main() {
 	if (!readDeployState()?.applied) {
 		const sha = await git(live, "rev-parse", "HEAD");
 		updateDeployState((s) => ({ ...s, applied: { sha, appliedAt: new Date().toISOString() } }));
+	}
+
+	// The one before this may have been cut off in the middle of a swap.
+	try {
+		recoverDist(live);
+	} catch (error) {
+		log(`Could not put the compiled code back: ${(error as Error).message}`);
 	}
 
 	for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
@@ -275,6 +282,7 @@ async function main() {
 		await (hotSwap as Promise<unknown> | null)?.catch(() => undefined);
 
 		const startedAt = Date.now();
+		noteRunningBuild(live);
 		await startBot();
 		if (stopping) break;
 		const upFor = Date.now() - startedAt;
@@ -306,6 +314,8 @@ async function main() {
 		backoffMs = upFor > PROBATION_MS ? 5_000 : Math.min(backoffMs * 2, 60_000);
 		await sleep(backoffMs);
 	}
+	// A swap going on right now ends first, so the tree is whole.
+	await (hotSwap as Promise<unknown> | null)?.catch(() => undefined);
 	await exit(0);
 }
 

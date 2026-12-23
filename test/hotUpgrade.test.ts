@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,8 +9,8 @@ import { type DeployState, readDeployState, writeDeployState } from "../lib/depl
 import { readDeployHistory } from "../lib/deployHistory";
 import { swapModules } from "../lib/hotSwap";
 import { hotRelease } from "../lib/hotUpgrade";
-import { applyHot, rollBack } from "../scripts/deploy/apply";
-import { outside, stageHot } from "../scripts/deploy/hot";
+import { applyHot, recoverDist, rollBack } from "../scripts/deploy/apply";
+import { buildDigest, noteRunningBuild, outside, stageHot } from "../scripts/deploy/hot";
 import { MAY_START_OVER, planHot } from "../scripts/deploy/hotPlan";
 
 /**
@@ -129,6 +129,105 @@ describe("which code can be replaced while the bot runs", () => {
 		expect(reason({ ...BOT, "lib/b": `export const load = () => import("./text.js");` }, text)).toContain("loads it with import()");
 	});
 
+	test("not state in the variables of a function that made it", () => {
+		const limiter = `function limiter(max: number) { let busy = 0; return async (work: () => unknown) => { busy++; try { return await work(); } finally { busy--; } }; }`;
+		const held = `${limiter} const slot = limiter(8); export const run = (w: () => unknown) => slot(w);`;
+		expect(reason({ ...BOT, "lib/it": held }, { "lib/it": `${held} export const B = 2;` })).toContain("(slot)");
+		const other = { "lib/limit": `export ${limiter}`, "lib/it": `import { limiter } from "./limit"; const slot = limiter(8); export const run = (w: () => unknown) => slot(w);` };
+		expect(reason({ ...BOT, ...other }, { "lib/it": `${other["lib/it"]} export const B = 2;` })).toContain("(slot)");
+		const counter = `const c = { n: 0, next() { return ++this.n; } }; export const next = () => c.next();`;
+		expect(reason({ ...BOT, "lib/it": counter }, { "lib/it": `${counter} export const B = 2;` })).toContain("(c)");
+		// One that only works out a value keeps nothing.
+		const sum = `function total(xs: number[]) { let t = 0; for (const x of xs) t += x; return t; } export const T = total([1, 2]);`;
+		expect(plan({ ...BOT, "lib/it": sum }, { "lib/it": `${sum} export const B = 2;` }).hot).toBe(true);
+	});
+
+	test("not state reached deeper, or by another name", () => {
+		for (const [code, name] of [
+			["const st = { a: { list: [] as number[] } }; export const f = () => st.a.list.push(1);", "st"],
+			["const st = { a: { n: 0 } }; export const f = () => { st.a.n++; };", "st"],
+			["const T: any = { a: { n: 0 } }; export const f = (k: string) => { const row = T[k]; row.n++; };", "T"],
+			["const T: any = { a: { n: 0 } }; export const f = () => { for (const { deep } of Object.values(T) as any[]) deep.n = 1; };", "T"],
+			["const T: any = { a: 1 }; function put(to: any, k: string) { to[k] = 1; } export const f = () => put(T, 'b');", "T"],
+			["const T: any = { a: { n: 0 } }; const row = (k: string) => T[k]; export const f = () => { row('a').n = 2; };", "T"],
+			["let a = 1, b = 2; export const f = () => { [a, b] = [b, a]; return a; };", "a"],
+			["const began = new Date(); export const f = () => began;", "began"],
+			["const NONE = Symbol(); export const f = () => NONE;", "NONE"],
+		]) expect(reason({ ...BOT, "lib/it": code }, { "lib/it": `${code} export const B = 2;` })).toContain(`keeps something in memory (${name})`);
+		// A copy is not the thing itself.
+		for (const code of [
+			"const L = [3, 1]; export const f = () => [...L].sort();",
+			"const L = [3, 1]; export const f = () => { const mine = L.filter((x) => x > 1); mine.push(4); return mine; };",
+			"const L = 3; const up = (n: number) => { n++; return n; }; export const f = () => up(L);",
+		]) expect(plan({ ...BOT, "lib/it": code }, { "lib/it": `${code} export const B = 2;` }).hot).toBe(true);
+	});
+
+	test("not a timer that starts itself again, or a function another module keeps", () => {
+		const keep = {
+			...BOT,
+			"lib/keep": `const fns: any[] = []; export const handlers = new Map<string, any>(); export function register(name: string, f: () => void) { fns.push(f); }
+				export function registerAll(o: { go: () => void; name: string }) { fns.push(o.go); } export async function during(f: () => any) { return await f(); }`,
+		};
+		const cases: [string, string][] = [
+			["export function tick() { setTimeout(tick, 1000); }", "runs a timer"],
+			["export function tick() { setTimeout(() => { tick(); }, 1000); }", "runs a timer"],
+			[`import { register } from "./keep"; export const f = () => register("x", () => 1);`, "hands a function to register()"],
+			[`import { registerAll } from "./keep"; export const f = () => registerAll({ name: "x", go: () => 1 });`, "hands a function to registerAll()"],
+			[`import { handlers } from "./keep"; export const f = () => { handlers.set("x", () => 1); };`, "hands a function to"],
+			["const say = (s: string) => console.log(s); export const A = ['a'].map(say);", "keeps something in memory (A)"],
+		];
+		for (const [code, why] of cases) expect(reason({ ...keep, "lib/it": code }, { "lib/it": `${code} export const B = 2;` })).toContain(why);
+		for (const code of [
+			`import { during } from "./keep"; export const f = () => during(() => 1);`,
+			"export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));",
+		]) expect(plan({ ...keep, "lib/it": code }, { "lib/it": `${code} export const B = 2;` }).hot).toBe(true);
+	});
+
+	test("nor one whose functions a listener got inside an object, or by another name", () => {
+		const text = { "lib/text": BOT["lib/text"].replace(`"hi"`, `"hey"`) };
+		for (const give of [`bus.on("x", { run: greet });`, `const g = greet; bus.on("x", g);`, `kept.set("x", greet);`]) {
+			const code = `import { greet } from "./text"; import { bus } from "./c"; const kept = new Map<string, any>(); export function bind() { ${give} }`;
+			expect(reason({ ...BOT, "lib/b": code }, text)).toContain("gave one of its functions to a listener");
+		}
+	});
+
+	test("a module that is gone is asked about as well", () => {
+		const without = (code: string, now: Record<string, string> = {}) => {
+			const { "lib/old": _, ...rest } = { ...BOT, "lib/old": code };
+			const made = planHot(compile({ ...BOT, "lib/old": code }), compile({ ...rest, ...now }));
+			return made.hot ? "none" : made.reason;
+		};
+		const locks = "const locks = new Map(); export const lock = (k: string) => locks.set(k, 1);";
+		expect(without(locks, { "lib/new": locks })).toContain("lib/old.js is gone, and it keeps something in memory (locks)");
+		expect(without("export function begin() { setInterval(() => 1, 5); }")).toContain("lib/old.js is gone, and it runs a timer");
+		expect(without("export const f = () => 1;")).toBe("none");
+	});
+
+	test("a new module that starts something as it loads", () => {
+		expect(reason(BOT, { "lib/new": `import { createServer } from "node:http"; export const s = createServer().listen(0);` })).toContain("lib/new.js is new, and it may start something");
+		expect(plan(BOT, { "lib/new": "const seen = new Map(); export const f = () => seen.set(1, 1);" }).hot).toBe(true);
+	});
+
+	test("not other names behind `export *`, which are taken once", () => {
+		const bot = { ...BOT, "lib/base": "export const f = () => 1;", "lib/mid": `export * from "./base";`, "lib/all": `export * from "./mid"; export const g = () => 2;` };
+		expect(reason(bot, { "lib/base": "export const f = () => 1; export const more = () => 2;" })).toContain("exports other names than before");
+		expect(plan(bot, { "lib/base": "export const f = () => 3;" })).toEqual({ hot: true, replace: ["lib/base.js"], add: [] });
+	});
+
+	test("what a new module reads as it loads is replaced before the one that loads it", () => {
+		const bot = { ...BOT, "lib/a": "export const loud = () => 1;" };
+		expect(plan(bot, {
+			"lib/text": BOT["lib/text"].replace(`"hi"`, `"hey"`),
+			"lib/extra": `import { HELLO } from "./text"; export const LOUD = HELLO + "!";`,
+			"lib/a": `import { LOUD } from "./extra"; export const loud = () => LOUD;`,
+		})).toEqual({ hot: true, replace: ["lib/text.js", "lib/a.js"], add: ["lib/extra.js"] });
+	});
+
+	test("a value worked out by another module's function counts as taken from it, and from what it read", () => {
+		const bot = { ...BOT, "lib/max": "export const MAX = 5;", "lib/opt": `import { MAX } from "./max"; export const opt = () => MAX + 1;`, "lib/a": `import { opt } from "./opt"; export const N = opt();` };
+		expect(plan(bot, { "lib/max": "export const MAX = 6;" })).toEqual({ hot: true, replace: ["lib/max.js", "lib/a.js"], add: [] });
+	});
+
 	test("state only starts over where someone said it may", () => {
 		const [path, [name]] = Object.entries(MAY_START_OVER)[0];
 		const code = (more: string) => `const ${name} = new Map(); export function f() { ${name}.set(1, 1); } ${more}`;
@@ -145,9 +244,10 @@ describe("what else in a release needs a restart", () => {
 		expect(outside("bun.lock")).toContain("packages");
 		expect(outside("prisma/schema.prisma")).not.toBeNull();
 		expect(outside("data/wake-keywords.txt")).not.toBeNull();
+		expect(outside("training/wake/keywords.txt")).not.toBeNull();
 	});
 	test("not docs, tests, texts, or code the compiled files speak for", () => {
-		for (const file of ["docs/DEPLOY.md", "README.md", "test/a.test.ts", "data/lang/ja.json", "lib/lyrics.ts", "tools/register.ts"]) {
+		for (const file of ["docs/DEPLOY.md", "README.md", "test/a.test.ts", "training/wake/README.md", "data/lang/ja.json", "lib/lyrics.ts", "tools/register.ts"]) {
 			expect(outside(file)).toBeNull();
 		}
 	});
@@ -222,6 +322,16 @@ describe("replacing modules in a running program", () => {
 		expect(load("./extra.js").five()).toBe(5);
 	});
 
+	test("a name passed on that cannot be deleted does not stop the rest being put back", () => {
+		const { live, main } = start({
+			a: `export const v = () => "old";`, b: `export * from "./a"; export const w = () => "old";`,
+			main: `import { v } from "./a"; import { w } from "./b"; export const both = () => v() + w();`,
+		});
+		write(from(), compile({ a: `export const v = () => "new"; export const more = 1;`, b: `export * from "./a"; export const w = () => "new";` }));
+		swapModules({ live, from: from(), replace: ["a.js", "b.js"], add: [], tryOnly: true });
+		expect(main.both()).toBe("oldold");
+	});
+
 	test("a module never loaded is left to its file", () => {
 		const { live } = start({ main: `export const a = 1;` });
 		write(from(), compile({ other: `throw new Error("ran");` }));
@@ -230,7 +340,7 @@ describe("replacing modules in a running program", () => {
 });
 
 describe("whether the bot takes a release in", () => {
-	const hot = { basedOn: "a", dir: "/x", replace: [], add: [] };
+	const hot = { basedOn: "a", build: "d", dir: "/x", replace: [], add: [] };
 	const state: DeployState = { applied: { sha: "a", appliedAt: "x" }, pending: { sha: "b", subject: "s", builtAt: "y", hot } };
 	test("only the one built for the code in memory", () => {
 		expect(hotRelease(state, "a")?.sha).toBe("b");
@@ -257,7 +367,7 @@ describe("the files, while the bot runs", () => {
 		const staging = join(root, "staging");
 		mkdirSync(live);
 		git(live, "init", "-q", "-b", "main");
-		write(live, [[".gitignore", "dist/\nnode_modules/\n"], ["lib/text.ts", "old"], ["rust/a.rs", "1"]]);
+		write(live, [[".gitignore", "dist/\n.dist/\nnode_modules/\n"], ["lib/text.ts", "old"], ["rust/a.rs", "1"]]);
 		git(live, "add", ".");
 		git(live, "commit", "-q", "-m", "one");
 		const a = git(live, "rev-parse", "HEAD");
@@ -275,6 +385,7 @@ describe("the files, while the bot runs", () => {
 		const made = checkouts(change, code);
 		const { live, staging, a, b } = made;
 		writeDeployState({ applied: { sha: a, appliedAt: "x" } });
+		noteRunningBuild(live);
 		const how = await stageHot(staging, live, a, b);
 		writeDeployState({
 			applied: { sha: a, appliedAt: "x" },
@@ -288,13 +399,14 @@ describe("the files, while the bot runs", () => {
 
 	test("a release that fits is built aside, put in place, and rolled back whole", async () => {
 		const { live, a, b, how } = await staged();
-		expect(how.hot).toEqual({ basedOn: a, dir: join(root, "home", "hot", b), replace: ["lib/text.js"], add: [] });
+		expect(how.hot).toEqual({ basedOn: a, build: buildDigest(join(live, "dist"))!, dir: join(root, "home", "hot", b), replace: ["lib/text.js"], add: [] });
 		expect(readFileSync(join(how.hot!.dir, "lib/text.js"), "utf8")).toContain("hey");
 
 		expect(await applyHot(live)).toBe(b);
 		expect(text(live)).toContain("hey");
 		expect(git(live, "rev-parse", "HEAD")).toBe(b);
-		expect(existsSync(join(live, "dist.next"))).toBe(false);
+		// Only what it can go back to is kept.
+		expect(readdirSync(join(live, ".dist"))).toEqual([a]);
 		const state = readDeployState()!;
 		expect(state.applied?.sha).toBe(b);
 		expect(state.pending).toBeUndefined();
@@ -319,6 +431,75 @@ describe("the files, while the bot runs", () => {
 	test("it can be turned off", async () => {
 		process.env.AMHRA_HOT_UPGRADE = "0";
 		expect((await staged()).how).toEqual({ restartReason: "AMHRA_HOT_UPGRADE is 0" });
+	});
+
+	test("also after it was staged", async () => {
+		const { live } = await staged();
+		process.env.AMHRA_HOT_UPGRADE = "0";
+		expect(await applyHot(live)).toBeNull();
+		expect(text(live)).toContain(`"hi"`);
+		expect(readDeployState()?.pending).toMatchObject({ restartReason: "AMHRA_HOT_UPGRADE is 0" });
+		expect(readDeployState()?.pending?.hot).toBeUndefined();
+	});
+
+	test("a build made by hand under the running bot needs a restart", async () => {
+		const { live, staging, a, b } = await staged();
+		const byHand = readFileSync(join(live, "dist/lib/text.js"), "utf8").replace("hi", "yo");
+		writeFileSync(join(live, "dist/lib/text.js"), byHand);
+		expect(await stageHot(staging, live, a, b)).toEqual({ restartReason: "the running build was changed by hand" });
+		expect(await applyHot(live)).toBeNull();
+		expect(text(live)).toBe(byHand);
+		expect(readDeployState()?.pending?.restartReason).toBe("the running build was changed by hand");
+	});
+
+	test("nor one it was compared with, once the bot started on another", async () => {
+		const { live } = await staged();
+		writeFileSync(join(live, "dist/lib/text.js"), text(live).replace("hi", "yo"));
+		noteRunningBuild(live);
+		expect(await applyHot(live)).toBeNull();
+		expect(text(live)).toContain("yo");
+	});
+
+	test("when the state cannot be written, the old files go back and can still be rolled back to", async () => {
+		const { live, a, b } = await staged();
+		// A folder where the new state is written first.
+		const inTheWay = `${process.env.AMHRA_DEPLOY_STATE}.${process.pid}.tmp`;
+		mkdirSync(inTheWay);
+		await expect(applyHot(live)).rejects.toThrow();
+		expect(text(live)).toContain(`"hi"`);
+		expect(readDeployState()?.applied?.sha).toBe(a);
+		rmSync(inTheWay, { recursive: true });
+		// The next ask, a second later, finds everything as it was.
+		expect(await applyHot(live)).toBe(b);
+		expect(text(live)).toContain("hey");
+		expect(await rollBack(live)).toBe(true);
+		expect(text(live)).toContain(`"hi"`);
+	});
+
+	test("a new build that cannot be moved in leaves the old one whole", async () => {
+		const { live, staging } = await staged();
+		rmSync(join(staging, "dist"), { recursive: true });
+		expect(await applyHot(live)).toBeNull();
+		expect(text(live)).toContain(`"hi"`);
+	});
+
+	test("a swap cut off by a power cut is put right at the next start", async () => {
+		const { live, a } = await staged();
+		const kept = join(live, ".dist", a);
+		mkdirSync(join(live, ".dist"));
+		// Between the two renames.
+		renameSync(join(live, "dist"), kept);
+		recoverDist(live);
+		expect(text(live)).toContain(`"hi"`);
+		// After them, before the state says so.
+		renameSync(join(live, "dist"), kept);
+		write(join(live, "dist"), compile({ "lib/text": "export const X = 1;" }));
+		recoverDist(live);
+		expect(text(live)).toContain(`"hi"`);
+		expect(existsSync(kept)).toBe(false);
+		// Nothing to do otherwise.
+		recoverDist(live);
+		expect(text(live)).toContain(`"hi"`);
 	});
 
 	test("nothing is touched when the release is no longer the one asked for", async () => {
