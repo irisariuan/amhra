@@ -3,6 +3,7 @@ import {
 	PermissionFlagsBits,
 	type Guild,
 	type GuildBasedChannel,
+	type GuildChannel,
 	type GuildMember,
 } from "discord.js";
 import type { Express, Response } from "express";
@@ -53,6 +54,7 @@ import { alwaysOnLimit } from "../voice/alwaysOnSetting";
 import { applyGuildListening } from "../voice/voiceCommands";
 import { guildListens } from "../voice/voiceSetting";
 import { auth, getRequestAccount } from "./auth";
+import { byPlace, categoryOf } from "./channelPlace";
 
 const log = logger("dashboard");
 
@@ -86,8 +88,8 @@ function textChannelsFor(guild: Guild | undefined, actor: ServerActor, viewer: G
 	return guild.channels.cache
 		.filter((channel) => channel.isTextBased() && !channel.isThread() && !channel.isVoiceBased())
 		.filter((channel) => everything || !!channel.permissionsFor(viewer!)?.has(PermissionFlagsBits.ViewChannel))
-		.sort((a, b) => ("position" in a && "position" in b ? a.position - b.position : 0))
-		.map((channel) => ({ id: channel.id, name: channel.name }));
+		.sort((a, b) => byPlace(a as GuildChannel, b as GuildChannel))
+		.map((channel) => ({ id: channel.id, name: channel.name, category: categoryOf(channel) }));
 }
 
 /** Everything the dashboard draws one server's settings page from. */
@@ -159,8 +161,8 @@ function serverView(client: CustomClient, id: string, actor: ServerActor, viewer
 		voiceChannels: guild
 			? guild.channels.cache
 					.filter((channel) => mayPick(channel, actor, viewer))
-					.sort((a, b) => ("position" in a && "position" in b ? a.position - b.position : 0))
-					.map((channel) => ({ id: channel.id, name: channel.name }))
+					.sort((a, b) => byPlace(a as GuildChannel, b as GuildChannel))
+					.map((channel) => ({ id: channel.id, name: channel.name, category: categoryOf(channel) }))
 			: [],
 	};
 }
