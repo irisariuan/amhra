@@ -65,7 +65,7 @@ let server: Server;
 const timer = spyOn(globalThis, "setInterval");
 beforeAll(async () => {
 	for (const id of ["member", "dj"]) noteLinkOwner(`link-${id}`, id, Date.now() + 60_000);
-	const app = await initServer(client);
+	const app = initServer(client);
 	server = await new Promise<Server>((resolve) => {
 		const made = app.listen(0, () => resolve(made));
 	});

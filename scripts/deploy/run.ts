@@ -2,7 +2,8 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { type LastCheck, readDeployState, updateDeployState } from "../../lib/deploy";
 import { recordDeployEvent } from "../../lib/deployHistory";
 import { versionLabel } from "../../lib/version";
-import { applyPending, rollBack } from "./apply";
+import { applyHot, applyPending, recoverDist, rollBack } from "./apply";
+import { SUPERVISOR_FILES, noteRunningBuild } from "./hot";
 import { git, gitOk, killRunning, log, sleep } from "./shell";
 import { stageLatest } from "./stage";
 import { DashboardRunner, dashboardDir, recordDashboardCheckout } from "./dashboard";
@@ -18,6 +19,8 @@ import { DashboardRunner, dashboardDir, recordDashboardCheckout } from "./dashbo
  *   a check sooner from the dashboard (`checkRequested` in the state file).
  * - When the bot exits having asked for the staged release, it swaps it in
  *   (apply.ts) and starts the new version.
+ * - When the bot asks for a release that only replaces modules, it puts the
+ *   files in place while the bot runs (apply.ts, lib/hotUpgrade.ts).
  * - When the bot exits for a maintenance window (lib/maintenance.ts), it
  *   stages and applies the newest release and keeps the bot off until the
  *   window ends.
@@ -43,6 +46,8 @@ const startCommand = (process.env.AMHRA_START ?? "bun dist/index.js --prod")
 const checkMs = Number(process.env.AMHRA_CHECK_MINUTES ?? 5) * 60 * 1000;
 /** How often the state file is read for a check the dashboard asked for. */
 const CHECK_REQUEST_POLL_MS = 5_000;
+/** How often it is read for a release the bot wants put in without a restart. */
+const HOT_REQUEST_POLL_MS = 1_000;
 
 /**
  * Staging and applying both work in the staging clone, so one waits for the
@@ -117,6 +122,13 @@ async function main() {
 		updateDeployState((s) => ({ ...s, applied: { sha, appliedAt: new Date().toISOString() } }));
 	}
 
+	// The one before this may have been cut off in the middle of a swap.
+	try {
+		recoverDist(live);
+	} catch (error) {
+		log(`Could not put the compiled code back: ${(error as Error).message}`);
+	}
+
 	for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
 		process.on(signal, () => {
 			stopping = true;
@@ -172,8 +184,11 @@ async function main() {
 		void check();
 	}, CHECK_REQUEST_POLL_MS);
 
-	/** The release on probation, and how many times it has fallen over. */
-	let probation: { sha: string; strikes: number } | null = null;
+	/**
+	 * The release on probation, and how many times it has fallen over. `since`
+	 * is when it went into a bot that was already running, if it did.
+	 */
+	let probation: { sha: string; strikes: number; since?: number } | null = null;
 	// Handed over by the supervisor before this one, which exited after an apply.
 	const handedOver = readDeployState()?.probation;
 	if (handedOver) {
@@ -181,6 +196,27 @@ async function main() {
 		updateDeployState((s) => ({ ...s, probation: undefined }));
 	}
 	let backoffMs = 5_000;
+
+	// The bot asking for a release's files to be put in place while it runs.
+	// In the queue, as staging may be building the next one in that folder.
+	let hotQueued = false;
+	let hotSwap: Promise<string | null> | null = null;
+	setInterval(() => {
+		if (hotQueued || !child || !readDeployState()?.hotRequested) return;
+		hotQueued = true;
+		void exclusive(async () => {
+			// The bot that asked may be gone by now: its request went with it.
+			if (!child) return;
+			hotSwap = applyHot(live);
+			const sha = await hotSwap;
+			if (sha) probation = { sha, strikes: 0, since: Date.now() };
+		})
+			.catch((e) => log(`Applying without a restart threw: ${e}`))
+			.finally(() => {
+				hotSwap = null;
+				hotQueued = false;
+			});
+	}, HOT_REQUEST_POLL_MS);
 
 	while (!stopping) {
 		// A maintenance window: the bot went offline for it on purpose. Get
@@ -205,7 +241,7 @@ async function main() {
 			// it, or in a terminal the launcher does (launch() below). The
 			// probation goes with it in the state file.
 			const before = readDeployState()?.previous?.sha;
-			const changed = sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", "scripts/deploy/", "lib/deploy.ts", "lib/deployHistory.ts", "lib/version.ts", "lib/checkoutSha.ts"));
+			const changed = sha && before && !(await gitOk(live, "diff", "--quiet", before, sha, "--", ...SUPERVISOR_FILES));
 			// In the queue, so no check starts staging between here and the exit.
 			if (changed) {
 				await exclusive(async () => {
@@ -240,13 +276,19 @@ async function main() {
 			if (stopping) break;
 		}
 
+		// What the bot before this one asked for ends with it. Files being
+		// swapped right now are waited for, so this one starts on a whole tree.
+		if (readDeployState()?.hotRequested) updateDeployState((s) => ({ ...s, hotRequested: undefined }));
+		await (hotSwap as Promise<unknown> | null)?.catch(() => undefined);
+
 		const startedAt = Date.now();
+		noteRunningBuild(live);
 		await startBot();
 		if (stopping) break;
 		const upFor = Date.now() - startedAt;
 		const requested = readDeployState()?.applyRequested !== undefined;
 
-		if (probation && upFor >= PROBATION_MS) probation = null;
+		if (probation && Date.now() - Math.max(startedAt, probation.since ?? 0) >= PROBATION_MS) probation = null;
 		if (probation && !requested) {
 			probation.strikes += 1;
 			log(`${versionLabel(probation.sha)} fell over ${probation.strikes} time(s) after starting`);
@@ -272,6 +314,8 @@ async function main() {
 		backoffMs = upFor > PROBATION_MS ? 5_000 : Math.min(backoffMs * 2, 60_000);
 		await sleep(backoffMs);
 	}
+	// A swap going on right now ends first, so the tree is whole.
+	await (hotSwap as Promise<unknown> | null)?.catch(() => undefined);
 	await exit(0);
 }
 

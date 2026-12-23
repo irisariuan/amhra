@@ -1,6 +1,7 @@
 import { autoUpgradeEnabled, guildActivity, supervised } from "../autoUpgrade";
 import type { CustomClient } from "../custom";
 import { handPulled, readDeployState } from "../deploy";
+import { hotUpgradeReady } from "../hotUpgrade";
 import { troubleSince } from "../log/logger";
 import { type ServerStatus, summariseStatus } from "./statusSummary";
 import { currentWindow, hasUpdate, repeatingWindow } from "../maintenance";
@@ -21,7 +22,8 @@ import { runningSidecar } from "../voice/sidecar";
  * be tested without Discord.
  */
 
-const startedAt = Date.now();
+/** When the process started, not this module: it can be replaced while the bot runs. */
+const startedAt = performance.timeOrigin;
 
 /** Reads what each server the bot is in is doing. */
 export function serverStatuses(client: CustomClient): ServerStatus[] {
@@ -86,6 +88,7 @@ export async function collectStatus(client: CustomClient) {
 		supervised: supervised(),
 		autoUpgrade: autoUpgradeEnabled(),
 		hasUpdate: update,
+		withoutRestart: hotUpgradeReady(),
 		nextWindow: window,
 		repeating: repeatingWindow(),
 		trouble: troubleSince(now),

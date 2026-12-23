@@ -9,7 +9,9 @@ flowchart LR
     B -- no --> X[No release. Nothing changes]
     B -- yes --> C[GitHub release build-N<br/>binaries + release.json]
     C --> D[Supervisor on the host<br/>stages it beside the bot]
-    D --> E{Every server quiet<br/>for a minute?}
+    D --> R{Can the changed<br/>code be replaced?}
+    R -- yes --> S[Goes in at once,<br/>music plays on]
+    R -- no --> E{Every server quiet<br/>for a minute?}
     E -- not yet --> E
     E -- yes --> F[Bot exits, supervisor<br/>swaps in the new build]
     F --> G{New version<br/>stays up 2 min?}
@@ -91,11 +93,70 @@ admin to apply it from the dashboard's Overview instead.
 | Setting / button | Effect |
 | --- | --- |
 | `AUTO_UPGRADE: false` in `data/setting.json` | never upgrade alone; only the dashboard's Apply does |
-| Overview: Apply update | apply the staged release now, cutting off whoever is listening |
+| Overview: Apply update | apply the staged release now, cutting off whoever is listening (unless it can go in without a restart) |
 | Overview: Restart | restart on the same version |
 
-There are two ways round waiting for every server: the Rust voice binary
-moves on per server (4), and maintenance windows (5).
+There are three ways round waiting for every server: a release that only
+changed code which can be replaced goes in without a restart (below), the Rust
+voice binary moves on per server (4), and maintenance windows (5).
+
+### Without a restart
+
+When a release is built, the supervisor compares its compiled code with what
+runs now and looks at each module that changed (`scripts/deploy/hotPlan.ts`):
+
+| Changed | How it goes in |
+| --- | --- |
+| Only docs, tests, comments or types | at once, nothing to replace |
+| Commands, the dashboard's API, texts, and other code that is only functions and fixed values | at once, those modules replaced |
+| The player, voice connections, schedules, listeners, timers: code with something in memory or running | restart, once every server is quiet |
+| `index.ts`, the supervisor, packages, the database schema, Rust | restart (Rust alone: per server, 4) |
+
+One module that needs a restart makes the whole release wait for one: old and
+new code are never mixed. When in doubt it is a restart. The deploy history and
+the supervisor's log say which it is, and for a restart, because of what.
+
+```mermaid
+sequenceDiagram
+    participant S as Supervisor
+    participant B as Bot (playing)
+    S->>B: release is built, and can go in
+    B->>B: tries the new code, then puts the old back
+    B->>S: put the files in place
+    S->>B: done (the old build is kept)
+    B->>B: replaces the modules, makes the API again
+    Note over B: same process, music never stopped
+```
+
+If the try fails, the release waits for a restart. If the bot falls over twice
+within two minutes of a release going in, the supervisor rolls it back as after
+a restart. For the first two and a half minutes after a start, or after the last
+release that went in this way, no other does: until then that version can still
+be rolled back. The dashboard's Apply update in that time restarts the bot; the
+page says beforehand that it will.
+
+The bot also restarts when the compiled code in the checkout is no longer what
+it started from, as after a `bun run build` by hand: the supervisor then cannot
+tell what is in memory.
+
+The build to go back to is kept in `.dist/` in the checkout. `dist` is swapped by
+two renames, and one cut short (a full disk, a power cut) is put right at once or
+when the supervisor next starts.
+
+A module may keep a cache in memory and still be replaced, once it is named in
+`MAY_START_OVER` in `hotPlan.ts`: the cache then starts empty. Only name what is
+filled again by itself. New state in a module that is not named there makes it
+need a restart, so forgetting costs nothing worse. That also goes for state in a
+closure (`const slot = limiter(8)`), state changed by another name or by a helper
+function. A release also restarts the bot when a module was deleted or renamed,
+when a changed module's exports are passed on by another (`export ... from`), and
+when a new module is part of a circular import. The state is read from the code, so
+it has limits: state changed only inside a package, or handed around in ways the
+check cannot follow, is not seen.
+
+`AUTO_UPGRADE: false` stops this too; the dashboard's Apply then still puts
+such a release in without cutting anyone off. `AMHRA_HOT_UPGRADE=0` for the
+supervisor makes every release wait for a restart, also one already built.
 
 ## 4. The Rust voice binary, per server
 
@@ -289,6 +350,7 @@ MaxFileSec=1day
 | `AMHRA_BUILD_RUST` | prebuilt | `local` builds the binaries on the host |
 | `AMHRA_CARGO_FEATURES` | none | with `local`, e.g. `amhra-sidecar/shared-onnxruntime` |
 | `AMHRA_STAGE_TESTS` | on | `0` skips the tests while staging |
+| `AMHRA_HOT_UPGRADE` | on | `0` makes every release wait for a restart |
 | `AMHRA_GITHUB_TOKEN` | none | only for a private fork or rate limits |
 | `AMHRA_REPO` | `irisariuan/amhra` | where releases come from |
 | `AMHRA_DASHBOARD_REPO` | `irisariuan/amhraDashboard` | the dashboard's releases and CI |

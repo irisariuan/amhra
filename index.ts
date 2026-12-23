@@ -3,7 +3,7 @@ import chalk from "chalk";
 import { client, slashCommand } from "./lib/client";
 import { calculateHash } from "./lib/core";
 import { configureLog, loadLog, logger } from "./lib/log/logger";
-import { initServer } from "./lib/server/core";
+import { startApi } from "./lib/server/host";
 import { hasSecret, requireSecret } from "./lib/secrets";
 import { readSetting } from "./lib/setting";
 import { watch } from "node:fs";
@@ -116,10 +116,7 @@ const setting = readSetting();
 	bindAutoJoin(client);
 	// Wake clips and command use past their keep are deleted, voice or not.
 	startPrivacySweeps();
-	const app = await initServer(client);
-	app.listen(setting.PORT, () =>
-		log.info(`API listening on port ${setting.PORT}`),
-	);
+	await startApi(client, setting.PORT);
 	client.login(token);
 	// Under the deploy supervisor, move to each new release CI published once
 	// no server is listening. docs/DEPLOY.md.

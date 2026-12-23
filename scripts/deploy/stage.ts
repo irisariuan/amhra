@@ -14,6 +14,7 @@ import {
 	readManifest,
 } from "./releases";
 import { movedByHand, nativeFiles } from "./apply";
+import { stageHot } from "./hot";
 import {
 	StepError,
 	copy,
@@ -236,6 +237,7 @@ export async function stageLatest(live = process.cwd()): Promise<StageResult> {
 		const head = await git(dir, "rev-parse", "HEAD");
 		if (head !== manifest.sha) throw new StepError("verify", `staging is at ${head}`);
 		const manual = await manualReason(dir, builtSha, manifest.sha);
+		const how = await stageHot(dir, live, builtSha, manifest.sha);
 		updateDeployState((s) => ({
 			...s,
 			staging: undefined,
@@ -245,15 +247,18 @@ export async function stageLatest(live = process.cwd()): Promise<StageResult> {
 				builtAt: new Date().toISOString(),
 				tag: manifest.tag,
 				...(manual ? { manualReason: manual } : {}),
+				...how,
 			},
 		}));
 		log(`Staged ${versionLabel(manifest.sha, manifest.tag)}${manual ? `; it needs an admin: ${manual}` : ""}`);
+		const restart = how.hot ? "goes in without a restart" : `needs a restart: ${how.restartReason}`;
+		if (!manual) log(`It ${restart}`);
 		recordDeployEvent({
 			kind: "staged",
 			sha: manifest.sha,
 			tag: manifest.tag,
 			subject: manifest.subject,
-			...(manual ? { detail: manual } : {}),
+			detail: (manual ?? restart).slice(0, 300),
 		});
 		// The release itself is fine; only the side copy failed.
 		await stageNative(dir, builtSha, manifest.sha).catch((e) => log(`Rust binaries not staged: ${e}`));

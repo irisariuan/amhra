@@ -14,6 +14,8 @@ prisma/migrations/*
 
 **/*.js
 dist/*
+# Compiled code kept to go back to, after an update without a restart
+.dist/
 
 data/log/*
 data/setting.json

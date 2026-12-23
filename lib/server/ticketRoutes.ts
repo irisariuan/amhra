@@ -35,8 +35,6 @@ const log = logger("dashboard");
  * the answer would have nowhere to go.
  */
 
-const SWEEP_EVERY_MS = 6 * 60 * 60 * 1000;
-
 const STATUS_OF: Record<Refusal, number> = {
 	"too-many-open": 429,
 	"too-many-today": 429,
@@ -59,19 +57,18 @@ function visible(account: Account, found: Ticket | null) {
 	return null;
 }
 
+/** Deletes tickets closed long ago. Run at start and every few hours (host.ts). */
+export function sweepOldTickets() {
+	try {
+		const gone = sweepTickets();
+		if (gone) log.info(`Deleted ${gone} help tickets closed over a year ago`);
+	} catch (error) {
+		log.error("Help ticket sweep failed", { error });
+	}
+}
+
 export function registerTicketRoutes(app: Express) {
 	const jsonParser = bodyParser.json({ limit: "64kb" });
-
-	const sweep = () => {
-		try {
-			const gone = sweepTickets();
-			if (gone) log.info(`Deleted ${gone} help tickets closed over a year ago`);
-		} catch (error) {
-			log.error("Help ticket sweep failed", { error });
-		}
-	};
-	sweep();
-	setInterval(sweep, SWEEP_EVERY_MS).unref?.();
 
 	/** Their own tickets, and for staff how many wait on the team. */
 	app.get("/api/tickets", auth(Permission.User, false), (_req, res) => {

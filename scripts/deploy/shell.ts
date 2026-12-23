@@ -40,6 +40,19 @@ export function nativeHome(): string {
 	return join(deployHome(), "native");
 }
 
+/** New code the bot can take in while it runs, one folder per commit. */
+export function hotHome(): string {
+	return join(deployHome(), "hot");
+}
+
+/**
+ * The build that ran at `sha`, kept when a release went in without a restart.
+ * In the checkout, so that it is on the same disk and a rename is all it takes.
+ */
+export function keptDist(live: string, sha: string): string {
+	return join(live, ".dist", sha);
+}
+
 export function backupDir(): string {
 	return join(deployHome(), "previous");
 }
