@@ -31,8 +31,8 @@ export interface ModuleFacts {
 	 * second time, so they have to be the same ones in both versions.
 	 */
 	passesOn: string;
-	/** Modules it passes on whole (`export * from`): it takes the names they have when it loads. */
-	stars: Set<string>;
+	/** Modules whose exports it passes on (`export { f } from`, `export * from`). */
+	passes: Set<string>;
 	/** Those of `state` made by a call that may start something. */
 	starts: Set<string>;
 	/** Why it cannot be run a second time, in words, or empty. */
@@ -435,18 +435,6 @@ export class ModuleReader {
 		return check(node.body);
 	}
 
-	/** The names `export *` gives a module: they are copied once, as it loads. */
-	starNames(path: string, busy = new Set<string>()): Set<string> {
-		const names = new Set<string>();
-		if (busy.has(path)) return names;
-		busy.add(path);
-		for (const star of this.parse(path).stars) {
-			if (!star.path || !this.sources.has(star.path)) names.add(`* from ${star.name}`);
-			else for (const name of [...this.parse(star.path).exported, ...this.starNames(star.path, busy)]) if (name !== "default") names.add(name);
-		}
-		return names;
-	}
-
 	/** The function an export is, wherever it was passed on from. */
 	private exportedFunction(path: string, name: string, depth = 0): Own | null {
 		if (!this.sources.has(path) || depth > 10) return null;
@@ -730,7 +718,7 @@ export class ModuleReader {
 	facts(path: string): ModuleFacts {
 		const before = this.known.get(path);
 		if (before) return before;
-		const { file, imports } = this.parse(path);
+		const { file, imports, passed, stars } = this.parse(path);
 		const facts: ModuleFacts = {
 			requires: new Set(),
 			eager: new Set(),
@@ -739,7 +727,7 @@ export class ModuleReader {
 			mutates: new Set(),
 			state: new Set(),
 			passesOn: "",
-			stars: new Set(),
+			passes: new Set(),
 			starts: new Set(),
 			blocks: [],
 		};
@@ -747,6 +735,7 @@ export class ModuleReader {
 			if (!facts.blocks.includes(why)) facts.blocks.push(why);
 		};
 		for (const { path: target } of imports.values()) if (target) facts.requires.add(target);
+		for (const { path: target } of [...passed.values(), ...stars]) if (target) facts.passes.add(target);
 		this.walk(path, file, facts, block);
 		this.loading(path, file, facts, block);
 		this.known.set(path, facts);
@@ -960,10 +949,7 @@ export class ModuleReader {
 					if (ts.isIdentifier(callee) && callee.text === "__exportStar") {
 						facts.passesOn += `${e.getText()}\n`;
 						const from = this.resolve(path, this.required(e.arguments[0]) ?? "");
-						if (from) {
-							facts.stars.add(from);
-							facts.requires.add(from);
-						}
+						if (from) facts.requires.add(from);
 						continue;
 					}
 					if (isEnum(e)) continue;

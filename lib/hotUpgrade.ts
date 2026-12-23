@@ -164,7 +164,7 @@ async function takeIn(): Promise<boolean> {
 		});
 		return true;
 	} catch (error) {
-		log.error(`${label} is in place but could not be run. Only a restart puts that right: by itself once no server is listening, or with Apply update on the dashboard`, { error });
+		log.error(`${label} is in place but could not be run. Only a restart puts that right: by itself once no server is listening, or with Restart on the dashboard`, { error });
 		return false;
 	}
 }

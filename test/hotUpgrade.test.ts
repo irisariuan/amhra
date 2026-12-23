@@ -191,16 +191,18 @@ describe("which code can be replaced while the bot runs", () => {
 		}
 	});
 
-	test("a module that is gone is asked about as well", () => {
-		const without = (code: string, now: Record<string, string> = {}) => {
-			const { "lib/old": _, ...rest } = { ...BOT, "lib/old": code };
-			const made = planHot(compile({ ...BOT, "lib/old": code }), compile({ ...rest, ...now }));
-			return made.hot ? "none" : made.reason;
-		};
-		const locks = "const locks = new Map(); export const lock = (k: string) => locks.set(k, 1);";
-		expect(without(locks, { "lib/new": locks })).toContain("lib/old.js is gone, and it keeps something in memory (locks)");
-		expect(without("export function begin() { setInterval(() => 1, 5); }")).toContain("lib/old.js is gone, and it runs a timer");
-		expect(without("export const f = () => 1;")).toBe("none");
+	test("a module that is gone or moved", () => {
+		const { "lib/text": code, ...rest } = BOT;
+		for (const now of [rest, { ...rest, "lib/text/index": code }]) {
+			expect(planHot(compile(BOT), compile(now))).toEqual({ hot: false, reason: "lib/text.js is gone or was moved" });
+		}
+	});
+
+	test("a new module in a circular import", () => {
+		expect(reason(BOT, {
+			"lib/text": `import { shout } from "./extra"; export const HELLO = "hey"; export const greet = () => shout();`,
+			"lib/extra": `import { HELLO } from "./text"; const LOUD = HELLO + "!"; export const shout = () => LOUD;`,
+		})).toContain("lib/extra.js is new, and it is part of a circular import");
 	});
 
 	test("a new module that starts something as it loads", () => {
@@ -208,10 +210,21 @@ describe("which code can be replaced while the bot runs", () => {
 		expect(plan(BOT, { "lib/new": "const seen = new Map(); export const f = () => seen.set(1, 1);" }).hot).toBe(true);
 	});
 
-	test("not other names behind `export *`, which are taken once", () => {
-		const bot = { ...BOT, "lib/base": "export const f = () => 1;", "lib/mid": `export * from "./base";`, "lib/all": `export * from "./mid"; export const g = () => 2;` };
-		expect(reason(bot, { "lib/base": "export const f = () => 1; export const more = () => 2;" })).toContain("exports other names than before");
-		expect(plan(bot, { "lib/base": "export const f = () => 3;" })).toEqual({ hot: true, replace: ["lib/base.js"], add: [] });
+	test("not one whose exports another module passes on", () => {
+		const base = { "lib/base": "export const f = () => 3; export const V = 1;" };
+		for (const pass of [`export * from "./base";`, `export { V } from "./base";`]) {
+			const bot = { ...BOT, "lib/base": "export const f = () => 1; export const V = 1;", "lib/all": pass };
+			expect(reason(bot, base)).toContain("lib/all.js passes on its exports");
+		}
+		// Also when the one passing it on is new.
+		expect(reason({ ...BOT, "lib/base": "export const V = 2;" }, { ...base, "lib/all": `export { V } from "./base";` })).toContain("passes on its exports");
+	});
+
+	test("every name that may start over is in a module that is there", () => {
+		for (const [path, names] of Object.entries(MAY_START_OVER)) {
+			const code = readFileSync(join(import.meta.dir, "..", path.replace(/\.js$/, ".ts")), "utf8");
+			expect(names.filter((name) => !new RegExp(`\\b(const|let) ${name}\\b`).test(code)), path).toEqual([]);
+		}
 	});
 
 	test("what a new module reads as it loads is replaced before the one that loads it", () => {

@@ -21,13 +21,14 @@ import { ModuleReader, type Sources } from "./moduleFacts";
  */
 export const MAY_START_OVER: Record<string, string[]> = {
 	"lib/auth/discord.js": ["userGuildCache"],
-	"lib/botProfile.js": ["banners", "helperBanners", "descriptions", "helperBanner", "forgetHelperBanner", "botDescription", "forgetBotDescription"],
+	"lib/botProfile.js": ["banners", "descriptions"],
 	// Read again from data/lang.
 	"lib/language.js": ["languages"],
 	// A search still running ends on its own.
 	"lib/log/search.js": ["lastRead"],
 	// TIME_TAG is a pattern whose place is set before each use.
 	"lib/lyrics.js": ["cache", "pending", "TIME_TAG"],
+	"lib/memberNow.js": ["freshMembers"],
 	// When someone was last refused, to log it once a minute. And when they last
 	// added a song: the wait between two (playCooldownSec) is let off once.
 	"lib/moderation.js": ["lastRefusalLog", "lastAdded"],
@@ -35,7 +36,6 @@ export const MAY_START_OVER: Record<string, string[]> = {
 	"lib/musicLinks.js": ["listings", "matches", "spotifyToken", "searchSlot"],
 	"lib/pipeline.js": ["cache", "failures", "pending"],
 	"lib/server/core.js": ["cachedSettingSchema"],
-	"lib/server/playerAccess.js": ["freshMembers"],
 	"lib/server/status.js": ["cacheSize"],
 	// Made empty, and never filled.
 	"lib/serverSettingPlan.js": ["NO_FLAGS"],
@@ -71,10 +71,11 @@ export function planHot(live: Sources, next: Sources): HotPlan {
 		if (!live.has(path)) add.push(path);
 		else if (live.get(path) !== text) changed.add(path);
 	}
-	// A module that is gone (or has another name now) stays loaded, with what it
-	// started and holds, so it is asked about like a changed one.
-	const removed = [...live.keys()].filter((path) => botModule(path) && !next.has(path));
-	if (!changed.size && !add.length && !removed.length) return { hot: true, replace: [], add: [] };
+	// A module that is gone (or has another name now) would stay loaded, with all
+	// it started and holds, and be found again if a later release brought it back.
+	const removed = [...live.keys()].find((path) => botModule(path) && !next.has(path));
+	if (removed) return no(`${removed} is gone or was moved`);
+	if (!changed.size && !add.length) return { hot: true, replace: [], add: [] };
 
 	const reader = new ModuleReader(next);
 	const old = new ModuleReader(live);
@@ -99,7 +100,7 @@ export function planHot(live: Sources, next: Sources): HotPlan {
 			const kept = [...facts.state].find((name) => !MAY_START_OVER[path]?.includes(name));
 			if (kept) return `it keeps something in memory (${kept})`;
 		}
-		for (const user of [...running, ...removed]) {
+		for (const user of running) {
 			const facts = old.facts(user);
 			if (facts.importsLater.has(path)) return `${user} loads it with import()`;
 			if (facts.handsOver.has(path)) return `${user} gave one of its functions to a listener`;
@@ -121,22 +122,27 @@ export function planHot(live: Sources, next: Sources): HotPlan {
 		if (reader.facts(path).passesOn !== old.facts(path).passesOn) {
 			return no(`${about} it passes on other exports of another module than before`);
 		}
+		// Who reads its values through that module is not followed, and `export *`
+		// takes the names there are when it loads, for good.
+		const passer = [...next.keys()].find((other) => botModule(other) && reader.facts(other).passes.has(path));
+		if (passer) return no(`${about} ${passer} passes on its exports`);
 	}
-	for (const path of removed) {
-		const reason = stuck(path, [old]);
-		if (reason) return no(`${path} is gone, and ${reason}`);
-	}
-	// `export *` takes the names there are when it loads, and for good.
-	for (const path of running) {
-		if (!old.facts(path).stars.size) continue;
-		const [before, after] = [old, reader].map((r) => [...r.starNames(path)].sort().join());
-		if (before !== after) return no(`${path} passes on all of another module, which exports other names than before`);
-	}
+	const reaches = (from: string, to: string, seen = new Set<string>()): boolean => {
+		for (const needed of reader.facts(from).requires) {
+			if (needed === to) return true;
+			if (seen.has(needed) || !next.has(needed)) continue;
+			seen.add(needed);
+			if (reaches(needed, to, seen)) return true;
+		}
+		return false;
+	};
 	for (const path of add) {
 		const { blocks, starts } = reader.facts(path);
 		if (blocks.length) return no(`${path} is new, and ${blocks[0]}`);
 		// It is run twice: once to try it.
 		if (starts.size) return no(`${path} is new, and it may start something as it loads (${[...starts][0]})`);
+		// In a circle, no order is sure to have every value there when it is read.
+		if (reaches(path, path)) return no(`${path} is new, and it is part of a circular import`);
 	}
 
 	// Modules read while loading first, so the later ones read the new values. A
@@ -148,8 +154,8 @@ export function planHot(live: Sources, next: Sources): HotPlan {
 	const place = (path: string) => {
 		if (placed.has(path)) return;
 		placed.add(path);
-		const { eager, stars, requires } = reader.facts(path);
-		for (const needed of [...eager, ...stars]) if (changed.has(needed)) place(needed);
+		const { eager, requires } = reader.facts(path);
+		for (const needed of eager) if (changed.has(needed)) place(needed);
 		for (const needed of requires) if (isNew.has(needed)) place(needed);
 		if (changed.has(path)) order.push(path);
 	};

@@ -148,7 +148,9 @@ A module may keep a cache in memory and still be replaced, once it is named in
 filled again by itself. New state in a module that is not named there makes it
 need a restart, so forgetting costs nothing worse. That also goes for state in a
 closure (`const slot = limiter(8)`), state changed by another name or by a helper
-function, and a module that was deleted or renamed. It is read from the code, so
+function. A release also restarts the bot when a module was deleted or renamed,
+when a changed module's exports are passed on by another (`export ... from`), and
+when a new module is part of a circular import. The state is read from the code, so
 it has limits: state changed only inside a package, or handed around in ways the
 check cannot follow, is not seen.
 
