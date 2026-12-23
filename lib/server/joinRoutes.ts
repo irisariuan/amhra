@@ -15,6 +15,7 @@ import { botIn, bringBot, mainSeat, takesBot } from "../voice/bringBot";
 import { destroyAudioPlayer, disconnectConnection, type VoiceHandle } from "../voice/core";
 import { guildLanguage } from "../voice/voiceCommands";
 import { accountCanAccessGuild, auth, getRequestAccount } from "./auth";
+import { byPlace, categoryOf } from "./channelPlace";
 import { dashboardMember } from "./moderationRoutes";
 import { accessOf, discordIdOf, memberNow, reachOf } from "./playerAccess";
 import { mayBring, type PlayerAccess, playerId } from "./playerPlan";
@@ -43,6 +44,8 @@ export interface JoinableChannel {
 	guildName: string;
 	channelId: string;
 	channelName: string;
+	/** The category it is under in Discord */
+	category: { id: string; name: string } | null;
 	/** They are in it */
 	mine: boolean;
 	/** People in it, bots left out */
@@ -81,12 +84,13 @@ function channelsIn(guild: Guild, access: PlayerAccess, mayEnter: (channel: Voic
 		.filter((channel) => mayBring(access, channel.id, mayEnter(channel)) && !botIn(guild.id, channel.id))
 		// Nobody can be heard in the AFK channel
 		.filter((channel) => channel.id !== guild.afkChannelId || channel.id === access.channelId)
-		.sort((a, b) => a.position - b.position)
+		.sort(byPlace)
 		.map((channel) => ({
 			guildId: guild.id,
 			guildName: guild.name,
 			channelId: channel.id,
 			channelName: channel.name,
+			category: categoryOf(channel),
 			mine: channel.id === access.channelId,
 			people: channel.members.filter((member) => !member.user.bot).size,
 		}));
