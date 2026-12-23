@@ -21,7 +21,8 @@ import { runningSidecar } from "../voice/sidecar";
  * be tested without Discord.
  */
 
-const startedAt = Date.now();
+/** When the process started, not this module: it can be replaced while the bot runs. */
+const startedAt = performance.timeOrigin;
 
 /** Reads what each server the bot is in is doing. */
 export function serverStatuses(client: CustomClient): ServerStatus[] {

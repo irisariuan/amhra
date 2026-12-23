@@ -53,6 +53,22 @@ export interface PendingRelease {
 	 * leaves such a release for an admin to apply from the dashboard.
 	 */
 	manualReason?: string;
+	/** How it can go into the running bot, when it can (lib/hotUpgrade.ts). */
+	hot?: HotRelease;
+	/** Why it cannot, and needs the bot to start again. */
+	restartReason?: string;
+}
+
+/** A release that only replaces modules, and never stops the bot. */
+export interface HotRelease {
+	/** The commit running when it was built; it only fits that one. */
+	basedOn: string;
+	/** Holds the new code of the modules below. */
+	dir: string;
+	/** Compiled modules to run again, in order, as paths in dist. */
+	replace: string[];
+	/** Compiled modules the running version does not have. */
+	add: string[];
 }
 
 export interface OneOffWindow {
@@ -100,6 +116,12 @@ export interface DeployState {
 	 */
 	applyRequested?: boolean;
 	/**
+	 * Set by the bot to have the pending release's files put in place while it
+	 * runs (`PendingRelease.hot`). The supervisor clears it once `applied` says
+	 * they are, or once it has given up. The bot then runs the new code.
+	 */
+	hotRequested?: { sha: string; at: string };
+	/**
 	 * A release whose Rust binaries can run under the code running now: only
 	 * Rust changed between the two, and not the protocol between them. Staged
 	 * by the supervisor into its own directory; the bot moves servers onto it
@@ -135,7 +157,11 @@ export interface DeployState {
 	 */
 	probation?: string;
 	/** What ran before the last apply, kept until the new one has stayed up. */
-	previous?: { sha: string };
+	previous?: {
+		sha: string;
+		/** Set when the last apply was done without a restart: only `dist` was kept, as the rest did not change. */
+		hot?: boolean;
+	};
 	/**
 	 * Set by the bot when an admin asks for a release check from the
 	 * dashboard (ISO time). The supervisor clears it and checks at once

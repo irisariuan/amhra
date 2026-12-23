@@ -40,6 +40,11 @@ export function nativeHome(): string {
 	return join(deployHome(), "native");
 }
 
+/** New code the bot can take in while it runs, one folder per commit. */
+export function hotHome(): string {
+	return join(deployHome(), "hot");
+}
+
 export function backupDir(): string {
 	return join(deployHome(), "previous");
 }

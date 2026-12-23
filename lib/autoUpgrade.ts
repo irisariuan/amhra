@@ -1,5 +1,6 @@
 import type { CustomClient } from "./custom";
-import { readDeployState, requestApply } from "./deploy";
+import { readDeployState, requestApply, requestRestart } from "./deploy";
+import { behindItsFiles, hotUpgradeDue, noteRunning, tryHotUpgrade } from "./hotUpgrade";
 import { logger } from "./log/logger";
 import { sweepNativeUpgrade } from "./nativeUpgrade";
 import { readSetting } from "./setting";
@@ -27,6 +28,9 @@ const log = logger("update");
  * them has been playing, listening or waiting on a schedule for `SETTLE_MS`, it
  * asks for the release to be applied and exits. The supervisor swaps it in
  * while nothing runs. The rules are in upgradePlan.ts.
+ *
+ * A release that only changed code which can be replaced in the running bot does
+ * not wait for that, or restart anything: hotUpgrade.ts takes it in at once.
  *
  * It only runs under the supervisor (which sets AMHRA_SUPERVISED): exiting is
  * how the bot asks for the swap, and without a supervisor nothing would start
@@ -97,6 +101,7 @@ export function startAutoUpgrade(
 	let quietSince: number | null = null;
 	let lastNote = "";
 	let leaving = false;
+	noteRunning();
 
 	const sweep = () => {
 		if (leaving) return;
@@ -106,11 +111,18 @@ export function startAutoUpgrade(
 			// The helpers' process moves on once none of them is playing.
 			sweepFleetUpgrade((guildId, channelId) => helperIdle(client, guildId, channelId));
 		}
+		if (autoUpgradeEnabled() && hotUpgradeDue()) {
+			quietSince = null;
+			void tryHotUpgrade();
+			return;
+		}
+		// Only a restart puts the new files to use: once every server is quiet, as for a release.
+		const behind = behindItsFiles();
 		let plan: UpgradePlan;
 		try {
 			plan = planUpgrade({
 				enabled: autoUpgradeEnabled(),
-				pending: readDeployState()?.pending ?? null,
+				pending: behind ? { sha: "restart", subject: "", builtAt: "" } : (readDeployState()?.pending ?? null),
 				runningSha: readDeployState()?.applied?.sha ?? null,
 				guilds: guildActivity(client),
 				quietSince,
@@ -147,6 +159,13 @@ export function startAutoUpgrade(
 			return;
 		}
 
+		if (behind) {
+			requestRestart();
+			leaving = true;
+			log.info("Restarting into the version already in place while no server is listening");
+			setTimeout(() => exit(0), 1000);
+			return;
+		}
 		const applied = requestApply();
 		if (!applied) return;
 		leaving = true;

@@ -28,8 +28,6 @@ import {
 import {
 	createSession,
 	deleteSession,
-	collectGarbage,
-	signOutLegacySessions,
 } from "../db/session";
 import { getSuggestions } from "../voice/suggest";
 import { exportUserData, forget, privacyReport, setPrivacy } from "../privacy";
@@ -81,7 +79,8 @@ import {
 } from "../voice/schedule";
 import { runningSidecar, syncVoiceTimings } from "../voice/sidecar";
 import { exitCleanly, supervised } from "../autoUpgrade";
-import { requestApply, requestRestart } from "../deploy";
+import { pendingRelease, requestApply, requestRestart } from "../deploy";
+import { tryHotUpgrade } from "../hotUpgrade";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
 import { registerJoinRoutes } from "./joinRoutes";
@@ -189,22 +188,15 @@ function publicAccount(account: {
 	};
 }
 
-export async function initServer(client: CustomClient) {
+/**
+ * Makes the whole API. Only that: it runs again each time an update goes in
+ * without a restart, so what is done once per start is in host.ts.
+ */
+export function initServer(client: CustomClient) {
+	// An update may have brought a new schema file.
+	cachedSettingSchema = null;
 	const app = express();
 	const jsonParser = bodyParser.json();
-
-	// One time only: drop logins whose tokens came from Math.random.
-	try {
-		const cleared = await signOutLegacySessions();
-		if (cleared) {
-			log.info(`Signed everyone out once: cleared ${cleared.sessions} sessions and expired ${cleared.anonymous} anonymous tokens`);
-		}
-	} catch (e) {
-		log.error("One-time sign-out failed, will retry next boot", { error: e });
-	}
-
-	// Periodically prune expired sessions, challenges, and anonymous accounts.
-	setInterval(() => collectGarbage().catch(() => {}), 1000 * 60 * 30);
 
 	app.use((req, res, next) => {
 		const from = Date.now();
@@ -627,7 +619,7 @@ export async function initServer(client: CustomClient) {
 		jsonParser,
 		auth(Permission.Operate, false),
 		basicCheckBuilder(["action"]),
-		(req, res) => {
+		async (req, res) => {
 			const who = `by account ${getRequestAccount(res)?.id}`;
 			switch (req.body.action as ActionType) {
 				case ActionType.Exit:
@@ -648,6 +640,12 @@ export async function initServer(client: CustomClient) {
 					// none, the bot would simply stay down.
 					if (!supervised()) return res.status(409).json({ error: "not-supervised" });
 					const apply = req.body.action === ActionType.ApplyUpdate;
+					// No one is cut off when the release can go in as the bot runs.
+					const pending = pendingRelease();
+					if (apply && pending && (await tryHotUpgrade())) {
+						log.info(`Applied ${versionLabel(pending.sha, pending.tag)} without a restart, from the dashboard ${who}`);
+						return res.json({ applied: pending.sha, restarting: false });
+					}
 					const applied = apply ? requestApply() : (requestRestart(), null);
 					if (apply && !applied) return res.status(409).json({ error: "nothing-staged" });
 					log.info(`${applied ? `Applying ${versionLabel(applied.sha, applied.tag)}` : "Restarting"} from the dashboard ${who} (${client.player.size} playing)`);

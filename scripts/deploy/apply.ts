@@ -150,6 +150,84 @@ export async function applyPending(live: string): Promise<string | null> {
 }
 
 /**
+ * Puts the pending release's files in place while the bot runs, for one that
+ * only replaces modules (hot.ts decides which those are). `dist` is swapped by
+ * two renames; node_modules and the Rust binaries are the same in both
+ * versions and are left alone. The bot, which asked for this, then runs the
+ * new code (lib/hotUpgrade.ts). Returns the commit, or null when nothing was
+ * done. Never throws, and a failure leaves the release pending for a restart.
+ */
+export async function applyHot(live: string): Promise<string | null> {
+	const state = readDeployState();
+	const pending = state?.pending;
+	const asked = state?.hotRequested?.sha;
+	if (!asked) return null;
+	const done = () => updateDeployState((s) => ({ ...s, hotRequested: undefined }));
+	const ranBefore = state?.applied?.sha;
+	// A newer release may have been built, or something else applied, meanwhile.
+	if (!pending?.hot || pending.sha !== asked || pending.hot.basedOn !== ranBefore) {
+		done();
+		return null;
+	}
+	const staging = stagingDir();
+	const next = join(live, "dist.next");
+	let swapped = false;
+	let aside: string[] = [];
+	try {
+		const staged = await git(staging, "rev-parse", "HEAD");
+		if (staged !== pending.sha) throw new StepError("apply", `staging holds ${staged}, not ${pending.sha}`);
+		await run("apply", "git", ["fetch", "--quiet", staging, pending.sha], live);
+		if (!(await gitOk(live, "merge-base", "--is-ancestor", "HEAD", pending.sha))) {
+			throw new StepError("apply", "the live checkout has commits the release does not");
+		}
+		// Copied, not moved: if the bot cannot use it, the full apply still needs it.
+		copy(join(staging, "dist"), next);
+		aside = await fastForward(live, pending.sha);
+		rmSync(backupDir(), { recursive: true, force: true });
+		swapped = true;
+		move(join(live, "dist"), join(backupDir(), "dist"));
+		move(next, join(live, "dist"));
+	} catch (error) {
+		log(`Putting ${versionLabel(pending.sha, pending.tag)} in without a restart failed: ${(error as Error).message}`);
+		if (swapped) {
+			copy(join(backupDir(), "dist"), join(live, "dist"));
+		}
+		rmSync(next, { recursive: true, force: true });
+		updateDeployState((s) => ({
+			...s,
+			hotRequested: undefined,
+			...(s.pending?.sha === pending.sha
+				? { pending: { ...s.pending, hot: undefined, restartReason: "its files could not be put in place while the bot ran" } }
+				: {}),
+		}));
+		return null;
+	}
+	updateDeployState((s) => ({
+		...s,
+		applied: { sha: pending.sha, appliedAt: new Date().toISOString() },
+		previous: { sha: pending.hot!.basedOn, hot: true },
+		pending: undefined,
+		hotRequested: undefined,
+		liveHead: undefined,
+		// Rust did not change, so binaries that fitted the old code fit this too.
+		...(s.native?.basedOn === ranBefore ? { native: { ...s.native, basedOn: pending.sha } } : {}),
+		nativeStaged: undefined,
+	}));
+	log(`Applied ${versionLabel(pending.sha, pending.tag)} (${pending.subject}) without a restart, was ${versionLabel(ranBefore)}`);
+	const count = pending.hot.replace.length + pending.hot.add.length;
+	const put = asideNote(aside).detail;
+	recordDeployEvent({
+		kind: "applied",
+		sha: pending.sha,
+		from: ranBefore,
+		tag: pending.tag,
+		subject: pending.subject,
+		detail: `without a restart, ${count} ${count === 1 ? "module" : "modules"} replaced${put ? `; ${put}` : ""}`.slice(0, 300),
+	});
+	return pending.sha;
+}
+
+/**
  * Drops a pending release the live checkout already has, because it was moved
  * past it by hand. The old release is not tried again.
  */
@@ -230,6 +308,8 @@ export async function rollBack(live: string): Promise<boolean> {
 		...s,
 		applied: { sha: previous, appliedAt: new Date().toISOString() },
 		previous: undefined,
+		// Moved on with a release that went in without a restart: back with it.
+		...(state?.previous?.hot && s.native?.basedOn === broken ? { native: { ...s.native, basedOn: previous } } : {}),
 		liveHead: undefined,
 		failed: { sha: broken, failedAt: new Date().toISOString(), step: "startup" },
 	}));
