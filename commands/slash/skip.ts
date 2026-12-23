@@ -15,7 +15,7 @@ import { type Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { logger } from "../../lib/log/logger";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
-import { guildMemberOf, memberIsDj } from "../../lib/moderation";
+import { commandRefusal, guildMemberOf, mayPress, memberIsDj } from "../../lib/moderation";
 import { planSkip } from "../../lib/moderationPlan";
 import { modLog } from "../../lib/modLog";
 import { serverValue } from "../../lib/serverSetting";
@@ -85,7 +85,11 @@ export default {
 		// Whether it goes through now, to a vote, or not at all (lib/moderationPlan.ts)
 		const guildId = interaction.guild.id;
 		const djOnly = serverValue(guildId, "djOnly") === true;
-		const listeners = botVoiceChannel?.members.filter((member) => !member.user.bot).size ?? 1;
+		// Only those who may vote count towards how many votes it takes
+		const listeners =
+			botVoiceChannel?.members.filter(
+				(member) => !member.user.bot && !commandRefusal(guildId, member.id, "skip", language, null, member),
+			).size ?? 1;
 		const plan = planSkip({
 			dj: memberIsDj(guildMemberOf(interaction.guild, interaction.user)),
 			force,
@@ -122,6 +126,8 @@ export default {
 				const collector =
 					message.resource.message.createMessageComponentCollector({
 						componentType: ComponentType.Button,
+						// A vote is a skip too
+						filter: mayPress("skip", language),
 						time: 15 * 1000,
 					});
 				await new Promise<void>((resolve, reject) => {

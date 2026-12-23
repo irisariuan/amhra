@@ -14,6 +14,7 @@ import { withoutVoiceScope, withVoiceScope } from "../fleet/scope";
 import { Language } from "../interaction";
 import { languageText } from "../language";
 import { logger } from "../log/logger";
+import { mayPress } from "../moderation";
 import { type Upcoming, upcomingFrom } from "../premiere";
 import { event } from "../server/event";
 import { getYouTubeVideoId } from "../youtube";
@@ -344,6 +345,7 @@ async function warn(armed: Armed) {
 	try {
 		const press = await message.awaitMessageComponent({
 			componentType: ComponentType.Button,
+			filter: mayPress("schedule", entry.language),
 			time: Math.max(0, fireAt - Date.now()),
 		});
 		// Pressed as the cut-in began: too late to stop, and fire() settles it

@@ -1,3 +1,5 @@
+import { parseOff } from "./commandOffPlan";
+
 /**
  * The rules behind a server's moderation settings, kept free of Discord and of
  * files so they can be tested. lib/moderation.ts applies them.
@@ -127,6 +129,8 @@ export interface MemberBlock {
 	id: string;
 	/** The Discord user blocked */
 	userId: string;
+	/** The commands and command groups they may not use (lib/commandOffPlan.ts); without it, nothing of the bot */
+	commands?: string[];
 	/** Their name when blocked, to show; may be out of date */
 	name?: string;
 	/** When it ends, in ms since the epoch; null for never */
@@ -153,9 +157,11 @@ export interface BlockRequest {
 	/** ms since the epoch, or null for never */
 	until?: unknown;
 	reason?: unknown;
+	/** Which commands and groups, or left out (or null) for all of the bot */
+	commands?: unknown;
 }
 
-export type CheckedBlock = { userId: string; until: number | null; reason?: string };
+export type CheckedBlock = { userId: string; until: number | null; reason?: string; commands?: string[] };
 
 /** Reads a request to block someone; an error code when it cannot be one. */
 export function checkBlockRequest(request: BlockRequest, now: number): CheckedBlock | { error: string } {
@@ -172,7 +178,13 @@ export function checkBlockRequest(request: BlockRequest, now: number): CheckedBl
 		return { error: "bad-reason" };
 	}
 	const reason = typeof request.reason === "string" ? request.reason.trim().slice(0, MAX_REASON) : "";
-	return { userId, until, ...(reason ? { reason } : {}) };
+	let commands: string[] | undefined;
+	if (request.commands !== undefined && request.commands !== null) {
+		const named = parseOff(request.commands);
+		if (!named?.length) return { error: "bad-commands" };
+		commands = named;
+	}
+	return { userId, until, ...(reason ? { reason } : {}), ...(commands ? { commands } : {}) };
 }
 
 /**
@@ -185,15 +197,16 @@ export function withBlock(blocks: readonly MemberBlock[], block: MemberBlock, no
 	return [...kept, block];
 }
 
-/** The block that keeps someone from the bot here: the server's own first, then the whole bot's. */
+/** The block that keeps someone from all of the bot here: the server's own first, then the whole bot's. */
 export function findBlock(
 	levels: { server: readonly MemberBlock[]; global: readonly MemberBlock[] },
 	userId: string,
 	now: number,
 ): { block: MemberBlock; scope: "server" | "global" } | null {
-	const own = levels.server.find((block) => block.userId === userId && blockActive(block, now));
+	const whole = (block: MemberBlock) => block.userId === userId && !block.commands && blockActive(block, now);
+	const own = levels.server.find(whole);
 	if (own) return { block: own, scope: "server" };
-	const all = levels.global.find((block) => block.userId === userId && blockActive(block, now));
+	const all = levels.global.find(whole);
 	return all ? { block: all, scope: "global" } : null;
 }
 
@@ -216,6 +229,8 @@ export const LOG_KINDS = [
 	"blocked",
 	"unblocked",
 	"block_refused",
+	"commands_off",
+	"commands_on",
 	"skipped",
 	"vote_skipped",
 	"stopped",

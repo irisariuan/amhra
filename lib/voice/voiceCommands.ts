@@ -1,4 +1,6 @@
 import { loadingEmoji } from "../loadingEmoji";
+import { memberBlockFor } from "../memberBlock";
+import { memberNowOrLast } from "../memberNow";
 import { commandRefusal, logBlockRefused } from "../moderation";
 import { serverValue } from "../serverSetting";
 import {
@@ -322,7 +324,7 @@ async function speaker(client: CustomClient, guildId: string, userId: string) {
 	if (readSetting().BANNED_IDS?.includes(userId)) return passOver("banned");
 	const guild = client.guilds.cache.get(guildId);
 	if (!guild) return passOver("guild not cached");
-	const member = await guild.members.fetch(userId).catch(() => null);
+	const member = await memberNowOrLast(client, guildId, userId);
 	if (!member) return passOver("member not found");
 	if (member.user.bot) return passOver("a bot");
 	if (!member.voice.channel) return passOver("not in a voice channel");
@@ -572,11 +574,11 @@ async function handleUtterance(
 	// acts on what the earlier ones did.
 	for (const [index, intent] of intents.entries()) {
 		const last = index === intents.length - 1;
-		// Someone blocked from the bot is not obeyed by voice either, nor
-		// answered aloud (lib/moderation.ts)
+		// Someone blocked from the bot, or from this command, is not obeyed by
+		// voice either, nor answered aloud (lib/moderation.ts)
 		const refusal = commandRefusal(guildId, userId, intent.command, intent.language, null, member);
 		if (refusal) {
-			logBlockRefused(guildId, userId, intent.command);
+			if (memberBlockFor(guildId, userId)) logBlockRefused(guildId, userId, intent.command);
 			await channel?.send({ content: refusal, allowedMentions: { parse: [] } }).catch(() => {});
 			if (message) await waitingStatus?.settle();
 			return answered;
