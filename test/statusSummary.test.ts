@@ -34,6 +34,7 @@ function input(over: Partial<StatusInput> = {}): StatusInput {
 		supervised: true,
 		autoUpgrade: true,
 		hasUpdate: false,
+		withoutRestart: false,
 		nextWindow: null,
 		repeating: undefined,
 		trouble: { errors: 0, warnings: 0 },
@@ -91,5 +92,14 @@ describe("logs", () => {
 	test("passes on the day's errors and warnings", () => {
 		const s = summariseStatus(input({ trouble: { errors: 2, warnings: 1 } }));
 		expect(s.logs).toEqual({ errors24h: 2, warnings24h: 1 });
+	});
+});
+
+describe("whether the waiting update cuts anyone off", () => {
+	const pending = { sha: "b", subject: "s", builtAt: "x" };
+	test("only says it goes in without a restart when one waits and the bot can take it", () => {
+		expect(summariseStatus(input({ deploy: { pending }, withoutRestart: true })).upgrade.withoutRestart).toBe(true);
+		expect(summariseStatus(input({ deploy: { pending } })).upgrade.withoutRestart).toBe(false);
+		expect(summariseStatus(input({ withoutRestart: true })).upgrade.withoutRestart).toBe(false);
 	});
 });

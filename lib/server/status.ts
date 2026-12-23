@@ -1,6 +1,7 @@
 import { autoUpgradeEnabled, guildActivity, supervised } from "../autoUpgrade";
 import type { CustomClient } from "../custom";
 import { handPulled, readDeployState } from "../deploy";
+import { hotUpgradeReady } from "../hotUpgrade";
 import { troubleSince } from "../log/logger";
 import { type ServerStatus, summariseStatus } from "./statusSummary";
 import { currentWindow, hasUpdate, repeatingWindow } from "../maintenance";
@@ -87,6 +88,7 @@ export async function collectStatus(client: CustomClient) {
 		supervised: supervised(),
 		autoUpgrade: autoUpgradeEnabled(),
 		hasUpdate: update,
+		withoutRestart: hotUpgradeReady(),
 		nextWindow: window,
 		repeating: repeatingWindow(),
 		trouble: troubleSince(now),

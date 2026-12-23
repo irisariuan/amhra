@@ -81,6 +81,11 @@ export function behindItsFiles(): boolean {
 	return Boolean(!under && inMemory && applied && applied !== inMemory);
 }
 
+/** Whether the pending release would go in without a restart if it were applied right now. */
+export function hotUpgradeReady(): boolean {
+	return hotUpgradeDue() && (under !== null || settled());
+}
+
 /** Whether a release is going in, or will, without a restart: then none should be done for it. */
 export function hotUpgradeDue(): boolean {
 	if (under) return true;

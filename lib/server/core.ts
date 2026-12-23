@@ -646,6 +646,8 @@ export function initServer(client: CustomClient) {
 						log.info(`Applied ${versionLabel(pending.sha, pending.tag)} without a restart, from the dashboard ${who}`);
 						return res.json({ applied: pending.sha, restarting: false });
 					}
+					// They were told nobody would be cut off, so ask again rather than restart.
+					if (apply && req.body.onlyWithoutRestart === true) return res.status(409).json({ error: "needs-restart" });
 					const applied = apply ? requestApply() : (requestRestart(), null);
 					if (apply && !applied) return res.status(409).json({ error: "nothing-staged" });
 					log.info(`${applied ? `Applying ${versionLabel(applied.sha, applied.tag)}` : "Restarting"} from the dashboard ${who} (${client.player.size} playing)`);

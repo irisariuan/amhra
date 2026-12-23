@@ -38,6 +38,8 @@ export interface StatusInput {
 	supervised: boolean;
 	autoUpgrade: boolean;
 	hasUpdate: boolean;
+	/** The pending release can go in right now without a restart (lib/hotUpgrade.ts). */
+	withoutRestart: boolean;
 	nextWindow: { start: number; end: number; kind: "once" | "repeating"; reason?: string; onlyWithUpdate: boolean } | null;
 	repeating: RepeatingWindow | undefined;
 	/** The last 24 hours' count (lib/log/logger.ts troubleSince) */
@@ -67,6 +69,8 @@ export function summariseStatus(input: StatusInput) {
 			holds,
 			/** Whether the bot will put `pending` in on its own once servers are quiet. */
 			automatic: input.autoUpgrade && Boolean(pending) && !pending?.manualReason,
+			/** Whether applying `pending` now would cut nobody off. */
+			withoutRestart: Boolean(pending) && input.withoutRestart,
 			staging: deploy?.staging ?? null,
 			failed: deploy?.failed ?? null,
 			nativeStaged: deploy?.nativeStaged ?? null,
