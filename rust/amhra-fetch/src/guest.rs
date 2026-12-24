@@ -74,6 +74,13 @@ pub(crate) fn from_response<'a>(headers: impl Iterator<Item = &'a str>) -> Vec<S
 		.collect()
 }
 
+/// Whether YouTube answered the `kept` cookies by naming another visitor.
+pub(crate) fn replaced(kept: &str, new: &[String]) -> bool {
+	new.iter()
+		.filter(|cookie| cookie.starts_with("VISITOR_INFO1_LIVE="))
+		.any(|cookie| !kept.split("; ").any(|old| old == cookie))
+}
+
 /// Keep a guest. Failing is no reason to fail a download: the next one is
 /// just a new visitor again.
 pub(crate) fn save(file: &Path, cookies: &[String]) {
@@ -198,6 +205,14 @@ mod tests {
 		drop(borrowed);
 		assert!(!copy.exists());
 		std::fs::remove_dir_all(dir).ok();
+	}
+
+	#[test]
+	fn youtube_may_name_another_visitor() {
+		let kept = "A=1; VISITOR_INFO1_LIVE=x";
+		assert!(!replaced(kept, &[]));
+		assert!(!replaced(kept, &["VISITOR_INFO1_LIVE=x".to_owned(), "__Secure-YNID=2".to_owned()]));
+		assert!(replaced(kept, &["VISITOR_INFO1_LIVE=y".to_owned()]));
 	}
 
 	#[test]

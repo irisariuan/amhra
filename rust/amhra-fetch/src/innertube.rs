@@ -330,8 +330,9 @@ impl Extractor {
 		visitor
 	}
 
-	/// Ask the home page who we are: a new guest, or the `kept` one again.
-	async fn mint(&self, kept: Option<String>) -> Visitor {
+	/// Ask the home page who we are: the `kept` guest again, or a new one
+	/// without it or when YouTube no longer knows it.
+	async fn mint(&self, mut kept: Option<String>) -> Visitor {
 		let mut request = self.client.get(HOME_PAGE).header("User-Agent", MINT_USER_AGENT);
 		if let Some(cookies) = &kept {
 			request = request.header("Cookie", cookies);
@@ -339,9 +340,10 @@ impl Extractor {
 		let mut new = Vec::new();
 		let mut id = None;
 		if let Ok(response) = request.send().await {
-			if kept.is_none() {
-				let headers = response.headers().get_all("set-cookie").iter();
-				new = guest::from_response(headers.filter_map(|header| header.to_str().ok()));
+			let headers = response.headers().get_all("set-cookie").iter();
+			new = guest::from_response(headers.filter_map(|header| header.to_str().ok()));
+			if kept.as_deref().is_some_and(|kept| guest::replaced(kept, &new)) {
+				kept = None;
 			}
 			id = response.text().await.ok().as_deref().and_then(scrape_visitor_data);
 		}
