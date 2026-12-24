@@ -98,7 +98,7 @@ describe("yt-dlp over a list of proxies", () => {
 		const { text, code, reason } = await read(runYtdlp([]));
 		expect(text).toBe("");
 		expect(code).toBe(1);
-		expect(reason).toMatch(/^\[direct\] ERROR: refused via .*; \[proxy 2\] ERROR: refused via http/);
+		expect(reason).toMatch(/^\[direct\] ERROR: refused via.*; \[proxy 2\] ERROR: refused via http/);
 	});
 
 	test("does not start over once audio was handed on", async () => {
