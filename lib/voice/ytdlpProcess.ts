@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
+import { borrowGuest, refusedAsBot } from "./guestCookies";
 import { type Route, explainRoute, reachable, routeEnv, youtubeRoutes } from "./youtubeProxy";
 
 export interface YtdlpRun {
@@ -41,8 +42,9 @@ export function runYtdlp(args: string[], routes = youtubeRoutes): YtdlpRun {
 	stdout.once("close", stop);
 
 	const attempt = (route: Route) =>
-		new Promise<number | null>((resolve, reject) => {
-			const running = spawn("yt-dlp", args, {
+		new Promise<{ code: number | null; guestRefused: boolean }>((resolve, reject) => {
+			const guest = borrowGuest(route);
+			const running = spawn("yt-dlp", [...args, ...guest.args], {
 				stdio: ["ignore", "pipe", "pipe"],
 				env: routeEnv(route),
 			});
@@ -56,13 +58,18 @@ export function runYtdlp(args: string[], routes = youtubeRoutes): YtdlpRun {
 				written = true;
 			});
 			running.stdout.pipe(stdout, { end: false });
-			running.once("error", reject);
+			running.once("error", (error) => {
+				guest.settle("failed");
+				reject(error);
+			});
 			running.once("close", (code) => {
 				if (code !== 0) {
 					const last = stderr.trim().split("\n").at(-1);
 					reasons.push(explainRoute(route, last || `exit ${code}`));
 				}
-				resolve(code);
+				const refused = code !== 0 && refusedAsBot(stderr);
+				guest.settle(code === 0 ? "answered" : refused ? "refused" : "failed");
+				resolve({ code, guestRefused: refused && guest.known });
 			});
 		});
 
@@ -74,7 +81,10 @@ export function runYtdlp(args: string[], routes = youtubeRoutes): YtdlpRun {
 				continue;
 			}
 			if (stopped) return null;
-			code = await attempt(route);
+			let tried = await attempt(route);
+			// Kept cookies must never be worse than none: once more as a new guest.
+			if (tried.guestRefused && !written && !stopped) tried = await attempt(route);
+			code = tried.code;
 			if (code === 0 || written || stopped) break;
 		}
 		return code;

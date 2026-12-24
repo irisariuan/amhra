@@ -7,6 +7,7 @@
 //!
 //! yt-dlp is optional: if it is not installed, this simply reports that.
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::download::CachePaths;
+use crate::guest::{self, Borrowed};
 use crate::proxy::{BadProxy, Route};
 
 #[derive(Debug, thiserror::Error)]
@@ -24,7 +26,13 @@ pub enum FallbackError {
 	#[error("yt-dlp was not found; set YTDLP_PATH if it is installed somewhere unusual")]
 	NotInstalled,
 	#[error("yt-dlp exited with {code}: {stderr}")]
-	Failed { code: i32, stderr: String },
+	Failed {
+		code: i32,
+		stderr: String,
+		/// It asked with kept guest cookies and was refused as a bot. They have
+		/// been dropped, so another try goes without them.
+		guest_refused: bool,
+	},
 	/// The same over every way out in `YOUTUBE_PROXIES`; the reasons, joined.
 	#[error("{0}")]
 	EveryRouteFailed(String),
@@ -153,7 +161,14 @@ async fn download_over(
 			reasons.push(route.explain("cannot be reached"));
 			continue;
 		}
-		match download_with(route, program, url, paths, limit).await {
+		let result = match download_with(route, program, url, paths, limit).await {
+			// Its kept guest was refused and is gone now: once more as a new one.
+			Err(FallbackError::Failed { guest_refused: true, .. }) => {
+				download_with(route, program, url, paths, limit).await
+			}
+			result => result,
+		};
+		match result {
 			Err(error @ FallbackError::Failed { .. }) => {
 				reasons.push(route.explain(&error.to_string()));
 			}
@@ -184,9 +199,11 @@ async fn download_with(
 		"-",
 	];
 	args.extend(js_runtime_args(&runtimes));
+	let guest = paths.music.parent().map(|dir| Borrowed::new(guest::path(dir, route)));
 
 	let mut child = match Command::new(program)
 		.args(args)
+		.args(guest.iter().flat_map(|guest| [OsStr::new("--cookies"), guest.copy().as_os_str()]))
 		.envs(route.ytdlp_env())
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
@@ -260,11 +277,23 @@ async fn download_with(
 		let _ = stderr_pipe.read_to_string(&mut stderr).await;
 		let _ = tokio::fs::remove_file(&paths.temp_music).await;
 		let _ = tokio::fs::remove_file(&paths.temp_index).await;
+		let guest_refused = guest::is_refusal(&stderr)
+			&& guest.is_some_and(|guest| {
+				if guest.known {
+					guest.forget();
+				}
+				guest.known
+			});
 		return Err(FallbackError::Failed {
+			guest_refused,
 			code: status.code().unwrap_or(-1),
 			// Hidden before it is cut short, which could split a login.
 			stderr: failure_reason(&route.hide_login(&stderr)),
 		});
+	}
+
+	if let Some(guest) = &guest {
+		guest.keep();
 	}
 
 	use tokio::io::AsyncWriteExt;

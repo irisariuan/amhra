@@ -187,6 +187,8 @@ impl GuildSession {
 
 /// Downloads for tracks played without the cache.
 struct Streamer {
+	/// Where YouTube's guest cookies are kept, beside the tracks.
+	cache_dir: std::path::PathBuf,
 	/// An operator's client ladder, when the bot was given one.
 	profiles: Option<std::path::PathBuf>,
 	/// The bot's list of proxies; `YOUTUBE_PROXIES` until it sends one.
@@ -221,8 +223,8 @@ impl Streamer {
 				let profiles = amhra_fetch::innertube::load_profiles(self.profiles.as_deref())
 					.map_err(|error| error.to_string())?;
 				let extractors = match &self.proxies {
-					Some(proxies) => Extractor::for_proxies(&profiles, proxies),
-					None => Extractor::for_routes(&profiles),
+					Some(proxies) => Extractor::for_proxies(&profiles, proxies, &self.cache_dir),
+					None => Extractor::for_routes(&profiles, &self.cache_dir),
 				};
 				let extractors = Arc::new(extractors.map_err(|error| error.to_string())?);
 				self.extractors = Some(Arc::clone(&extractors));
@@ -274,7 +276,7 @@ async fn main() {
 	let cache_dir =
 		std::path::PathBuf::from(option("--cache-dir").unwrap_or_else(|| "cache".to_owned()));
 	let profiles = option("--profiles").map(std::path::PathBuf::from);
-	let mut streamer = Streamer { profiles, proxies: None, extractors: None };
+	let mut streamer = Streamer { cache_dir: cache_dir.clone(), profiles, proxies: None, extractors: None };
 	let voice_commands = flag("--voice-commands");
 	let listen = flag("--listen") || voice_commands;
 	if listen {

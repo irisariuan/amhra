@@ -3,6 +3,7 @@
 
 pub mod download;
 pub mod format;
+mod guest;
 pub mod innertube;
 pub mod proxy;
 pub mod ytdlp;
@@ -182,7 +183,7 @@ async fn native_fetch(
 	on_progress: &mut impl FnMut(u64, u64),
 ) -> Result<FetchResult, NativeFailure> {
 	let extractors = innertube::load_profiles(options.profiles.as_deref())
-		.and_then(|profiles| Extractor::for_routes(&profiles))
+		.and_then(|profiles| Extractor::for_routes(&profiles, &options.cache_dir))
 		.map_err(|e| NativeFailure::Failed(e.to_string()))?;
 
 	let mut reasons: Vec<String> = Vec::new();
