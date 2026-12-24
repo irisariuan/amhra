@@ -118,6 +118,16 @@ const RemoveSongSchema = z.object({
 	}),
 });
 
+// RemoveRadioSong: takes a song off the radio's list, by its link as the
+// list changes on its own
+const RemoveRadioSongSchema = z.object({
+	action: z.literal(SongEditType.RemoveRadioSong),
+	...Base,
+	detail: z.object({
+		url: z.string().min(1).max(2048),
+	}),
+});
+
 // SetVolume: detail is a number (0..2) directly in body per core.ts logic
 const SetVolumeSchema = z.object({
 	action: z.literal(SongEditType.SetVolume),
@@ -328,6 +338,7 @@ export const SongEditRequestSchema = z.discriminatedUnion("action", [
 	AddSongSchema,
 	AddPlaylistSchema,
 	RemoveSongSchema,
+	RemoveRadioSongSchema,
 	SetVolumeSchema,
 	SetCrossfadeSchema,
 	SetQueueSchema,

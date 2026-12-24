@@ -48,15 +48,19 @@ export default {
 				content: languageText("not_playing", language),
 			});
 		}
-		if (player.queue.length <= 0) {
+		const radio = () => (player.radioOn ? player.radioQueue : []);
+		if (player.queue.length <= 0 && !radio().length) {
 			return interaction.editReply({
 				content: languageText("empty_queue", language),
 			});
 		}
 
-		const page = Math.min(
-			(interaction.options.getInteger("page") ?? 1) - 1,
-			Math.ceil(player.queue.length / pageSize) - 1,
+		const page = Math.max(
+			0,
+			Math.min(
+				(interaction.options.getInteger("page") ?? 1) - 1,
+				Math.ceil(player.queue.length / pageSize) - 1,
+			),
 		);
 
 		sendPaginationMessage(
@@ -87,6 +91,7 @@ export default {
 			interaction,
 			language,
 			page,
+			radio,
 		);
 	},
 } as Command<SlashCommandBuilder>;

@@ -803,6 +803,7 @@ export function initServer(client: CustomClient) {
 			const songs = JSON.stringify([
 				player?.nowPlaying?.url ?? null,
 				player?.queue.map((item) => item.url) ?? [],
+				player?.radioQueue.map((item) => item.url) ?? [],
 			]);
 			const cached = suggestionCache.get(key);
 			if (

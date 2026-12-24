@@ -175,7 +175,7 @@ function isFullQueue(track: CustomAudioPlayer) {
 export function removeSong(track: CustomAudioPlayer, index: number): QueueItem | null {
 	if (!Number.isInteger(index) || index < 0 || index >= track.queue.length) return null;
 	const [removed] = track.queue.splice(index, 1);
-	if (!track.queue.length) track.wait = null;
+	if (!track.upNext) track.wait = null;
 	reviewAhead(track);
 	return removed ?? null;
 }

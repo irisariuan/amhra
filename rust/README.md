@@ -97,6 +97,29 @@ running `amhra-fetch` by hand, set it yourself. Install yt-dlp with
 `pip3 install -U "yt-dlp[default]"`, which brings `yt-dlp-ejs`. `--js-runtimes`
 needs yt-dlp 2025.11.12 or newer.
 
+### Proxies
+
+When YouTube refuses the machine's address (`LOGIN_REQUIRED` from every client,
+yt-dlp's included), list other ways out in `.env` and restart the bot:
+
+```
+YOUTUBE_PROXIES=direct,http://user:password@host:port,socks5://host:port
+```
+
+They are tried in this order until one works; `direct` is the machine's own
+address. `amhra-fetch` tries its own client ladder over all of them, and then
+yt-dlp over all of them. A proxy that does not accept a connection within three
+seconds is passed over. The sidecar's direct streams and the bot's own yt-dlp
+use the list too. Without it, everything connects directly.
+
+- `http://`, `https://`, `socks5://` and `socks5h://` work.
+- A malformed entry fails the download, naming its place in the list, rather
+  than going around it.
+- A proxy has to keep one outgoing address for a whole song: YouTube ties a
+  download URL to the address that asked for it.
+- Looking songs up (search, playlists, titles) still connects directly, and so
+  does the ytdl-core download used when `USE_YOUTUBE_DL` is off.
+
 ## Interface
 
 `amhra-fetch` writes progress lines to stderr and one JSON object as the last

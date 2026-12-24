@@ -59,6 +59,8 @@
 	"RADIO_OFF": "電台已關閉",
 	"RADIO_NO_HISTORY": "還沒有收聽紀錄。先用 /play 播放幾首歌，再試一次",
 	"RADIO_STARTED": "電台已開啟。正在播放 **[{title}]({url})**",
+	"RADIO_SECTION": "電台推薦",
+	"RADIO_SECTION_HINT": "只有播放清單空了才會播放。",
 	"TOGGLE_AUTO_SKIP_TRUE": "已啟用自動跳過非音樂模式",
 	"TOGGLE_AUTO_SKIP_FALSE": "已停用自動跳過非音樂模式",
 	"AUTO_SKIP_ALREADY_TRUE": "自動跳過非音樂模式已啟用",

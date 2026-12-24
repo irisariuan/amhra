@@ -271,6 +271,19 @@ describe("reviewing with a model", () => {
 			expect(known()).toEqual(ids.slice(2));
 		});
 
+		test("the radio's picks count after the queue, while the radio is on", async () => {
+			setAhead(2);
+			const player = Object.assign(playerWith([ids[0]]), { radioQueue: [{ url: urlOf(ids[1]) }, { url: urlOf(ids[2]) }] });
+			Object.assign(player, { radioOn: false });
+			reviewAhead(player);
+			await settle();
+			expect(known()).toEqual(ids.slice(0, 1));
+			Object.assign(player, { radioOn: true });
+			reviewAhead(player);
+			await settle();
+			expect(known()).toEqual(ids.slice(0, 2));
+		});
+
 		test("songs queued on a player are reviewed without waiting for a song to start", async () => {
 			setAhead(2);
 			const player = new CustomAudioPlayer("1");

@@ -41,6 +41,7 @@ import { nativeNoCache, nativeVoiceActive } from "./native";
 import { stopIntentServer } from "./intentServer";
 import { stopSidecar } from "./sidecar";
 import { stopFleet } from "../fleet/fleet";
+import { runYtdlp } from "./ytdlpProcess";
 
 const log = logger("download");
 
@@ -172,21 +173,8 @@ export async function prefetch(url: string, force = false, background = false) {
 	];
 
 	log.debug(`Downloading ${id}`, { detail: `yt-dlp ${args.join(" ")}` });
-	const spawnedProcess = spawn("yt-dlp", args, {
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-
-	// Captured so a failure can say why. yt-dlp runs with -q, so this is quiet
-	// unless something actually went wrong.
-	let stderr = "";
-	spawnedProcess.stderr?.on("data", (chunk: Buffer) => {
-		stderr += chunk.toString();
-	});
-	/** yt-dlp's exit code, awaited before a download is trusted */
-	const exitCode = new Promise<number | null>((resolve) => {
-		spawnedProcess.on("close", resolve);
-	});
-	const rawOutputStream = spawnedProcess.stdout;
+	const ytdlp = runYtdlp(args);
+	const rawOutputStream = ytdlp.stdout;
 	const copiedStream = copyStreamSafe("prefetch", rawOutputStream);
 	const writeStream = createWriteStream(
 		tempMusicPath(id),
@@ -219,7 +207,7 @@ export async function prefetch(url: string, force = false, background = false) {
 			// rest would only be held in memory until yt-dlp finished.
 			if (background && !entry?.joined) {
 				log.debug(`Stopping the prefetch of ${id}: nobody is playing it`);
-				spawnedProcess.kill("SIGTERM");
+				ytdlp.stop();
 			}
 			return;
 		}
@@ -262,13 +250,13 @@ export async function prefetch(url: string, force = false, background = false) {
 			// succeeded. Without this a failed download (403, geo-block, a dead
 			// video) is renamed into the cache as a valid entry, and every later
 			// play of that id is served an empty file instead of retrying.
-			const code = await exitCode;
+			const code = await ytdlp.exitCode;
 			const written = await stat(temp)
 				.then((info) => info.size)
 				.catch(() => 0);
 			if (code !== 0 || written === 0) {
 				log.error(`Download of ${id} failed (exit ${code}, ${written} bytes)${
-						stderr.trim() ? `: ${stderr.trim().split("\n").at(-1)}` : ""
+						ytdlp.reason() ? `: ${ytdlp.reason()}` : ""
 					}`);
 				await unlink(temp).catch(() => {});
 				await reviewCaches(activeIds());
@@ -286,7 +274,6 @@ export async function prefetch(url: string, force = false, background = false) {
 
 		rawOutputStream.on("error", errorHandler);
 		writeStream.on("error", errorHandler);
-		spawnedProcess.on("error", errorHandler);
 	});
 
 	// Nothing awaits this: callers are handed the stream, not the completion.
@@ -307,7 +294,7 @@ export async function prefetch(url: string, force = false, background = false) {
 		rawOutputStream.once("data", resolve);
 		rawOutputStream.once("end", resolve);
 		rawOutputStream.once("error", resolve);
-		spawnedProcess.once("close", resolve);
+		rawOutputStream.once("close", resolve);
 	});
 
 	return {
@@ -684,40 +671,32 @@ export async function createYtDlpStream(
  */
 async function directYtDlpStream(id: string): Promise<Readable> {
 	log.info(`Streaming ${id} without caching`);
-	const child = spawn(
-		"yt-dlp",
-		[
-			`https://www.youtube.com/watch?v=${id}`,
-			"--format",
-			"bestaudio",
-			"-q",
-			"--no-playlist",
-			"--force-ipv4",
-			...jsRuntimeArgs(),
-			"-o",
-			"-",
-		],
-		{ stdio: ["ignore", "pipe", "pipe"] },
-	);
-	let stderr = "";
-	child.stderr.on("data", (chunk: Buffer) => {
-		stderr += chunk.toString();
+	// Stopping playback destroys the stream; the download goes with it.
+	const ytdlp = runYtdlp([
+		`https://www.youtube.com/watch?v=${id}`,
+		"--format",
+		"bestaudio",
+		"-q",
+		"--no-playlist",
+		"--force-ipv4",
+		...jsRuntimeArgs(),
+		"-o",
+		"-",
+	]);
+	let stopped = false;
+	ytdlp.stdout.on("error", (error) => {
+		stopped = true;
+		log.error(`Failed to run yt-dlp for ${id}`, { error });
 	});
-	child.on("error", (error) =>
-		log.error(`Failed to run yt-dlp for ${id}`, { error }),
-	);
-	child.on("close", (code) => {
-		if (code !== 0 && code !== null) {
-			log.error(`Direct stream of ${id} ended with exit ${code}${
-					stderr.trim() ? `: ${stderr.trim().split("\n").at(-1)}` : ""
-				}`);
+	ytdlp.stdout.once("close", () => {
+		stopped = true;
+	});
+	void ytdlp.exitCode.then((code) => {
+		if (code !== 0 && !stopped) {
+			log.error(`Direct stream of ${id} ended early (exit ${code}): ${ytdlp.reason()}`);
 		}
 	});
-	// Stopping playback destroys the stream; the download goes with it.
-	child.stdout.on("close", () => {
-		if (child.exitCode === null && !child.killed) child.kill("SIGTERM");
-	});
-	return child.stdout;
+	return ytdlp.stdout;
 }
 
 async function getFileCachedStream(id: string) {

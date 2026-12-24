@@ -16,3 +16,5 @@ if (!existsSync(`${process.cwd()}/data/setting.json`)) provideSetting({});
  */
 delete process.env.SPOTIFY_CLIENT_ID;
 delete process.env.SPOTIFY_CLIENT_SECRET;
+// Nor should a test connect to a real proxy.
+delete process.env.YOUTUBE_PROXIES;

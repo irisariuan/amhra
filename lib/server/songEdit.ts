@@ -75,6 +75,8 @@ const DJ_ACTIONS = new Set<SongEditType>([
 	SongEditType.MoveMixSong,
 	// The whole queue at once: reordering and removing anyone's songs
 	SongEditType.SetQueue,
+	// The radio's songs are nobody's own
+	SongEditType.RemoveRadioSong,
 ]);
 
 /** Whether the server keeps things to DJs and this is not one. */
@@ -93,6 +95,7 @@ const COMMAND_OF: Partial<Record<SongEditType, string>> = {
 	[SongEditType.AddPlaylist]: "play",
 	[SongEditType.SetTime]: "relocate",
 	[SongEditType.RemoveSong]: "remove",
+	[SongEditType.RemoveRadioSong]: "remove",
 	[SongEditType.SetVolume]: "volume",
 	[SongEditType.Mute]: "volume",
 	[SongEditType.Unmute]: "volume",
@@ -159,6 +162,7 @@ const DID: Record<SongEditType, string> = {
 	[SongEditType.AddPlaylist]: "added a playlist",
 	[SongEditType.SetTime]: "moved within the song",
 	[SongEditType.RemoveSong]: "removed a song",
+	[SongEditType.RemoveRadioSong]: "removed a song the radio picked",
 	[SongEditType.SetVolume]: "changed the volume",
 	[SongEditType.SetCrossfade]: "changed the crossfade",
 	[SongEditType.SetQueue]: "changed the queue",
@@ -429,11 +433,18 @@ async function editSong(
 		case SongEditType.RemoveSong: {
 			const removedSong = player.queue.splice(data.detail.index, 1);
 			if (removedSong.at(0)) {
+				player.prefetchRadio();
 				reviewAhead(player);
 			} else {
 				log.debug("Dashboard asked to remove a song that is gone", { guild: guildId });
 				return 400;
 			}
+			break;
+		}
+		case SongEditType.RemoveRadioSong: {
+			if (!player.removeRadioPick(data.detail.url)) return 404;
+			// Another takes its place
+			void topUpRadio(player);
 			break;
 		}
 		case SongEditType.SetVolume: {
@@ -499,7 +510,7 @@ async function editSong(
 		case SongEditType.AutoSuggest: {
 			if (serverLocked(guildId, "radio")) return refused(403, "locked");
 			player.customSetting.autoSuggest = data.detail.autoSuggest;
-			if (data.detail.autoSuggest && player.isPlaying) void topUpRadio(player);
+			if (player.isPlaying) void topUpRadio(player);
 			break;
 		}
 		case SongEditType.AutoSkip: {

@@ -139,7 +139,7 @@ export interface QuietState {
 	radio: boolean;
 	/** Something is playing, not paused */
 	playing: boolean;
-	/** Every song waiting in the queue is one the radio picked */
+	/** No song a person added waits in the queue */
 	onlyRadioQueued: boolean;
 }
 

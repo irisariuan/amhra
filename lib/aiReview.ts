@@ -371,8 +371,8 @@ export function skipNowBlocked(players: Iterable<CustomAudioPlayer>, level: stri
 const reviewingAhead = new WeakMap<CustomAudioPlayer, { again: boolean }>();
 
 /**
- * Review the songs waiting at the head of a queue, as many as the server set,
- * in the background: their verdicts are then cached for when they come up. One
+ * Review the songs waiting at the head of a queue, then the radio's behind it,
+ * as many in all as the server set, in the background: their verdicts are then cached for when they come up. One
  * at a time and in order, so a long queue does not crowd out what else the
  * model is asked. Called again meanwhile, it starts over from the head, where
  * songs already answered cost nothing.
@@ -391,7 +391,7 @@ export function reviewAhead(player: CustomAudioPlayer) {
 		try {
 			while (run.again) {
 				run.again = false;
-				const waiting = player.queue.slice(0, store.get(guildId).ahead ?? DEFAULT_AHEAD);
+				const waiting = [...player.queue, ...(player.radioOn ? player.radioQueue : [])].slice(0, store.get(guildId).ahead ?? DEFAULT_AHEAD);
 				for (const url of new Set(waiting.map((item) => item.url))) {
 					const song = await reviewSongOfUrl(url);
 					if (run.again) break;

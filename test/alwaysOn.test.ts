@@ -11,7 +11,6 @@ import { replaceGuildSetting, useGuildSettingFile } from "../lib/guildSetting";
 import { callHelper, helperAvailable, helperResting, helperSeatLost } from "../lib/voice/alwaysOn";
 import * as core from "../lib/voice/core";
 import { sweepLeave } from "../lib/voice/leave";
-import { clearRadioPicks, markRadioPick } from "../lib/voice/listenHistory";
 import { bindHelperVoice, helperConnections } from "../lib/voice/native";
 import { seatLost, type SeatLoss, sentAway } from "../lib/voice/seatLoss";
 
@@ -272,7 +271,7 @@ describe("24/7 mode with helpers", () => {
 		people[LOFI] = ["u1"];
 		const player = playerOf("h1");
 		playing(player);
-		player.queue = [{ url: RADIO }] as never;
+		player.queue = [{ url: "https://www.youtube.com/watch?v=bbbbbbbbbbb" }] as never;
 		mainIn = LOFI;
 		await sweep();
 		expect(fleet.where()).toEqual([LOFI]);
@@ -281,10 +280,10 @@ describe("24/7 mode with helpers", () => {
 		mainIn = null;
 		await sweep();
 		mainIn = LOFI;
-		markRadioPick(player.voiceKey, RADIO);
+		player.queue = [];
+		player.radioQueue = [{ url: RADIO, repeating: false, title: "Radio" }];
 		await sweep();
 		expect(fleet.where()).toEqual([]);
-		clearRadioPicks(player.voiceKey);
 	});
 });
 

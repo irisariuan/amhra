@@ -32,7 +32,7 @@ channel against written rules. Two switches, both needed:
 Rules: the every-server ones (set by `AiReview` admins), then the server's own.
 
 It is lazy: nothing waits on the model. A song is reviewed as it starts, and the
-next songs in each queue ahead of time: as many as the server sets (`ahead`, 0 to 20,
+next songs in each queue, then the radio's picks, ahead of time: as many in all as the server sets (`ahead`, 0 to 20,
 1 unless set), one at a time, again whenever the queue or these settings change. A song that
 breaks a rule is skipped, before it is heard if it was reviewed ahead, and the channel
 is told. Verdicts are cached by song + exact ruleset + model, in
