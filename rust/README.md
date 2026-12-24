@@ -100,7 +100,9 @@ needs yt-dlp 2025.11.12 or newer.
 ### Proxies
 
 When YouTube refuses the machine's address (`LOGIN_REQUIRED` from every client,
-yt-dlp's included), list other ways out in `.env` and restart the bot:
+yt-dlp's included), add other ways out on the dashboard: Overview, Proxies. They
+are kept encrypted in `data/youtubeProxies.json` and used from the next download
+on. While that list is empty, the bot uses the one in `.env`, read when it starts:
 
 ```
 YOUTUBE_PROXIES=direct,http://user:password@host:port,socks5://host:port

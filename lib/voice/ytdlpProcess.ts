@@ -23,7 +23,7 @@ export interface YtdlpRun {
  * Only a run that failed before writing anything is tried again over the next
  * route: once audio has been handed on, starting over would play it twice.
  */
-export function runYtdlp(args: string[]): YtdlpRun {
+export function runYtdlp(args: string[], routes = youtubeRoutes): YtdlpRun {
 	const stdout = new PassThrough();
 	const reasons: string[] = [];
 	let child: ChildProcess | undefined;
@@ -68,7 +68,7 @@ export function runYtdlp(args: string[]): YtdlpRun {
 
 	const run = async () => {
 		let code: number | null = null;
-		for (const route of youtubeRoutes()) {
+		for (const route of routes()) {
 			if (!(await reachable(route))) {
 				reasons.push(explainRoute(route, "cannot be reached"));
 				continue;

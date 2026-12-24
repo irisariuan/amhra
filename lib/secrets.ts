@@ -29,9 +29,10 @@ export const SECRET_NAMES = {
 	 */
 	DATABASE_URL: "DATABASE_URL",
 	/**
-	 * Encrypts the helper bots' tokens in the database (lib/fleet/helpers.ts).
-	 * Any long random string; changing it makes the stored tokens unreadable,
-	 * so the helpers would need adding again.
+	 * Encrypts the helper bots' tokens in the database (lib/fleet/helpers.ts)
+	 * and the dashboard's proxies (lib/voice/proxyStore.ts). Any long random
+	 * string; changing it makes what is stored unreadable, so the helpers and
+	 * proxies would need adding again.
 	 */
 	HELPER_TOKEN_KEY: "HELPER_TOKEN_KEY",
 	/**
@@ -43,7 +44,7 @@ export const SECRET_NAMES = {
 	SPOTIFY_CLIENT_SECRET: "SPOTIFY_CLIENT_SECRET",
 	/**
 	 * Optional proxies for YouTube downloads, tried in order
-	 * (lib/voice/youtubeProxy.ts). A credential because a proxy's address
+	 * (lib/voice/youtubeProxy.ts), while none are added on the dashboard. A credential because a proxy's address
 	 * usually has its login in it.
 	 */
 	YOUTUBE_PROXIES: "YOUTUBE_PROXIES",

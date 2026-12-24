@@ -222,6 +222,12 @@ pub enum Command {
 	/// someone agrees or changes their mind; until then nobody is heard.
 	#[serde(rename_all = "camelCase")]
 	SetVoiceUsers { user_ids: Vec<String> },
+	/// The ways out to YouTube for streams from now on, written like
+	/// `YOUTUBE_PROXIES`, which it takes the place of; empty is a direct
+	/// connection. A stream already running keeps its own. Sent on `Hello` and
+	/// whenever the list changes. Holds logins, so it must never be logged.
+	#[serde(rename_all = "camelCase")]
+	SetProxies { proxies: String },
 	/// Report what this member says as they say it, with `Partial` events, until
 	/// their command ends. Sent after their `Woke`; only for someone who asked
 	/// to see their words.
@@ -376,7 +382,7 @@ fn first_queue() -> String {
 }
 
 /// Bumped when a change would break an older bot talking to a newer sidecar.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 impl Command {
 	/// The guild a command applies to, when it applies to one.
@@ -403,7 +409,7 @@ impl Command {
 			| Self::Understood { guild_id, .. }
 			| Self::StreamTranscript { guild_id, .. }
 			| Self::Retranscribe { guild_id, .. } => Some(guild_id),
-			Self::SetTimings { .. } | Self::SetMemberLanguage { .. } | Self::SetWakeClipUsers { .. } | Self::SetVoiceUsers { .. } | Self::PrepareSpeech { .. } | Self::ListSessions | Self::Shutdown => None,
+			Self::SetTimings { .. } | Self::SetMemberLanguage { .. } | Self::SetWakeClipUsers { .. } | Self::SetVoiceUsers { .. } | Self::SetProxies { .. } | Self::PrepareSpeech { .. } | Self::ListSessions | Self::Shutdown => None,
 		}
 	}
 }

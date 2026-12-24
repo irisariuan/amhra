@@ -1,14 +1,15 @@
 import { connect } from "node:net";
-import { secret } from "../secrets";
+import { proxyList } from "./proxyStore";
 
 /**
- * The ways out to YouTube, from `YOUTUBE_PROXIES` in `.env`.
+ * The ways out to YouTube, from the dashboard's Proxies card, or
+ * `YOUTUBE_PROXIES` in `.env` while that is empty (proxyStore.ts).
  *
  * YouTube refuses some server addresses whichever client asks ("Sign in to
  * confirm you're not a bot"), and then only another outgoing address helps.
- * The variable lists proxies, separated by commas or spaces, tried in that
- * order; `direct` stands for this machine's own address. The Rust programs
- * read the same list themselves (`rust/amhra-fetch/src/proxy.rs`).
+ * The list holds proxies, separated by commas or spaces, tried in that order;
+ * `direct` stands for this machine's own address. The Rust programs are handed
+ * it and read it themselves (`rust/amhra-fetch/src/proxy.rs`).
  */
 export interface Route {
 	/** For errors: `proxy 2`, by its place in the list. Empty with no list. */
@@ -35,7 +36,7 @@ const REACH_TIMEOUT_MS = 3000;
  * quietly send traffic another way. The error gives its place and does not
  * quote it, as it may hold a login.
  */
-export function youtubeRoutes(list = secret("YOUTUBE_PROXIES") ?? ""): Route[] {
+export function youtubeRoutes(list = proxyList()): Route[] {
 	const entries = list.split(/[\s,]+/).filter(Boolean);
 	if (entries.length === 0) return [{ label: "" }];
 	return entries.map((entry, index) => {
@@ -48,6 +49,21 @@ export function youtubeRoutes(list = secret("YOUTUBE_PROXIES") ?? ""): Route[] {
 		}
 		return { label: `proxy ${index + 1}`, proxy };
 	});
+}
+
+/**
+ * One proxy's address as typed on the dashboard, tidied to go in a list: null
+ * when it is not one. `direct` stays as it is.
+ */
+export function readProxy(text: string): string | null {
+	const entry = text.trim();
+	if (entry.toLowerCase() === "direct") return "direct";
+	if (/\s/.test(entry) || !URL.canParse(entry)) return null;
+	const { protocol, username, password, host, hostname, port } = new URL(entry);
+	if (!(protocol in PORTS) || !hostname || /[,%]/.test(hostname)) return null;
+	const login = username || password ? `${username}${password ? `:${password}` : ""}@` : "";
+	// A comma would end the entry in a list.
+	return `${protocol}//${login.replaceAll(",", "%2C")}${host}${port ? "" : `:${PORTS[protocol]}`}`;
 }
 
 /** Whether the route's proxy accepts connections at all */

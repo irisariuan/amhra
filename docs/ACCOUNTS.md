@@ -33,7 +33,7 @@ keep exactly what they had and nothing is migrated.
 | `GlobalSettings` | 8 | `/api/admin/settings` (the bot's `setting.json`) |
 | `Servers` | 16 | every server's settings, the every-server level, and locks |
 | `Logs` | 32 | `/api/log`, searchable a part at a time (`?limit=…`, lib/server/logQuery.ts) |
-| `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/api/admin/helpers` (helper bots) |
+| `Operate` | 64 | `/api/action`, `/api/admin/maintenance`, `/api/admin/pipeline`, `/api/admin/helpers` (helper bots), `/api/admin/proxies` (proxies for YouTube downloads) |
 | `ManageAdmins` | 128 | `/api/admin/accounts`: give and take these flags on other accounts |
 | `BotProfile` | 256 | `/api/admin/botProfile`: the main bot's and helpers' status, activity, name, avatar, banner and description |
 | `AiReview` | 512 | `/api/servers/:id/ai-review`: let a server (or every server) use AI song review, and set the every-server review rules |

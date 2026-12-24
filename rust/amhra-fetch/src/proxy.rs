@@ -6,9 +6,10 @@
 //! machine's own address. Unset, there is only the direct way.
 //!
 //! An environment variable rather than a flag: the addresses usually hold
-//! logins, and anyone on the machine can read a process's arguments. The
-//! sidecar and the fleet inherit it from the bot. `lib/voice/youtubeProxy.ts`
-//! reads the same list for the bot's own yt-dlp.
+//! logins, and anyone on the machine can read a process's arguments. The bot
+//! sets it for each download, and sends the sidecars the list as a command, as
+//! it can change on the dashboard. `lib/voice/youtubeProxy.ts` reads the same
+//! list for the bot's own yt-dlp.
 
 use std::time::Duration;
 
@@ -44,7 +45,8 @@ pub fn routes() -> Result<Vec<Route>, BadProxy> {
 	parse(&std::env::var(VARIABLE).unwrap_or_default())
 }
 
-fn parse(list: &str) -> Result<Vec<Route>, BadProxy> {
+/// The same for a list that came another way than the environment.
+pub(crate) fn parse(list: &str) -> Result<Vec<Route>, BadProxy> {
 	let routes = list
 		.split(|c: char| c == ',' || c.is_whitespace())
 		.filter(|entry| !entry.is_empty())

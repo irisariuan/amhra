@@ -33,6 +33,8 @@ data/playLimitLog.json
 data/playLimitLog.json.tmp
 data/memberBlocks.json
 data/memberBlocks.json.tmp
+data/youtubeProxies.json
+data/youtubeProxies.json.tmp
 data/commandsOff.json
 data/commandsOff.json.tmp
 data/modLog/
