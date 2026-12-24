@@ -4,6 +4,7 @@
 pub mod download;
 pub mod format;
 pub mod innertube;
+pub mod proxy;
 pub mod ytdlp;
 
 use std::path::{Path, PathBuf};
@@ -170,24 +171,50 @@ pub async fn fetch(
 	}
 }
 
-/// The native path: walk the profile ladder, downloading from the first
-/// profile whose URL the CDN actually serves.
+/// The native path, over each way out in `YOUTUBE_PROXIES` until one works.
 ///
-/// A URL can pass the player endpoint and still be refused by the media host —
-/// YouTube runs bot checks in both places — so a rejected download resumes the
-/// ladder at the next profile instead of surrendering to yt-dlp. Errors are
-/// returned as one joined string because the caller only needs to explain, in a
-/// log line, why the fallback ran.
+/// Any failure moves on to the next, not only a bot check: a refusal over the
+/// country or the request rate depends on the address as well.
 async fn native_fetch(
 	video_id: &str,
 	paths: &CachePaths,
 	options: &FetchOptions,
 	on_progress: &mut impl FnMut(u64, u64),
 ) -> Result<FetchResult, NativeFailure> {
-	let profiles = innertube::load_profiles(options.profiles.as_deref())
+	let extractors = innertube::load_profiles(options.profiles.as_deref())
+		.and_then(|profiles| Extractor::for_routes(&profiles))
 		.map_err(|e| NativeFailure::Failed(e.to_string()))?;
-	let extractor = Extractor::new(profiles).map_err(|e| NativeFailure::Failed(e.to_string()))?;
 
+	let mut reasons: Vec<String> = Vec::new();
+	for extractor in &extractors {
+		let route = extractor.route();
+		if !route.reachable().await {
+			reasons.push(route.explain("cannot be reached"));
+			continue;
+		}
+		match native_fetch_via(extractor, video_id, paths, options, on_progress).await {
+			Err(NativeFailure::Failed(reason)) => reasons.push(route.explain(&reason)),
+			settled => return settled,
+		}
+	}
+	Err(NativeFailure::Failed(reasons.join("; ")))
+}
+
+/// Walk the profile ladder over one route, downloading from the first profile
+/// whose URL the CDN actually serves.
+///
+/// A URL can pass the player endpoint and still be refused by the media host —
+/// YouTube runs bot checks in both places — so a rejected download resumes the
+/// ladder at the next profile instead of surrendering to yt-dlp. Errors are
+/// returned as one joined string because the caller only needs to explain, in a
+/// log line, why the fallback ran.
+async fn native_fetch_via(
+	extractor: &Extractor,
+	video_id: &str,
+	paths: &CachePaths,
+	options: &FetchOptions,
+	on_progress: &mut impl FnMut(u64, u64),
+) -> Result<FetchResult, NativeFailure> {
 	let mut reasons: Vec<String> = Vec::new();
 	let mut next = 0usize;
 
@@ -285,17 +312,44 @@ pub struct Streamed {
 /// together under the listener. There is no yt-dlp fallback, because yt-dlp
 /// only writes files.
 ///
+/// `extractors` are the ways out to YouTube, from [`Extractor::for_routes`],
+/// each tried in turn under the same rules.
+///
 /// A failure is one joined string, as in the native half of [`fetch`]: the
 /// caller only needs to say why the track ended.
 pub async fn stream(
 	video_id: &str,
-	extractor: &Extractor,
+	extractors: &[Extractor],
 	options: DownloadOptions,
 	writer: &mut amhra_audio::StreamWriter,
 ) -> Result<Streamed, StreamError> {
 	let mut reasons: Vec<String> = Vec::new();
 	// The format the listener has been hearing, once any of it has arrived.
 	let mut committed: Option<(u32, u64)> = None;
+
+	for extractor in extractors {
+		let route = extractor.route();
+		if !route.reachable().await {
+			reasons.push(route.explain("cannot be reached"));
+			continue;
+		}
+		match stream_via(video_id, extractor, options, writer, &mut committed).await {
+			Err(StreamError::Failed(reason)) => reasons.push(route.explain(&reason)),
+			settled => return settled,
+		}
+	}
+	Err(StreamError::Failed(reasons.join("; ")))
+}
+
+/// [`stream`] over one route. `committed` carries over from the one before.
+async fn stream_via(
+	video_id: &str,
+	extractor: &Extractor,
+	options: DownloadOptions,
+	writer: &mut amhra_audio::StreamWriter,
+	committed: &mut Option<(u32, u64)>,
+) -> Result<Streamed, StreamError> {
+	let mut reasons: Vec<String> = Vec::new();
 	let mut next = 0usize;
 
 	while next < extractor.profile_count() {
@@ -314,7 +368,7 @@ pub async fn stream(
 		let format = &extraction.format;
 
 		// A size of zero is undeclared, not different: it is probed later.
-		if let Some((itag, total)) = committed
+		if let Some((itag, total)) = *committed
 			&& (format.itag != itag || ![0, total].contains(&format.content_length))
 		{
 			reasons.push(format!(
@@ -355,7 +409,7 @@ pub async fn stream(
 					)
 					.await
 					.unwrap_or(format.content_length);
-					committed = Some((format.itag, total));
+					*committed = Some((format.itag, total));
 				}
 			}
 		}

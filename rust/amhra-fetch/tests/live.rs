@@ -151,7 +151,7 @@ async fn a_stream_plays_from_memory() {
 	let (mut writer, feed) = amhra_audio::stream::channel();
 	let mut reader = amhra_audio::CacheReader::streaming(feed);
 
-	let streamed = amhra_fetch::stream(VIDEO, &extractor, Default::default(), &mut writer)
+	let streamed = amhra_fetch::stream(VIDEO, &[extractor], Default::default(), &mut writer)
 		.await
 		.expect("the stream completes");
 	drop(writer);

@@ -189,9 +189,10 @@ impl GuildSession {
 struct Streamer {
 	/// An operator's client ladder, when the bot was given one.
 	profiles: Option<std::path::PathBuf>,
-	/// Built on first use and kept: it holds the connection pool and the
-	/// minted visitor id, and every stream after the first reuses both.
-	extractor: Option<Arc<Extractor>>,
+	/// One for each way out to YouTube, built on first use and kept: they hold
+	/// the connection pools and the minted visitor ids, and every stream after
+	/// the first reuses both.
+	extractors: Option<Arc<Vec<Extractor>>>,
 }
 
 impl Streamer {
@@ -205,15 +206,16 @@ impl Streamer {
 		guild_id: &str,
 		track_id: &str,
 	) -> Result<CacheReader, String> {
-		let extractor = match &self.extractor {
-			Some(extractor) => Arc::clone(extractor),
+		let extractors = match &self.extractors {
+			Some(extractors) => Arc::clone(extractors),
 			None => {
 				let profiles = amhra_fetch::innertube::load_profiles(self.profiles.as_deref())
 					.map_err(|error| error.to_string())?;
-				let extractor =
-					Arc::new(Extractor::new(profiles).map_err(|error| error.to_string())?);
-				self.extractor = Some(Arc::clone(&extractor));
-				extractor
+				let extractors = Arc::new(
+					Extractor::for_routes(&profiles).map_err(|error| error.to_string())?,
+				);
+				self.extractors = Some(Arc::clone(&extractors));
+				extractors
 			}
 		};
 
@@ -223,7 +225,7 @@ impl Streamer {
 		tokio::spawn(async move {
 			let started = std::time::Instant::now();
 			let outcome =
-				amhra_fetch::stream(&track_id, &extractor, DownloadOptions::default(), &mut writer)
+				amhra_fetch::stream(&track_id, &extractors, DownloadOptions::default(), &mut writer)
 					.await;
 			match outcome {
 				Ok(done) => eprintln!(
@@ -261,7 +263,7 @@ async fn main() {
 	let cache_dir =
 		std::path::PathBuf::from(option("--cache-dir").unwrap_or_else(|| "cache".to_owned()));
 	let profiles = option("--profiles").map(std::path::PathBuf::from);
-	let mut streamer = Streamer { profiles, extractor: None };
+	let mut streamer = Streamer { profiles, extractors: None };
 	let voice_commands = flag("--voice-commands");
 	let listen = flag("--listen") || voice_commands;
 	if listen {
