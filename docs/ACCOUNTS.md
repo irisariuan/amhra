@@ -202,9 +202,11 @@ scope; Discord-linked web accounts → guilds they are a member of.
 
 A member's own "start with radio" choice (`startRadio` in `data/userSetting.json`, set on
 the dashboard's Settings tab), the server's starting choice and the per-player `autoSuggest`
-flag enable radio mode: when a
-player's queue empties, a suggested track is auto-appended (source: YouTube search,
-excluding recent history). The dashboard also lists clickable suggestions from
+flag enable radio mode. The radio keeps up to five picks (source: YouTube search, excluding
+recent history) in a list of its own, `radioQueue` in the player's data, and plays them only
+while the queue is empty: a song a person adds always goes first. `/queue` and the dashboard
+show the list below the queue; the `removeRadioSong` song action (`{ url }`) takes one off it
+for the rest of the session. The dashboard also lists clickable suggestions from
 `/api/suggestions/:guildId`. Toggle radio from the dashboard (`autoSuggest` song action).
 
 ## Help tickets

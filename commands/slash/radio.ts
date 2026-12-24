@@ -85,12 +85,12 @@ export default {
 
 		// Something is on: the radio takes over once the queue runs out
 		if (player.isPlaying) {
-			if (!player.queue.length) void topUpRadio(player);
+			void topUpRadio(player);
 			return interaction.editReply(languageText("radio_on", language));
 		}
 
 		// Nothing is on: pick the first song from the listening history
-		if (!player.queue.length && !(await topUpRadio(player))) {
+		if (!player.upNext && !(await topUpRadio(player))) {
 			return interaction.editReply(languageText("radio_no_history", language));
 		}
 		const url = player.getNextQueueItem();

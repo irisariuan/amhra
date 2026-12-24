@@ -379,7 +379,7 @@ export function reviewAfterStart(player: CustomAudioPlayer, resource: Resource) 
 		if (verdict.allow || player.nowPlaying !== resource || !player.isPlaying) return;
 		stopRefused(player, resource, verdict);
 	});
-	const next = player.queue.at(0);
+	const next = player.upNext;
 	if (next) {
 		void reviewSongOfUrl(next.url).then((song) => (song ? reviewInGuild(player.guildId, song) : null));
 	}

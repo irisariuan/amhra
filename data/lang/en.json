@@ -59,6 +59,8 @@
 	"RADIO_OFF": "Radio is off",
 	"RADIO_NO_HISTORY": "Radio has nothing to go on yet. Play a few songs with /play first, then try again",
 	"RADIO_STARTED": "Radio is on. Playing **[{title}]({url})**",
+	"RADIO_SECTION": "Radio picks",
+	"RADIO_SECTION_HINT": "These play only when the queue is empty.",
 	"TOGGLE_AUTO_SKIP_TRUE": "Auto-skip non-music mode is now enabled",
 	"TOGGLE_AUTO_SKIP_FALSE": "Auto-skip non-music mode is now disabled",
 	"AUTO_SKIP_ALREADY_TRUE": "Auto-skip non-music mode is already enabled",

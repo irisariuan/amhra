@@ -11,6 +11,7 @@ import {
 import { timeFormat, type TransformableResource } from "./voice/core";
 import { languageText } from "./language";
 import { Language } from "./interaction";
+import type { RadioPick } from "./custom";
 
 export enum PageAction {
 	PREVIOUS = "prev",
@@ -122,6 +123,20 @@ export function createNotFoundEmbed(language: Language) {
 		.setTimestamp(Date.now());
 }
 
+/** The radio's songs, in a section of their own below the queue. */
+export function createRadioEmbed(picks: RadioPick[], language: Language) {
+	return new EmbedBuilder()
+		.setTitle(languageText("radio_section", language))
+		.setColor("DarkBlue")
+		.setDescription(languageText("radio_section_hint", language))
+		.addFields(
+			picks.map((pick, i) => ({
+				name: `${i + 1}. ${pick.title}`.slice(0, 256),
+				value: pick.durationMs ? `${pick.url} (${timeFormat(pick.durationMs / 1000)})` : pick.url,
+			})),
+		);
+}
+
 export const pageSize = 20;
 
 export async function sendPaginationMessage(
@@ -129,14 +144,20 @@ export async function sendPaginationMessage(
 	interaction: ChatInputCommandInteraction,
 	language: Language,
 	initalPage = 0,
+	/** The radio's songs, shown below the queue on every page */
+	getRadio: () => RadioPick[] = () => [],
 ) {
+	const below = () => {
+		const picks = getRadio();
+		return picks.length ? [createRadioEmbed(picks, language)] : [];
+	};
 	const result = await getResult();
 	let interactionResponse: Message;
 	let page = initalPage;
 	if (!result || result.length <= 0) {
 		interactionResponse = await interaction.editReply({
 			content: "",
-			embeds: [createNotFoundEmbed(language)],
+			embeds: [createNotFoundEmbed(language), ...below()],
 			components: [createButtons(0, 0, language)],
 		});
 	} else {
@@ -145,6 +166,7 @@ export async function sendPaginationMessage(
 			interaction,
 			page,
 			language,
+			below(),
 		);
 	}
 
@@ -161,7 +183,7 @@ export async function sendPaginationMessage(
 			if (!reloadResult || reloadResult.length <= 0)
 				return interaction.editReply({
 					content: "",
-					embeds: [createNotFoundEmbed(language)],
+					embeds: [createNotFoundEmbed(language), ...below()],
 					components: [createButtons(0, 0, language)],
 				});
 
@@ -171,11 +193,11 @@ export async function sendPaginationMessage(
 			if (!reloadResult)
 				return await interaction.editReply({
 					content: "",
-					embeds: [createNotFoundEmbed(language)],
+					embeds: [createNotFoundEmbed(language), ...below()],
 					components: [createButtons(0, 0, language)],
 				});
 
-			editInteraction(reloadResult, interaction, page, language);
+			editInteraction(reloadResult, interaction, page, language, below());
 		});
 }
 
@@ -184,12 +206,13 @@ async function editInteraction(
 	interaction: ChatInputCommandInteraction,
 	page: number,
 	language: Language,
+	below: EmbedBuilder[],
 ) {
 	const embed = createEmbed(result, page, language);
 	const row = createButtons(page, result.length, language);
 
 	return await interaction.editReply({
-		embeds: [embed],
+		embeds: [embed, ...below],
 		components: [row],
 		content: languageText("page", language, {
 			page: page + 1,
