@@ -9,6 +9,7 @@ import { cacheDir } from "./cache";
 import { fadesFrom } from "./fades";
 import { serverValue } from "../serverSetting";
 import { nativeBinary } from "./nativeBinary";
+import { proxyList } from "./proxyStore";
 import { SidecarPool } from "./sidecarPool";
 import {
 	guildListens,
@@ -38,7 +39,7 @@ const log = logger("voice");
  */
 
 /** Kept in step with PROTOCOL_VERSION in the Rust protocol module. */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 /** Restart backoff bounds after an unexpected exit. */
 const MIN_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 30_000;
@@ -390,6 +391,7 @@ export function sidecar(): SidecarPool {
 			protocolVersion: PROTOCOL_VERSION,
 			log: (message) => log.info(message),
 		});
+		shared.on("hello", syncProxies);
 		shared.start();
 	}
 	return shared;
@@ -451,6 +453,15 @@ export function sendVoiceUsers(userIds: string[]) {
 	alsoSettings?.({ type: "setVoiceUsers", userIds });
 	if (!shared?.running) return;
 	shared.send({ type: "setVoiceUsers", userIds });
+}
+
+/**
+ * Hand the running sidecar the proxies its streams go through (proxyStore.ts),
+ * so a change applies without a restart. One older than protocol 5 does not
+ * know the command, reports a bad frame and keeps the list it started with.
+ */
+export function syncProxies() {
+	if (shared?.running) shared.send({ type: "setProxies", proxies: proxyList() });
 }
 
 export function stopSidecar() {

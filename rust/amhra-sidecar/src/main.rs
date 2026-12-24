@@ -189,13 +189,22 @@ impl GuildSession {
 struct Streamer {
 	/// An operator's client ladder, when the bot was given one.
 	profiles: Option<std::path::PathBuf>,
+	/// The bot's list of proxies; `YOUTUBE_PROXIES` until it sends one.
+	proxies: Option<String>,
 	/// One for each way out to YouTube, built on first use and kept: they hold
 	/// the connection pools and the minted visitor ids, and every stream after
-	/// the first reuses both.
+	/// the first reuses both. Built again when the proxies change.
 	extractors: Option<Arc<Vec<Extractor>>>,
 }
 
 impl Streamer {
+	fn set_proxies(&mut self, proxies: String) {
+		if self.proxies.as_ref() != Some(&proxies) {
+			self.proxies = Some(proxies);
+			self.extractors = None;
+		}
+	}
+
 	/// Start downloading `track_id` and return the reader that will play it.
 	///
 	/// Returns at once with an empty reader; the audio follows as it lands.
@@ -211,9 +220,11 @@ impl Streamer {
 			None => {
 				let profiles = amhra_fetch::innertube::load_profiles(self.profiles.as_deref())
 					.map_err(|error| error.to_string())?;
-				let extractors = Arc::new(
-					Extractor::for_routes(&profiles).map_err(|error| error.to_string())?,
-				);
+				let extractors = match &self.proxies {
+					Some(proxies) => Extractor::for_proxies(&profiles, proxies),
+					None => Extractor::for_routes(&profiles),
+				};
+				let extractors = Arc::new(extractors.map_err(|error| error.to_string())?);
 				self.extractors = Some(Arc::clone(&extractors));
 				extractors
 			}
@@ -263,7 +274,7 @@ async fn main() {
 	let cache_dir =
 		std::path::PathBuf::from(option("--cache-dir").unwrap_or_else(|| "cache".to_owned()));
 	let profiles = option("--profiles").map(std::path::PathBuf::from);
-	let mut streamer = Streamer { profiles, extractors: None };
+	let mut streamer = Streamer { profiles, proxies: None, extractors: None };
 	let voice_commands = flag("--voice-commands");
 	let listen = flag("--listen") || voice_commands;
 	if listen {
@@ -613,6 +624,7 @@ async fn dispatch(
 				}
 			}
 		}
+		Command::SetProxies { proxies } => streamer.set_proxies(proxies),
 		Command::Settle { guild_id, user_id } => {
 			if let Ok(user_id) = user_id.parse() {
 				settle(guilds, &guild_id, user_id);

@@ -94,6 +94,7 @@ import { registerSongBanRoutes } from "./songBanRoutes";
 import { registerAiReviewRoutes } from "./aiReviewRoutes";
 import { registerPlayLimitRoutes } from "./playLimitRoutes";
 import { registerHelperRoutes } from "./helperRoutes";
+import { registerProxyRoutes } from "./proxyRoutes";
 import { registerBotProfileRoutes } from "./botProfileRoutes";
 import { registerTicketRoutes } from "./ticketRoutes";
 import { ticketsOf } from "../tickets";
@@ -530,6 +531,7 @@ export function initServer(client: CustomClient) {
 	registerModerationRoutes(app, client);
 	registerCommandOffRoutes(app, client);
 	registerHelperRoutes(app, client);
+	registerProxyRoutes(app);
 	registerBotProfileRoutes(app, client);
 	registerTicketRoutes(app);
 

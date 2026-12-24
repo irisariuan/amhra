@@ -107,7 +107,17 @@ impl Extractor {
 
 	/// One extractor for each way out in `YOUTUBE_PROXIES`, in order.
 	pub fn for_routes(profiles: &[Profile]) -> Result<Vec<Self>, ExtractError> {
-		crate::proxy::routes()?
+		Self::for_each(profiles, crate::proxy::routes()?)
+	}
+
+	/// One extractor for each way out in `proxies`, written like
+	/// `YOUTUBE_PROXIES`, in order.
+	pub fn for_proxies(profiles: &[Profile], proxies: &str) -> Result<Vec<Self>, ExtractError> {
+		Self::for_each(profiles, crate::proxy::parse(proxies)?)
+	}
+
+	fn for_each(profiles: &[Profile], routes: Vec<Route>) -> Result<Vec<Self>, ExtractError> {
+		routes
 			.into_iter()
 			.map(|route| Self::via(profiles.to_vec(), route))
 			.collect()

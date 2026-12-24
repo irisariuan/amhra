@@ -15,6 +15,7 @@ import {
 } from "./cache";
 import { jsRuntimes } from "./jsRuntime";
 import { nativeBinary } from "./nativeBinary";
+import { proxyList } from "./proxyStore";
 
 const log = logger("download");
 
@@ -131,9 +132,14 @@ export function nativeFetch(
 	// other fetch has nothing to hear, so it is closed straight away.
 	const child = spawn(binary, args, {
 		stdio: ["pipe", "pipe", "pipe"],
-		// For its yt-dlp fallback. In the environment, not a flag, because an
-		// older binary would refuse to run with a flag it does not know.
-		env: { ...process.env, YTDLP_JS_RUNTIMES: jsRuntimes().join("\n") },
+		// The runtimes are for its yt-dlp fallback. In the environment, not
+		// flags: an older binary would refuse to run with a flag it does not
+		// know, and anyone on the machine could read the proxies' logins.
+		env: {
+			...process.env,
+			YTDLP_JS_RUNTIMES: jsRuntimes().join("\n"),
+			YOUTUBE_PROXIES: proxyList(),
+		},
 	});
 	// Writing `play` after the fetcher has exited is harmless; don't let the
 	// broken pipe surface as an error.

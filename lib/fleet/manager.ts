@@ -7,6 +7,8 @@ import { bindHelperVoice, nativeVoiceActive } from "../voice/native";
 import { bindHelperVoiceCommands } from "../voice/voiceCommands";
 import { fleet, runningFleet, stopFleet, type Fleet } from "./fleet";
 import { helperConfigs } from "./helpers";
+import { proxyList } from "../voice/proxyStore";
+import { type SidecarEvent, syncProxies } from "../voice/sidecar";
 
 const log = logger("helpers");
 
@@ -82,9 +84,20 @@ async function applyHelpers(): Promise<void> {
 		boundFleet = running;
 		bindHelperVoice(running, onHelperLeft);
 		bindHelperVoiceCommands(running);
+		// A helper's sidecar that has just started has the list the fleet
+		// started with, which may be an old one.
+		running.on("voice", ({ botId, event }: { botId: string; event: SidecarEvent }) => {
+			if (event.type === "hello") running.voice(botId, { type: "setProxies", proxies: proxyList() });
+		});
 	}
 	running.setBots(configs);
 	log.info(`${configs.length} helper bot${configs.length === 1 ? "" : "s"} configured`);
+}
+
+/** Hand a changed list of proxies to everything that streams. */
+export function applyProxies() {
+	syncProxies();
+	runningFleet()?.broadcast({ type: "setProxies", proxies: proxyList() });
 }
 
 export function stopHelpers() {
