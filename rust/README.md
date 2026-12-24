@@ -89,6 +89,14 @@ output the same way, logging why. yt-dlp is optional: a missing binary is
 reported, not fatal. A non-WebM result (legacy AAC) is cached without an index
 and reported as `"index": null`.
 
+yt-dlp needs a JavaScript runtime (deno 2.3+, node 22+ or bun) and the
+`yt-dlp-ejs` package to ask YouTube as anything but `visionos`, which is the
+first client of the ladder and so has already failed. The bot looks for the
+runtimes and names them in `YTDLP_JS_RUNTIMES`, one `RUNTIME[:PATH]` a line;
+running `amhra-fetch` by hand, set it yourself. Install yt-dlp with
+`pip3 install -U "yt-dlp[default]"`, which brings `yt-dlp-ejs`. `--js-runtimes`
+needs yt-dlp 2025.11.12 or newer.
+
 ## Interface
 
 `amhra-fetch` writes progress lines to stderr and one JSON object as the last

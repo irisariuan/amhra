@@ -28,6 +28,7 @@ import {
 	reviewCaches,
 	tempMusicPath,
 } from "./cache";
+import { jsRuntimeArgs } from "./jsRuntime";
 import { CHANNELS, SAMPLE_RATE } from "./opus";
 import {
 	killNativeFetches,
@@ -165,6 +166,7 @@ export async function prefetch(url: string, force = false, background = false) {
 		"-q",
 		"--no-playlist",
 		"--force-ipv4",
+		...jsRuntimeArgs(),
 		"-o",
 		"-",
 	];
@@ -691,6 +693,7 @@ async function directYtDlpStream(id: string): Promise<Readable> {
 			"-q",
 			"--no-playlist",
 			"--force-ipv4",
+			...jsRuntimeArgs(),
 			"-o",
 			"-",
 		],

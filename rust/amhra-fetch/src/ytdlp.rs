@@ -85,6 +85,38 @@ fn ytdlp_command() -> String {
 	"yt-dlp".to_owned()
 }
 
+/// `--js-runtimes` arguments from `YTDLP_JS_RUNTIMES`, one `RUNTIME[:PATH]` a
+/// line.
+///
+/// The bot fills it in. With no JavaScript runtime, yt-dlp asks YouTube only as
+/// visionos, which is the client this crate has just been refused as, so the
+/// fallback could not succeed where the ladder failed.
+fn js_runtime_args(runtimes: &str) -> Vec<&str> {
+	runtimes
+		.lines()
+		.map(str::trim)
+		.filter(|runtime| !runtime.is_empty())
+		.flat_map(|runtime| ["--js-runtimes", runtime])
+		.collect()
+}
+
+/// The part of yt-dlp's stderr that says why it failed.
+///
+/// Warnings come first and can be long, so cutting the text from the front used
+/// to report a warning and drop the error itself. Without an `ERROR:` line, the
+/// end is kept, as that is the nearest thing to a cause.
+fn failure_reason(stderr: &str) -> String {
+	const MAX_CHARS: usize = 400;
+	let stderr = stderr.trim();
+	let errors: Vec<&str> =
+		stderr.lines().map(str::trim).filter(|line| line.starts_with("ERROR:")).collect();
+	if !errors.is_empty() {
+		return errors.join(" ").chars().take(MAX_CHARS).collect();
+	}
+	let skip = stderr.chars().count().saturating_sub(MAX_CHARS);
+	stderr.chars().skip(skip).collect()
+}
+
 /// Download through yt-dlp into the same cache layout the native path uses.
 ///
 /// yt-dlp cannot say how big a track is before sending it, so with a `limit`
@@ -108,7 +140,8 @@ async fn download_with(
 ) -> Result<FallbackSummary, FallbackError> {
 	// Opus first, in that order, so the fallback still produces a file the
 	// player can pass through untouched whenever one exists.
-	let args = [
+	let runtimes = std::env::var("YTDLP_JS_RUNTIMES").unwrap_or_default();
+	let mut args = vec![
 		url,
 		"--format",
 		"251/250/249/bestaudio",
@@ -118,6 +151,7 @@ async fn download_with(
 		"-o",
 		"-",
 	];
+	args.extend(js_runtime_args(&runtimes));
 
 	let mut child = match Command::new(program)
 		.args(args)
@@ -195,7 +229,7 @@ async fn download_with(
 		let _ = tokio::fs::remove_file(&paths.temp_index).await;
 		return Err(FallbackError::Failed {
 			code: status.code().unwrap_or(-1),
-			stderr: stderr.trim().chars().take(400).collect(),
+			stderr: failure_reason(&stderr),
 		});
 	}
 
@@ -281,6 +315,29 @@ mod tests {
 	/// open in that child for an instant, and exec then fails with "text file
 	/// busy". Tests that write and run a fake yt-dlp take turns.
 	static FAKE_YTDLP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+	#[test]
+	fn the_error_is_reported_and_not_the_warnings_before_it() {
+		let warning = format!("WARNING: [youtube] {}", "long ".repeat(200));
+		let stderr = format!("{warning}\nERROR: [youtube] abc: Sign in to confirm\n");
+		assert_eq!(failure_reason(&stderr), "ERROR: [youtube] abc: Sign in to confirm");
+
+		// No error line, as from a crash: the end of the text, and not too much.
+		let crash = format!("{warning}\nKeyError: 'x'");
+		let reason = failure_reason(&crash);
+		assert!(reason.ends_with("KeyError: 'x'"));
+		assert_eq!(reason.chars().count(), 400);
+		assert_eq!(failure_reason(""), "");
+	}
+
+	#[test]
+	fn every_runtime_named_becomes_an_argument() {
+		assert!(js_runtime_args("").is_empty());
+		assert_eq!(
+			js_runtime_args("node:/opt/my node/node\nbun:/usr/bin/bun\n"),
+			["--js-runtimes", "node:/opt/my node/node", "--js-runtimes", "bun:/usr/bin/bun"]
+		);
+	}
 
 	/// A stand-in for yt-dlp that sends `bytes` of output and then hangs, the
 	/// way a real download of a long track would keep going.

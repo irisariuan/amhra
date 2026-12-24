@@ -656,7 +656,7 @@ mod tests {
 	impl Spotter for NearSpotter {
 		fn accept(&mut self, samples: &[f32]) -> Option<Detection> {
 			let count = samples.iter().filter(|&&sample| sample == NEAR).count();
-			self.near = (count > 0).then(|| NearMiss { score: count as f32 / 10.0, lag: self.lag });
+			self.near = (count > 0).then_some(NearMiss { score: count as f32 / 10.0, lag: self.lag });
 			samples.contains(&KEYWORD).then(|| Detection { keyword: "AMHRA".to_owned(), lag: self.lag })
 		}
 
