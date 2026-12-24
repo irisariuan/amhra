@@ -66,6 +66,15 @@ export function readProxy(text: string): string | null {
 	return `${protocol}//${login.replaceAll(",", "%2C")}${host}${port ? "" : `:${PORTS[protocol]}`}`;
 }
 
+/**
+ * Tells apart routes that YouTube may see as different addresses. With the
+ * username, as many providers pick the address by it.
+ */
+export function routeIdentity({ proxy }: Route): string {
+	if (!proxy) return "direct";
+	return `${proxy.protocol}//${proxy.username}@${proxy.hostname}:${proxy.port || PORTS[proxy.protocol]}`;
+}
+
 /** Whether the route's proxy accepts connections at all */
 export function reachable({ proxy }: Route): Promise<boolean> {
 	if (!proxy) return Promise.resolve(true);

@@ -122,6 +122,22 @@ use the list too. Without it, everything connects directly.
 - Looking songs up (search, playlists, titles) still connects directly, and so
   does the ytdl-core download used when `USE_YOUTUBE_DL` is off.
 
+### Guest cookies
+
+YouTube gives every browser that is not signed in a set of cookies that name it
+as a visitor. Both downloaders keep theirs, so that YouTube sees one returning
+visitor rather than a new one for each song. No account and no browser is
+involved: the home page hands them to a plain request.
+
+- They are in `cache/guests/`, one file for each way out (the machine's own
+  address, and each proxy), in the format of yt-dlp's `--cookies`.
+- They are kept only once YouTube has answered with them. When it refuses them
+  as a bot, they are dropped and the download goes on once with new ones.
+- Deleting the folder is safe.
+
+They do not get around a refusal of the address itself; only another address
+does.
+
 ## Interface
 
 `amhra-fetch` writes progress lines to stderr and one JSON object as the last

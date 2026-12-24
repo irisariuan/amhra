@@ -91,11 +91,20 @@ impl Route {
 		})
 	}
 
+	/// Tells apart ways out that YouTube may see as different addresses. With
+	/// the username, as many providers pick the address by it.
+	pub(crate) fn identity(&self) -> String {
+		let Some(url) = &self.proxy else { return "direct".to_owned() };
+		let port = url.port().or_else(|| default_port(url)).unwrap_or_default();
+		let host = url.host_str().unwrap_or_default();
+		format!("{}://{}@{host}:{port}", url.scheme(), url.username())
+	}
+
 	/// Whether the proxy accepts connections at all.
 	pub(crate) async fn reachable(&self) -> bool {
 		let Some(url) = &self.proxy else { return true };
-		let default = SCHEMES.iter().find(|(name, _)| *name == url.scheme()).map(|(_, port)| *port);
-		let (Some(host), Some(port)) = (url.host_str(), url.port().or(default)) else {
+		let (Some(host), Some(port)) = (url.host_str(), url.port().or_else(|| default_port(url)))
+		else {
 			return false;
 		};
 		// An IPv6 host is written in brackets, which only a URL wants.
@@ -127,6 +136,10 @@ impl Route {
 		};
 		text.replace(&login, "***@")
 	}
+}
+
+fn default_port(url: &reqwest::Url) -> Option<u16> {
+	SCHEMES.iter().find(|(name, _)| *name == url.scheme()).map(|(_, port)| *port)
 }
 
 /// Not derived: an address can hold a login, and this ends up in logs.

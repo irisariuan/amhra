@@ -6,19 +6,22 @@
 //! live in JSON and are tried in order until one returns a playable Opus
 //! format. Adding a client is a config edit.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::format::{AudioFormat, best_opus};
+use crate::guest;
 use crate::proxy::Route;
 
 const PLAYER_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/player";
 const DEFAULT_PROFILES: &str = include_str!("profiles.json");
 /// Where a visitor id is minted. The home page embeds one in its `ytcfg` blob,
-/// and asking for it costs one cached request per process.
+/// and asking for it costs one request per process.
 const HOME_PAGE: &str = "https://www.youtube.com/";
 /// A browser user agent, only for minting: the home page hands a visitor id to
 /// a browser and not to an Oculus app.
@@ -95,35 +98,67 @@ pub struct Extractor {
 	route: Route,
 	client: reqwest::Client,
 	profiles: Vec<Profile>,
-	/// Minted once per process, on the first player call that needs it.
-	visitor: tokio::sync::OnceCell<Option<String>>,
+	/// Where the guest cookies for this route are kept; `None` keeps none.
+	guest: Option<PathBuf>,
+	/// Asked for on the first player call that needs it, and again when
+	/// YouTube refuses the one there is.
+	visitor: tokio::sync::Mutex<Option<Arc<Visitor>>>,
+}
+
+/// Who YouTube is told is asking: one of its guests, never an account.
+struct Visitor {
+	/// `None` when the home page gave none.
+	id: Option<String>,
+	/// The `Cookie` header that goes with it; may be empty.
+	cookies: String,
+	/// New cookies, to be kept once YouTube has answered this visitor.
+	new: Vec<String>,
+	/// YouTube has answered this visitor before.
+	known: AtomicBool,
 }
 
 impl Extractor {
-	/// Connecting directly, whatever `YOUTUBE_PROXIES` says.
+	/// Connecting directly, whatever `YOUTUBE_PROXIES` says, and as a new
+	/// guest.
 	pub fn new(profiles: Vec<Profile>) -> Result<Self, ExtractError> {
-		Self::via(profiles, Route::direct())
+		Self::via(profiles, Route::direct(), None)
 	}
 
-	/// One extractor for each way out in `YOUTUBE_PROXIES`, in order.
-	pub fn for_routes(profiles: &[Profile]) -> Result<Vec<Self>, ExtractError> {
-		Self::for_each(profiles, crate::proxy::routes()?)
+	/// One extractor for each way out in `YOUTUBE_PROXIES`, in order. Each
+	/// route's guest cookies are kept in `cache_dir`.
+	pub fn for_routes(profiles: &[Profile], cache_dir: &Path) -> Result<Vec<Self>, ExtractError> {
+		Self::for_each(profiles, crate::proxy::routes()?, cache_dir)
 	}
 
 	/// One extractor for each way out in `proxies`, written like
 	/// `YOUTUBE_PROXIES`, in order.
-	pub fn for_proxies(profiles: &[Profile], proxies: &str) -> Result<Vec<Self>, ExtractError> {
-		Self::for_each(profiles, crate::proxy::parse(proxies)?)
+	pub fn for_proxies(
+		profiles: &[Profile],
+		proxies: &str,
+		cache_dir: &Path,
+	) -> Result<Vec<Self>, ExtractError> {
+		Self::for_each(profiles, crate::proxy::parse(proxies)?, cache_dir)
 	}
 
-	fn for_each(profiles: &[Profile], routes: Vec<Route>) -> Result<Vec<Self>, ExtractError> {
+	fn for_each(
+		profiles: &[Profile],
+		routes: Vec<Route>,
+		cache_dir: &Path,
+	) -> Result<Vec<Self>, ExtractError> {
 		routes
 			.into_iter()
-			.map(|route| Self::via(profiles.to_vec(), route))
+			.map(|route| {
+				let guest = guest::path(cache_dir, &route);
+				Self::via(profiles.to_vec(), route, Some(guest))
+			})
 			.collect()
 	}
 
-	pub(crate) fn via(profiles: Vec<Profile>, route: Route) -> Result<Self, ExtractError> {
+	fn via(
+		profiles: Vec<Profile>,
+		route: Route,
+		guest: Option<PathBuf>,
+	) -> Result<Self, ExtractError> {
 		// reqwest panics on build without a process-wide provider. Installing
 		// over an existing one is a no-op, so a caller's choice wins.
 		let _ = rustls::crypto::ring::default_provider().install_default();
@@ -134,7 +169,7 @@ impl Extractor {
 			.connect_timeout(Duration::from_secs(10))
 			.timeout(Duration::from_secs(30));
 		let client = route.apply(builder)?.build()?;
-		Ok(Self { route, client, profiles, visitor: tokio::sync::OnceCell::new() })
+		Ok(Self { route, client, profiles, guest, visitor: tokio::sync::Mutex::new(None) })
 	}
 
 	/// Walk the ladder from `start`, returning the first profile that yields a
@@ -153,8 +188,29 @@ impl Extractor {
 	/// path as well as the success path — a walk that ends in `Unplayable`
 	/// should still be able to say what the profiles before it complained
 	/// about, or a stale ladder looks like a dead video in the logs.
+	///
+	/// When a guest that worked before is refused as a bot, the walk is made
+	/// once more as a new one: what is kept must never be worse than nothing.
 	pub async fn extract_from(
 		&self,
+		video_id: &str,
+		start: usize,
+		skipped: &mut Vec<String>,
+	) -> Result<Attempt, ExtractError> {
+		let visitor = self.visitor().await;
+		let result = self.walk(&visitor, video_id, start, skipped).await;
+		let refused = matches!(&result, Err(ExtractError::Unplayable(reason)) if guest::is_refusal(reason));
+		if !refused || !visitor.known.load(Ordering::Relaxed) {
+			return result;
+		}
+		skipped.push("the kept guest cookies were refused; trying new ones".to_owned());
+		self.forget(&visitor).await;
+		self.walk(&*self.visitor().await, video_id, start, skipped).await
+	}
+
+	async fn walk(
+		&self,
+		visitor: &Visitor,
 		video_id: &str,
 		start: usize,
 		skipped: &mut Vec<String>,
@@ -164,7 +220,7 @@ impl Extractor {
 
 		for (index, profile) in self.profiles.iter().enumerate().skip(start) {
 			tried.push(profile.name.as_str());
-			let response = match self.player(profile, video_id).await {
+			let response = match self.player(profile, visitor, video_id).await {
 				Ok(response) => response,
 				Err(error) => {
 					let reason = format!("{}: {error}", profile.name);
@@ -186,13 +242,15 @@ impl Extractor {
 				let mut reason = format!("{}: {status} ({reason})", profile.name);
 				// Without a visitor id every client is refused this way, so say
 				// so: the clients are then not what needs replacing.
-				if status == "LOGIN_REQUIRED" && self.visitor_data().await.is_none() {
+				if status == "LOGIN_REQUIRED" && visitor.id.is_none() {
 					reason.push_str(" [no visitor id could be fetched]");
 				}
 				skipped.push(reason.clone());
 				last_reason = Some(reason);
 				continue;
 			}
+
+			self.answered(visitor);
 
 			// A profile marked as needing player JS but handed back scrambled
 			// URLs cannot be served yet: descrambling is fallback-only work.
@@ -250,48 +308,86 @@ impl Extractor {
 		self.profiles.len()
 	}
 
-	/// A visitor id, minted once and reused.
+	/// The visitor to ask as: the kept guest, or a new one.
 	///
-	/// Without one, an unauthenticated player call from a datacentre address is
-	/// answered with `LOGIN_REQUIRED (Sign in to confirm you're not a bot)` no
-	/// matter which client it claims to be — every token-free profile in the
-	/// ladder fails identically. With one, the same call succeeds and the media
-	/// URL it returns is served.
+	/// Without a visitor id, an unauthenticated player call from a datacentre
+	/// address is answered with `LOGIN_REQUIRED (Sign in to confirm you're not
+	/// a bot)` no matter which client it claims to be — every token-free
+	/// profile in the ladder fails identically. With one, the same call
+	/// succeeds and the media URL it returns is served.
 	///
-	/// A failed mint is cached as `None` rather than retried: if the home page
-	/// is unreachable the player endpoint will not be reachable either, and the
+	/// A failed mint is held on to rather than retried: if the home page is
+	/// unreachable the player endpoint will not be reachable either, and the
 	/// ladder should spend its time on profiles, not on retries.
-	async fn visitor_data(&self) -> Option<&str> {
-		self.visitor
-			.get_or_init(|| async {
-				let body = self
-					.client
-					.get(HOME_PAGE)
-					.header("User-Agent", MINT_USER_AGENT)
-					.send()
-					.await
-					.ok()?
-					.text()
-					.await
-					.ok()?;
-				scrape_visitor_data(&body)
-			})
-			.await
-			.as_deref()
+	async fn visitor(&self) -> Arc<Visitor> {
+		let mut held = self.visitor.lock().await;
+		if let Some(visitor) = &*held {
+			return Arc::clone(visitor);
+		}
+		let kept = self.guest.as_deref().and_then(guest::load);
+		let visitor = Arc::new(self.mint(kept).await);
+		*held = Some(Arc::clone(&visitor));
+		visitor
 	}
 
-	async fn player(&self, profile: &Profile, video_id: &str) -> Result<Value, ExtractError> {
+	/// Ask the home page who we are: a new guest, or the `kept` one again.
+	async fn mint(&self, kept: Option<String>) -> Visitor {
+		let mut request = self.client.get(HOME_PAGE).header("User-Agent", MINT_USER_AGENT);
+		if let Some(cookies) = &kept {
+			request = request.header("Cookie", cookies);
+		}
+		let mut new = Vec::new();
+		let mut id = None;
+		if let Ok(response) = request.send().await {
+			if kept.is_none() {
+				let headers = response.headers().get_all("set-cookie").iter();
+				new = guest::from_response(headers.filter_map(|header| header.to_str().ok()));
+			}
+			id = response.text().await.ok().as_deref().and_then(scrape_visitor_data);
+		}
+		let known = AtomicBool::new(kept.is_some());
+		Visitor { id, cookies: kept.unwrap_or_else(|| new.join("; ")), new, known }
+	}
+
+	/// YouTube answered this visitor, so it is worth keeping.
+	fn answered(&self, visitor: &Visitor) {
+		if visitor.known.swap(true, Ordering::Relaxed) {
+			return;
+		}
+		if let Some(file) = &self.guest
+			&& !visitor.new.is_empty()
+		{
+			guest::save(file, &visitor.new);
+		}
+	}
+
+	async fn forget(&self, visitor: &Arc<Visitor>) {
+		let mut held = self.visitor.lock().await;
+		// Another download may have replaced it already.
+		if held.as_ref().is_some_and(|now| Arc::ptr_eq(now, visitor)) {
+			*held = None;
+			if let Some(file) = &self.guest {
+				guest::drop_guest(file);
+			}
+		}
+	}
+
+	async fn player(
+		&self,
+		profile: &Profile,
+		visitor: &Visitor,
+		video_id: &str,
+	) -> Result<Value, ExtractError> {
 		// Injected rather than stored in profiles.json: a visitor id is minted
 		// per process and expires, so it is not something an operator can pin in
 		// a config file. A profile that carries its own is left alone.
 		let mut context = profile.context.clone();
-		let visitor = self.visitor_data().await;
-		if let (Some(visitor), Some(client)) = (
-			visitor,
+		if let (Some(id), Some(client)) = (
+			&visitor.id,
 			context.pointer_mut("/client").and_then(Value::as_object_mut),
 		) && !client.contains_key("visitorData")
 		{
-			client.insert("visitorData".to_owned(), Value::String(visitor.to_owned()));
+			client.insert("visitorData".to_owned(), Value::String(id.clone()));
 		}
 
 		let body = json!({
@@ -316,8 +412,11 @@ impl Extractor {
 					.unwrap_or_default(),
 			);
 		// The id goes in the header as well as the context; YouTube checks both.
-		if let Some(visitor) = visitor {
-			request = request.header("X-Goog-Visitor-Id", visitor);
+		if let Some(id) = &visitor.id {
+			request = request.header("X-Goog-Visitor-Id", id);
+		}
+		if !visitor.cookies.is_empty() {
+			request = request.header("Cookie", &visitor.cookies);
 		}
 		for (name, value) in &profile.headers {
 			request = request.header(name.as_str(), value.as_str());
