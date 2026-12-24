@@ -60,7 +60,10 @@ export default {
 		if (!wanted) {
 			if (bot.wantsHelper)
 				return await interaction.reply({ content: languageText("not_same_voice", language) });
-			if (existing) existing.customSetting.autoSuggest = false;
+			if (existing) {
+				existing.customSetting.autoSuggest = false;
+				existing.settleWait();
+			}
 			return await interaction.reply({
 				content: languageText("radio_off", language),
 			});

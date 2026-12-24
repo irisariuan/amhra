@@ -114,6 +114,44 @@ describe("the radio's own list", () => {
 	});
 });
 
+describe("a gap between two of the radio's songs", () => {
+	const waiting = () => {
+		const player = radioPlayer();
+		player.radioQueue = [pick(1)];
+		player.wait = { from: Date.now(), after: "song" };
+		return player;
+	};
+	const edit = (player: CustomAudioPlayer, action: SongEditType, detail: object) =>
+		handleSongInterruption(
+			{ player: new Map([[player.guildId, player]]) } as unknown as CustomClient,
+			{ action, guildId: player.guildId, detail } as never,
+		);
+
+	test("is part of the session: someone's /play does not start a new one", () => {
+		const player = waiting();
+		player.startedBy("ann");
+		expect((player as unknown as { startedFor: string | null }).startedFor).toBeNull();
+	});
+
+	test("ends when the radio is turned off", async () => {
+		const player = waiting();
+		expect(await edit(player, SongEditType.AutoSuggest, { autoSuggest: false })).toBe(200);
+		expect(player.wait).toBeNull();
+	});
+
+	test("ends when its last song is removed, unless another is found", async () => {
+		const found = waiting();
+		await edit(found, SongEditType.RemoveRadioSong, { url: link(1) });
+		await Bun.sleep(5);
+		expect(found.wait).not.toBeNull();
+		const none = waiting();
+		history.mockReturnValueOnce([]);
+		await edit(none, SongEditType.RemoveRadioSong, { url: link(1) });
+		await Bun.sleep(5);
+		expect(none.wait).toBeNull();
+	});
+});
+
 test("chooseSeveral picks no song twice and stops when there are no more", () => {
 	expect(chooseSeveral(["a", "b", "c", "d"], 3, () => 0.99)).toEqual(["c", "d", "b"]);
 	expect(chooseSeveral(["a"], 3, () => 0)).toEqual(["a"]);

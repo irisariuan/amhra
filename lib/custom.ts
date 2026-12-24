@@ -630,7 +630,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * anything has played, so joining someone else's session changes nothing.
 	 */
 	startedBy(userId: string) {
-		if (this.queueId !== 1 || this.startedFor !== null || this.nowPlaying || this.queue.length) return;
+		if (this.queueId !== 1 || this.startedFor !== null || this.nowPlaying || this.wait || this.queue.length) return;
 		this.startedFor = userId;
 		const before: NonNullable<typeof this.beforeStart> = { setting: [] };
 		this.beforeStart = before;
@@ -740,6 +740,11 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (this.radioQueue.length === before) return false;
 		this.radioRemoved.add(url);
 		return true;
+	}
+
+	/** Stop waiting out a gap once no song is left to follow it. */
+	settleWait() {
+		if (!this.upNext) this.wait = null;
 	}
 
 	/** Have the radio's first song downloaded, once it is what plays next. */
