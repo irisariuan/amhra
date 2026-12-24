@@ -123,14 +123,14 @@ async function advance(player: CustomAudioPlayer) {
 	player.skipping = false;
 	// An early skip tells the radio this one was not liked
 	if (after === "skip" && player.queueId === 1) recordSkip(player.guildId, Date.now(), player.voiceKey);
-	// Radio mode: normally a song is queued as the last one starts (below);
-	// this catches the radio being switched on with nothing queued.
-	if (player.queue.length === 0 && player.nowPlaying) await topUpRadio(player);
-	if (player.queue.length === 0) {
+	// Radio mode: normally its songs are picked as one starts (below);
+	// this catches the radio having none ready when the queue runs out.
+	if (!player.upNext && player.nowPlaying) await topUpRadio(player);
+	if (!player.upNext) {
 		log.info(`Queue ${player.queueId} finished`, { guild: player.guildId });
 		return player.endPlayback();
 	}
-	if (gapBefore(after, player.gapMs, player.queue[0]) > 0) {
+	if (gapBefore(after, player.gapMs, player.upNext) > 0) {
 		// Silent until the sweep below finds the next song due
 		player.endPlayback();
 		player.wait = { from: Date.now(), after };
@@ -139,7 +139,7 @@ async function advance(player: CustomAudioPlayer) {
 	await playNext(player);
 }
 
-/** Take the head of a queue and play it. */
+/** Take the song that is up next and play it. */
 export async function playNext(player: CustomAudioPlayer) {
 	try {
 		const next = player.shiftQueue();
@@ -155,7 +155,7 @@ export async function playNext(player: CustomAudioPlayer) {
 			log.error(`Could not load ${nextUrl}; moving on`, { guild: player.guildId });
 			// Moved on from, as a skip would, rather than leaving the queue stuck
 			player.endPlayback();
-			if (player.queue.length) player.wait = { from: Date.now(), after: "skip" };
+			if (player.upNext) player.wait = { from: Date.now(), after: "skip" };
 			return;
 		}
 		if (next.resumed) resource.resumed = true;

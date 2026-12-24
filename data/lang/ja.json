@@ -59,6 +59,8 @@
 	"RADIO_OFF": "ラジオをオフにしました",
 	"RADIO_NO_HISTORY": "まだ再生履歴がありません。/play で何曲か再生してから、もう一度お試しください",
 	"RADIO_STARTED": "ラジオをオンにしました。**[{title}]({url})** を再生中",
+	"RADIO_SECTION": "ラジオのおすすめ",
+	"RADIO_SECTION_HINT": "キューが空のときだけ再生されます。",
 	"TOGGLE_AUTO_SKIP_TRUE": "自動スキップ（音楽以外のモード）が有効になりました",
 	"TOGGLE_AUTO_SKIP_FALSE": "自動スキップ（音楽以外のモード）が無効になりました",
 	"AUTO_SKIP_ALREADY_TRUE": "自動スキップ（音楽以外のモード）はすでに有効です",

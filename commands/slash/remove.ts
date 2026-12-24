@@ -68,6 +68,7 @@ export default {
 			return interaction.reply({ content: languageText("dj_only_remove", language) });
 		}
 		const removed = player.queue.splice(index - 1, 1)[0];
+		player.prefetchRadio();
 		const videoDetail = client.cache.getUrl(removed.url)?.value;
 		if (videoDetail?.title)
 			return interaction.reply({

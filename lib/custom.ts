@@ -5,7 +5,7 @@ import {
 	type CreateAudioPlayerOptions,
 } from "@discordjs/voice";
 import { Channel, Client, Message, type ClientOptions } from "discord.js";
-import { type YouTubeChannel, type YouTubeVideo } from "./youtube";
+import { getYouTubeVideoId, type YouTubeChannel, type YouTubeVideo } from "./youtube";
 import { SearchCache } from "./cache";
 import { logger } from "./log/logger";
 import { readSetting } from "./setting";
@@ -45,7 +45,7 @@ import {
 import { dropExtraQueues, extraQueues } from "./voice/queues";
 import { prefetch } from "./voice/stream";
 import { Language } from "./interaction";
-import { clearRadioPicks, isRadioPick, noteTrackStart } from "./voice/listenHistory";
+import { clearRadioPicks, isRadioPick, listenersOf, markRadioPick, noteTrackStart } from "./voice/listenHistory";
 import { topUpRadio } from "./voice/suggest";
 import { keeps247Channel } from "./voice/alwaysOnSetting";
 import { announceBanned, songBanFor, songFacts } from "./songBan";
@@ -97,6 +97,11 @@ export interface SongDataPacket {
 		startTime: number;
 	} | null;
 	queue: QueueItem[];
+	/**
+	 * What the radio plays once `queue` is empty, next first. Empty while the
+	 * radio is off.
+	 */
+	radioQueue: RadioPick[];
 	volume: number;
 	isPlaying: boolean;
 	history: string[];
@@ -219,6 +224,14 @@ export interface QueueItem {
 	by?: string;
 }
 
+/** A song the radio picked, waiting for the queue to run out. */
+export interface RadioPick extends QueueItem {
+	title: string;
+	channel?: string;
+	/** Why it was picked, fit to show in this server (lib/voice/radioPlan.ts `localReason`). */
+	reason?: string;
+}
+
 export interface AudioPlayerSetting {
 	autoSkipSegment: boolean;
 	looping: boolean;
@@ -252,6 +265,13 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * when it starts and stops once it has changed.
 	 */
 	generation: number;
+	/**
+	 * The radio's next songs, apart from the queue: they play only while it is
+	 * empty (`upNext`). Filled by lib/voice/suggest.ts `topUpRadio`.
+	 */
+	radioQueue: RadioPick[];
+	/** Links taken off the radio's list, which it leaves out until the player is reset. */
+	radioRemoved: Set<string>;
 	/**
 	 * Queue 1's own level in percent, under `volume`, which on queue 1 is the
 	 * whole guild's. On the other queues `volume` is their own level already.
@@ -400,6 +420,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.nowPlaying = null;
 
 		this.queue = [];
+		this.radioQueue = [];
+		this.radioRemoved = new Set();
 		this.history = [];
 
 		this.startTime = 0;
@@ -516,6 +538,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.pauseTimestamp = 0;
 
 		this.queue = [];
+		this.radioQueue = [];
+		this.radioRemoved.clear();
 		this.history = [];
 
 		this.isPlaying = false;
@@ -570,7 +594,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.resetPlaying();
 		this.isPaused = false;
 		// Ran dry: the next song starts a new session, with its starter's choices
-		if (!this.queue.length) this.startedFor = null;
+		if (!this.upNext) this.startedFor = null;
 	}
 
 	/**
@@ -686,8 +710,57 @@ export class CustomAudioPlayer extends AudioPlayer {
 		}
 	}
 
-	/** Take the head of the queue, re-appending it if it repeats. */
+	/** Whether the radio is on here. Only queue 1 has one. */
+	get radioOn() {
+		return this.queueId === 1 && this.customSetting.autoSuggest === true;
+	}
+
+	/**
+	 * The song that plays next: the queue's first or, only once the queue is
+	 * empty, the radio's. The radio plays to nobody, so there is none from it
+	 * while the channel is empty.
+	 */
+	get upNext(): QueueItem | undefined {
+		if (this.queue.length) return this.queue[0];
+		const pick = this.radioQueue[0];
+		return pick && this.radioOn && listenersOf(this).length ? pick : undefined;
+	}
+
+	/** Leave a song out of the radio's list: it was queued, or is playing. */
+	private dropRadioPick(url: string) {
+		if (!this.radioQueue.length) return;
+		const id = getYouTubeVideoId(url);
+		this.radioQueue = this.radioQueue.filter((pick) => pick.url !== url && (!id || getYouTubeVideoId(pick.url) !== id));
+	}
+
+	/** Take a song off the radio's list for good: it is not picked again this session. */
+	removeRadioPick(url: string) {
+		const before = this.radioQueue.length;
+		this.dropRadioPick(url);
+		if (this.radioQueue.length === before) return false;
+		this.radioRemoved.add(url);
+		return true;
+	}
+
+	/** Have the radio's first song downloaded, once it is what plays next. */
+	prefetchRadio() {
+		if (!setting.USE_YOUTUBE_DL || !this.isPlaying || this.queue.length) return;
+		const next = this.upNext;
+		if (next) void prefetch(next.url, false, true);
+	}
+
+	/**
+	 * Take the song that plays next: the head of the queue, re-appending it if
+	 * it repeats, or the radio's when the queue is empty.
+	 */
 	shiftQueue(): QueueItem | null {
+		if (!this.queue.length) {
+			const pick = this.upNext;
+			if (!pick) return null;
+			this.radioQueue.shift();
+			markRadioPick(this.voiceKey, pick.url);
+			return pick;
+		}
 		const item = this.queue.shift();
 		if (!item) return null;
 		if (item.repeating) {
@@ -806,7 +879,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			// Opened for nothing: let the download and decode behind it go
 			resource.stream?.stream.destroy();
 			this.endPlayback();
-			if (this.queue.length) this.wait = { from: Date.now(), after: "skip" };
+			if (this.upNext) this.wait = { from: Date.now(), after: "skip" };
 			return false;
 		}
 		if (
@@ -829,9 +902,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 			noteTrackStart(this, resource);
 			const lane = this.queueId === 1 ? "" : ` on queue ${this.queueId}`;
 			log.info(`${resource.resumed ? "Resumed" : "Playing"} "${resource.title}" (${resource.videoId ?? resource.url})${lane}`, { guild: this.guildId });
-			// Radio mode: the last song has started, so find the one after it
-			// now, while it plays, rather than in silence once it ends
-			if (!this.queue.length) void topUpRadio(this);
+			// Radio mode: find what follows the queue now, while this plays,
+			// rather than in silence once it ends
+			this.dropRadioPick(resource.url);
+			void topUpRadio(this);
 		}
 
 		if (this.nativePlayback) {
@@ -850,7 +924,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (!replay) {
 			// Reviewed while it plays, never before: nothing waits on the model
 			reviewAfterStart(this, resource);
-			const next = this.queue.at(0);
+			const next = this.upNext;
 			if (next) {
 				void reviewSongOfUrl(next.url).then((nextSong) => nextSong && prejudgeTopics(this.guildId, nextSong));
 			}
@@ -1036,6 +1110,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 						}
 					: null,
 			queue: this.queue,
+			radioQueue: this.radioOn ? this.radioQueue : [],
 			history: this.history,
 			volume: this.volume,
 			isPlaying: this.isPlaying,
@@ -1110,7 +1185,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		return dueIn(
 			this.wait,
 			this.gapMs,
-			this.queue[0],
+			this.upNext,
 			Date.now(),
 			this.isPaused ? this.pauseTimestamp : null,
 		);
@@ -1122,7 +1197,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 */
 	isDue(now: number) {
 		if (this.isPaused || this.isPlaying || this.closed) return false;
-		const left = dueIn(this.wait, this.gapMs, this.queue[0], now, null);
+		const left = dueIn(this.wait, this.gapMs, this.upNext, now, null);
 		return left !== null && left <= 0;
 	}
 
@@ -1203,19 +1278,6 @@ export class CustomAudioPlayer extends AudioPlayer {
 	signalIdle() {
 		this.emit(AudioPlayerStatus.Idle, this.state, this.state);
 	}
-	/**
-	 * Where a song someone queues goes when no place is asked for: the end,
-	 * or just before the radio's pick if that is waiting last, so a person's
-	 * choice is never held up behind the radio's.
-	 */
-	private appendIndex(insertIndex: number | undefined) {
-		if (insertIndex !== undefined) return insertIndex;
-		const last = this.queue.at(-1);
-		if (last && this.queueId === 1 && isRadioPick(this.voiceKey, last.url))
-			return this.queue.length - 1;
-		return undefined;
-	}
-
 	bulkAddToQueue(
 		links: string[],
 		repeating = false,
@@ -1223,7 +1285,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		maxPrefetch = 5,
 		by?: string,
 	) {
-		insertIndex = this.appendIndex(insertIndex);
+		for (const link of links) this.dropRadioPick(link);
 		if (
 			setting.USE_YOUTUBE_DL &&
 			(this.queue.length > 0 || this.isPlaying)
@@ -1257,7 +1319,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		allowPrefetch = true,
 		by?: string,
 	) {
-		insertIndex = this.appendIndex(insertIndex);
+		this.dropRadioPick(link);
 		if (
 			setting.USE_YOUTUBE_DL &&
 			(this.queue.length > 0 || this.isPlaying) &&

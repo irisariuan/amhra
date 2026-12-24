@@ -59,6 +59,8 @@
 	"RADIO_OFF": "라디오가 꺼졌습니다",
 	"RADIO_NO_HISTORY": "아직 재생 기록이 없습니다. /play 로 몇 곡 재생한 뒤 다시 시도해 주세요",
 	"RADIO_STARTED": "라디오가 켜졌습니다. **[{title}]({url})** 재생 중",
+	"RADIO_SECTION": "라디오 추천곡",
+	"RADIO_SECTION_HINT": "대기열이 비어 있을 때만 재생됩니다.",
 	"TOGGLE_AUTO_SKIP_TRUE": "자동 건너뛰기 (음악 외 모드) 기능이 활성화되었습니다.",
 	"TOGGLE_AUTO_SKIP_FALSE": "자동 건너뛰기 (음악 외 모드) 기능이 비활성화되었습니다.",
 	"AUTO_SKIP_ALREADY_TRUE": "자동 건너뛰기 (음악 외 모드) 기능은 이미 활성화되어 있습니다.",

@@ -296,6 +296,19 @@ export function choose<T>(ranked: T[], random: number, top = 3): T | null {
 	return pool[Math.min(pool.length - 1, Math.floor(random * pool.length))] ?? null;
 }
 
+/** Pick up to `count` different ones, each the way {@link choose} does. */
+export function chooseSeveral<T>(ranked: T[], count: number, random: () => number): T[] {
+	const left = [...ranked];
+	const picks: T[] = [];
+	while (picks.length < count) {
+		const pick = choose(left, random());
+		if (pick === null) break;
+		left.splice(left.indexOf(pick), 1);
+		picks.push(pick);
+	}
+	return picks;
+}
+
 /** The ids and titles heard lately, to keep out of the next picks. */
 export function recentlyHeard(events: ListenEvent[], extraIds: string[] = []) {
 	const recent = events.slice(-RECENT_WINDOW);

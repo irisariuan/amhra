@@ -33,6 +33,8 @@ export interface PlaybackState {
 	/** The whole queue's length, of which `queue` is the front. */
 	queueLength: number;
 	queue: Song[];
+	/** What the radio plays once the queue is empty, next first. */
+	radioQueue?: Song[];
 	/** Percent, 100 being normal. */
 	volume: number;
 	muted: boolean;
@@ -95,6 +97,9 @@ export function describePlayback(state: PlaybackState | null): string {
 		if (state.queueLength > state.queue.length) {
 			lines.push(`…and ${state.queueLength - state.queue.length} more`);
 		}
+	}
+	if (state.radioQueue?.length) {
+		lines.push(`Radio's picks, played only once the queue is empty: ${state.radioQueue.map(song).join("; ")}`);
 	}
 	lines.push(`Volume: ${Math.round(state.volume)}%${state.muted ? " (muted)" : ""}`);
 	lines.push(
@@ -184,6 +189,12 @@ export async function playbackState(
 			paused: player.isPaused,
 			queueLength: player.queue.length,
 			queue,
+			radioQueue: (player.radioOn ? player.radioQueue : []).map((pick) => ({
+				url: pick.url,
+				title: pick.title,
+				channel: pick.channel,
+				duration: (pick.durationMs ?? 0) / 1000,
+			})),
 			volume: player.volume * 100,
 			muted: player.isMuting,
 			loop: player.customSetting.looping ?? false,

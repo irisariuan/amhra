@@ -23,7 +23,7 @@ import {
 	joinVoice,
 	playNext,
 } from "./core";
-import { clearRadioPicks, isRadioPick } from "./listenHistory";
+import { clearRadioPicks } from "./listenHistory";
 import {
 	helperConnectionIn,
 	helperConnections,
@@ -557,13 +557,13 @@ function startRadio(client: CustomClient, player: CustomAudioPlayer, channelId: 
 	const gone = () => player.closed || helperHasLeft(player);
 	void (async () => {
 		try {
-			if (!player.queue.length && !(await topUpRadio(player))) {
+			if (!player.upNext && !(await topUpRadio(player))) {
 				// Nothing to go on yet, such as a server with no listening history
 				radio.retryAt = Date.now() + RADIO_RETRY_MS;
 				return;
 			}
 			// Someone may have started something meanwhile
-			if (gone() || active(player) || !player.queue.length) return;
+			if (gone() || active(player) || !player.upNext) return;
 			log.info(`24/7 mode: starting the radio in channel ${channelId}`, { guild: guildId });
 			await playNext(player);
 			// A pick that failed to load, or was refused, left nothing playing:
@@ -586,7 +586,7 @@ function startRadio(client: CustomClient, player: CustomAudioPlayer, channelId: 
 export function quietRadio(player: CustomAudioPlayer) {
 	if (!onlyRadio(player)) return;
 	log.info("24/7 mode: nobody is listening, stopping the radio", { guild: player.guildId });
-	player.queue = [];
+	player.radioQueue = [];
 	clearRadioPicks(player.voiceKey);
 	// Ended outright: a skip would tell the radio the song was not liked
 	player.endPlayback();
@@ -597,6 +597,6 @@ export function onlyRadio(player: CustomAudioPlayer) {
 	return shouldQuietRadio({
 		radio: player.customSetting.autoSuggest === true,
 		playing: player.isPlaying && !player.isPaused,
-		onlyRadioQueued: player.queue.every((item) => isRadioPick(player.voiceKey, item.url)),
+		onlyRadioQueued: !player.queue.length,
 	});
 }

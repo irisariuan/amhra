@@ -1,12 +1,14 @@
 import { getYouTubeVideoId, searchYouTube, type YouTubeVideo } from "../youtube";
 import { logger } from "../log/logger";
 import type { CustomAudioPlayer } from "../custom";
-import { guildHistory, historyFor, listenersOf, markRadioPick } from "./listenHistory";
+import { tooLongHere } from "../moderation";
+import { songBanFor, songFacts } from "../songBan";
+import { guildHistory, historyFor, listenersOf } from "./listenHistory";
 import {
 	agoToDays,
 	channelAffinity,
 	channelKey,
-	choose,
+	chooseSeveral,
 	discoverySeeds,
 	localReason,
 	pickSeeds,
@@ -101,10 +103,31 @@ function currentOf(player: CustomAudioPlayer | undefined) {
 	};
 }
 
-/** What the player has queued and played this session, to leave out. */
+/** What the player has queued, played or had removed this session, to leave out. */
 function excludeOf(player: CustomAudioPlayer | undefined) {
 	if (!player) return [];
-	return [...player.history, ...player.queue.map((item) => item.url)];
+	return [
+		...player.history,
+		...[...player.queue, ...player.radioQueue].map((item) => item.url),
+		...player.radioRemoved,
+	];
+}
+
+/**
+ * What this guild has played, so a reason never names another server's song
+ * (see `localReason`).
+ */
+function playedHere(guildId: string, current: ReturnType<typeof currentOf>) {
+	const played = guildHistory(guildId);
+	const currentId = current && getYouTubeVideoId(current.url);
+	return {
+		ids: new Set(played.map((e) => e.id).concat(currentId ? [currentId] : [])),
+		channels: new Set(
+			played
+				.map((e) => channelKey(e.channel))
+				.concat(current?.channel ? [channelKey(current.channel)] : []),
+		),
+	};
 }
 
 /** Suggestions for the dashboard's panel. Best-effort: empty on any failure. */
@@ -120,19 +143,7 @@ export async function getSuggestions(
 			listenersOf(player),
 			{ current, exclude: excludeOf(player) },
 		);
-		// What this guild has played, so a reason never names another server's song
-		const played = guildHistory(guildId);
-		const currentId = current && getYouTubeVideoId(current.url);
-		const local = {
-			ids: new Set(
-				played.map((e) => e.id).concat(currentId ? [currentId] : []),
-			),
-			channels: new Set(
-				played
-					.map((e) => channelKey(e.channel))
-					.concat(current?.channel ? [channelKey(current.channel)] : []),
-			),
-		};
+		const local = playedHere(guildId, current);
 		return ranked.slice(0, limit).map((track) => ({
 			url: track.url,
 			title: track.title,
@@ -146,63 +157,74 @@ export async function getSuggestions(
 	}
 }
 
-/**
- * Players the radio is already looking for a song for, and that search. A
- * second caller (a skip during the search) waits for it instead of giving up.
- */
-const picking = new WeakMap<CustomAudioPlayer, Promise<string | null>>();
+/** How many songs the radio keeps ready behind the queue. */
+export const RADIO_AHEAD = 5;
 
 /**
- * Radio mode: queue one recommended song when the queue has run out, so the
- * next is already waiting (and fetched) before the current one ends.
- * Returns the URL queued, or null.
+ * Players the radio is already looking for songs for, and that search. A
+ * second caller (a skip during the search) waits for it instead of giving up,
+ * unless the player was reset since: that search comes to nothing.
  */
-export async function topUpRadio(
-	player: CustomAudioPlayer,
-): Promise<string | null> {
-	if (
-		player.queueId !== 1 ||
-		!player.customSetting.autoSuggest ||
-		player.queue.length > 0 ||
-		// Nobody in the channel to play to: 24/7 mode starts it again once
-		// someone joins
-		listenersOf(player).length === 0
-	)
-		return null;
-	const busy = picking.get(player);
-	if (busy) return busy;
-	const search = pickFor(player);
-	picking.set(player, search);
-	search.finally(() => picking.delete(player));
-	return search;
+const picking = new WeakMap<CustomAudioPlayer, { generation: number; search: Promise<void> }>();
+
+/**
+ * Radio mode: keep a few recommended songs ready, in a list of their own
+ * behind the queue. They play only once the queue is empty, and the first is
+ * fetched by then. Returns whether the radio has a song to play.
+ */
+export async function topUpRadio(player: CustomAudioPlayer): Promise<boolean> {
+	// Nobody in the channel to play to: 24/7 mode starts it again once
+	// someone joins
+	if (!player.radioOn || listenersOf(player).length === 0) return false;
+	if (player.radioQueue.length < RADIO_AHEAD) {
+		let busy = picking.get(player);
+		if (busy?.generation !== player.generation) {
+			const started = { generation: player.generation, search: pickFor(player) };
+			busy = started;
+			picking.set(player, started);
+			void started.search.then(() => {
+				if (picking.get(player) === started) picking.delete(player);
+			});
+		}
+		// With one ready there is nothing to wait for
+		if (!player.radioQueue.length) await busy.search;
+	}
+	player.prefetchRadio();
+	return player.radioOn && player.radioQueue.length > 0;
 }
 
-async function pickFor(player: CustomAudioPlayer): Promise<string | null> {
+async function pickFor(player: CustomAudioPlayer): Promise<void> {
+	const { guildId, generation } = player;
 	try {
-		const ranked = await recommend(player.guildId, listenersOf(player), {
-			current: currentOf(player),
+		const current = currentOf(player);
+		const ranked = await recommend(guildId, listenersOf(player), {
+			current,
 			exclude: excludeOf(player),
 		});
-		const pick = choose(ranked, Math.random());
-		// Something may have been queued, or the radio turned off, meanwhile
-		if (
-			!pick ||
-			player.closed ||
-			player.queue.length > 0 ||
-			!player.customSetting.autoSuggest
-		)
-			return null;
-		markRadioPick(player.voiceKey, pick.url);
-		player.addToQueue(pick.url);
-		const last = player.queue.at(-1);
-		if (last) {
-			last.title = pick.title;
-			last.durationMs = pick.durationInSec * 1000;
+		// The radio may have been turned off, or the player stopped, meanwhile
+		if (player.closed || player.generation !== generation || !player.radioOn) return;
+		// Songs queued, played or removed during the search
+		const taken = new Set(excludeOf(player).map((url) => getYouTubeVideoId(url) ?? url));
+		const playable = ranked.filter(
+			(track) =>
+				!taken.has(track.id) &&
+				!songBanFor(guildId, songFacts(track.url, track.title, track.id)) &&
+				!tooLongHere(guildId, track.durationInSec),
+		);
+		const local = playedHere(guildId, current);
+		for (const pick of chooseSeveral(playable, RADIO_AHEAD - player.radioQueue.length, Math.random)) {
+			player.radioQueue.push({
+				url: pick.url,
+				repeating: false,
+				title: pick.title,
+				durationMs: pick.durationInSec * 1000,
+				channel: pick.channel || undefined,
+				reason: localReason(pick, local),
+			});
+			log.info(`Radio picked "${pick.title}" (${pick.because})`, { guild: guildId });
 		}
-		log.info(`Radio queued "${pick.title}" (${pick.because})`, { guild: player.guildId });
-		return pick.url;
+		player.prefetchRadio();
 	} catch (err) {
-		log.warn("Radio could not pick a song", { guild: player.guildId, error: err });
-		return null;
+		log.warn("Radio could not pick a song", { guild: guildId, error: err });
 	}
 }

@@ -581,7 +581,7 @@ function armableTrackId(url: string) {
 export function armNext(player: CustomAudioPlayer) {
 	const playback = player.nativePlayback;
 	if (!playback || !player.isPlaying) return;
-	const next = player.queue.at(0);
+	const next = player.upNext;
 	// A track resuming from a position cannot be armed: the sidecar would
 	// promote it from the top at the seam, then be told to seek a moment later.
 	// Left unarmed, it starts with an ordinary `play` at the right place.
