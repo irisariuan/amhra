@@ -1,4 +1,5 @@
 import { SlashCommandBuilder } from "discord.js";
+import { reviewAhead } from "../../lib/aiReview";
 import { callerKey, getAudioPlayer, queueAt } from "../../lib/voice/core";
 import type { Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
@@ -68,6 +69,7 @@ export default {
 			return interaction.reply({ content: languageText("dj_only_remove", language) });
 		}
 		const removed = player.queue.splice(index - 1, 1)[0];
+		reviewAhead(player);
 		const videoDetail = client.cache.getUrl(removed.url)?.value;
 		if (videoDetail?.title)
 			return interaction.reply({

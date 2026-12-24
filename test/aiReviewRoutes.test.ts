@@ -155,6 +155,19 @@ describe("overriding AI review as a server's admin", () => {
 		}
 		expect([stored(OTHER_GUILD), stored(GLOBAL_SERVER_ID)]).toEqual([true, true]);
 	});
+	test("may set how many queued songs are checked ahead, on their own server only", async () => {
+		const set = (id: string, ahead: unknown) => call("POST /api/servers/:id/ai-review", { id }, { ahead }, plain);
+		expect((await call("GET /api/servers/:id/ai-review", { id: GUILD }, undefined, plain)).body).toMatchObject({
+			ahead: null,
+			defaultAhead: 1,
+			maxAhead: 20,
+		});
+		expect((await set(GUILD, 5)).body?.ahead).toBe(5);
+		for (const bad of [-1, 21, 2.5, "4", null]) expect((await set(GUILD, bad)).status).toBe(400);
+		expect(aiReviewLevel(GUILD).ahead).toBe(5);
+		expect((await set(OTHER_GUILD, 5)).status).toBe(403);
+		expect(aiReviewLevel(OTHER_GUILD).ahead).toBeUndefined();
+	});
 	test("not while a web admin has not allowed review there", async () => {
 		replaceAiReviewLevel(GLOBAL_SERVER_ID, {});
 		expect((await block(GUILD)).status).toBe(403);

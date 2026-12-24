@@ -1,5 +1,6 @@
 import type { Channel } from "discord.js";
 import type { CustomAudioPlayer, QueueItem } from "../custom";
+import { reviewAhead } from "../aiReview";
 import { helperHasLeft } from "../fleet/players";
 import { serverLocked } from "../serverSetting";
 import { getYouTubeVideoId } from "../youtube";
@@ -157,6 +158,7 @@ export function enqueue(track: CustomAudioPlayer, song: QueueItem, index?: numbe
 	if (isFullQueue(track)) return false;
 	const at = clampIndex(index, track.queue.length);
 	track.queue.splice(at, 0, song);
+	reviewAhead(track);
 	track.placed(at);
 	return true;
 }
@@ -174,6 +176,7 @@ export function removeSong(track: CustomAudioPlayer, index: number): QueueItem |
 	if (!Number.isInteger(index) || index < 0 || index >= track.queue.length) return null;
 	const [removed] = track.queue.splice(index, 1);
 	if (!track.queue.length) track.wait = null;
+	reviewAhead(track);
 	return removed ?? null;
 }
 

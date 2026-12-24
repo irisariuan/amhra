@@ -1,3 +1,4 @@
+import { reviewAhead } from "../aiReview";
 import { serverLocked, serverValue } from "../serverSetting";
 import { CustomClient, type CustomAudioPlayer } from "../custom";
 import { languageText } from "../language";
@@ -428,6 +429,7 @@ async function editSong(
 		case SongEditType.RemoveSong: {
 			const removedSong = player.queue.splice(data.detail.index, 1);
 			if (removedSong.at(0)) {
+				reviewAhead(player);
 			} else {
 				log.debug("Dashboard asked to remove a song that is gone", { guild: guildId });
 				return 400;
@@ -461,6 +463,7 @@ async function editSong(
 				// Who added each song is the bot's to know, not the dashboard's to
 				// send; someone held to the limits cannot add songs by naming them here
 				player.queue = carryOwners(player.queue, data.detail.queue, !who.off("play") && (who.dj || !addLimitsApply(guildId)));
+				reviewAhead(player);
 			} else {
 				return 400;
 			}

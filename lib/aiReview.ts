@@ -7,6 +7,7 @@ import { logger } from "./log/logger";
 import { readSetting } from "./setting";
 import { settingStore } from "./settingStore";
 import {
+	DEFAULT_AHEAD,
 	isFresh,
 	MAX_RECENT,
 	MAX_VERDICTS,
@@ -313,8 +314,9 @@ export function knownRefused(guildId: string, url: string): boolean {
 	const videoId = getYouTubeVideoId(url);
 	const decided = overriddenVerdict(guildId, videoId);
 	if (decided) return !decided.allow;
-	const title = cachedVideoTitle(url);
-	if (!title) return false;
+	// Verdicts are kept by video id: the title, dropped sooner, is only needed without one
+	const title = cachedVideoTitle(url) ?? (videoId ? "" : null);
+	if (title === null) return false;
 	return cachedVerdict(guildId, { videoId, title })?.allow === false;
 }
 
@@ -365,10 +367,50 @@ export function skipNowBlocked(players: Iterable<CustomAudioPlayer>, level: stri
 	}
 }
 
+/** Players whose queue is being reviewed now; `again` once the queue changed under it. */
+const reviewingAhead = new WeakMap<CustomAudioPlayer, { again: boolean }>();
+
 /**
- * A track has started: review it, and the next one queued, in the
+ * Review the songs waiting at the head of a queue, as many as the server set,
+ * in the background: their verdicts are then cached for when they come up. One
+ * at a time and in order, so a long queue does not crowd out what else the
+ * model is asked. Called again meanwhile, it starts over from the head, where
+ * songs already answered cost nothing.
+ */
+export function reviewAhead(player: CustomAudioPlayer) {
+	const { guildId } = player;
+	if (!activeRules(guildId) || !modelConfigured()) return;
+	const running = reviewingAhead.get(player);
+	if (running) {
+		running.again = true;
+		return;
+	}
+	const run = { again: true };
+	reviewingAhead.set(player, run);
+	void (async () => {
+		try {
+			while (run.again) {
+				run.again = false;
+				const waiting = player.queue.slice(0, store.get(guildId).ahead ?? DEFAULT_AHEAD);
+				for (const url of new Set(waiting.map((item) => item.url))) {
+					const song = await reviewSongOfUrl(url);
+					if (run.again) break;
+					if (song) await reviewInGuild(guildId, song);
+					if (run.again) break;
+				}
+			}
+		} catch (error) {
+			log.warn("Reviewing the queue ahead failed", { guild: guildId, error });
+		} finally {
+			reviewingAhead.delete(player);
+		}
+	})();
+}
+
+/**
+ * A track has started: review it, and the next ones queued, in the
  * background. If the playing one is refused while it is still on, it is
- * skipped; the next one's verdict is then cached for when it comes up.
+ * skipped.
  */
 export function reviewAfterStart(player: CustomAudioPlayer, resource: Resource) {
 	if (!activeRules(player.guildId)) return;
@@ -379,10 +421,7 @@ export function reviewAfterStart(player: CustomAudioPlayer, resource: Resource) 
 		if (verdict.allow || player.nowPlaying !== resource || !player.isPlaying) return;
 		stopRefused(player, resource, verdict);
 	});
-	const next = player.queue.at(0);
-	if (next) {
-		void reviewSongOfUrl(next.url).then((song) => (song ? reviewInGuild(player.guildId, song) : null));
-	}
+	reviewAhead(player);
 }
 
 // ---- Topics, for play limits ----

@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import {
 	removeOverride,
 	replaceAiReviewLevel,
 	reviewAfterStart,
+	reviewAhead,
 	reviewInGuild,
 	setOverride,
 	skipNowBlocked,
@@ -19,6 +20,7 @@ import {
 } from "../lib/aiReview";
 import {
 	checkRules,
+	isAhead,
 	isAllowed,
 	makeCooldown,
 	MAX_OVERRIDES,
@@ -35,6 +37,7 @@ import { CustomAudioPlayer } from "../lib/custom";
 import { GLOBAL_SERVER_ID } from "../lib/guildSetting";
 import { addBan, useSongBanFile } from "../lib/songBan";
 import { provideSetting, readSetting } from "../lib/setting";
+import * as youtube from "../lib/youtube";
 
 describe("switches", () => {
 	test("a server follows the every-server switch unless it has its own", () => {
@@ -79,6 +82,11 @@ describe("overrides", () => {
 		expect(withOverride(full, set(true))).toBeNull();
 		expect(withOverride(full, set(false, "v3"))).toHaveLength(MAX_OVERRIDES);
 	});
+});
+
+test("isAhead takes whole numbers from 0 to 20", () => {
+	expect([0, 1, 20].every(isAhead)).toBe(true);
+	expect([-1, 21, 1.5, Number.NaN, "3", null].some(isAhead)).toBe(false);
 });
 
 describe("checkRules", () => {
@@ -209,6 +217,68 @@ describe("reviewing with a model", () => {
 		answer = '{"allow": true}';
 		expect(await reviewInGuild("1", song)).toMatchObject({ allow: true });
 		expect(asked).toBe(2);
+	});
+
+	describe("the queue ahead", () => {
+		const urlOf = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+		const ids = ["aaaaaaaaaa1", "aaaaaaaaaa2", "aaaaaaaaaa3", "aaaaaaaaaa4"];
+		let lookedUp: string[] = [];
+		const lookup = spyOn(youtube, "getYouTubeVideoInfo");
+		afterAll(() => lookup.mockRestore());
+		beforeEach(() => {
+			lookedUp = [];
+			lookup.mockImplementation((async (url: string) => {
+				lookedUp.push(url.slice(-11));
+				return { video_details: { title: `Song ${url.slice(-1)}`, durationInSec: 60 } };
+			}) as unknown as typeof youtube.getYouTubeVideoInfo);
+			answer = '{"allow": false, "rule": 1}';
+			replaceAiReviewLevel(GLOBAL_SERVER_ID, { allowed: true });
+		});
+		const setAhead = (ahead?: number) =>
+			replaceAiReviewLevel("1", { enabled: true, rules: ["no explicit songs"], ...(ahead === undefined ? {} : { ahead }) });
+		const playerWith = (songs: string[]) =>
+			({ guildId: "1", queue: songs.map((id) => ({ url: urlOf(id) })) }) as unknown as CustomAudioPlayer;
+		const known = () => ids.filter((id) => knownRefused("1", urlOf(id)));
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
+
+		test("one song unless set, none at 0", async () => {
+			setAhead(0);
+			reviewAhead(playerWith(ids));
+			await settle();
+			expect(known()).toEqual([]);
+			setAhead();
+			reviewAhead(playerWith(ids));
+			await settle();
+			expect(known()).toEqual(ids.slice(0, 1));
+		});
+
+		test("as many as set, in order, a song queued twice asked once", async () => {
+			setAhead(3);
+			reviewAhead(playerWith([ids[0], ids[0], ids[1], ids[2]]));
+			await settle();
+			expect(known()).toEqual(ids.slice(0, 2));
+			expect(lookedUp).toEqual(ids.slice(0, 2));
+			expect(asked).toBe(2);
+		});
+
+		test("a queue changed meanwhile is reviewed as it now stands", async () => {
+			setAhead(2);
+			const player = playerWith(ids.slice(0, 2));
+			reviewAhead(player);
+			player.queue = [ids[3], ids[2]].map((id) => ({ url: urlOf(id) })) as typeof player.queue;
+			reviewAhead(player);
+			await settle();
+			expect(known()).toEqual(ids.slice(2));
+		});
+
+		test("songs queued on a player are reviewed without waiting for a song to start", async () => {
+			setAhead(2);
+			const player = new CustomAudioPlayer("1");
+			player.addToQueue(urlOf(ids[0]), false, undefined, false);
+			player.bulkAddToQueue(ids.slice(1).map(urlOf), false, undefined, 0);
+			await settle();
+			expect(known()).toEqual(ids.slice(0, 2));
+		});
 	});
 
 	describe("overrides", () => {
