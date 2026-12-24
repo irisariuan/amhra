@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::format::{AudioFormat, best_opus};
+use crate::proxy::Route;
 
 const PLAYER_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/player";
 const DEFAULT_PROFILES: &str = include_str!("profiles.json");
@@ -27,6 +28,8 @@ const MINT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) A
 pub enum ExtractError {
 	#[error("http: {0}")]
 	Http(#[from] reqwest::Error),
+	#[error(transparent)]
+	BadProxy(#[from] crate::proxy::BadProxy),
 	#[error("profile file is not valid json: {0}")]
 	BadProfiles(#[from] serde_json::Error),
 	#[error("no client profile returned a playable Opus format (tried: {0})")]
@@ -84,7 +87,12 @@ pub struct Attempt {
 	pub next: usize,
 }
 
+/// The client ladder over one [`Route`].
+///
+/// The downloads use its HTTP client too, so a URL is always fetched from the
+/// address it was handed out to, which YouTube insists on.
 pub struct Extractor {
+	route: Route,
 	client: reqwest::Client,
 	profiles: Vec<Profile>,
 	/// Minted once per process, on the first player call that needs it.
@@ -92,18 +100,31 @@ pub struct Extractor {
 }
 
 impl Extractor {
+	/// Connecting directly, whatever `YOUTUBE_PROXIES` says.
 	pub fn new(profiles: Vec<Profile>) -> Result<Self, ExtractError> {
+		Self::via(profiles, Route::direct())
+	}
+
+	/// One extractor for each way out in `YOUTUBE_PROXIES`, in order.
+	pub fn for_routes(profiles: &[Profile]) -> Result<Vec<Self>, ExtractError> {
+		crate::proxy::routes()?
+			.into_iter()
+			.map(|route| Self::via(profiles.to_vec(), route))
+			.collect()
+	}
+
+	pub(crate) fn via(profiles: Vec<Profile>, route: Route) -> Result<Self, ExtractError> {
 		// reqwest panics on build without a process-wide provider. Installing
 		// over an existing one is a no-op, so a caller's choice wins.
 		let _ = rustls::crypto::ring::default_provider().install_default();
-		let client = reqwest::Client::builder()
+		let builder = reqwest::Client::builder()
 			// The player call is small and latency-bound; the download that
 			// follows reuses this pool, so keep connections warm.
 			.pool_idle_timeout(Duration::from_secs(90))
 			.connect_timeout(Duration::from_secs(10))
-			.timeout(Duration::from_secs(30))
-			.build()?;
-		Ok(Self { client, profiles, visitor: tokio::sync::OnceCell::new() })
+			.timeout(Duration::from_secs(30));
+		let client = route.apply(builder)?.build()?;
+		Ok(Self { route, client, profiles, visitor: tokio::sync::OnceCell::new() })
 	}
 
 	/// Walk the ladder from `start`, returning the first profile that yields a
@@ -293,6 +314,10 @@ impl Extractor {
 		}
 
 		Ok(request.json(&body).send().await?.error_for_status()?.json::<Value>().await?)
+	}
+
+	pub(crate) fn route(&self) -> &Route {
+		&self.route
 	}
 
 	pub fn client(&self) -> &reqwest::Client {

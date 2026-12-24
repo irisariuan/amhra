@@ -17,6 +17,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::download::CachePaths;
+use crate::proxy::{BadProxy, Route};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FallbackError {
@@ -24,6 +25,11 @@ pub enum FallbackError {
 	NotInstalled,
 	#[error("yt-dlp exited with {code}: {stderr}")]
 	Failed { code: i32, stderr: String },
+	/// The same over every way out in `YOUTUBE_PROXIES`; the reasons, joined.
+	#[error("{0}")]
+	EveryRouteFailed(String),
+	#[error(transparent)]
+	BadProxy(#[from] BadProxy),
 	#[error("i/o: {0}")]
 	Io(#[from] std::io::Error),
 	#[error("cannot write to {path}: {source}")]
@@ -129,10 +135,36 @@ pub async fn download(
 	paths: &CachePaths,
 	limit: Option<&FallbackLimit>,
 ) -> Result<FallbackSummary, FallbackError> {
-	download_with(&ytdlp_command(), url, paths, limit).await
+	download_over(&crate::proxy::routes()?, &ytdlp_command(), url, paths, limit).await
+}
+
+/// Each route in turn until one works. Only yt-dlp failing moves on to the
+/// next; a full disk or a missing yt-dlp would be the same over all of them.
+async fn download_over(
+	routes: &[Route],
+	program: &str,
+	url: &str,
+	paths: &CachePaths,
+	limit: Option<&FallbackLimit>,
+) -> Result<FallbackSummary, FallbackError> {
+	let mut reasons: Vec<String> = Vec::new();
+	for route in routes {
+		if !route.reachable().await {
+			reasons.push(route.explain("cannot be reached"));
+			continue;
+		}
+		match download_with(route, program, url, paths, limit).await {
+			Err(error @ FallbackError::Failed { .. }) => {
+				reasons.push(route.explain(&error.to_string()));
+			}
+			settled => return settled,
+		}
+	}
+	Err(FallbackError::EveryRouteFailed(reasons.join("; ")))
 }
 
 async fn download_with(
+	route: &Route,
 	program: &str,
 	url: &str,
 	paths: &CachePaths,
@@ -155,6 +187,7 @@ async fn download_with(
 
 	let mut child = match Command::new(program)
 		.args(args)
+		.envs(route.ytdlp_env())
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
@@ -229,7 +262,8 @@ async fn download_with(
 		let _ = tokio::fs::remove_file(&paths.temp_index).await;
 		return Err(FallbackError::Failed {
 			code: status.code().unwrap_or(-1),
-			stderr: failure_reason(&stderr),
+			// Hidden before it is cut short, which could split a login.
+			stderr: failure_reason(&route.hide_login(&stderr)),
 		});
 	}
 
@@ -365,7 +399,7 @@ mod tests {
 
 		let started = std::time::Instant::now();
 		let limit = FallbackLimit { bytes: 1024, lifted: Arc::new(AtomicBool::new(false)) };
-		let error = download_with(&program, "https://example.invalid/x", &paths, Some(&limit))
+		let error = download_with(&Route::direct(), &program, "https://example.invalid/x", &paths, Some(&limit))
 			.await
 			.expect_err("the output is over the limit");
 
@@ -391,6 +425,47 @@ mod tests {
 		script.display().to_string()
 	}
 
+	/// The stand-in works only over the third proxy, and otherwise fails
+	/// quoting the address it was given.
+	#[tokio::test]
+	async fn proxies_are_tried_in_order_until_one_works() {
+		use std::os::unix::fs::PermissionsExt;
+		let _turn = FAKE_YTDLP.lock().await;
+		let dir = scratch("routes");
+		// Two proxies that accept connections, and one that nothing listens on.
+		let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let second = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+		let (first_at, second_at) = (first.local_addr().unwrap(), second.local_addr().unwrap());
+		let script = dir.join("proxy-yt-dlp");
+		std::fs::write(
+			&script,
+			format!(
+				"#!/bin/sh\ncase \"$https_proxy\" in\n*{second_at}*) head -c 5000 /dev/zero ;;\n*) echo \"ERROR: refused via $https_proxy\" >&2; exit 1 ;;\nesac\n"
+			),
+		)
+		.unwrap();
+		std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+		let program = script.display().to_string();
+		let paths = CachePaths::new(&dir, "routedTrack");
+		let url = "https://example.invalid/x";
+
+		let refused = format!("http://{dead}, http://user:secret@{first_at}");
+		let routes = crate::proxy::tests::list(&refused);
+		let error = download_over(&routes, &program, url, &paths, None).await.unwrap_err().to_string();
+		assert!(error.contains("[proxy 1] cannot be reached"), "{error}");
+		assert!(error.contains("[proxy 2] yt-dlp exited with 1: ERROR: refused via http://***@"), "{error}");
+		assert!(!error.contains("secret"), "{error}");
+		assert!(!paths.music.exists());
+
+		let routes = crate::proxy::tests::list(&format!("{refused}, http://{second_at}"));
+		let summary = download_over(&routes, &program, url, &paths, None).await.expect("the third works");
+		assert_eq!(summary.bytes, 5000);
+		assert!(paths.music.exists());
+
+		std::fs::remove_dir_all(&dir).ok();
+	}
+
 	/// Playback follows the partial file, so once a player has joined, the
 	/// download must not be stopped and deleted under it.
 	#[tokio::test]
@@ -401,7 +476,7 @@ mod tests {
 		let paths = CachePaths::new(&dir, "joinedTrack");
 
 		let limit = FallbackLimit { bytes: 1024, lifted: Arc::new(AtomicBool::new(true)) };
-		let summary = download_with(&program, "https://example.invalid/x", &paths, Some(&limit))
+		let summary = download_with(&Route::direct(), &program, "https://example.invalid/x", &paths, Some(&limit))
 			.await
 			.expect("a joined download runs to the end");
 

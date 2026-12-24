@@ -20,6 +20,7 @@ reqwest = { version = "0.13", default-features = false, features = [
 	"gzip",
 	"json",
 	"http2",
+	"socks",
 ] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 serde = { version = "1", features = ["derive"] }
