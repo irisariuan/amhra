@@ -152,7 +152,12 @@ impl Extractor {
 					.pointer("/playabilityStatus/reason")
 					.and_then(Value::as_str)
 					.unwrap_or(status);
-				let reason = format!("{}: {status} ({reason})", profile.name);
+				let mut reason = format!("{}: {status} ({reason})", profile.name);
+				// Without a visitor id every client is refused this way, so say
+				// so: the clients are then not what needs replacing.
+				if status == "LOGIN_REQUIRED" && self.visitor_data().await.is_none() {
+					reason.push_str(" [no visitor id could be fetched]");
+				}
 				skipped.push(reason.clone());
 				last_reason = Some(reason);
 				continue;

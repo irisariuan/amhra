@@ -4,7 +4,9 @@ import { logger } from "../log/logger";
 const log = logger("download");
 
 export function updateYtdlpVersion() {
-	const proc = spawn("pip3", ["install", "--upgrade", "yt-dlp"], {
+	// [default] brings yt-dlp-ejs, the scripts yt-dlp runs in a JavaScript
+	// runtime to solve YouTube's challenges. Plain yt-dlp leaves them out.
+	const proc = spawn("pip3", ["install", "--upgrade", "yt-dlp[default]"], {
 		stdio: "inherit",
 	});
 	return new Promise<void>((resolve, error) => {

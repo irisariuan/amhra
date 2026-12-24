@@ -13,6 +13,7 @@ import {
 	oversizedBytes,
 	tempMusicPath,
 } from "./cache";
+import { jsRuntimes } from "./jsRuntime";
 import { nativeBinary } from "./nativeBinary";
 
 const log = logger("download");
@@ -128,7 +129,12 @@ export function nativeFetch(
 	log.debug(`Native fetch: ${id}`);
 	// stdin is how a background fetch hears that a player joined it; any
 	// other fetch has nothing to hear, so it is closed straight away.
-	const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"] });
+	const child = spawn(binary, args, {
+		stdio: ["pipe", "pipe", "pipe"],
+		// For its yt-dlp fallback. In the environment, not a flag, because an
+		// older binary would refuse to run with a flag it does not know.
+		env: { ...process.env, YTDLP_JS_RUNTIMES: jsRuntimes().join("\n") },
+	});
 	// Writing `play` after the fetcher has exited is harmless; don't let the
 	// broken pipe surface as an error.
 	child.stdin.on("error", () => {});
