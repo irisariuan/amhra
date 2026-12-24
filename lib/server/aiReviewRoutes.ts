@@ -11,14 +11,18 @@ import {
 	recentReviews,
 	removeOverride,
 	replaceAiReviewLevel,
+	reviewAhead,
 	reviewWithRules,
 	setOverride,
 	skipNowBlocked,
 } from "../aiReview";
 import {
 	checkRules,
+	DEFAULT_AHEAD,
+	isAhead,
 	isAllowed,
 	makeCooldown,
+	MAX_AHEAD,
 	MAX_OVERRIDES,
 	rulesFor,
 	TEST_COOLDOWN_MS,
@@ -38,14 +42,15 @@ const log = logger("dashboard");
  * AI song review for the dashboard (lib/aiReviewPlan.ts).
  *
  * GET  /api/servers/:id/ai-review       what is set, and what this account may change
- * POST /api/servers/:id/ai-review       { allowed?, enabled?, rules? }
+ * POST /api/servers/:id/ai-review       { allowed?, enabled?, ahead?, rules? }
  * POST /api/servers/:id/ai-review/test  { title, channel? }: try the rules on one song,
  *                                       once per TEST_COOLDOWN_MS an account (429 too-soon)
  * POST /api/servers/:id/ai-review/overrides           { video, allow }: a song always or never plays
  * DELETE /api/servers/:id/ai-review/overrides/:videoId  the AI decides that song again
  *
- * `allowed` takes the AiReview web admin flag. `enabled` and a server's
- * `rules` take the Playback chunk, and only once the server is allowed.
+ * `allowed` takes the AiReview web admin flag. `enabled`, `ahead` (how many
+ * queued songs are reviewed ahead of time) and a server's `rules` take the
+ * Playback chunk, and only once the server is allowed.
  * Overrides take what `rules` take.
  * On "global", `allowed` lets every server use it and `rules` and overrides
  * apply to every server's review; all take the AiReview flag.
@@ -96,6 +101,10 @@ export function registerAiReviewRoutes(app: Express, client: CustomClient) {
 			allowedForAll: global.allowed ?? false,
 			effectiveAllowed: server ? (global.allowed ?? false) : isAllowed(own, global),
 			enabled: server ? null : own.enabled === true,
+			// How many queued songs are reviewed ahead: null when never set; each server sets its own
+			ahead: server ? null : (own.ahead ?? null),
+			defaultAhead: DEFAULT_AHEAD,
+			maxAhead: MAX_AHEAD,
 			rules: own.rules ?? [],
 			globalRules: server ? [] : (global.rules ?? []),
 			overrides: own.overrides ?? [],
@@ -142,6 +151,12 @@ export function registerAiReviewRoutes(app: Express, client: CustomClient) {
 			if (typeof body.enabled !== "boolean") return res.sendStatus(400);
 			next.enabled = body.enabled;
 		}
+		if ("ahead" in body) {
+			if (id === "global") return res.status(400).json({ error: "Every server sets it for itself" });
+			if (!mayEdit) return res.status(403).json({ error: "not-allowed" });
+			if (!isAhead(body.ahead)) return res.sendStatus(400);
+			next.ahead = body.ahead;
+		}
 		if ("rules" in body) {
 			if (!mayEdit) return res.status(403).json({ error: "not-allowed" });
 			const rules = checkRules(body.rules);
@@ -151,6 +166,8 @@ export function registerAiReviewRoutes(app: Express, client: CustomClient) {
 		}
 		try {
 			replaceAiReviewLevel(storeId(id), next);
+			// Songs already waiting are reviewed as it now stands
+			for (const player of allPlayers()) if (id === "global" || player.guildId === id) reviewAhead(player);
 			log.info(`AI review changed${everywhere(id)} by account ${getRequestAccount(res)?.id}`, { guild: id });
 			return res.json(view(id, (await accessFor(res, id)) ?? access));
 		} catch (error) {

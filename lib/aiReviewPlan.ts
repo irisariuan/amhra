@@ -16,8 +16,9 @@ import { createHash } from "node:crypto";
  * own. Nothing is reviewed while there are none.
  *
  * "Lazily": a song is never held back waiting for the model. It is reviewed
- * when it starts (and the next one in the queue too, ahead of time), and
- * skipped if the answer comes back that it breaks a rule. Answers are cached
+ * when it starts (and the next ones in the queue too, ahead of time: as many
+ * as the server's `ahead` says), and skipped if the answer comes back that it
+ * breaks a rule. Answers are cached
  * by song and by the exact rules, so a song is asked about once per ruleset.
  *
  * **Overrides**: an admin may set one song (by video) to always play or never
@@ -30,6 +31,8 @@ export interface AiReviewLevel {
 	allowed?: boolean;
 	/** Set by the server: review is on here. Unused on "*". */
 	enabled?: boolean;
+	/** How many songs waiting in the queue are reviewed ahead of time; DEFAULT_AHEAD when unset. Unused on "*". */
+	ahead?: number;
 	/** The rules, one per entry. */
 	rules?: string[];
 	/** Songs an admin decided on, over the AI. */
@@ -100,6 +103,16 @@ export const MAX_VERDICTS = 5000;
 export const MAX_OVERRIDES = 500;
 /** How many of a server's latest answers are kept in memory for the dashboard. */
 export const MAX_RECENT = 30;
+
+/** Songs in the queue reviewed ahead of time, besides the one playing, unless a server says otherwise. */
+export const DEFAULT_AHEAD = 1;
+/** The most a server may set: each is a YouTube lookup and a question to the model. */
+export const MAX_AHEAD = 20;
+
+/** Whether a number is one `ahead` may be set to. */
+export function isAhead(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_AHEAD;
+}
 
 /** How often one account may try the rules on a made-up song from the dashboard. */
 export const TEST_COOLDOWN_MS = 3000;

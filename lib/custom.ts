@@ -49,7 +49,7 @@ import { clearRadioPicks, isRadioPick, listenersOf, markRadioPick, noteTrackStar
 import { topUpRadio } from "./voice/suggest";
 import { keeps247Channel } from "./voice/alwaysOnSetting";
 import { announceBanned, songBanFor, songFacts } from "./songBan";
-import { announceRefused, cachedVerdict, refusalEntry, reviewAfterStart, reviewSongOf, reviewSongOfUrl } from "./aiReview";
+import { announceRefused, cachedVerdict, refusalEntry, reviewAfterStart, reviewAhead, reviewSongOf, reviewSongOfUrl } from "./aiReview";
 import { announceLimited, countPlay, limitHit, prejudgeTopics } from "./playLimit";
 import { tooLongHere } from "./moderation";
 import { announceModerated } from "./moderationNotice";
@@ -739,6 +739,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.dropRadioPick(url);
 		if (this.radioQueue.length === before) return false;
 		this.radioRemoved.add(url);
+		reviewAhead(this);
 		return true;
 	}
 
@@ -1312,9 +1313,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 			insertIndex <= this.queue.length
 		) {
 			this.queue.splice(insertIndex, 0, ...items);
-			return;
+		} else {
+			this.queue.push(...items);
 		}
-		this.queue.push(...items);
+		reviewAhead(this);
 	}
 
 	addToQueue(
@@ -1338,13 +1340,14 @@ export class CustomAudioPlayer extends AudioPlayer {
 			insertIndex <= this.queue.length
 		) {
 			this.queue.splice(insertIndex, 0, { repeating, url: link, ...(by ? { by } : {}) });
-			return;
+		} else {
+			this.queue.push({
+				repeating,
+				url: link,
+				...(by ? { by } : {}),
+			});
 		}
-		this.queue.push({
-			repeating,
-			url: link,
-			...(by ? { by } : {}),
-		});
+		reviewAhead(this);
 	}
 	updateSongTimeouts() {
 		const currentPos = this.getCurrentSongPosition();

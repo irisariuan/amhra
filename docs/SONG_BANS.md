@@ -31,13 +31,15 @@ channel against written rules. Two switches, both needed:
 
 Rules: the every-server ones (set by `AiReview` admins), then the server's own.
 
-It is lazy: nothing waits on the model. A song is reviewed as it starts (and the
-next queued song ahead of time); if it breaks a rule it is skipped and the channel
+It is lazy: nothing waits on the model. A song is reviewed as it starts, and the
+next songs in each queue, then the radio's picks, ahead of time: as many in all as the server sets (`ahead`, 0 to 20,
+1 unless set), one at a time, again whenever the queue or these settings change. A song that
+breaks a rule is skipped, before it is heard if it was reviewed ahead, and the channel
 is told. Verdicts are cached by song + exact ruleset + model, in
 `data/aiReviewCache.json` (30 days, newest 5000). No model or no answer lets the song
 through and caches nothing.
 
-API: `GET/POST /api/servers/:id/ai-review` (`{ allowed?, enabled?, rules? }`),
+API: `GET/POST /api/servers/:id/ai-review` (`{ allowed?, enabled?, ahead?, rules? }`),
 `POST /api/servers/:id/ai-review/test` (`{ title, channel? }`, not cached; once every
 3 s per account, else 429 `too-soon`).
 

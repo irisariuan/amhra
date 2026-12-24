@@ -1,6 +1,7 @@
 import { getYouTubeVideoId, searchYouTube, type YouTubeVideo } from "../youtube";
 import { logger } from "../log/logger";
 import type { CustomAudioPlayer } from "../custom";
+import { reviewAhead } from "../aiReview";
 import { tooLongHere } from "../moderation";
 import { songBanFor, songFacts } from "../songBan";
 import { guildHistory, historyFor, listenersOf } from "./listenHistory";
@@ -224,6 +225,7 @@ async function pickFor(player: CustomAudioPlayer): Promise<void> {
 			log.info(`Radio picked "${pick.title}" (${pick.because})`, { guild: guildId });
 		}
 		player.prefetchRadio();
+		reviewAhead(player);
 	} catch (err) {
 		log.warn("Radio could not pick a song", { guild: guildId, error: err });
 	}
