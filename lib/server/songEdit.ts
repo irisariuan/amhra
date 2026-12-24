@@ -442,7 +442,7 @@ async function editSong(
 		case SongEditType.RemoveRadioSong: {
 			if (!player.removeRadioPick(data.detail.url)) return 404;
 			// Another takes its place
-			void topUpRadio(player);
+			void topUpRadio(player).then(() => player.settleWait());
 			break;
 		}
 		case SongEditType.SetVolume: {
@@ -507,6 +507,7 @@ async function editSong(
 		case SongEditType.AutoSuggest: {
 			if (serverLocked(guildId, "radio")) return refused(403, "locked");
 			player.customSetting.autoSuggest = data.detail.autoSuggest;
+			if (!data.detail.autoSuggest) player.settleWait();
 			if (player.isPlaying) void topUpRadio(player);
 			break;
 		}
