@@ -26,6 +26,7 @@ const hadUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL ||= "postgresql://test:test@localhost:5432/test";
 const { joinableFor, joinFor, registerJoinRoutes } = await import("../lib/server/joinRoutes");
 const { playersFor } = await import("../lib/server/playerAccess");
+const discordAuth = await import("../lib/auth/discord");
 if (hadUrl === undefined) delete process.env.DATABASE_URL;
 else process.env.DATABASE_URL = hadUrl;
 
@@ -90,7 +91,7 @@ const guild = {
 };
 const client = {
 	user: { id: "main", username: "Amhra" },
-	guilds: { cache: new Map([[G, guild], [OTHER, { ...guild, id: OTHER, name: "Elsewhere", voiceStates: { cache: new Map() }, members: { me, cache: new Map(), fetch: async () => { throw new Error("Discord is down"); } } }]]) },
+	guilds: { cache: new Map([[G, guild], [OTHER, { ...guild, id: OTHER, name: "Elsewhere", voiceStates: { cache: new Map() }, members: { me, cache: new Map(), fetch: async () => { throw new Error("Discord is down"); } } }]]), fetch: async (id: string) => client.guilds.cache.get(id) },
 	player: new Map<string, CustomAudioPlayer>(),
 } as unknown as CustomClient;
 
@@ -131,7 +132,11 @@ const mainTo = (channelId: string) => {
 	return main;
 };
 const player = (extra: object = {}) => ({ isPlaying: false, queue: [], ...extra }) as unknown as CustomAudioPlayer;
+/** The servers Discord says a signed-in member is in */
+let memberOfServers = [G];
 const spies = [
+	spyOn(discordAuth, "getLinkedDiscordId").mockImplementation(async (id) => id.slice("web-".length)),
+	spyOn(discordAuth, "getLinkedUserGuilds").mockImplementation(async () => memberOfServers.map((id) => ({ id })) as never),
 	spyOn(native, "helperConnectionIn").mockImplementation((_guild, id) => (helper?.channelId === id ? (helper as never) : undefined)),
 	spyOn(native, "getNativeConnection").mockImplementation(() => main as never),
 	spyOn(core, "joinVoice").mockImplementation((to) => mainTo(to.id) as never),
@@ -165,6 +170,7 @@ beforeEach(() => {
 	main = helper = undefined;
 	helperFree = false;
 	helperFails = null;
+	memberOfServers = [G];
 	extra = [];
 	scheduled = false;
 	blocked.clear();
@@ -173,17 +179,22 @@ beforeEach(() => {
 });
 
 let people = 0;
-/** A member with a /dashboard link; a new one each time, as roles are remembered for a minute. */
+/** A member signed in with their Discord linked; a new one each time, as roles are remembered for a minute. */
 function member(at: string | null, role?: string) {
 	const id = `u${++people}`;
-	noteLinkOwner(`link-${id}`, id, Date.now() + 60_000);
 	if (at) voice.set(id, { channelId: at });
 	if (role) roles.set(id, [role]);
-	return { id: `link-${id}`, type: "anonymous", permission: Permission.User, guildScope: [G] } as unknown as Account;
+	return { id: `web-${id}`, type: "web", permission: Permission.User, guildScope: [] } as unknown as Account;
+}
+/** A /dashboard link this member made. */
+function linkOf(account: Account) {
+	const id = account.id.replace("web-", "link-");
+	noteLinkOwner(id, account.id.slice("web-".length), Date.now() + 60_000);
+	return { id, type: "anonymous", permission: Permission.User, guildScope: [G] } as unknown as Account;
 }
 function serverAdmin() {
 	const account = member(null);
-	admins.add(account.id.slice("link-".length));
+	admins.add(account.id.slice("web-".length));
 	return account;
 }
 const to = (channelId: string, guildId = G) => ({ guildId, channelId });
@@ -227,8 +238,8 @@ describe("which channels", () => {
 		expect(await names(serverAdmin())).toEqual(["Secret"]);
 	});
 	test("a server Discord can't tell about is left out, and the rest still listed", async () => {
-		const account = { ...member(STUDIO), guildScope: [G, OTHER] } as Account;
-		expect(await names(account)).toEqual(["Studio"]);
+		memberOfServers = [G, OTHER];
+		expect(await names(member(STUDIO))).toEqual(["Studio"]);
 	});
 	test("the players list says whether a bot can come to theirs", async () => {
 		const canJoin = async (at: string) => (await playersFor(client, member(at))).voice?.canJoin;
@@ -328,9 +339,29 @@ describe("joining", () => {
 		expect(await joinFor(client, member(LOCKED), to(LOCKED))).toEqual({ status: 409, error: "no-access" });
 		expect(main).toBeUndefined();
 	});
+	test("a /dashboard link brings one to its maker's channel, and nowhere else whoever made it", async () => {
+		const other = { status: 403, error: "other-channel" } as const;
+		for (const maker of [member(null), member(null, DJ), serverAdmin()]) {
+			expect(await names(linkOf(maker))).toEqual([]);
+			expect(await joinFor(client, linkOf(maker), to(LOUNGE))).toEqual(other);
+			voice.set(maker.id.slice("web-".length), { channelId: STUDIO });
+			expect(await names(linkOf(maker))).toEqual(["Studio"]);
+			expect(await joinFor(client, linkOf(maker), to(LOUNGE))).toEqual(other);
+			expect(main).toBeUndefined();
+			expect(await joinFor(client, linkOf(maker), to(STUDIO))).toEqual({ id: G });
+			main = undefined;
+			me.voice.channelId = null;
+			voice.clear();
+		}
+	});
+	test("a channel hidden from a DJ is not offered, and is not there when asked for", async () => {
+		const dj = member(null, DJ);
+		expect(await names(dj)).not.toContain("Secret");
+		expect(await joinFor(client, dj, to(SECRET))).toEqual({ status: 404, error: "no-channel" });
+	});
 	test("someone blocked from the bot can't send it, and is not offered to", async () => {
 		const account = member(STUDIO);
-		blocked.add(account.id.slice("link-".length));
+		blocked.add(account.id.slice("web-".length));
 		expect(await names(account)).toEqual([]);
 		expect((await playersFor(client, account)).voice?.canJoin).toBe(false);
 		expect(await joinFor(client, account, to(STUDIO))).toEqual({ status: 403, error: "blocked" });

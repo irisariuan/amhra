@@ -24,8 +24,8 @@ import { addSchedule, clearSchedules, publicSchedules } from "../lib/voice/sched
 
 const hadUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL ||= "postgresql://test:test@localhost:5432/test";
-const { canOpenPlayer, checkPlayerMiddleware, playersFor, requestedPlayer } = await import("../lib/server/playerAccess");
-const { playerData } = await import("../lib/server/stream");
+const { canOpenPlayer, checkPlayerMiddleware, hidesFrom, playersFor, requestedPlayer } = await import("../lib/server/playerAccess");
+const { playerData, playerDataFor } = await import("../lib/server/stream");
 if (hadUrl === undefined) delete process.env.DATABASE_URL;
 else process.env.DATABASE_URL = hadUrl;
 
@@ -43,8 +43,10 @@ setGuildSetting(G, { roles: { [DJ]: ["dj"], [PLAYERS]: ["players"], [CHAT]: ["ch
 const voice = new Map<string, { channelId: string | null }>();
 const roles = new Map<string, string[]>();
 const admins = new Set<string>();
+/** Who can't see which channel: "<user> <channel>" */
+const hidden = new Set<string>();
 const channelNames = new Map(
-	[LOUNGE, STUDIO, EMPTY].map((id, i) => [id, { name: ["Lounge", "Studio", "Empty"][i], permissionsFor: () => ({ has: () => true }) }]),
+	[LOUNGE, STUDIO, EMPTY].map((id, i) => [id, { name: ["Lounge", "Studio", "Empty"][i], permissionsFor: (who: { id?: string }) => ({ has: () => !hidden.has(`${who.id} ${id}`) }) }]),
 );
 /** What Discord answers when asked for a member, and how often it was */
 const gone = new Set<string>();
@@ -100,6 +102,7 @@ beforeEach(() => {
 	roles.clear();
 	admins.clear();
 	gone.clear();
+	hidden.clear();
 	discordDown = false;
 	asked = 0;
 	let left = false;
@@ -156,6 +159,14 @@ describe("who may open which", () => {
 		admins.add("boss");
 		for (const id of ["dj", "chosen", "boss"]) expect(await opens(visitor(id))).toEqual([true, true]);
 		expect(await opens(visitor("chat"))).toEqual([false, false]);
+	});
+	test("a DJ: none in a channel hidden from them, unless they are in it", async () => {
+		roles.set("dj-out", [DJ]);
+		hidden.add(`dj-out ${STUDIO}`);
+		expect(await opens(visitor("dj-out"))).toEqual([true, false]);
+		expect((await playersFor(client, visitor("dj-out"))).content.map((player) => player.id)).toEqual([G]);
+		voice.set("dj-out", { channelId: STUDIO });
+		expect(await opens(visitor("dj-out"))).toEqual([true, true]);
 	});
 	test("not a DJ who lost the role or left, whatever the bot remembers", async () => {
 		expect(await opens(visitor("was-dj"))).toEqual([false, false]);
@@ -234,6 +245,13 @@ describe("a helper's player", () => {
 		});
 		expect(playerData(client, main)).toMatchObject({ schedules: [], helpers: [{ playerId: `${G}.h1`, channelName: "Studio" }] });
 		expect(publicSchedules(G)).toEqual([]);
+	});
+	test("a bot beside it in a channel hidden from someone is left out for them", async () => {
+		hidden.add(`m-out ${STUDIO}`);
+		const beside = async (id: string) =>
+			playerDataFor(playerData(client, main), G, await hidesFrom(client, visitor(id), [G]))?.helpers.map((bot) => bot.channelName);
+		expect(await beside("m-out")).toEqual([]);
+		expect(await beside("m-in")).toEqual(["Studio"]);
 	});
 });
 

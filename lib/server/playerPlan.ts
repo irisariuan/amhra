@@ -2,7 +2,8 @@
  * The pure half of who may open which player from the dashboard
  * (playerAccess.ts). A server has one player per bot in voice: the main
  * bot's, and each helper's. Members get the one in the voice channel they are
- * in; opening the others takes a DJ, an admin, or a role with the "players" flag.
+ * in; opening the others takes a DJ, an admin, or a role with the "players"
+ * flag, and being able to see their channels in Discord.
  */
 
 /** Which bot's player: the main bot's when no helper is named. */
@@ -26,10 +27,12 @@ export function playerId({ guildId, helperId }: PlayerRef) {
 
 /** What someone may open in one server. */
 export interface PlayerAccess {
-	/** Every player there, wherever they are */
+	/** Every player there, in any channel they can see */
 	any: boolean;
 	/** The voice channel they are in there */
 	channelId: string | null;
+	/** Whether Discord hides a channel from them; left out, none is */
+	hides?: (channelId: string) => boolean;
 	/**
 	 * The main bot's player whatever its channel: a link from before links
 	 * noted whom they were for, so whose channel to look for is not known.
@@ -40,8 +43,9 @@ export interface PlayerAccess {
 /** Whether someone may open the player of this bot, which is in `channelId`. */
 export function mayOpen(access: PlayerAccess | null, ref: PlayerRef, channelId: string | null): boolean {
 	if (!access) return false;
-	if (access.any || (access.main && !ref.helperId)) return true;
-	return channelId !== null && channelId === access.channelId;
+	if (access.main && !ref.helperId) return true;
+	if (channelId === null) return access.any;
+	return channelId === access.channelId || (access.any && !access.hides?.(channelId));
 }
 
 /**
