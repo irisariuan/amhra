@@ -58,7 +58,7 @@ Player and Tracks pages open the one in the voice channel the person is in
 | Who | May open |
 | --- | --- |
 | A member of the server | the player in their voice channel |
-| A DJ (the `dj` or `moderation` flag), a role with the `players` flag, a server admin | every player in the server |
+| A DJ (the `dj` or `moderation` flag), a role with the `players` flag, a server admin | every player in the server, except in voice channels Discord hides from them |
 | A web admin with all eight flags | every player everywhere |
 
 A `/dashboard` link follows the member it was made for. If that is not known (a link made before
@@ -68,7 +68,7 @@ A player's id is its server's id, with `.<helper id>` after it for a helper's. P
 topics take the id; `/api/song/edit` and `/api/schedule/*` take `guildId`, and `helperId` for a
 helper's. Anyone else is answered 403 `{ "error": "other-channel" }`.
 Roles are asked of Discord afresh, at most once a minute per person. A player's data also names
-the other bots playing in the server (`helpers`), but only in channels @everyone can view.
+the other bots playing in the server (`helpers`), but only in channels that both @everyone and this person can view.
 
 ### Who may send a bot to a voice channel
 
@@ -80,6 +80,7 @@ The dashboard can bring a bot into voice (`lib/server/joinRoutes.ts`, `lib/voice
 | A member of the server | the voice channel they are in |
 | A DJ, a role with the `players` flag | also any voice channel Discord lets them join |
 | A server admin, a web admin with all eight flags | any voice channel |
+| A `/dashboard` link, whoever made it | only the voice channel its maker is in, as it works without signing in |
 
 `GET /api/joinable` lists the channels without a bot that the account may send one to.
 `POST /api/join` takes `{ guildId, channelId }` and answers `{ id }`, the player's id. Otherwise it

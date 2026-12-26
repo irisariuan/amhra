@@ -11,7 +11,7 @@ import { publicSchedules } from "../voice/schedule";
 import { authenticate } from "./auth";
 import { botsBeside } from "./helperRoutes";
 import { lookAt, oldType, parseTopics, type PlayerLook, playerChanged, type Topic, topicName } from "./live";
-import { canOpenPlayer } from "./playerAccess";
+import { canOpenPlayer, hidesFrom } from "./playerAccess";
 import type { PlayerRef } from "./playerPlan";
 import { parseLines } from "./logQuery";
 import { collectStatus } from "./status";
@@ -58,7 +58,11 @@ interface Page {
 	accountId: string;
 	/** How many lines of the log it begins with; null for all */
 	lines: number | null;
+	/** Which channels Discord hides from them */
+	hides: Hides;
 }
+
+type Hides = (guildId: string, channelId: string) => boolean;
 
 /** A topic someone watches, and how it is kept up. */
 interface Watch {
@@ -84,7 +88,14 @@ function send(page: Page, text: string) {
 
 const message = (topic: string, data: unknown) => `data: ${JSON.stringify({ topic, data })}\n\n`;
 
-/** A bot's player as the dashboard gets it, or null without one. */
+type PlayerData = NonNullable<ReturnType<typeof playerData>>;
+
+/** A player without the bots beside it in channels Discord hides from whoever it is for. */
+export function playerDataFor(data: PlayerData | null, guildId: string, hides: Hides): PlayerData | null {
+	return data && { ...data, helpers: data.helpers.filter(({ channelId }) => !hides(guildId, channelId)) };
+}
+
+/** A bot's player with every bot beside it, or null without one: playerDataFor it before it goes out. */
 export function playerData(client: CustomClient, ref: PlayerRef) {
 	const data = queueAt(client, keyOf(ref))?.getData();
 	return data ? { ...data, schedules: publicSchedules(keyOf(ref)), helpers: botsBeside(client, ref) } : null;
@@ -105,8 +116,7 @@ function watchPlayer(client: CustomClient, ref: PlayerRef): Watch {
 		const now = lookAt(data, Date.now());
 		if (last && !playerChanged(last, now)) return;
 		last = now;
-		const text = message(name, data);
-		for (const page of watching) send(page, text);
+		for (const page of watching) send(page, message(name, playerDataFor(data, ref.guildId, page.hides)));
 	};
 	const timer = setInterval(() => {
 		try {
@@ -120,7 +130,7 @@ function watchPlayer(client: CustomClient, ref: PlayerRef): Watch {
 		greet: (page) => {
 			// So the others, and the next look, start from what this page is told
 			look();
-			send(page, message(name, playerData(client, ref)));
+			send(page, message(name, playerDataFor(playerData(client, ref), ref.guildId, page.hides)));
 		},
 		look,
 		stop: () => clearInterval(timer),
@@ -225,13 +235,15 @@ export async function mayWatch(client: CustomClient, account: Account, topics: r
 }
 
 /** `rights` is who someone is and what they may watch; tests bring their own. */
-export function registerStream(app: Express, client: CustomClient, rights = { authenticate, mayWatch }) {
+export function registerStream(app: Express, client: CustomClient, rights = { authenticate, mayWatch, hidesFrom }) {
 	app.get("/api/stream", async (req: Request, res: Response) => {
 		const topics = parseTopics(req.query.topics);
 		if (!topics) return res.sendStatus(400);
 		const account = await rights.authenticate(req);
 		if (!account) return res.sendStatus(401);
 		if (!(await rights.mayWatch(client, account, topics))) return res.sendStatus(403);
+		const playersOf = topics.flatMap((topic) => (topic.kind === "player" ? [topic.guildId] : []));
+		const hides = await rights.hidesFrom(client, account, playersOf);
 		const open = [...pages].filter((page) => page.accountId === account.id).length;
 		if (open >= MAX_PER_ACCOUNT) return res.sendStatus(429);
 		// Gone while its rights were looked up: "close" has already been and will not come again
@@ -243,13 +255,14 @@ export function registerStream(app: Express, client: CustomClient, rights = { au
 			"cache-control": "no-cache, no-transform",
 			"x-accel-buffering": "no",
 		});
-		const page: Page = { res, accountId: account.id, lines: parseLines(req.query.lines) };
+		const page: Page = { res, accountId: account.id, lines: parseLines(req.query.lines), hides };
 		pages.add(page);
 		const ping = setInterval(() => send(page, message("ping", null)), PING_MS);
 		const recheck = setInterval(async () => {
 			try {
 				const still = await rights.authenticate(req);
-				if (!still || !(await rights.mayWatch(client, still, topics))) res.end();
+				if (!still || !(await rights.mayWatch(client, still, topics))) return void res.end();
+				page.hides = await rights.hidesFrom(client, still, playersOf);
 			} catch {
 				// The database is away: asked again in a minute
 			}

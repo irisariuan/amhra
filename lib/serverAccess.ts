@@ -4,6 +4,7 @@ import { getLinkedDiscordId } from "./auth/discord";
 import type { CustomClient } from "./custom";
 import { hasPermission, Permission } from "./db/account";
 import { guildSetting } from "./guildSetting";
+import { memberNowOrLast } from "./memberNow";
 import { flagsFor, NO_FLAGS, type ServerActor } from "./serverSettingPlan";
 
 /**
@@ -42,7 +43,8 @@ export async function accountActor(
 
 /**
  * The Discord member behind a dashboard account in a server, through its
- * linked Discord account; null when there is none, or the bot is not there.
+ * linked Discord account, with the roles they have now; null when there is
+ * none, or the bot is not there.
  */
 export async function accountMember(
 	client: CustomClient,
@@ -51,9 +53,7 @@ export async function accountMember(
 ): Promise<GuildMember | null> {
 	if (account.type !== "web") return null;
 	const discordId = await getLinkedDiscordId(account.id).catch(() => null);
-	const guild = discordId ? client.guilds.cache.get(guildId) : undefined;
-	if (!discordId || !guild) return null;
-	return guild.members.cache.get(discordId) ?? (await guild.members.fetch(discordId).catch(() => null));
+	return discordId ? memberNowOrLast(client, guildId, discordId) : null;
 }
 
 /** The promise's value, or null once `ms` has passed without one. */

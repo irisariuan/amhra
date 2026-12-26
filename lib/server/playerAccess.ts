@@ -1,4 +1,5 @@
 import type { Account } from "@prisma/client";
+import { type GuildMember, PermissionFlagsBits } from "discord.js";
 import type { NextFunction, Request, Response } from "express";
 import { getLinkedDiscordId, getLinkedUserGuilds } from "../auth/discord";
 import type { CustomClient } from "../custom";
@@ -8,7 +9,7 @@ import { runningFleet } from "../fleet/fleet";
 import { helperPlayers } from "../fleet/players";
 import { logger } from "../log/logger";
 import { memberBlockFor } from "../memberBlock";
-import { memberNow } from "../memberNow";
+import { memberNow, memberNowOrLast } from "../memberNow";
 import { memberActor } from "../serverAccess";
 import { opensAnyPlayer } from "../serverSettingPlan";
 import { connectionByKey, guildOfKey, helperKey, helperOfKey, keyOf } from "../voice/native";
@@ -41,6 +42,28 @@ function voiceChannelIn(client: CustomClient, guildId: string, discordId: string
 	return client.guilds.cache.get(guildId)?.voiceStates.cache.get(discordId)?.channelId ?? null;
 }
 
+/** Whether Discord hides a channel from a member; one the bot does not know of counts as hidden. */
+function hiddenFrom(client: CustomClient, guildId: string, member: GuildMember | null, channelId: string): boolean {
+	const channel = client.guilds.cache.get(guildId)?.channels.cache.get(channelId);
+	return !member || !channel?.permissionsFor(member)?.has(PermissionFlagsBits.ViewChannel);
+}
+
+/** Tells which channels of these servers Discord hides from an account; none where who they are there is not known. */
+export async function hidesFrom(client: CustomClient, account: Account, guildIds: string[]): Promise<(guildId: string, channelId: string) => boolean> {
+	if (hasPermission(account, Permission.Admin)) return () => false;
+	const discordId = await discordIdOf(account);
+	const members = new Map<string, GuildMember | null>();
+	await Promise.all(
+		[...new Set(guildIds)].map(async (guildId) => {
+			members.set(guildId, discordId ? await memberNowOrLast(client, guildId, discordId) : null);
+		}),
+	);
+	return (guildId, channelId) => {
+		const member = members.get(guildId);
+		return !!member && hiddenFrom(client, guildId, member, channelId);
+	};
+}
+
 /** What a Discord user, known to be let into the server's players, may open there. */
 export async function accessOf(
 	client: CustomClient,
@@ -52,7 +75,11 @@ export async function accessOf(
 	if (hasPermission(account, Permission.Admin)) return { any: true, channelId };
 	if (!discordId) return { any: false, channelId: null, main: account.type === "anonymous" };
 	const member = await memberNow(client, guildId, discordId);
-	return { any: !!member && opensAnyPlayer(memberActor(member)), channelId };
+	return {
+		any: !!member && opensAnyPlayer(memberActor(member)),
+		channelId,
+		hides: (id) => hiddenFrom(client, guildId, member, id),
+	};
 }
 
 export async function canOpenPlayer(client: CustomClient, account: Account, ref: PlayerRef): Promise<boolean> {

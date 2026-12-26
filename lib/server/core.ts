@@ -85,9 +85,9 @@ import { behindItsFiles, tryHotUpgrade } from "../hotUpgrade";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
 import { registerJoinRoutes } from "./joinRoutes";
-import { checkPlayerMiddleware, playersFor, requestedPlayer } from "./playerAccess";
+import { checkPlayerMiddleware, hidesFrom, playersFor, requestedPlayer } from "./playerAccess";
 import { LogQuerySchema } from "./logQuery";
-import { nudgePlayer, playerData, registerStream, servedEntry } from "./stream";
+import { nudgePlayer, playerData, playerDataFor, registerStream, servedEntry } from "./stream";
 import { registerPipelineRoutes } from "./pipelineRoutes";
 import { registerServerRoutes } from "./serverRoutes";
 import { registerSongBanRoutes } from "./songBanRoutes";
@@ -930,9 +930,13 @@ export function initServer(client: CustomClient) {
 		},
 	);
 
-	app.get("/api/song/get/:playerId", auth(Permission.User), checkPlayerMiddleware(client), (_req, res) =>
-		res.json(playerData(client, requestedPlayer(res))),
-	);
+	app.get("/api/song/get/:playerId", auth(Permission.User), checkPlayerMiddleware(client), async (_req, res) => {
+		const account = getRequestAccount(res);
+		if (!account) return res.sendStatus(401);
+		const ref = requestedPlayer(res);
+		const hides = await hidesFrom(client, account, [ref.guildId]);
+		return res.json(playerDataFor(playerData(client, ref), ref.guildId, hides));
+	});
 
 	// ---- Privacy: what the bot keeps about the linked Discord user ----
 	// Keyed by Discord user, as the bot keeps it, so it needs a linked account.

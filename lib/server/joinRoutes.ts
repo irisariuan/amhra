@@ -26,10 +26,20 @@ const log = logger("dashboard");
 /**
  * Bringing a bot into voice from the dashboard: to the channel someone is in,
  * and to others with the right to open every player (playerPlan.ts mayBring).
+ * A /dashboard link brings one only to its maker's channel.
  */
 
 /** How long a bot may take to get in before the page is told it did not. */
 const JOIN_WAIT_MS = 15_000;
+
+/**
+ * Where an account may send a bot. A /dashboard link works for whoever holds
+ * it, with no sign-in, so its maker's right to other channels stays out of it.
+ */
+async function bringAccess(client: CustomClient, account: Account, discordId: string | null, guildId: string): Promise<PlayerAccess> {
+	const access = await accessOf(client, account, discordId, guildId);
+	return account.type === "anonymous" ? { ...access, any: false } : access;
+}
 
 /** Whether an account may enter these channels themselves. Throws when Discord can't say. */
 async function entry(client: CustomClient, account: Account, discordId: string | null, guildId: string) {
@@ -66,7 +76,7 @@ export async function joinableFor(client: CustomClient, account: Account): Promi
 				try {
 					// Nor someone /join is turned off for
 					if ((await dashboardMember(client, account, guild.id)).off("join")) return [];
-					const access = await accessOf(client, account, discordId, guild.id);
+					const access = await bringAccess(client, account, discordId, guild.id);
 					return channelsIn(guild, access, await entry(client, account, discordId, guild.id));
 				} catch (error) {
 					log.warn("Could not list the channels someone may send a bot to", { guild: guild.id, error });
@@ -114,7 +124,7 @@ export async function joinFor(
 	if (!(await accountCanAccessGuild(client, account, guildId))) return other;
 	const discordId = await discordIdOf(account);
 	const channel = client.guilds.cache.get(guildId)?.channels.cache.get(channelId);
-	const access = await accessOf(client, account, discordId, guildId);
+	const access = await bringAccess(client, account, discordId, guildId);
 	const mayEnter = await entry(client, account, discordId, guildId);
 	if (!channel?.isVoiceBased() || !mayBring(access, channelId, mayEnter(channel as VoiceChannel))) {
 		// The same for a channel hidden from them as for one that is not there
