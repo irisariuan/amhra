@@ -28,22 +28,37 @@ pub struct AudioFormat {
 /// Best Opus format with a directly usable URL.
 ///
 /// Formats carrying `signatureCipher` instead of `url` are skipped: those need
-/// player-JS descrambling, which the primary path deliberately does not do.
+/// the player-JS path instead.
 pub fn best_opus(response: &Value) -> Option<AudioFormat> {
-	let formats = response.pointer("/streamingData/adaptiveFormats")?.as_array()?;
-
-	formats
-		.iter()
-		.filter_map(parse_format)
-		.filter(|format| {
-			format.mime_type.contains("opus") && OPUS_ITAGS.contains(&format.itag)
-		})
-		.max_by_key(|format| format.bitrate)
+	let raw = opus_candidates(response)
+		.filter(|raw| raw["url"].is_string())
+		.max_by_key(|raw| raw["bitrate"].as_u64().unwrap_or(0))?;
+	parse_format(raw, raw["url"].as_str()?.to_owned())
 }
 
-fn parse_format(raw: &Value) -> Option<AudioFormat> {
-	// No `url` means the format is behind `signatureCipher`.
-	let url = raw.get("url")?.as_str()?.to_owned();
+fn opus_candidates(response: &Value) -> impl Iterator<Item = &Value> {
+	response.pointer("/streamingData/adaptiveFormats")
+		.and_then(Value::as_array)
+		.into_iter()
+		.flatten()
+		.filter(|raw| {
+			raw["mimeType"].as_str().is_some_and(|mime| mime.contains("opus"))
+				&& raw["itag"].as_u64().is_some_and(|tag| OPUS_ITAGS.contains(&(tag as u32)))
+		})
+}
+
+pub(crate) async fn resolved_opus(
+	response: &Value,
+	player: &crate::player_js::Player,
+) -> Result<AudioFormat, &'static str> {
+	let raw = opus_candidates(response)
+		.filter(|raw| ["url", "signatureCipher", "cipher"].iter().any(|key| raw[*key].is_string()))
+		.max_by_key(|raw| raw["bitrate"].as_u64().unwrap_or(0))
+		.ok_or("no Opus format")?;
+	parse_format(raw, player.resolve(raw).await?).ok_or("invalid Opus format")
+}
+
+fn parse_format(raw: &Value, url: String) -> Option<AudioFormat> {
 	Some(AudioFormat {
 		itag: raw.get("itag")?.as_u64()? as u32,
 		url,

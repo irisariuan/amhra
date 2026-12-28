@@ -72,11 +72,22 @@ download can never be mistaken for a cache hit.
 `data/youtube-clients.json` to change the ladder without rebuilding — when
 YouTube retires a client, that is the fix.
 
-Probed 2026-08-13: `ANDROID_VR` and `IOS` return plain URLs with **no `n`
-parameter and no `signatureCipher`**, so no player-JS descrambling is needed.
-`TVHTML5` and `WEB` answer `UNPLAYABLE` without a PO token. If that changes, the
-live test `a_profile_still_yields_a_direct_opus_url` fails loudly and the nsig
-work becomes due.
+The default guest order is `visionos`, `ios`, then `tv_samsung`. The first
+two use direct URLs. The TV profile sets `needsPlayerJs` and `supportsCookies`.
+Add that profile to an existing override to enable both features.
+
+For JS profiles Rust fetches the current YouTube player, supplies its timestamp,
+and sends the selected Opus format's challenges to local `yt-dlp-ejs` in Deno.
+The native downloader still handles the media and index. This works with
+`--no-fallback` and does not launch the yt-dlp executable. Install Deno and
+`yt-dlp[default]` (tested with EJS 0.9.0). For a nonstandard install, point
+`YOUTUBE_EJS_DIR` at the trusted local directory containing `core.min.js`
+and `lib.min.js`. The default search checks the Python environment next to
+the resolved yt-dlp executable. Deno receives no account data or network
+permissions. If JS fails, the remaining profiles and normal fallback still run.
+
+Run the native-only live check from `rust/` with
+`cargo test -p amhra-fetch --test live native_js_profile_downloads_without_ytdlp -- --ignored`.
 
 A URL can pass the player endpoint and still be refused by the media host —
 YouTube bot-checks in both places — so a rejected download resumes the ladder at
@@ -89,25 +100,31 @@ output the same way, logging why. yt-dlp is optional: a missing binary is
 reported, not fatal. A non-WebM result (legacy AAC) is cached without an index
 and reported as `"index": null`.
 
-yt-dlp needs a JavaScript runtime (deno 2.3+, node 22+ or bun) and the
-`yt-dlp-ejs` package to ask YouTube as anything but `visionos`, which is the
-first client of the ladder and so has already failed. The bot looks for the
-runtimes and names them in `YTDLP_JS_RUNTIMES`, one `RUNTIME[:PATH]` a line;
-running `amhra-fetch` by hand, set it yourself. Install yt-dlp with
+The yt-dlp fallback supports Deno, Node or Bun with `yt-dlp-ejs`.
+The bot names available runtimes in `YTDLP_JS_RUNTIMES`, one `RUNTIME[:PATH]` per line.
+When running `amhra-fetch` by hand, set it yourself. Install yt-dlp with
 `pip3 install -U "yt-dlp[default]"`, which brings `yt-dlp-ejs`. `--js-runtimes`
 needs yt-dlp 2025.11.12 or newer. For uv use `uv tool install "yt-dlp[default]"`
 so the solver is installed alongside the executable.
 
-### When YouTube asks for sign-in
+### Signed-out and signed-in sessions
 
-For an authorized account, set `YOUTUBE_COOKIES_FILE` in the bot environment to
+Leave `YOUTUBE_COOKIES_FILE` empty for automatic guest cookies. To supply
+a signed-out session or an authorized account, set `YOUTUBE_COOKIES_FILE` in the bot environment to
 the absolute path of a [YouTube-only Netscape cookie export](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies).
 Keep it outside the repository, readable only by the bot user (mode 600).
 Restart the bot after changing the path. Replace an expired export in place.
 Use a dedicated account. Bot users may request videos visible to that account.
-Only direct yt-dlp requests use the file, through a private
-temporary copy. Native requests and configured proxies remain anonymous.
-The bot does not update the source file or import browser sessions.
+On direct connections Rust tries cookie-capable profiles first. It reads the
+export for each extraction, sends matching cookies to YouTube's watch page
+and uses that session for the player request. Only exports with active
+signing cookies get account authorization. For signed-out exports the native
+client limits cookies to visitor, session, preference and consent fields.
+See the [signed-out browser check](../docs/YOUTUBE_BROWSER_CHECK.md).
+The native media client and guest cache never
+receive account headers. Proxy routes stay anonymous. The direct yt-dlp
+fallback uses a disposable copy of the same export.
+The bot does not update the source file or read browser profiles.
 
 ### Proxies
 

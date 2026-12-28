@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 
 use crate::format::{AudioFormat, best_opus};
 use crate::guest;
+use crate::account::{self, BrowserSession};
+use crate::player_js::Player;
 use crate::proxy::Route;
 
 const PLAYER_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/player";
@@ -23,12 +25,13 @@ const DEFAULT_PROFILES: &str = include_str!("profiles.json");
 /// Where a visitor id is minted. The home page embeds one in its `ytcfg` blob,
 /// and asking for it costs one request per process.
 const HOME_PAGE: &str = "https://www.youtube.com/";
-/// A browser user agent, only for minting: the home page hands a visitor id to
-/// a browser and not to an Oculus app.
+/// Browser user agent for the home and watch pages.
 const MINT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExtractError {
+	#[error("player JS: {0}")]
+	Player(&'static str),
 	#[error("http: {0}")]
 	Http(#[from] reqwest::Error),
 	#[error(transparent)]
@@ -49,6 +52,8 @@ pub struct Profile {
 	pub user_agent: String,
 	#[serde(default)]
 	pub needs_player_js: bool,
+	#[serde(default)]
+	pub supports_cookies: bool,
 	pub context: Value,
 	#[serde(default)]
 	pub headers: std::collections::BTreeMap<String, String>,
@@ -98,6 +103,8 @@ pub struct Extractor {
 	route: Route,
 	client: reqwest::Client,
 	profiles: Vec<Profile>,
+	/// Cookie-capable prefix, set only on a direct client with redirects disabled.
+	cookie_profiles: usize,
 	/// Where the guest cookies for this route are kept; `None` keeps none.
 	guest: Option<PathBuf>,
 	/// Asked for on the first player call that needs it, and again when
@@ -105,7 +112,29 @@ pub struct Extractor {
 	visitor: tokio::sync::Mutex<Option<Arc<Visitor>>>,
 }
 
-/// Who YouTube is told is asking: one of its guests, never an account.
+enum Session<'a> {
+	Guest(&'a Visitor),
+	Browser(&'a BrowserSession),
+}
+
+impl Session<'_> {
+	fn apply(&self, request: reqwest::RequestBuilder, player: bool) -> reqwest::RequestBuilder {
+		match self {
+			Self::Browser(session) if player => session.attach(request),
+			Self::Browser(session) => session.watch(request),
+			Self::Guest(v) if !v.cookies.is_empty() => {
+				let Ok(mut cookie) = reqwest::header::HeaderValue::from_str(&v.cookies) else {
+					return request;
+				};
+				cookie.set_sensitive(true);
+				request.header(reqwest::header::COOKIE, cookie)
+			}
+			Self::Guest(_) => request,
+		}
+	}
+}
+
+/// State kept for guests only.
 struct Visitor {
 	/// `None` when the home page gave none.
 	id: Option<String>,
@@ -118,8 +147,7 @@ struct Visitor {
 }
 
 impl Extractor {
-	/// Connecting directly, whatever `YOUTUBE_PROXIES` says, and as a new
-	/// guest.
+	/// Connect directly, without persisting guest state.
 	pub fn new(profiles: Vec<Profile>) -> Result<Self, ExtractError> {
 		Self::via(profiles, Route::direct(), None)
 	}
@@ -168,8 +196,20 @@ impl Extractor {
 			.pool_idle_timeout(Duration::from_secs(90))
 			.connect_timeout(Duration::from_secs(10))
 			.timeout(Duration::from_secs(30));
+		let mut profiles = profiles;
+		let mut cookie_profiles = 0;
+		let builder = if account::configured(&route) {
+			profiles.sort_by_key(|p| !p.supports_cookies);
+			cookie_profiles = profiles.iter().take_while(|p| p.supports_cookies).count();
+			builder.no_proxy().redirect(reqwest::redirect::Policy::none())
+		} else {
+			builder
+		};
 		let client = route.apply(builder)?.build()?;
-		Ok(Self { route, client, profiles, guest, visitor: tokio::sync::Mutex::new(None) })
+		Ok(Self {
+			route, client, profiles, cookie_profiles, guest,
+			visitor: tokio::sync::Mutex::new(None),
+		})
 	}
 
 	/// Walk the ladder from `start`, returning the first profile that yields a
@@ -197,31 +237,53 @@ impl Extractor {
 		start: usize,
 		skipped: &mut Vec<String>,
 	) -> Result<Attempt, ExtractError> {
+		// Cookie-capable profiles are sorted first on direct connections. Never
+		// mint or invalidate a guest because of an exported session response.
+		let mut start = start;
+		let end = self.cookie_profiles;
+		if start < end {
+			let result = match BrowserSession::load() {
+				Ok(account) => {
+					self.walk(Session::Browser(&account), video_id, start..end, skipped).await
+				}
+				Err(message) => {
+					skipped.push(message.to_owned());
+					Err(ExtractError::Unplayable(message.to_owned()))
+				}
+			};
+			if result.is_ok() || end == self.profiles.len() {
+				return result;
+			}
+			start = end;
+		}
 		let visitor = self.visitor().await;
-		let result = self.walk(&visitor, video_id, start, skipped).await;
+		let range = start..self.profiles.len();
+		let result = self.walk(Session::Guest(&visitor), video_id, range.clone(), skipped).await;
 		let refused = matches!(&result, Err(ExtractError::Unplayable(reason)) if guest::is_refusal(reason));
 		if !refused || !visitor.known.load(Ordering::Relaxed) {
 			return result;
 		}
 		skipped.push("the kept guest cookies were refused; trying new ones".to_owned());
 		self.forget(&visitor).await;
-		self.walk(&*self.visitor().await, video_id, start, skipped).await
+		self.walk(Session::Guest(&*self.visitor().await), video_id, range, skipped).await
 	}
 
 	async fn walk(
 		&self,
-		visitor: &Visitor,
+		session: Session<'_>,
 		video_id: &str,
-		start: usize,
+		range: std::ops::Range<usize>,
 		skipped: &mut Vec<String>,
 	) -> Result<Attempt, ExtractError> {
 		let mut tried = Vec::new();
 		let mut last_reason: Option<String> = None;
 
-		for (index, profile) in self.profiles.iter().enumerate().skip(start) {
+		for index in range {
+			let profile = &self.profiles[index];
 			tried.push(profile.name.as_str());
-			let response = match self.player(profile, visitor, video_id).await {
-				Ok(response) => response,
+			let result = self.request_profile(profile, &session, video_id).await;
+			let (response, player) = match result {
+				Ok(result) => result,
 				Err(error) => {
 					let reason = format!("{}: {error}", profile.name);
 					skipped.push(reason.clone());
@@ -242,7 +304,7 @@ impl Extractor {
 				let mut reason = format!("{}: {status} ({reason})", profile.name);
 				// Without a visitor id every client is refused this way, so say
 				// so: the clients are then not what needs replacing.
-				if status == "LOGIN_REQUIRED" && visitor.id.is_none() {
+				if status == "LOGIN_REQUIRED" && matches!(session, Session::Guest(v) if v.id.is_none()) {
 					reason.push_str(" [no visitor id could be fetched]");
 				}
 				skipped.push(reason.clone());
@@ -250,15 +312,21 @@ impl Extractor {
 				continue;
 			}
 
-			self.answered(visitor);
-
-			// A profile marked as needing player JS but handed back scrambled
-			// URLs cannot be served yet: descrambling is fallback-only work.
-			let Some(format) = best_opus(&response) else {
-				let reason = format!("{}: no direct Opus format", profile.name);
-				skipped.push(reason.clone());
-				last_reason = Some(reason);
-				continue;
+			if let Session::Guest(visitor) = session {
+				self.answered(visitor);
+			}
+			let resolved = match player.as_ref() {
+				Some(player) => crate::format::resolved_opus(&response, player).await,
+				None => best_opus(&response).ok_or("no direct Opus format"),
+			};
+			let format = match resolved {
+				Ok(format) => format,
+				Err(error) => {
+					let reason = format!("{}: {error}", profile.name);
+					skipped.push(reason.clone());
+					last_reason = Some(reason);
+					continue;
+				}
 			};
 
 			let duration_ms = response
@@ -374,31 +442,53 @@ impl Extractor {
 		}
 	}
 
-	async fn player(
+	async fn request_profile(
 		&self,
 		profile: &Profile,
-		visitor: &Visitor,
+		session: &Session<'_>,
 		video_id: &str,
-	) -> Result<Value, ExtractError> {
+	) -> Result<(Value, Option<Player>), ExtractError> {
+		let player = if profile.needs_player_js {
+			let watch = self.client
+				.get(reqwest::Url::parse_with_params(
+					"https://www.youtube.com/watch", [("v", video_id), ("hl", "en")],
+				).expect("static watch URL"))
+				.header("User-Agent", MINT_USER_AGENT)
+				.header("Accept-Language", "en");
+			Some(Player::load(&self.client, session.apply(watch, false)).await
+				.map_err(ExtractError::Player)?)
+		} else {
+			None
+		};
 		// Injected rather than stored in profiles.json: a visitor id is minted
 		// per process and expires, so it is not something an operator can pin in
 		// a config file. A profile that carries its own is left alone.
 		let mut context = profile.context.clone();
+		// Prefer the visitor data from this watch page over an older home page.
+		let visitor_id = player.as_ref().and_then(|p| p.visitor_id.as_ref()).or(match session {
+			Session::Guest(visitor) => visitor.id.as_ref(),
+			Session::Browser(_) => None,
+		});
 		if let (Some(id), Some(client)) = (
-			&visitor.id,
+			visitor_id,
 			context.pointer_mut("/client").and_then(Value::as_object_mut),
 		) && !client.contains_key("visitorData")
 		{
 			client.insert("visitorData".to_owned(), Value::String(id.clone()));
 		}
 
-		let body = json!({
+		let mut body = json!({
 			"videoId": video_id,
 			"context": context,
 			"contentCheckOk": true,
 			"racyCheckOk": true,
 		});
 
+		if let Some(player) = &player {
+			body["playbackContext"] = json!({"contentPlaybackContext": {
+				"html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": player.timestamp
+			}});
+		}
 		let mut request = self
 			.client
 			.post(PLAYER_ENDPOINT)
@@ -414,17 +504,16 @@ impl Extractor {
 					.unwrap_or_default(),
 			);
 		// The id goes in the header as well as the context; YouTube checks both.
-		if let Some(id) = &visitor.id {
+		if let Some(id) = visitor_id {
 			request = request.header("X-Goog-Visitor-Id", id);
 		}
-		if !visitor.cookies.is_empty() {
-			request = request.header("Cookie", &visitor.cookies);
-		}
+		request = session.apply(request, true);
 		for (name, value) in &profile.headers {
 			request = request.header(name.as_str(), value.as_str());
 		}
 
-		Ok(request.json(&body).send().await?.error_for_status()?.json::<Value>().await?)
+		let response = request.json(&body).send().await?.error_for_status()?.json::<Value>().await?;
+		Ok((response, player))
 	}
 
 	pub(crate) fn route(&self) -> &Route {
@@ -441,7 +530,7 @@ impl Extractor {
 /// A scan rather than an HTML or JS parse: the value appears as a plain JSON
 /// string field in a script blob, and anything more thorough would be parsing
 /// megabytes of markup for one base64 field that either matches or does not.
-fn scrape_visitor_data(page: &str) -> Option<String> {
+pub(crate) fn scrape_visitor_data(page: &str) -> Option<String> {
 	const KEY: &str = "\"visitorData\":\"";
 	let start = page.find(KEY)? + KEY.len();
 	let value: String = page[start..].chars().take_while(|c| *c != '"').collect();

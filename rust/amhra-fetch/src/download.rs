@@ -262,6 +262,21 @@ fn classify(offset: u64, status: reqwest::StatusCode) -> DownloadError {
 	}
 }
 
+// The watch page and media server use different origins. Send only the
+// YouTube origin as referrer, never the video URL or a YouTube cookie.
+fn media_request(client: &reqwest::Client, url: &str, user_agent: &str) -> reqwest::RequestBuilder {
+	let request = client.get(url).header("User-Agent", user_agent);
+	if reqwest::Url::parse(url).is_ok_and(|u| {
+		u.scheme() == "https" && u.host_str().is_some_and(|h| h.ends_with(".googlevideo.com"))
+	}) {
+		request.header("Origin", "https://www.youtube.com")
+			.header("Referer", "https://www.youtube.com/")
+			.header("Accept-Language", "en")
+	} else {
+		request
+	}
+}
+
 /// Ask for the first byte and read the total out of `Content-Range`.
 async fn probe_length(
 	client: &reqwest::Client,
@@ -269,7 +284,7 @@ async fn probe_length(
 	user_agent: &str,
 ) -> Result<u64, DownloadError> {
 	let response =
-		client.get(url).header("Range", "bytes=0-0").header("User-Agent", user_agent).send().await?;
+		media_request(client, url, user_agent).header("Range", "bytes=0-0").send().await?;
 	// A refused probe is the same refused URL the chunk path reports, and it
 	// should read that way in the log rather than as a bare HTTP status.
 	if response.status().is_client_error() {
@@ -312,10 +327,8 @@ async fn fetch_range(
 			tokio::time::sleep(Duration::from_millis(100 << (attempt - 1))).await;
 		}
 
-		let response = match client
-			.get(url)
+		let response = match media_request(client, url, user_agent)
 			.header("Range", format!("bytes={start}-{end}"))
-			.header("User-Agent", user_agent)
 			.send()
 			.await
 		{
@@ -389,6 +402,19 @@ mod tests {
 		.await;
 		assert!(matches!(result, Err(DownloadError::TooLarge { bytes: 2048, limit: 1024 })));
 		assert!(!paths.temp_music.exists() && !paths.music.exists());
+	}
+
+	#[test]
+	fn only_youtube_media_receives_the_watch_origin() {
+		let _ = rustls::crypto::ring::default_provider().install_default();
+		let client = reqwest::Client::new();
+		let request = |url| super::media_request(&client, url, "test").build().unwrap();
+		let media = request("https://cdn.googlevideo.com/videoplayback");
+		assert_eq!(media.headers()["referer"], "https://www.youtube.com/");
+		assert_eq!(media.headers()["origin"], "https://www.youtube.com");
+		assert!(!media.headers().contains_key("cookie"));
+		assert!(!media.headers().contains_key("authorization"));
+		assert!(!request("https://cdn.googlevideo.com.invalid/").headers().contains_key("origin"));
 	}
 
 	#[test]

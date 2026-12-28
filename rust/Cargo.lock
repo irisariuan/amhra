@@ -117,8 +117,10 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha1 0.10.7",
  "thiserror",
  "tokio",
+ "url",
 ]
 
 [[package]]

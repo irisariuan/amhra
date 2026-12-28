@@ -3,7 +3,9 @@
 
 pub mod download;
 pub mod format;
+mod account;
 mod guest;
+mod player_js;
 pub mod innertube;
 pub mod proxy;
 pub mod ytdlp;

@@ -32,12 +32,12 @@ async fn a_profile_still_yields_a_direct_opus_url() {
 	assert!(extraction.format.mime_type.contains("opus"));
 	assert!(extraction.format.url.starts_with("https://"));
 	assert!(extraction.format.content_length > 0, "no contentLength to range over");
-	// The whole point of the token-free ladder: no `n` parameter means no
-	// player-JS descrambling. If this ever fails, the nsig work is due.
-	assert!(
-		!extraction.format.url.contains("&n="),
-		"URL carries an n parameter and now needs descrambling"
-	);
+	// A JS-capable profile can legitimately return a resolved n parameter.
+	if !load_profiles(None).unwrap().iter()
+		.any(|p| p.name == extraction.profile && p.needs_player_js)
+	{
+		assert!(!extraction.format.url.contains("&n="));
+	}
 }
 
 #[tokio::test]
@@ -185,4 +185,31 @@ async fn no_native_profiles_streams_opus_through_ytdlp() {
 		frames += 1;
 	}
 	assert!(frames > 900, "only {frames} frames came through");
+}
+
+/// Exercise the shipped CLI with only the JS profile and no downloader fallback.
+#[test]
+#[ignore = "talks to YouTube and requires Deno plus local EJS"]
+fn native_js_profile_downloads_without_ytdlp() {
+	let cache = scratch_dir("native-js");
+	std::fs::create_dir_all(&cache).unwrap();
+	let profiles = cache.join("profiles.json");
+	let mut config: serde_json::Value =
+		serde_json::from_str(include_str!("../src/profiles.json")).unwrap();
+	config["profiles"].as_array_mut().unwrap().retain(|p| p["needsPlayerJs"] == true);
+	std::fs::write(&profiles, config.to_string()).unwrap();
+
+	let output = std::process::Command::new(env!("CARGO_BIN_EXE_amhra-fetch"))
+		.args(["jNQXAC9IVRw", "--no-fallback", "--force", "--cache-dir"])
+		.arg(&cache)
+		.arg("--profiles")
+		.arg(profiles)
+		.output().unwrap();
+	let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+	assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+	assert_eq!(result["source"], "innertube");
+	assert!(result["frames"].as_u64().unwrap() > 900);
+	let paths = amhra_fetch::download::CachePaths::new(&cache, "jNQXAC9IVRw");
+	assert!(paths.index.exists() && paths.music.exists());
+	std::fs::remove_dir_all(cache).unwrap();
 }

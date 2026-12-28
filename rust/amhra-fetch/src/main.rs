@@ -78,11 +78,17 @@ fn parse_args() -> Args {
 			"--force" => force = true,
 			"--quiet" | "-q" => quiet = true,
 			"--help" | "-h" => usage(),
+			// A leading dash is valid in an eleven-character YouTube ID.
+			// Known flags take precedence, and a second ID cannot replace the first.
+			id if input.is_none() && amhra_fetch::innertube::video_id(id).as_deref() == Some(id) => {
+				input = Some(id.to_owned());
+			}
 			other if other.starts_with('-') => {
 				eprintln!("unknown option: {other}");
 				usage()
 			}
-			other => input = Some(other.to_owned()),
+			other if input.is_none() => input = Some(other.to_owned()),
+			_ => usage(),
 		}
 	}
 

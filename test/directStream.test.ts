@@ -191,3 +191,20 @@ esac
 		}
 	});
 });
+
+test("a leading dash reaches older fetchers as a watch URL", async () => {
+	const previous = readSetting();
+	const fake = join(dir, "echo-input");
+	writeFileSync(fake, `#!/bin/sh
+printf '{"ok":false,"error":"%s"}\\n' "$1"
+exit 1
+`, { mode: 0o755 });
+	provideSetting({ ...previous, NATIVE_FETCH_BIN: fake });
+	try {
+		await expect(nativeFetch("-ZA9EqbHzbE")).rejects.toThrow(
+			"https://www.youtube.com/watch?v=-ZA9EqbHzbE",
+		);
+	} finally {
+		provideSetting(previous);
+	}
+});

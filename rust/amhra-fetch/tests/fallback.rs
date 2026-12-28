@@ -167,9 +167,12 @@ async fn an_empty_cache_file_is_not_a_hit() {
 	let paths = CachePaths::new(&dir, "emptyFile01");
 	tokio::fs::write(&paths.music, b"").await.unwrap();
 
+	// An empty ladder proves the miss without sending a made-up ID to YouTube.
+	let profiles = dir.join("profiles.json");
+	tokio::fs::write(&profiles, r#"{"profiles":[]}"#).await.unwrap();
 	let options = amhra_fetch::FetchOptions {
 		cache_dir: dir.clone(),
-		profiles: None,
+		profiles: Some(profiles),
 		download: Default::default(),
 		allow_fallback: false,
 		force: false,

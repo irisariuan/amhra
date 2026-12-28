@@ -111,7 +111,10 @@ export function nativeFetch(
 	if (existing && !force) return existing.promise;
 
 	const binary = nativeFetchBin.path();
-	const args = [id, "--cache-dir", cacheDir()];
+	// A bare ID can start with a dash or even match a flag. The URL also
+	// works with older fetcher binaries that reject any leading dash.
+	const input = id.startsWith("-") ? `https://www.youtube.com/watch?v=${id}` : id;
+	const args = [input, "--cache-dir", cacheDir()];
 	if (force) args.push("--force");
 	// Over this, the fetcher checks the size and stops before downloading, so
 	// the track can be streamed instead of filling the cache.
