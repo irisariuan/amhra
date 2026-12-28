@@ -274,8 +274,11 @@ function keepRefused() {
 async function drain(to: RecordDb): Promise<void> {
 	while (queue.length) {
 		const change = queue[0]!;
-		if ("drop" in change) await to[change.table].deleteMany({ where: change.drop });
-		else await put(to, change.table, change.put);
+		if ("drop" in change) {
+			await to[change.table].deleteMany({ where: change.drop });
+			// Again: a row before it in the queue may have been refused since it was asked for
+			outdate(change);
+		} else await put(to, change.table, change.put);
 		queue.shift();
 	}
 	if (!filesInUse() && existsSync(unsavedFile())) keepUnsaved();
@@ -477,13 +480,14 @@ function work(now = Date.now(), check = false): Promise<void> {
 let failures = 0;
 
 function failed(error: unknown) {
+	const noTables = (error as { code?: string })?.code === "P2021";
 	if (filesInUse()) {
 		// The files have it all; the next try compares again
 		level = false;
-		if (known) queue = queue.filter((change) => "drop" in change);
+		// With no tables there is nothing to ask, for as long as nobody makes them
+		if (known || noTables) queue = queue.filter((change) => "drop" in change);
 	} else keepUnsaved();
 	if (!warned) {
-		const noTables = (error as { code?: string })?.code === "P2021";
 		if (noTables) log.warn("The database has no tables for records yet: run `bunx prisma db push`. Until then they stay in data/");
 		else log.warn(`The database does not take records; trying again until it does (${reason(error)})`);
 	}

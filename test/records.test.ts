@@ -399,6 +399,16 @@ describe("once the files are left", () => {
 		expect(existsSync(join(dir, "recordsRefused.json"))).toBe(false);
 	});
 
+	test("a row refused after its person was forgotten goes too", async () => {
+		await start();
+		await leave();
+		putRecords("commandUse", [{ id: "u1:bad", userId: "u1", at: "never", kind: "slash", name: "x", guildId: null }]);
+		// Not refused yet: the row is still on its way
+		forgetPerson("u1");
+		await settled();
+		expect(existsSync(join(dir, "recordsRefused.json"))).toBe(false);
+	});
+
 	test("an old copy of data/ put back does not undo what came after it", async () => {
 		await start();
 		use();
