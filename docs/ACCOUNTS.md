@@ -128,7 +128,7 @@ Discord commands for server settings.
 `:id` is a Discord server id, or `global` for the every-server level (web admins only). A
 web admin can save settings for a server the bot has not joined; they apply when it does.
 
-Everything is kept in `data/guildSetting.json`, in the shape it always had
+Everything is kept in the database and in `data/guildSetting.json` ([RECORDS.md](RECORDS.md)), in the shape it always had
 (`{ serverId: { voiceCommands, autoJoin, … } }`), with the every-server level under `"*"`.
 Files from before are read as they are.
 
@@ -214,8 +214,8 @@ for the rest of the session. The dashboard also lists clickable suggestions from
 
 The dashboard's `/help` page. Any signed-in web account (not a visitor link) opens tickets
 and sees its own; `Tickets` admins see everyone's and answer them. Kept in
-`data/tickets.json` (lib/tickets.ts, rules in lib/ticketPlan.ts), not the database, so no
-`prisma db push` is needed. Kinds: `help`, `bug`, `privacy` (data requests), `other`.
+the database's `HelpTicket` table (lib/tickets.ts, rules in lib/ticketPlan.ts;
+[RECORDS.md](RECORDS.md)). Kinds: `help`, `bug`, `privacy` (data requests), `other`.
 A ticket is `open` (waits on the team), `answered` (the team wrote last) or `closed`;
 anyone writing in a closed ticket opens it again. Closed tickets are deleted a year after
 closing. Limits: 5 not-closed tickets per account (opening a closed one again counts),

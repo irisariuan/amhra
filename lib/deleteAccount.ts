@@ -52,7 +52,7 @@ export async function deleteAccount(discordId: string, db: AccountDb = prisma): 
 	try {
 		// Deleting the account takes its passkeys, sessions, settings and the link with it
 		await db.account.delete({ where: { id: identity.accountId } });
-		// Help tickets live in a file, not the database, so they go by hand
+		// Help tickets have no relation to the account, so they go by hand
 		deleteTicketsOf(identity.accountId);
 		return { ...deleted, dashboardAccount: true };
 	} catch (error) {

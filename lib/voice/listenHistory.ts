@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Channel } from "discord.js";
 import { voiceChannelOf } from "./native";
 import type { CustomAudioPlayer, Resource } from "../custom";
 import { logger } from "../log/logger";
 import { allows } from "../privacyChoices";
+import { dropRecords, iso, ms, putRecords, readRecordFile, type RecordStore, type Row, writeRecordFile } from "../records";
 import { getYouTubeVideoId } from "../youtube";
 import type { ListenEvent } from "./radioPlan";
 
@@ -11,8 +11,8 @@ const log = logger("data");
 
 /**
  * What each guild, and each member, has listened to: what radio mode learns
- * from. Kept in a file like the other per-guild choices, so it survives a
- * restart and needs no database.
+ * from. Kept in the database's Listen table (lib/records.ts), and in
+ * data/listenHistory.json until the files are left.
  *
  * A play is written to the guild's list, which names nobody. It is also
  * written to the list of each person in the voice channel who has not turned
@@ -31,30 +31,87 @@ interface HistoryFile {
 
 let file = `${process.cwd()}/data/listenHistory.json`;
 let data: HistoryFile | null = null;
+let lost = false;
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Point the store at another file, for tests. Drops what was loaded. */
 export function useHistoryFile(path: string) {
 	file = path;
 	data = null;
+	lost = false;
 	if (writeTimer) clearTimeout(writeTimer);
 	writeTimer = null;
 }
 
 function load(): HistoryFile {
 	if (data) return data;
-	try {
-		data = existsSync(file)
-			? (JSON.parse(readFileSync(file, "utf8")) as HistoryFile)
-			: { guilds: {}, users: {} };
-	} catch (error) {
-		log.warn("Listen history unreadable, starting afresh", { error });
-		data = { guilds: {}, users: {} };
-	}
+	const saved = readRecordFile<HistoryFile>(file);
+	data = saved.value ?? { guilds: {}, users: {} };
+	lost = saved.lost;
 	data.guilds ??= {};
 	data.users ??= {};
 	return data;
 }
+
+type Whose = keyof HistoryFile;
+
+const toRow = (whose: Whose, id: string, event: ListenEvent): Row => ({
+	id: `${whose === "guilds" ? "g" : "u"}:${id}:${event.at}:${event.id}`,
+	guildId: whose === "guilds" ? id : null,
+	userId: whose === "users" ? id : null,
+	videoId: event.id,
+	title: event.title ?? "",
+	channel: event.channel ?? "",
+	at: iso(event.at),
+	skipped: event.skipped === true,
+	radio: event.radio === true,
+});
+
+function fromRows(rows: Row[]): HistoryFile {
+	const history: HistoryFile = { guilds: {}, users: {} };
+	for (const row of rows) {
+		const list = row.guildId ? history.guilds : history.users;
+		(list[(row.guildId ?? row.userId) as string] ??= []).push({
+			id: row.videoId as string,
+			title: row.title as string,
+			channel: row.channel as string,
+			at: ms(row.at),
+			...(row.skipped ? { skipped: true } : {}),
+			...(row.radio ? { radio: true } : {}),
+		});
+	}
+	for (const list of Object.values(history)) {
+		for (const events of Object.values(list) as ListenEvent[][]) events.sort((a, b) => a.at - b.at);
+	}
+	return history;
+}
+
+const WHOSE: Whose[] = ["guilds", "users"];
+
+export const listenRecords: RecordStore = {
+	table: "listen",
+	rows: () =>
+		WHOSE.flatMap((whose) =>
+			Object.entries(load()[whose]).flatMap(([id, events]) => events.map((event) => toRow(whose, id, event))),
+		),
+	lost: () => (load(), lost),
+	restore(rows) {
+		lost = false;
+		if (!rows.length) return;
+		const store = load();
+		const old = fromRows(rows);
+		for (const whose of WHOSE) {
+			for (const [id, events] of Object.entries(old[whose])) {
+				store[whose][id] = [...events, ...(store[whose][id] ?? [])].slice(-MAX_EVENTS);
+			}
+		}
+		flushHistory();
+	},
+	replace(rows) {
+		data = fromRows(rows);
+	},
+	files: () => [file],
+};
 
 /** Write now rather than in a few seconds. */
 export function flushHistory() {
@@ -62,8 +119,7 @@ export function flushHistory() {
 	writeTimer = null;
 	if (!data) return;
 	try {
-		writeFileSync(`${file}.tmp`, JSON.stringify(data));
-		renameSync(`${file}.tmp`, file);
+		writeRecordFile(file, data);
 	} catch (error) {
 		log.warn("Failed to save listen history", { error });
 	}
@@ -75,10 +131,13 @@ function scheduleWrite() {
 	writeTimer.unref?.();
 }
 
-function append(list: Record<string, ListenEvent[]>, id: string, event: ListenEvent) {
-	const events = (list[id] ??= []);
+function append(whose: Whose, id: string, event: ListenEvent) {
+	const events = (load()[whose][id] ??= []);
 	events.push(event);
-	if (events.length > MAX_EVENTS) events.splice(0, events.length - MAX_EVENTS);
+	putRecords("listen", [toRow(whose, id, event)]);
+	if (events.length <= MAX_EVENTS) return;
+	const gone = events.splice(0, events.length - MAX_EVENTS);
+	dropRecords("listen", { id: { in: gone.map((old) => toRow(whose, id, old).id) } });
 }
 
 /** What is playing in each guild, to tell a skip from a listen. */
@@ -132,9 +191,8 @@ export function recordListen(
 		at: now,
 	};
 	if (picks?.delete(id)) event.radio = true;
-	const store = load();
-	append(store.guilds, guildId, event);
-	for (const user of listeners) append(store.users, user, { ...event });
+	append("guilds", guildId, event);
+	for (const user of listeners) append("users", user, { ...event });
 	current.set(playing, { id, at: now, durationSec: track.durationSec, listeners });
 	scheduleWrite();
 }
@@ -152,14 +210,16 @@ export function recordSkip(guildId: string, now = Date.now(), key = guildId) {
 	const limit = playing.durationSec > 0 ? playing.durationSec / 2 : 30;
 	if (heardSec >= limit) return false;
 	const store = load();
-	const mark = (events: ListenEvent[] | undefined) => {
-		const event = events?.findLast(
+	const mark = (whose: Whose, id: string) => {
+		const event = store[whose][id]?.findLast(
 			(e) => e.id === playing.id && e.at === playing.at,
 		);
-		if (event) event.skipped = true;
+		if (!event) return;
+		event.skipped = true;
+		putRecords("listen", [toRow(whose, id, event)]);
 	};
-	mark(store.guilds[guildId]);
-	for (const user of playing.listeners) mark(store.users[user]);
+	mark("guilds", guildId);
+	for (const user of playing.listeners) mark("users", user);
 	scheduleWrite();
 	return true;
 }
@@ -200,6 +260,8 @@ export function listensOf(userId: string): ListenEvent[] {
 export function forgetListens(userId: string) {
 	const store = load();
 	const count = store.users[userId]?.length ?? 0;
+	// Asked of the database too, even if none are known here: it may not have been read yet
+	dropRecords("listen", { userId }, true);
 	if (!(userId in store.users)) return 0;
 	delete store.users[userId];
 	for (const playing of current.values()) {

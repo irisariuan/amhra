@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { aiReviewLevel, cachedTopic, judgeTopic } from "./aiReview";
 import { isAllowed, type ReviewSong } from "./aiReviewPlan";
 import { GLOBAL_SERVER_ID } from "./guildSetting";
@@ -7,6 +6,7 @@ import type { CustomAudioPlayer } from "./custom";
 import { Language } from "./interaction";
 import { languageText } from "./language";
 import { logger } from "./log/logger";
+import { dropRecords, iso, ms, putRecords, readRecordFile, type RecordStore, type Row, writeRecordFile } from "./records";
 import { notify, playerLanguage } from "./songBan";
 import { settingStore } from "./settingStore";
 import {
@@ -87,10 +87,13 @@ export function removeLimit(level: string, id: string): boolean {
 	return true;
 }
 
-// ---- Plays, by bucket (lib/playLimitPlan.ts bucketOf), kept across restarts ----
+// ---- Plays, by bucket (lib/playLimitPlan.ts bucketOf), kept across restarts:
+// in the database's PlayCount table (lib/records.ts), and in
+// data/playLimitLog.json until the files are left ----
 
 let playFile = `${process.cwd()}/data/playLimitLog.json`;
 let plays: Map<string, number[]> | null = null;
+let lost = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** The longest any play needs keeping. */
 const KEEP_MS = 366 * 24 * 60 * 60 * 1000;
@@ -100,46 +103,83 @@ export function usePlayLimitFiles(limitFile: string, logFile: string) {
 	store.use(limitFile);
 	playFile = logFile;
 	plays = null;
+	lost = false;
 }
 
 function loadPlays(): Map<string, number[]> {
 	if (plays) return plays;
 	plays = new Map();
-	try {
-		if (existsSync(playFile)) {
-			for (const [bucket, times] of Object.entries(JSON.parse(readFileSync(playFile, "utf8")) as Record<string, number[]>)) {
-				if (Array.isArray(times)) plays.set(bucket, times.filter((at) => typeof at === "number"));
-			}
-		}
-	} catch (error) {
-		log.warn("Play limit log unreadable, starting empty", { error });
+	const saved = readRecordFile<Record<string, number[]>>(playFile);
+	lost = saved.lost;
+	for (const [bucket, times] of Object.entries(saved.value ?? {})) {
+		if (Array.isArray(times)) plays.set(bucket, times.filter((at) => typeof at === "number"));
 	}
 	return plays;
 }
 
+const toRow = (bucket: string, at: number): Row => ({ id: `${bucket}:${at}`, bucket, at: iso(at) });
+
+function fromRows(rows: Row[]) {
+	const buckets = new Map<string, number[]>();
+	for (const row of rows) {
+		const bucket = row.bucket as string;
+		buckets.set(bucket, [...(buckets.get(bucket) ?? []), ms(row.at)]);
+	}
+	for (const times of buckets.values()) times.sort((a, b) => a - b);
+	return buckets;
+}
+
+export const playRecords: RecordStore = {
+	table: "playCount",
+	rows: () => [...loadPlays()].flatMap(([bucket, times]) => times.map((at) => toRow(bucket, at))),
+	lost: () => (loadPlays(), lost),
+	restore(rows) {
+		lost = false;
+		if (!rows.length) return;
+		const all = loadPlays();
+		for (const [bucket, times] of fromRows(rows)) all.set(bucket, [...times, ...(all.get(bucket) ?? [])]);
+		savePlaysSoon();
+	},
+	replace(rows) {
+		plays = fromRows(rows);
+	},
+	files: () => [playFile],
+};
+
 function savePlaysSoon() {
 	if (saveTimer) return;
-	saveTimer = setTimeout(() => {
-		saveTimer = null;
-		try {
-			writeFileSync(`${playFile}.tmp`, JSON.stringify(Object.fromEntries(loadPlays())));
-			renameSync(`${playFile}.tmp`, playFile);
-		} catch (error) {
-			log.warn("Could not save the play limit log", { error });
-		}
-	}, 5000);
+	saveTimer = setTimeout(flushPlays, 5000);
 	saveTimer.unref?.();
 }
+
+/** Write now what is waiting to be written. */
+export function flushPlays() {
+	if (!saveTimer) return;
+	clearTimeout(saveTimer);
+	saveTimer = null;
+	try {
+		writeRecordFile(playFile, Object.fromEntries(loadPlays()));
+	} catch (error) {
+		log.warn("Could not save the play limit log", { error });
+	}
+}
+process.once("exit", flushPlays);
 
 function forgetPlays(level: string, id: string) {
 	const all = loadPlays();
 	for (const bucket of [...all.keys()]) if (bucket.startsWith(`${level}|${id}|`)) all.delete(bucket);
+	dropRecords("playCount", { bucket: { startsWith: `${level}|${id}|` } });
 	savePlaysSoon();
 }
 
 function playsOf(bucket: string, limit: PlayLimit, now: number) {
 	const all = loadPlays();
-	const kept = playsInPeriod(all.get(bucket) ?? [], Math.min(limit.periodMs, KEEP_MS), now);
+	const before = all.get(bucket) ?? [];
+	const kept = playsInPeriod(before, Math.min(limit.periodMs, KEEP_MS), now);
+	if (kept.length < before.length) {
+		const still = new Set(kept);
+		dropRecords("playCount", { id: { in: before.filter((at) => !still.has(at)).map((at) => toRow(bucket, at).id) } });
+	}
 	if (kept.length) all.set(bucket, kept);
 	else all.delete(bucket);
 	return kept;
@@ -197,7 +237,10 @@ export function limitHit(place: Place, song: Song, now = Date.now()): LimitHit |
 function count(level: string, limit: PlayLimit, place: Place, now: number) {
 	const bucket = bucketOf(level, limit, place.guildId, place.channelId);
 	if (!bucket) return;
-	loadPlays().set(bucket, [...playsOf(bucket, limit, now), now]);
+	const before = playsOf(bucket, limit, now);
+	while (before.includes(now)) now++;
+	loadPlays().set(bucket, [...before, now]);
+	putRecords("playCount", [toRow(bucket, now)]);
 	savePlaysSoon();
 }
 

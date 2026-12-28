@@ -92,7 +92,7 @@ from their own server's page.
 
 ## The log (`lib/modLog.ts`)
 
-Kept per server in `data/modLog/<guild id>.json`: at most 500 entries, each for 30 days (the
+Kept in the database's `ModLogEntry` table ([RECORDS.md](RECORDS.md)): per server, at most 500 entries, each for 30 days (the
 bot's log retention). Entries: song bans added, changed or lifted; songs stopped by a ban, AI
 review, a play limit, the length limit or the age filter; queue limit hits; blocks, unblocks
 and blocked members turned away (at most once a minute each); commands turned off or back on; skips, vote skips, stops and
