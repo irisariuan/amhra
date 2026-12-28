@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { useGuildSettingFile, guildSetting, setGuildSetting } from "../lib/guildSetting";
+import { guildSetting, setGuildSetting } from "../lib/guildSetting";
 import { modLog, pruneModLog, readModLog, useModLogDir } from "../lib/modLog";
 import { addLimit, countPlay, flushPlays, limitHit, usePlayLimitFiles } from "../lib/playLimit";
 import { forgetPerson } from "../lib/privacy";
@@ -20,9 +20,10 @@ import {
 	TABLES,
 } from "../lib/records";
 import { recordStores } from "../lib/recordStores";
+import { useSettingDir } from "../lib/settingStore";
 import { deleteTicketsOf, openTicket, replyTo, ticket, useTicketFile } from "../lib/tickets";
 import { flushUsage, recordUsage, usageOf, useUsageFile } from "../lib/usageHistory";
-import { setUserSetting, userSetting, useUserSettingFile } from "../lib/userSetting";
+import { setUserSetting, userSetting } from "../lib/userSetting";
 import { flushHistory, guildHistory, listensOf, recordListen, recordSkip, useHistoryFile } from "../lib/voice/listenHistory";
 
 /**
@@ -121,8 +122,8 @@ async function boot() {
 	useHistoryFile(join(dir, "listenHistory.json"));
 	useModLogDir(join(dir, "modLog"));
 	usePlayLimitFiles(join(dir, "playLimits.json"), join(dir, "playLimitLog.json"));
-	useUserSettingFile(join(dir, "userSetting.json"));
-	useGuildSettingFile(join(dir, "guildSetting.json"));
+	// Every store, as other tests leave theirs in folders since deleted
+	useSettingDir(dir);
 }
 const start = () => startRecords(reached(), recordStores, 1000);
 const rows = async (table: Table) => (await db[table].findMany()) as Row[];

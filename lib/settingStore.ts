@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { dropRecords, putRecords, type RecordStore, type Row } from "./records";
 
@@ -7,6 +7,7 @@ interface Kept {
 	/** Everything in it. Throws while the file is broken. */
 	entries(): Record<string, object>;
 	file(): string;
+	use(file: string): void;
 	/** The file cannot be read. */
 	broken(): boolean;
 	/** It cannot be, or was not there when it was first read, whatever was written since. */
@@ -60,7 +61,14 @@ export function settingStore<T extends object>(defaultFile: string) {
 		renameSync(`${file}.tmp`, file);
 	}
 
+	function use(file: string) {
+		defaultFile = file;
+		loaded = null;
+		missing = false;
+	}
+
 	stores.set(name, {
+		use,
 		entries: () => entries(defaultFile),
 		file: () => defaultFile,
 		broken,
@@ -77,10 +85,7 @@ export function settingStore<T extends object>(defaultFile: string) {
 
 	return {
 		/** Read and write another file from now on, for tests. */
-		use(file: string) {
-			defaultFile = file;
-			loaded = null;
-		},
+		use,
 		/** Every id that has chosen something, with what it chose. */
 		all(file = defaultFile): Record<string, Partial<T>> {
 			return { ...entries(file) };
@@ -111,6 +116,11 @@ export function settingStore<T extends object>(defaultFile: string) {
 			return value;
 		},
 	};
+}
+
+/** Read and write every store in another folder from now on, for tests. */
+export function useSettingDir(dir: string) {
+	for (const [name, store] of stores) store.use(join(dir, `${name}.json`));
 }
 
 const toRow = (store: string, key: string, value: object): Row => ({ id: `${store}:${key}`, store, key, value });
