@@ -122,6 +122,8 @@ jobs:
         with:
           workspaces: rust
           key: voice-commands
+      - name: Refresh sherpa-onnx after cache restore
+        run: .github/scripts/refresh-sherpa.sh
       - name: Clippy
         run: cargo clippy --manifest-path rust/Cargo.toml --locked -p amhra-sidecar --features voice-commands --all-targets -- -D warnings
       - name: Test
@@ -193,6 +195,8 @@ jobs:
         with:
           workspaces: rust
           key: native-${{ matrix.target }}
+      - name: Refresh sherpa-onnx after cache restore
+        run: .github/scripts/refresh-sherpa.sh
       - name: Build
         run: >-
           cargo build --manifest-path rust/Cargo.toml --locked --release
