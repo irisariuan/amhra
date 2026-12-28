@@ -1,4 +1,3 @@
-import { rmSync } from "node:fs";
 import { logger } from "./log/logger";
 import { allows } from "./privacyChoices";
 import { trimUsage } from "./privacyPlan";
@@ -81,7 +80,7 @@ export const usageRecords: RecordStore = {
 	replace(rows) {
 		data = fromRows(rows);
 	},
-	removeFiles: () => rmSync(file, { force: true }),
+	files: () => [file],
 };
 
 /** Write now rather than in a few seconds. */

@@ -85,4 +85,7 @@ data/recordsInDatabase.json
 data/recordsInDatabase.json.tmp
 data/recordsUnsaved.json
 data/recordsUnsaved.json.tmp
+data/recordsRefused.json
+data/recordsRefused.json.tmp
 data/*.damaged
+data/*.old

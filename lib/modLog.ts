@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { escapeMarkdown, type Client } from "discord.js";
 import { Language } from "./interaction";
@@ -91,7 +91,7 @@ export const modLogRecords: RecordStore = {
 		loaded.clear();
 		for (const [guildId, entries] of fromRows(rows)) loaded.set(guildId, entries);
 	},
-	removeFiles: () => rmSync(dir, { recursive: true, force: true }),
+	files: () => [dir],
 };
 
 /** Keep `after` as a server's log in place of `before`, telling the database what went. */

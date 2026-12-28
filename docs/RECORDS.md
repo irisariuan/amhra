@@ -35,7 +35,7 @@ minutes of it, the running bot copies the files over; no restart is needed.
 | What counts | the files | the database |
 | The other one | the database, a copy | settings only: their files, a copy |
 | At start | the database is made to match the files | the bot reads the database |
-| Going back to an older version | loses nothing | loses what is not a setting |
+| Going back to an older version | loses nothing | loses the records; settings, bans and `/privacy` deletes made there are undone when the newer version is back |
 
 Every six hours the bot checks whether the database has been in use for 14 days and holds exactly
 what the files do. When both are true it deletes the old files, except the settings'. If they differ,
@@ -48,7 +48,14 @@ After that, what it has not taken yet waits in `data/recordsUnsaved.json`, also 
 goes in first when it is back. A bot started while it is down has its settings, bans, blocks and
 privacy choices from the files, and no history or tickets until it is back.
 
-**Deleting** (`/privacy forget`, `delete-account`, turning a choice off) reaches both places.
+A full or read-only database counts as down. A single row it can never take goes to
+`data/recordsRefused.json`, is tried again every six hours, and counts for the bot meanwhile.
+
+**Deleting** (`/privacy forget`, `delete-account`, turning a choice off) reaches both places. It does
+not reach files put aside as `.damaged` or `.old`, which are deleted after a week.
+
+**An old `data/` put back**, from a backup made in the first two weeks, does not count: the database
+knows it has taken over. The old files are put aside as `.old` for a week.
 
 **Files edited by hand:** after the two weeks, edit on the dashboard instead. A settings file changed
 or deleted by hand is put back from the database at the next start.

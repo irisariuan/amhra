@@ -6,8 +6,12 @@ import { dropRecords, putRecords, type RecordStore, type Row } from "./records";
 interface Kept {
 	/** Everything in it. Throws while the file is broken. */
 	entries(): Record<string, object>;
-	/** The file is not there, or cannot be read. */
+	file(): string;
+	/** The file cannot be read. */
+	broken(): boolean;
+	/** It cannot be, or was not there when it was first read, whatever was written since. */
 	lost(): boolean;
+	found(): void;
 	take(entries: Record<string, object>): void;
 }
 
@@ -27,6 +31,7 @@ const stores = new Map<string, Kept>();
 export function settingStore<T extends object>(defaultFile: string) {
 	const name = basename(defaultFile, ".json");
 	let loaded: { file: string; entries: Record<string, T> } | null = null;
+	let missing = false;
 
 	function entries(file: string) {
 		if (loaded?.file !== file) {
@@ -34,8 +39,18 @@ export function settingStore<T extends object>(defaultFile: string) {
 				file,
 				entries: existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {},
 			};
+			if (file === defaultFile) missing = !existsSync(file);
 		}
 		return loaded.entries;
+	}
+
+	function broken() {
+		try {
+			entries(defaultFile);
+			return false;
+		} catch {
+			return true;
+		}
 	}
 
 	function write(file: string, all: Record<string, T>) {
@@ -47,18 +62,16 @@ export function settingStore<T extends object>(defaultFile: string) {
 
 	stores.set(name, {
 		entries: () => entries(defaultFile),
-		lost() {
-			if (loaded?.file === defaultFile) return !existsSync(defaultFile);
-			try {
-				entries(defaultFile);
-				return !existsSync(defaultFile);
-			} catch {
-				return true;
-			}
+		file: () => defaultFile,
+		broken,
+		lost: () => broken() || missing,
+		found() {
+			missing = false;
 		},
 		take(all) {
 			write(defaultFile, all as Record<string, T>);
 			loaded = { file: defaultFile, entries: all as Record<string, T> };
+			missing = false;
 		},
 	});
 
@@ -118,20 +131,26 @@ export const settingRecords: RecordStore = {
 	rows: () =>
 		[...stores].flatMap(([name, store]) =>
 			// A file broken by hand is left for someone to mend, unless the database has it
-			store.lost() ? [] : Object.entries(store.entries()).map(([key, value]) => toRow(name, key, value)),
+			store.broken() ? [] : Object.entries(store.entries()).map(([key, value]) => toRow(name, key, value)),
 		),
 	lost: (row) => stores.get(row.store as string)?.lost() ?? false,
 	restore(rows) {
-		for (const [name, all] of byStore(rows)) stores.get(name)?.take(all);
+		for (const [name, all] of byStore(rows)) {
+			const store = stores.get(name);
+			// What was chosen since the bot started is newer
+			store?.take(store.broken() ? all : { ...all, ...store.entries() });
+		}
+		for (const store of stores.values()) store.found();
 	},
 	replace(rows) {
 		const saved = byStore(rows);
 		for (const [name, store] of stores) {
 			const all = saved.get(name) ?? {};
-			if (store.lost() ? !Object.keys(all).length : isDeepStrictEqual(store.entries(), all)) continue;
+			if (store.broken() ? !Object.keys(all).length : isDeepStrictEqual(store.entries(), all)) continue;
 			store.take(all);
 		}
 	},
-	// Kept, to start from while the database is down
-	removeFiles() {},
+	files: () => [],
+	// To start from while the database is down
+	copies: () => [...stores.values()].map((store) => store.file()),
 };

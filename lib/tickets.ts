@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { rmSync } from "node:fs";
 import { dropRecords, iso, ms, putRecords, readRecordFile, type RecordStore, type Row, writeRecordFile } from "./records";
 import {
 	canHaveAnotherOpen,
@@ -77,7 +76,7 @@ export const ticketRecords: RecordStore = {
 	replace(rows) {
 		loaded = Object.fromEntries(rows.map((row) => [row.id, fromRow(row)]));
 	},
-	removeFiles: () => rmSync(file, { force: true }),
+	files: () => [file],
 };
 
 const newId = () => randomBytes(6).toString("base64url");

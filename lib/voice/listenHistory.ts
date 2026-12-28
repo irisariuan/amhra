@@ -1,4 +1,3 @@
-import { rmSync } from "node:fs";
 import type { Channel } from "discord.js";
 import { voiceChannelOf } from "./native";
 import type { CustomAudioPlayer, Resource } from "../custom";
@@ -61,8 +60,8 @@ const toRow = (whose: Whose, id: string, event: ListenEvent): Row => ({
 	guildId: whose === "guilds" ? id : null,
 	userId: whose === "users" ? id : null,
 	videoId: event.id,
-	title: event.title,
-	channel: event.channel,
+	title: event.title ?? "",
+	channel: event.channel ?? "",
 	at: iso(event.at),
 	skipped: event.skipped === true,
 	radio: event.radio === true,
@@ -111,7 +110,7 @@ export const listenRecords: RecordStore = {
 	replace(rows) {
 		data = fromRows(rows);
 	},
-	removeFiles: () => rmSync(file, { force: true }),
+	files: () => [file],
 };
 
 /** Write now rather than in a few seconds. */

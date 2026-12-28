@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { useGuildSettingFile, guildSetting, setGuildSetting } from "../lib/guildSetting";
@@ -13,6 +13,7 @@ import {
 	type RecordDb,
 	resetRecords,
 	type Row,
+	putRecords,
 	settled,
 	startRecords,
 	type Table,
@@ -51,6 +52,7 @@ function memoryDb(): RecordDb {
 		},
 		createMany: async ({ data }: { data: Row[] }) => {
 			for (const row of data) {
+				if (row.at === "never") throw Object.assign(new Error("Invalid value"), { name: "PrismaClientValidationError" });
 				if (tables[name]!.some((old) => old.id === row.id)) throw new Error(`twice in ${name}: ${row.id}`);
 				tables[name]!.push(structuredClone(row));
 			}
@@ -90,6 +92,8 @@ if (real) {
 
 let db: RecordDb;
 let down = false;
+/** Reads work, writes do not: no space, or no right to write. */
+let full = false;
 
 /** The database, which can be made to stop answering. */
 const reached = () =>
@@ -97,6 +101,11 @@ const reached = () =>
 		get(target, name) {
 			if (down) throw new Error("the database is down");
 			const value = (target as never)[name];
+			if (full && name === "$transaction") return () => Promise.reject(new Error("No space left on device"));
+			if (full && typeof value === "object") {
+				const refuse = () => Promise.reject(new Error("No space left on device"));
+				return { ...(value as object), findMany: () => (target as RecordDb)[name as Table].findMany(), findUnique: (a: never) => target.recordsInfo.findUnique(a), deleteMany: refuse, createMany: refuse, update: refuse };
+			}
 			return typeof value === "function" ? (value as () => void).bind(target) : value;
 		},
 	});
@@ -146,7 +155,7 @@ async function leave() {
 }
 
 beforeEach(async () => {
-	down = false;
+	down = full = false;
 	if (prisma) {
 		db = prisma;
 		for (const table of TABLES) await db[table].deleteMany({ where: {} });
@@ -219,6 +228,32 @@ describe("while the files are kept", () => {
 		expect(userSetting("u1").spokenAnswers).toBe(false);
 		expect(await rows("helpTicket")).toHaveLength(1);
 		expect(readFileSync(join(dir, "tickets.json.damaged"), "utf8")).toBe("{ half");
+	});
+
+	test("a lost settings file is filled from the database, also when something was set first", async () => {
+		await start();
+		await settled();
+		setUserSetting("u1", { spokenAnswers: false });
+		setUserSetting("u2", { spokenAnswers: false });
+		await settled();
+		await boot();
+		rmSync(join(dir, "userSetting.json"));
+		setUserSetting("u2", { spokenAnswers: true });
+		await start();
+		await settled();
+		expect(userSetting("u1").spokenAnswers).toBe(false);
+		expect(userSetting("u2").spokenAnswers).toBe(true);
+		expect((await rows("savedSetting")).length).toBe(2);
+	});
+
+	test("an entry with no real time does not stop the rest", async () => {
+		writeFileSync(join(dir, "listenHistory.json"), JSON.stringify({ guilds: { [G]: [{ id: "x", at: null }, { id: "y", title: "Y", channel: "C", at: "?" }] }, users: {} }));
+		await boot();
+		setUserSetting("u1", { spokenAnswers: false });
+		await start();
+		await settled();
+		expect((await rows("listen")).length).toBe(2);
+		expect((await rows("savedSetting")).length).toBe(1);
 	});
 
 	test("deleting someone reaches the database after it was down", async () => {
@@ -323,6 +358,74 @@ describe("once the files are left", () => {
 		expect(userSetting("u1").privacy?.wakeClips).toBe(false);
 		expect((await rows("savedSetting")).length).toBe(3);
 		expect(filesInUse()).toBe(true);
+	});
+
+	test("a full database gets every change once it has room, and a restart between keeps them", async () => {
+		await start();
+		use();
+		await leave();
+		full = true;
+		setUserSetting("u7", { privacy: { listenHistory: false } });
+		forgetPerson("u2");
+		for (let i = 0; i < 8; i++) await checkRecords();
+		await boot();
+		await start();
+		expect(userSetting("u7").privacy?.listenHistory).toBe(false);
+		full = false;
+		await checkRecords();
+		expect((await rows("savedSetting")).some((row) => row.key === "u7")).toBe(true);
+		expect((await rows("listen")).some((row) => row.userId === "u2")).toBe(false);
+		await boot();
+		await start();
+		expect(userSetting("u7").privacy?.listenHistory).toBe(false);
+	});
+
+	test("a row it can never take holds nothing up, is kept, and still goes when its person is forgotten", async () => {
+		await start();
+		use();
+		await leave();
+		const row = { id: "u1:bad", userId: "u1", at: "never", kind: "slash", name: "x", guildId: null };
+		putRecords("commandUse", [row, { ...row, id: "u1:good", at: new Date().toISOString() }]);
+		await settled();
+		expect((await rows("commandUse")).map((r) => r.id)).toContain("u1:good");
+		expect(readFileSync(join(dir, "recordsRefused.json"), "utf8")).toContain("u1:bad");
+		await boot();
+		await start();
+		expect(usageOf("u1", 1).length).toBeGreaterThan(0);
+		expect(existsSync(join(dir, "recordsRefused.json"))).toBe(true);
+		forgetPerson("u1");
+		await checkRecords();
+		expect(existsSync(join(dir, "recordsRefused.json"))).toBe(false);
+	});
+
+	test("an old copy of data/ put back does not undo what came after it", async () => {
+		await start();
+		use();
+		await settled();
+		flushHistory();
+		flushUsage();
+		flushPlays();
+		const old = `${dir}-old`;
+		cpSync(dir, old, { recursive: true });
+		await leave();
+		recordListen(G, ["u5"], track("ddddddddddd"));
+		openTicket({ ...owner, accountId: "later" }, input);
+		setUserSetting("u5", { spokenAnswers: false });
+		await settled();
+		const before = { listens: (await rows("listen")).length, tickets: (await rows("helpTicket")).length };
+		dir = old;
+		await boot();
+		await start();
+		await settled();
+		expect({ listens: (await rows("listen")).length, tickets: (await rows("helpTicket")).length }).toEqual(before);
+		expect(listensOf("u5")).toHaveLength(1);
+		expect(userSetting("u5").spokenAnswers).toBe(false);
+		expect(filesInUse()).toBe(false);
+		expect(existsSync(join(dir, "tickets.json"))).toBe(false);
+		expect(existsSync(join(dir, "tickets.json.old"))).toBe(true);
+		expect(existsSync(join(dir, "userSetting.json"))).toBe(true);
+		await checkRecords(Date.now() + 8 * 24 * 60 * 60 * 1000);
+		for (const name of ["tickets.json.old", "modLog.old", "userSetting.json.old"]) expect(existsSync(join(dir, name))).toBe(false);
 	});
 
 	test("moderation entries go after 30 days, in a quiet server too", async () => {

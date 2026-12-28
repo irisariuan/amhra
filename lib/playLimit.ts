@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
 import { aiReviewLevel, cachedTopic, judgeTopic } from "./aiReview";
 import { isAllowed, type ReviewSong } from "./aiReviewPlan";
 import { GLOBAL_SERVER_ID } from "./guildSetting";
@@ -144,7 +143,7 @@ export const playRecords: RecordStore = {
 	replace(rows) {
 		plays = fromRows(rows);
 	},
-	removeFiles: () => rmSync(playFile, { force: true }),
+	files: () => [playFile],
 };
 
 function savePlaysSoon() {

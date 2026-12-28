@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { logger } from "./log/logger";
@@ -42,7 +42,10 @@ export interface RecordStore {
 	restore(rows: Row[]): void;
 	/** Make these the working copy. */
 	replace(rows: Row[]): void;
-	removeFiles(): void;
+	/** The files it was in, to delete once the database is what counts. */
+	files(): string[];
+	/** Files it goes on writing beside the database. */
+	copies?(): string[];
 }
 
 interface Model {
@@ -65,18 +68,17 @@ export type RecordDb = Models & {
 
 /** How long the files are kept beside the database. */
 export const KEEP_FILES_MS = 14 * 24 * 60 * 60 * 1000;
-/** How long a file that could not be read is kept, for someone to mend. */
-const KEEP_DAMAGED_MS = 7 * 24 * 60 * 60 * 1000;
+/** How long a file put aside is kept, for someone to mend or look at. */
+const KEEP_ASIDE_MS = 7 * 24 * 60 * 60 * 1000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60 * 1000;
-/** Tries of a change the database refuses while it answers other things. */
-const MAX_TRIES = 5;
 const CHUNK = 1000;
 const INFO = { id: "records" };
 
 let dataDir = join(process.cwd(), "data");
 const stateFile = () => join(dataDir, "recordsInDatabase.json");
+const refusedFile = () => join(dataDir, "recordsRefused.json");
 const unsavedFile = () => join(dataDir, "recordsUnsaved.json");
 
 /** `owner`: this folder's id in the database. `finished`: when the files went. */
@@ -88,7 +90,10 @@ let queue: Change[] = [];
 let apart = false;
 /** The database is level with the working copy, but for `queue`. */
 let level = false;
-let tries = 0;
+/** Rows the database can never take as they are. */
+let refused: { table: Table; row: Row }[] = [];
+/** Which stage this is has been asked of the database. Until then every change is held. */
+let known = false;
 let warned = false;
 let retry: ReturnType<typeof setTimeout> | null = null;
 let checks: ReturnType<typeof setInterval> | null = null;
@@ -139,7 +144,11 @@ export function writeRecordFile(file: string, value: unknown) {
 	if (filesInUse()) writeAside(file, value);
 }
 
-export const iso = (at: number) => new Date(at).toISOString();
+/** A time as the database takes it. One that is none, in an old file, must not hold up the rest. */
+export function iso(at: number) {
+	const date = new Date(at);
+	return (Number.isNaN(date.getTime()) ? new Date(0) : date).toISOString();
+}
 export const ms = (at: unknown) => new Date(at as string).getTime();
 
 /** Text as PostgreSQL takes it: it refuses a zero byte and half a character pair. */
@@ -159,7 +168,8 @@ function add(change: Change, sure: boolean) {
 	if (apart || (!db && filesInUse())) return;
 	// Until level, bringing them level takes in every row there is. A drop still
 	// counts: it must also reach rows that a lost file no longer shows.
-	if (filesInUse() && !level && "put" in change) return;
+	if (filesInUse() && known && !level && "put" in change) return;
+	outdate(change);
 	queue.push(change);
 	if (sure && !filesInUse()) keepUnsaved();
 	void work();
@@ -191,27 +201,81 @@ function keepUnsaved() {
 	}
 }
 
-async function put(to: Models, table: Table, rows: Row[]) {
+/** The database's answer that this row can never go in, whatever else is going on. */
+const ROW_ERRORS = new Set(["P2000", "P2005", "P2006", "P2007", "P2011", "P2012", "P2019", "P2020", "P2023", "P2033"]);
+function aboutTheRow(error: unknown) {
+	const { code, name } = error as { code?: string; name?: string };
+	return name === "PrismaClientValidationError" || (code !== undefined && ROW_ERRORS.has(code));
+}
+
+/**
+ * Write rows. One the database can never take is put aside in
+ * data/recordsRefused.json, and tried again at each check; any other error,
+ * such as a full disk, is thrown, and everything waits.
+ */
+async function put(to: RecordDb, table: Table, rows: Row[]): Promise<void> {
 	for (let i = 0; i < rows.length; i += CHUNK) {
 		const part = rows.slice(i, i + CHUNK);
-		await to[table].deleteMany({ where: { id: { in: part.map((row) => row.id) } } });
-		await to[table].createMany({ data: part });
+		try {
+			await to.$transaction(
+				async (tx) => {
+					await tx[table].deleteMany({ where: { id: { in: part.map((row) => row.id) } } });
+					await tx[table].createMany({ data: part });
+				},
+				{ maxWait: 10_000, timeout: 60_000 },
+			);
+		} catch (error) {
+			if (!aboutTheRow(error)) throw error;
+			if (part.length === 1) {
+				refused.push({ table, row: part[0]! });
+				writeAside(refusedFile(), refused);
+				log.error(`The database cannot take a row of ${table}; it is kept in ${refusedFile()} (${reason(error)})`);
+				continue;
+			}
+			const half = Math.ceil(part.length / 2);
+			await put(to, table, part.slice(0, half));
+			await put(to, table, part.slice(half));
+		}
 	}
+}
+
+async function drop(to: RecordDb, table: Table, ids: string[]) {
+	for (let i = 0; i < ids.length; i += CHUNK) {
+		await to[table].deleteMany({ where: { id: { in: ids.slice(i, i + CHUNK) } } });
+	}
+}
+
+/** Whether a delete takes this row: the few forms of `Where` used in the bot. */
+function matches(row: Row, where: Where) {
+	return Object.entries(where).every(([field, wanted]) => {
+		if (wanted === null || typeof wanted !== "object") return row[field] === wanted;
+		const { in: among, startsWith } = wanted as { in?: unknown[]; startsWith?: string };
+		if (among) return among.includes(row[field]);
+		return startsWith !== undefined && String(row[field]).startsWith(startsWith);
+	});
+}
+
+/** Rows put aside that `change` deletes or writes anew are done with. */
+function outdate(change: Change) {
+	const ids = new Set("put" in change ? change.put.map((row) => row.id) : []);
+	const kept = refused.filter(
+		({ table, row }) => table !== change.table || !("drop" in change ? matches(row, change.drop) : ids.has(row.id)),
+	);
+	if (kept.length === refused.length) return;
+	refused = kept;
+	keepRefused();
+}
+
+function keepRefused() {
+	if (refused.length) writeAside(refusedFile(), refused);
+	else rmSync(refusedFile(), { force: true });
 }
 
 async function drain(to: RecordDb): Promise<void> {
 	while (queue.length) {
 		const change = queue[0]!;
-		try {
-			if ("drop" in change) await to[change.table].deleteMany({ where: change.drop });
-			else await to.$transaction((tx) => put(tx, change.table, change.put));
-		} catch (error) {
-			if (++tries < MAX_TRIES) throw error;
-			// Down, or is it this one change it will never take?
-			await to.recordsInfo.findUnique({ where: INFO });
-			log.error(`The database keeps refusing a change to ${change.table}; going on without it (${reason(error)})`);
-		}
-		tries = 0;
+		if ("drop" in change) await to[change.table].deleteMany({ where: change.drop });
+		else await put(to, change.table, change.put);
 		queue.shift();
 	}
 	if (!filesInUse() && existsSync(unsavedFile())) keepUnsaved();
@@ -235,10 +299,14 @@ function difference(store: RecordStore, saved: Row[]) {
 		if (!mine) drop.push(row.id);
 		else if (isDeepStrictEqual(mine, row)) want.delete(row.id);
 	}
+	for (const { table, row } of refused) if (table === store.table) want.delete(row.id);
 	return { put: [...want.values()], drop };
 }
 
-/** Whether these records are this folder's, claiming them if they are nobody's. */
+/**
+ * Whether these records are this folder's, claiming them if they are nobody's.
+ * Settles which stage this folder is in, as the database knows it too.
+ */
 async function mine(to: RecordDb): Promise<Info | null> {
 	const own = readState();
 	if (!own.owner) {
@@ -250,12 +318,36 @@ async function mine(to: RecordDb): Promise<Info | null> {
 		if (own.finished) {
 			// A new, empty database: fill it from here rather than empty the settings from it
 			log.warn("The database has lost its records; filling it from what this folder has");
-			state = { owner: own.owner };
-			writeAside(stateFile(), state);
+			setState({ owner: own.owner });
 		}
 		info = await to.recordsInfo.create({ data: { ...INFO, owner: own.owner } });
 	}
-	return info.owner === own.owner ? info : null;
+	if (info.owner !== own.owner) return null;
+	if (info.finishedAt && filesInUse()) {
+		// An old copy of data/ was put back, or this folder used another database for a while
+		log.warn("These files are from before the database took over, so they are put aside for a week as .old");
+		for (const store of stores) {
+			for (const file of [...store.files(), ...(store.copies?.() ?? [])]) {
+				if (!existsSync(file)) continue;
+				rmSync(`${file}.old`, { recursive: true, force: true });
+				if (store.copies) cpSync(file, `${file}.old`);
+				else renameSync(file, `${file}.old`);
+				// The sweep goes by when it was put aside
+				utimesSync(`${file}.old`, new Date(), new Date());
+			}
+		}
+		setState({ owner: own.owner, finished: info.finishedAt.toISOString() });
+	} else if (!info.finishedAt && !filesInUse()) {
+		await to.recordsInfo.update({ where: INFO, data: { finishedAt: new Date(readState().finished!) } });
+	}
+	if (!known && filesInUse()) queue = queue.filter((change) => "drop" in change);
+	known = true;
+	return info;
+}
+
+function setState(next: NonNullable<typeof state>) {
+	writeAside(stateFile(), next);
+	state = next;
 }
 
 /** Make the database hold what the files do. */
@@ -271,17 +363,10 @@ async function bringLevel(to: RecordDb) {
 	// From here on, changes are queued behind these
 	level = true;
 	try {
-		await to.$transaction(
-			async (tx) => {
-				for (const { table, put: rows, drop } of changes) {
-					for (let i = 0; i < drop.length; i += CHUNK) {
-						await tx[table].deleteMany({ where: { id: { in: drop.slice(i, i + CHUNK) } } });
-					}
-					await put(tx, table, rows);
-				}
-			},
-			{ maxWait: 10_000, timeout: 5 * 60 * 1000 },
-		);
+		for (const { table, put: rows, drop: ids } of changes) {
+			await drop(to, table, ids);
+			await put(to, table, rows);
+		}
 	} catch (error) {
 		level = false;
 		throw error;
@@ -296,6 +381,7 @@ async function leaveFiles(to: RecordDb, since: Date, now: number) {
 	const tables = await readTables(to);
 	if (queue.length) return; // Something came in meanwhile; the next check tries again
 	const different = stores.filter((store) => {
+		if (refused.some(({ table }) => table === store.table)) return true;
 		const { put: rows, drop } = difference(store, tables.get(store.table)!);
 		return rows.length || drop.length;
 	});
@@ -304,9 +390,7 @@ async function leaveFiles(to: RecordDb, since: Date, now: number) {
 		level = false;
 		return;
 	}
-	const finished = { ...readState(), finished: iso(now) };
-	writeAside(stateFile(), finished);
-	state = finished;
+	setState({ ...readState(), finished: iso(now) });
 	removeFiles();
 	log.info("Records are now kept in the database only; their old files in data/ are deleted");
 	await to.recordsInfo.update({ where: INFO, data: { finishedAt: new Date(now) } }).catch(() => {});
@@ -315,7 +399,7 @@ async function leaveFiles(to: RecordDb, since: Date, now: number) {
 function removeFiles() {
 	for (const store of stores) {
 		try {
-			store.removeFiles();
+			for (const file of store.files()) rmSync(file, { recursive: true, force: true });
 		} catch (error) {
 			log.error(`Could not delete the old files of ${store.table}`, { error });
 		}
@@ -330,6 +414,10 @@ async function readAll(to: RecordDb) {
 		await drain(to);
 		const tables = await readTables(to);
 		if (queue.length) continue;
+		for (const { table, row } of refused) {
+			const saved = tables.get(table);
+			if (saved) tables.set(table, [...saved.filter((old) => old.id !== row.id), row]);
+		}
 		for (const store of stores) store.replace(tables.get(store.table)!);
 		level = true;
 		return;
@@ -338,6 +426,11 @@ async function readAll(to: RecordDb) {
 
 async function step(now: number, check: boolean) {
 	const to = db!;
+	if (check && refused.length) {
+		queue.unshift(...refused.map(({ table, row }) => ({ table, put: [row] })));
+		refused = [];
+		if (!filesInUse()) keepUnsaved();
+	}
 	if (!level) {
 		const info = await mine(to);
 		if (!info) {
@@ -346,13 +439,13 @@ async function step(now: number, check: boolean) {
 			apart = true;
 			db = null;
 			queue = [];
-			state = { owner: readState().owner };
-			writeAside(stateFile(), state);
+			setState({ owner: readState().owner });
 			return;
 		}
 		await (filesInUse() ? bringLevel(to) : readAll(to));
 	}
 	await drain(to);
+	if (existsSync(refusedFile())) keepRefused();
 	if (check && filesInUse()) {
 		const info = await mine(to);
 		if (info) await leaveFiles(to, info.since, now);
@@ -371,7 +464,6 @@ function work(now = Date.now(), check = false): Promise<void> {
 			if (retry) clearTimeout(retry);
 			retry = null;
 			warned = false;
-			tries = 0;
 			failures = 0;
 		} catch (error) {
 			if (at !== turn) return;
@@ -388,7 +480,7 @@ function failed(error: unknown) {
 	if (filesInUse()) {
 		// The files have it all; the next try compares again
 		level = false;
-		queue = queue.filter((change) => "drop" in change);
+		if (known) queue = queue.filter((change) => "drop" in change);
 	} else keepUnsaved();
 	if (!warned) {
 		const noTables = (error as { code?: string })?.code === "P2021";
@@ -404,13 +496,14 @@ function failed(error: unknown) {
 	retry.unref?.();
 }
 
-function sweepDamaged(now: number) {
+/** Files put aside a week ago: unreadable (.damaged), or from before the database took over (.old). */
+function sweepAside(now: number) {
 	for (const dir of [dataDir, join(dataDir, "modLog")]) {
 		if (!existsSync(dir)) continue;
 		for (const name of readdirSync(dir)) {
-			if (!name.endsWith(".damaged")) continue;
+			if (!/\.(damaged|old)$/.test(name)) continue;
 			// Renaming keeps the time it was written, but changes this one
-			if (now - statSync(join(dir, name)).ctimeMs > KEEP_DAMAGED_MS) rmSync(join(dir, name), { force: true });
+			if (now - statSync(join(dir, name)).ctimeMs > KEEP_ASIDE_MS) rmSync(join(dir, name), { recursive: true, force: true });
 		}
 	}
 }
@@ -418,9 +511,9 @@ function sweepDamaged(now: number) {
 /** Compare, and leave the files when it is time. Run every six hours. */
 export function checkRecords(now = Date.now()): Promise<void> {
 	try {
-		sweepDamaged(now);
+		sweepAside(now);
 	} catch (error) {
-		log.warn("Could not delete old damaged files", { error });
+		log.warn("Could not delete files put aside", { error });
 	}
 	return work(now, true);
 }
@@ -434,12 +527,21 @@ export async function startRecords(to: RecordDb, from: RecordStore[], patienceMs
 	db = to;
 	stores = from;
 	level = false;
+	if (existsSync(refusedFile())) {
+		try {
+			refused = JSON.parse(readFileSync(refusedFile(), "utf8"));
+		} catch (error) {
+			log.error(`${refusedFile()} could not be read`, { error });
+			renameSync(refusedFile(), `${refusedFile()}.damaged`);
+		}
+	}
 	if (!filesInUse()) {
 		if (existsSync(unsavedFile())) {
 			try {
 				queue = [...(JSON.parse(readFileSync(unsavedFile(), "utf8")) as Change[]), ...queue];
 			} catch (error) {
 				log.error("Changes kept from the last run could not be read", { error });
+				renameSync(unsavedFile(), `${unsavedFile()}.damaged`);
 			}
 		}
 	}
@@ -464,8 +566,9 @@ export async function resetRecords(dir: string) {
 	db = state = null;
 	stores = [];
 	queue = [];
-	level = warned = apart = false;
-	tries = failures = 0;
+	refused = [];
+	level = warned = apart = known = false;
+	failures = 0;
 }
 
 // What the database has not taken yet is read again at the next start
