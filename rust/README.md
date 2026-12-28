@@ -44,6 +44,21 @@ Turn it on in `data/setting.json`:
 `lib/voice/stream.ts` uses yt-dlp exactly as before, so this is a switch, not a
 cutover.
 
+### When YouTube still asks for a sign-in: a browser
+
+```json
+{ "USE_NATIVE_FETCH": true, "USE_BROWSER_FETCH": true }
+```
+
+With `USE_BROWSER_FETCH`, a track that every other way failed to get is played
+in a real, signed-out Chrome or Chromium, and the audio its player loads is
+kept (`lib/voice/browserFetch.ts`). `BROWSER_BIN` names the browser when it is
+not found by itself. Try it on its own with
+`bun tools/browserFetch.ts <video id>`. See `docs/YOUTUBE_BROWSER_CHECK.md` for
+what was measured. It uses its own profile in `cache/browser`, never signs in,
+lets adverts play, and does not apply `DIRECT_STREAM_OVER_MB` or
+`YOUTUBE_PROXIES`.
+
 ### Why it is faster
 
 YouTube throttles an unranged GET to roughly playback speed. Measured on one

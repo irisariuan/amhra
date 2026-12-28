@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { logger } from "../log/logger";
 import { readSetting } from "../setting";
+import { browserFetch, stopBrowser, useBrowserFetch } from "./browserFetch";
 import {
 	TooLargeToCacheError,
 	cacheDir,
@@ -10,6 +11,7 @@ import {
 	directStreamLimit,
 	isCached,
 	markOversized,
+	musicPath,
 	oversizedBytes,
 	tempMusicPath,
 } from "./cache";
@@ -51,7 +53,7 @@ export interface NativeFetchResult {
 	frames: number;
 	durationMs: number;
 	itag: number | null;
-	source: "cache" | "innertube" | "yt-dlp";
+	source: "cache" | "innertube" | "yt-dlp" | "browser";
 	profile: string | null;
 	elapsedMs: number;
 	fallbackReason: string | null;
@@ -68,6 +70,8 @@ interface InFlight {
 }
 
 const inFlight = new Map<string, InFlight>();
+/** Shutting down, so a killed download is not one to try another way */
+let stopping = false;
 
 export const nativeFetchBin = nativeBinary(
 	(setting) => setting.USE_NATIVE_FETCH,
@@ -82,6 +86,8 @@ export function nativeFetchingIds() {
 
 /** Cancel every running download, for shutdown */
 export function killNativeFetches() {
+	stopping = true;
+	stopBrowser();
 	for (const [id, entry] of inFlight) {
 		log.debug(`Killing native fetch: ${id}`);
 		entry.kill();
@@ -169,7 +175,7 @@ export function nativeFetch(
 		}
 	});
 
-	const promise = new Promise<NativeFetchResult>((resolve, reject) => {
+	const fetched = new Promise<NativeFetchResult>((resolve, reject) => {
 		child.on("error", (error) => {
 			log.error(`Failed to run ${binary}`, { error });
 			reject(error);
@@ -215,6 +221,12 @@ export function nativeFetch(
 		});
 	});
 
+	const promise = fetched.catch((error: Error) => {
+		// Too large is an answer, not a failure: the song is streamed instead.
+		if (stopping || !useBrowserFetch() || error instanceof TooLargeToCacheError) throw error;
+		return fetchInBrowser(id, error.message);
+	});
+
 	// Failures are reported by whoever awaits the promise; this keeps an
 	// unawaited prefetch from surfacing as an unhandled rejection.
 	promise.catch(() => {});
@@ -239,6 +251,29 @@ export function nativeFetch(
 	};
 	inFlight.set(id, entry);
 	return promise;
+}
+
+/**
+ * The last way to get a track: play it in a signed-out browser.
+ *
+ * The size limit is not applied. Over it a track is streamed instead, and that
+ * asks YouTube in the same way that was just refused.
+ */
+async function fetchInBrowser(id: string, fallbackReason: string): Promise<NativeFetchResult> {
+	log.info(`Trying ${id} in a browser`);
+	const started = Date.now();
+	try {
+		const { title, bytes, durationMs } = await browserFetch(id);
+		const elapsedMs = Date.now() - started;
+		log.info(`Downloaded ${id} in ${(elapsedMs / 1000).toFixed(1)} s`, { detail: "Source: browser" });
+		return {
+			videoId: id, path: musicPath(id), index: null, title, bytes, frames: 0, durationMs,
+			itag: null, source: "browser", profile: null, elapsedMs, fallbackReason,
+		};
+	} catch (error) {
+		log.error(`The browser could not download ${id} either`, { error });
+		throw new Error(`${fallbackReason}; in a browser: ${(error as Error).message}`);
+	}
 }
 
 /**

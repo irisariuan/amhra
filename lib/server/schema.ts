@@ -450,6 +450,8 @@ export const GlobalSettingSchema = z
 		SKIP_FADE_IN_MS: z.number().int().min(0).max(5_000).optional(),
 		USE_NATIVE_FETCH: z.boolean().optional(),
 		NATIVE_FETCH_BIN: z.string().optional(),
+		USE_BROWSER_FETCH: z.boolean().optional(),
+		BROWSER_BIN: z.string().optional(),
 		USE_RUST_VOICE: z.boolean().optional(),
 		NATIVE_NO_CACHE: z.boolean().optional(),
 		DIRECT_STREAM_OVER_MB: z.number().min(0).optional(),
