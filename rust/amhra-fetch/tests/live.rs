@@ -166,3 +166,23 @@ async fn a_stream_plays_from_memory() {
 	assert!(frames > 1_000, "only {frames} frames came through");
 	assert_eq!(reader.seek(0), 0, "a played stream can still seek back");
 }
+
+#[tokio::test]
+#[ignore = "talks to YouTube and requires yt-dlp"]
+async fn no_native_profiles_streams_opus_through_ytdlp() {
+	let extractor = Extractor::new(vec![]).unwrap();
+	let (mut writer, feed) = amhra_audio::stream::channel();
+	let mut reader = amhra_audio::CacheReader::streaming(feed);
+	let result = amhra_fetch::stream("jNQXAC9IVRw", &[extractor], Default::default(), &mut writer)
+		.await
+		.expect("yt-dlp fallback");
+	drop(writer);
+	assert_eq!(result.profile, "yt-dlp");
+	reader.refresh().expect("WebM Opus");
+	assert!(reader.is_complete());
+	let mut frames = 0;
+	while reader.next_frame().is_some() {
+		frames += 1;
+	}
+	assert!(frames > 900, "only {frames} frames came through");
+}

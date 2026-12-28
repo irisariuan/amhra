@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { jsRuntimeArgs, jsRuntimes } from "../lib/voice/jsRuntime";
+import { updateCommand } from "../lib/voice/ytdlp";
 import { nativeFetch } from "../lib/voice/nativeFetch";
 import { provideSetting, readSetting } from "../lib/setting";
 
@@ -57,4 +58,15 @@ describe("JavaScript runtimes for yt-dlp", () => {
 		expect(jsRuntimes().length).toBeGreaterThan(0);
 		expect(String(error)).toContain(jsRuntimes().join(" "));
 	});
+});
+
+test("the updater installs EJS in the active uv tool environment", () => {
+	const bin = join(dir, "uv-tool", "bin");
+	mkdirSync(bin, { recursive: true });
+	program(join(bin, "yt-dlp"));
+	expect(updateCommand(bin)).toEqual(["pip3", ["install", "--upgrade", "yt-dlp[default]"]]);
+	writeFileSync(join(bin, "..", "uv-receipt.toml"), "");
+	expect(updateCommand(bin)).toEqual(["uv", [
+		"pip", "install", "--python", join(realpathSync(bin), "python"), "--upgrade", "yt-dlp[default]",
+	]]);
 });

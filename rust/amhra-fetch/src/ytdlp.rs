@@ -78,11 +78,17 @@ pub struct FallbackSummary {
 /// desktop session is often not the shell's. An explicit override comes first,
 /// then `PATH`, then the places package managers actually put it — a fallback
 /// that cannot find its binary is not a fallback.
-fn ytdlp_command() -> String {
+pub(crate) fn ytdlp_command() -> String {
 	if let Ok(path) = std::env::var("YTDLP_PATH")
 		&& !path.is_empty()
 	{
 		return path;
+	}
+	// Use the same PATH installation that the bot updates, including uv tools.
+	if let Some(path) = std::env::var_os("PATH")
+		&& std::env::split_paths(&path).any(|dir| dir.join("yt-dlp").is_file())
+	{
+		return "yt-dlp".to_owned();
 	}
 	const COMMON: [&str; 5] = [
 		"/opt/homebrew/bin/yt-dlp",
@@ -122,6 +128,9 @@ fn js_runtime_args(runtimes: &str) -> Vec<&str> {
 fn failure_reason(stderr: &str) -> String {
 	const MAX_CHARS: usize = 400;
 	let stderr = stderr.trim();
+	if guest::is_refusal(stderr) {
+		return "YouTube requires sign-in to confirm you’re not a bot. Set or refresh YOUTUBE_COOKIES_FILE for direct downloads.".to_owned();
+	}
 	let errors: Vec<&str> =
 		stderr.lines().map(str::trim).filter(|line| line.starts_with("ERROR:")).collect();
 	if !errors.is_empty() {
@@ -178,20 +187,27 @@ async fn download_over(
 	Err(FallbackError::EveryRouteFailed(reasons.join("; ")))
 }
 
-async fn download_with(
+fn account(route: &Route) -> Result<Option<Borrowed>, FallbackError> {
+	let source = std::env::var_os("YOUTUBE_COOKIES_FILE").unwrap_or_default();
+	Borrowed::account(route, Path::new(&source)).map_err(|source| FallbackError::Cache {
+		path: "YOUTUBE_COOKIES_FILE".to_owned(),
+		source,
+	})
+}
+
+fn launch(
 	route: &Route,
 	program: &str,
 	url: &str,
-	paths: &CachePaths,
-	limit: Option<&FallbackLimit>,
-) -> Result<FallbackSummary, FallbackError> {
-	// Opus first, in that order, so the fallback still produces a file the
-	// player can pass through untouched whenever one exists.
+	format: &str,
+	guest: Option<&Borrowed>,
+) -> Result<tokio::process::Child, FallbackError> {
 	let runtimes = std::env::var("YTDLP_JS_RUNTIMES").unwrap_or_default();
 	let mut args = vec![
 		url,
 		"--format",
-		"251/250/249/bestaudio",
+		format,
+		"--check-formats",
 		"-q",
 		"--no-playlist",
 		"--force-ipv4",
@@ -199,15 +215,18 @@ async fn download_with(
 		"-",
 	];
 	args.extend(js_runtime_args(&runtimes));
-	let guest = paths.music.parent().map(|dir| Borrowed::new(guest::path(dir, route)));
+	if guest.is_some_and(Borrowed::is_account) {
+		args.extend(["--ignore-config", "--proxy", ""]);
+	}
 
-	let mut child = match Command::new(program)
+	let child = match Command::new(program)
 		.args(args)
 		.args(guest.iter().flat_map(|guest| [OsStr::new("--cookies"), guest.copy().as_os_str()]))
 		.envs(route.ytdlp_env())
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
+		.kill_on_drop(true)
 		.spawn()
 	{
 		Ok(child) => child,
@@ -217,8 +236,69 @@ async fn download_with(
 		Err(error) => return Err(error.into()),
 	};
 
+	Ok(child)
+}
+
+// Drain warnings while reading audio so a full stderr pipe cannot stall playback.
+fn drain_errors(child: &mut tokio::process::Child) -> tokio::task::JoinHandle<String> {
+	let mut pipe = child.stderr.take().expect("stderr is piped");
+	tokio::spawn(async move {
+		let mut errors = String::new();
+		let _ = pipe.read_to_string(&mut errors).await;
+		errors
+	})
+}
+
+pub(crate) async fn stream(
+	route: &Route,
+	program: &str,
+	url: &str,
+	writer: &mut amhra_audio::StreamWriter,
+) -> Result<crate::Streamed, crate::StreamError> {
+	use crate::StreamError::{Abandoned, Failed};
+	// The in-memory reader only accepts WebM Opus. A cached file can use AAC.
+	let session = account(route).map_err(|error| Failed(error.to_string()))?;
+	let mut child = launch(route, program, url, "bestaudio[ext=webm][acodec=opus]", session.as_ref())
+		.map_err(|error| Failed(error.to_string()))?;
+	let errors = drain_errors(&mut child);
 	let mut stdout = child.stdout.take().expect("stdout is piped");
-	let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+	let mut buffer = vec![0; 64 * 1024];
+	loop {
+		let n = stdout.read(&mut buffer).await.map_err(|e| Failed(e.to_string()))?;
+		if n == 0 {
+			break;
+		}
+		if !writer.push(&buffer[..n]) {
+			return Err(Abandoned);
+		}
+	}
+	let status = child.wait().await.map_err(|e| Failed(e.to_string()))?;
+	let stderr = errors.await.unwrap_or_default();
+	if !status.success() || writer.sent() == 0 {
+		let reason = failure_reason(&route.hide_login(&stderr));
+		return Err(Failed(format!("yt-dlp {status}, {} bytes: {reason}", writer.sent())));
+	}
+	Ok(crate::Streamed {
+		title: None,
+		bytes: writer.sent(),
+		itag: None,
+		profile: "yt-dlp".to_owned(),
+	})
+}
+
+async fn download_with(
+	route: &Route,
+	program: &str,
+	url: &str,
+	paths: &CachePaths,
+	limit: Option<&FallbackLimit>,
+) -> Result<FallbackSummary, FallbackError> {
+	let guest = account(route)?.or_else(|| {
+		paths.music.parent().map(|dir| Borrowed::new(guest::path(dir, route)))
+	});
+	let mut child = launch(route, program, url, "251/250/249/bestaudio", guest.as_ref())?;
+	let mut stdout = child.stdout.take().expect("stdout is piped");
+	let errors = drain_errors(&mut child);
 
 	// The native path creates this; the fallback used to assume it existed and
 	// died with a bare "No such file or directory" that named nothing.
@@ -272,9 +352,8 @@ async fn download_with(
 	}
 
 	let status = child.wait().await?;
-	if !status.success() {
-		let mut stderr = String::new();
-		let _ = stderr_pipe.read_to_string(&mut stderr).await;
+	let stderr = errors.await.unwrap_or_default();
+	if !status.success() || written == 0 {
 		let _ = tokio::fs::remove_file(&paths.temp_music).await;
 		let _ = tokio::fs::remove_file(&paths.temp_index).await;
 		let guest_refused = guest::is_refusal(&stderr)
@@ -452,6 +531,24 @@ mod tests {
 		std::fs::write(&script, format!("#!/bin/sh\nhead -c {bytes} /dev/zero\n")).unwrap();
 		std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 		script.display().to_string()
+	}
+
+	#[tokio::test]
+	async fn a_stream_needs_audio_and_stops_when_abandoned() {
+		let _turn = FAKE_YTDLP.lock().await;
+		let dir = scratch("stream");
+		let (mut writer, feed) = amhra_audio::stream::channel();
+		let route = Route::direct();
+		let empty = finite_ytdlp(&dir, 0);
+		assert!(stream(&route, &empty, "url", &mut writer).await.is_err());
+		assert_eq!(writer.sent(), 0);
+		let audio = finite_ytdlp(&dir, 5000);
+		drop(feed);
+		assert!(matches!(
+			stream(&route, &audio, "url", &mut writer).await,
+			Err(crate::StreamError::Abandoned)
+		));
+		std::fs::remove_dir_all(dir).unwrap();
 	}
 
 	/// The stand-in works only over the third proxy, and otherwise fails

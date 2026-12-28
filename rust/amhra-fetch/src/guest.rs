@@ -115,7 +115,7 @@ fn unique() -> String {
 /// A copy of a guest for one run of yt-dlp, which writes to the file it is
 /// given as it exits. Removed when this is dropped.
 pub(crate) struct Borrowed {
-	file: PathBuf,
+	file: Option<PathBuf>,
 	copy: PathBuf,
 	/// There was one to copy; otherwise yt-dlp starts as a new visitor.
 	pub(crate) known: bool,
@@ -125,7 +125,31 @@ impl Borrowed {
 	pub(crate) fn new(file: PathBuf) -> Self {
 		let copy = std::env::temp_dir().join(format!("amhra-guest-{}-{}.txt", unique(), now()));
 		let known = load(&file).is_some() && std::fs::copy(&file, &copy).is_ok();
-		Self { file, copy, known }
+		Self { file: Some(file), copy, known }
+	}
+
+	// Only yt-dlp gets the account session. It rewrites its jar on exit, so
+	// give it a private disposable copy with no guest file to update.
+	pub(crate) fn account(route: &Route, source: &Path) -> std::io::Result<Option<Self>> {
+		if source.as_os_str().is_empty() || route.identity() != "direct" {
+			return Ok(None);
+		}
+		let mut input = std::fs::File::open(source)?;
+		let copy = std::env::temp_dir().join(format!("amhra-session-{}-{}.txt", unique(), now()));
+		let mut options = std::fs::OpenOptions::new();
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::OpenOptionsExt;
+			options.mode(0o600);
+		}
+		let mut output = options.write(true).create_new(true).open(&copy)?;
+		let session = Self { file: None, copy, known: false };
+		std::io::copy(&mut input, &mut output)?;
+		Ok(Some(session))
+	}
+
+	pub(crate) fn is_account(&self) -> bool {
+		self.file.is_none()
 	}
 
 	/// For yt-dlp's `--cookies`.
@@ -135,16 +159,19 @@ impl Borrowed {
 
 	/// YouTube answered: keep what yt-dlp has now.
 	pub(crate) fn keep(&self) {
-		if load(&self.copy).is_some()
+		if let Some(file) = &self.file
+			&& load(&self.copy).is_some()
 			&& let Ok(contents) = std::fs::read(&self.copy)
 		{
-			let _ = write(&self.file, &contents);
+			let _ = write(file, &contents);
 		}
 	}
 
 	/// YouTube refused it.
 	pub(crate) fn forget(&self) {
-		drop_guest(&self.file);
+		if let Some(file) = &self.file {
+			drop_guest(file);
+		}
 	}
 }
 
@@ -205,6 +232,29 @@ mod tests {
 		drop(borrowed);
 		assert!(!copy.exists());
 		std::fs::remove_dir_all(dir).ok();
+	}
+
+	#[test]
+	fn account_copy_is_private_and_only_used_directly() {
+		let file = std::env::temp_dir().join(format!("amhra-test-{}", unique()));
+		std::fs::write(&file, "original").unwrap();
+		let routes = list("direct,http://localhost:8080");
+		assert!(Borrowed::account(&routes[1], &file).unwrap().is_none());
+		let session = Borrowed::account(&routes[0], &file).unwrap().unwrap();
+		let copy = session.copy().to_owned();
+		assert_eq!(std::fs::read_to_string(&copy).unwrap(), "original");
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt;
+			assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o077, 0);
+		}
+		std::fs::write(&copy, "changed").unwrap();
+		session.keep();
+		session.forget();
+		drop(session);
+		assert!(!copy.exists());
+		assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+		std::fs::remove_file(file).unwrap();
 	}
 
 	#[test]

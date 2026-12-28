@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { guestFile } from "../lib/voice/guestCookies";
+import { borrowGuest, guestFile } from "../lib/voice/guestCookies";
 import { youtubeRoutes } from "../lib/voice/youtubeProxy";
 import { runYtdlp } from "../lib/voice/ytdlpProcess";
 
@@ -75,4 +75,31 @@ test("a video that is gone says nothing about the guest", async () => {
 	writeFileSync(file, jar("mine"));
 	expect(await run("gone")).toEqual({ text: "", code: 1, runs: 1 });
 	expect(existsSync(file)).toBe(true);
+});
+
+test("an account uses a disposable direct-only copy and never replaces the guest", async () => {
+	const previous = process.env.YOUTUBE_COOKIES_FILE;
+	const account = join(dir, "account.txt");
+	writeFileSync(file, jar("visitor"));
+	writeFileSync(account, jar("bad"));
+	process.env.YOUTUBE_COOKIES_FILE = account;
+	try {
+		const direct = borrowGuest(youtubeRoutes("direct")[0]);
+		const copy = direct.args.at(-1)!;
+		expect(copy).not.toBe(account);
+		expect(readFileSync(copy, "utf8")).toBe(jar("bad"));
+		writeFileSync(copy, jar("changed"));
+		direct.settle("answered");
+		expect(existsSync(copy)).toBe(false);
+		expect(readFileSync(file, "utf8")).toBe(jar("visitor"));
+		expect(readFileSync(account, "utf8")).toBe(jar("bad"));
+		const proxy = borrowGuest(youtubeRoutes("http://localhost:8080")[0]);
+		expect(existsSync(proxy.args.at(-1)!)).toBe(false);
+		proxy.settle("failed");
+		expect(await run()).toEqual({ text: "", code: 1, runs: 1 });
+		expect(readFileSync(account, "utf8")).toBe(jar("bad"));
+	} finally {
+		if (previous === undefined) delete process.env.YOUTUBE_COOKIES_FILE;
+		else process.env.YOUTUBE_COOKIES_FILE = previous;
+	}
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { cacheDir } from "./cache";
@@ -40,10 +40,28 @@ export interface Guest {
 
 /**
  * The guest for one run of yt-dlp: a copy, because yt-dlp writes to the file it
- * is given as it exits, and several run at once. Nothing here throws: without
- * a kept guest a download is just made by a new visitor.
+ * is given as it exits, and several run at once. A configured account
+ * must be readable, while a missing guest just starts a new visitor.
  */
 export function borrowGuest(route: Route, dir = cacheDir()): Guest {
+	const account = !route.proxy && process.env.YOUTUBE_COOKIES_FILE;
+	if (account) {
+		// yt-dlp rewrites its jar. Never write back to the account or guest cache.
+		const copy = join(tmpdir(), `amhra-session-${randomUUID()}.txt`);
+		try {
+			const contents = readFileSync(account);
+			writeFileSync(copy, contents, { mode: 0o600, flag: "wx" });
+		} catch {
+			throw new Error("Cannot copy YOUTUBE_COOKIES_FILE for yt-dlp");
+		}
+		return {
+			known: false,
+			args: ["--ignore-config", "--proxy", "", "--cookies", copy],
+			settle() {
+				rmSync(copy, { force: true });
+			},
+		};
+	}
 	const file = guestFile(route, dir);
 	const copy = join(tmpdir(), `amhra-guest-${randomUUID()}.txt`);
 	let known = false;

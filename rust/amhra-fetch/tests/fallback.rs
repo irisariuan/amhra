@@ -203,3 +203,15 @@ async fn the_fallback_creates_the_cache_directory() {
 
 	tokio::fs::remove_dir_all(scratch("missing")).await.ok();
 }
+
+#[tokio::test]
+async fn a_partial_stream_cannot_restart_via_ytdlp() {
+	let extractor = amhra_fetch::Extractor::new(vec![]).unwrap();
+	let (mut writer, _feed) = amhra_audio::stream::channel();
+	assert!(writer.push(b"already playing"));
+	let error = amhra_fetch::stream("abcdefghijk", &[extractor], Default::default(), &mut writer)
+		.await
+		.unwrap_err();
+	assert!(!error.to_string().contains("yt-dlp"));
+	assert_eq!(writer.sent(), 15);
+}

@@ -298,7 +298,7 @@ enum NativeFailure {
 pub struct Streamed {
 	pub title: Option<String>,
 	pub bytes: u64,
-	pub itag: u32,
+	pub itag: Option<u32>,
 	/// The profile that served the last byte.
 	pub profile: String,
 }
@@ -310,8 +310,8 @@ pub struct Streamed {
 /// part-way through can only be replaced by a profile serving the very same
 /// format — same itag, same size, so the same bytes — picking up at the byte
 /// the last one stopped at; anything else would splice two different files
-/// together under the listener. There is no yt-dlp fallback, because yt-dlp
-/// only writes files.
+/// together under the listener. yt-dlp can start a fresh stream only before the
+/// first byte has been handed to the reader.
 ///
 /// `extractors` are the ways out to YouTube, from [`Extractor::for_routes`],
 /// each tried in turn under the same rules.
@@ -328,13 +328,26 @@ pub async fn stream(
 	// The format the listener has been hearing, once any of it has arrived.
 	let mut committed: Option<(u32, u64)> = None;
 
+	let mut reachable = Vec::new();
 	for extractor in extractors {
 		let route = extractor.route();
 		if !route.reachable().await {
 			reasons.push(route.explain("cannot be reached"));
 			continue;
 		}
+		reachable.push(route);
 		match stream_via(video_id, extractor, options, writer, &mut committed).await {
+			Err(StreamError::Failed(reason)) => reasons.push(route.explain(&reason)),
+			settled => return settled,
+		}
+	}
+	let url = format!("https://www.youtube.com/watch?v={video_id}");
+	let program = ytdlp::ytdlp_command();
+	for route in reachable {
+		if writer.sent() > 0 {
+			break;
+		}
+		match ytdlp::stream(route, &program, &url, writer).await {
 			Err(StreamError::Failed(reason)) => reasons.push(route.explain(&reason)),
 			settled => return settled,
 		}
@@ -394,7 +407,7 @@ async fn stream_via(
 				return Ok(Streamed {
 					title: extraction.title,
 					bytes: total,
-					itag: format.itag,
+					itag: Some(format.itag),
 					profile: extraction.profile,
 				});
 			}

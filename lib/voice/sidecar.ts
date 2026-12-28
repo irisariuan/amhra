@@ -5,6 +5,7 @@ import type { Guild, VoiceBasedChannel } from "discord.js";
 import { z } from "zod";
 import { logger, relayProgramLine } from "../log/logger";
 import { readSetting } from "../setting";
+import { jsRuntimes } from "./jsRuntime";
 import { cacheDir } from "./cache";
 import { fadesFrom } from "./fades";
 import { serverValue } from "../serverSetting";
@@ -207,7 +208,10 @@ export class Sidecar extends EventEmitter {
 		// the fetcher does, so it is handed the same operator override.
 		const clients = `${process.cwd()}/data/youtube-clients.json`;
 		if (existsSync(clients)) args.push("--profiles", clients);
-		const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"] });
+		const child = spawn(binary, args, {
+			stdio: ["pipe", "pipe", "pipe"],
+			env: { ...process.env, YTDLP_JS_RUNTIMES: jsRuntimes().join("\n") },
+		});
 		this.child = child;
 
 		// A write after the sidecar died (EPIPE) is logged, not thrown

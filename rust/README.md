@@ -95,7 +95,19 @@ first client of the ladder and so has already failed. The bot looks for the
 runtimes and names them in `YTDLP_JS_RUNTIMES`, one `RUNTIME[:PATH]` a line;
 running `amhra-fetch` by hand, set it yourself. Install yt-dlp with
 `pip3 install -U "yt-dlp[default]"`, which brings `yt-dlp-ejs`. `--js-runtimes`
-needs yt-dlp 2025.11.12 or newer.
+needs yt-dlp 2025.11.12 or newer. For uv use `uv tool install "yt-dlp[default]"`
+so the solver is installed alongside the executable.
+
+### When YouTube asks for sign-in
+
+For an authorized account, set `YOUTUBE_COOKIES_FILE` in the bot environment to
+the absolute path of a [YouTube-only Netscape cookie export](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies).
+Keep it outside the repository, readable only by the bot user (mode 600).
+Restart the bot after changing the path. Replace an expired export in place.
+Use a dedicated account. Bot users may request videos visible to that account.
+Only direct yt-dlp requests use the file, through a private
+temporary copy. Native requests and configured proxies remain anonymous.
+The bot does not update the source file or import browser sessions.
 
 ### Proxies
 
@@ -309,7 +321,8 @@ What that costs:
 - The next track is armed by starting its stream, so crossfades still work.
 - A URL refused part-way through resumes under the next client only if that
   client serves the same itag at the same size, so the bytes line up.
-- There is no yt-dlp fallback, because yt-dlp only writes files.
+- Before the first byte, yt-dlp can fall back to a verified WebM Opus stream.
+  After playback starts it cannot restart the track.
 - A track already whole in the cache is still played from there, since that
   costs nothing. A partial `.temp.music` is not trusted, because nothing is
   downloading it.

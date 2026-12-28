@@ -44,7 +44,8 @@ export function runYtdlp(args: string[], routes = youtubeRoutes): YtdlpRun {
 	const attempt = (route: Route) =>
 		new Promise<{ code: number | null; guestRefused: boolean }>((resolve, reject) => {
 			const guest = borrowGuest(route);
-			const running = spawn("yt-dlp", [...args, ...guest.args], {
+			// A listed format can still return 403. Probe it before committing stdout.
+			const running = spawn(process.env.YTDLP_PATH || "yt-dlp", [...args, "--check-formats", ...guest.args], {
 				stdio: ["ignore", "pipe", "pipe"],
 				env: routeEnv(route),
 			});
@@ -64,7 +65,9 @@ export function runYtdlp(args: string[], routes = youtubeRoutes): YtdlpRun {
 			});
 			running.once("close", (code) => {
 				if (code !== 0) {
-					const last = stderr.trim().split("\n").at(-1);
+					const last = refusedAsBot(stderr) && !route.proxy
+						? "YouTube requires sign-in to confirm you’re not a bot. Set or refresh YOUTUBE_COOKIES_FILE."
+						: stderr.trim().split("\n").at(-1);
 					reasons.push(explainRoute(route, last || `exit ${code}`));
 				}
 				const refused = code !== 0 && refusedAsBot(stderr);
