@@ -3,9 +3,11 @@
  *
  *   bun tools/browserFetch.ts <video id> [folder]
  *
- * It uses its own signed-out browser profile (cache/browser), never yours.
+ * It works in a fresh checkout too, where BROWSER_BIN in the environment names
+ * the browser when it is not found by itself. It uses its own signed-out browser profile (cache/browser), never yours.
  */
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { type Setting, provideSetting } from "../lib/setting";
 import { browserFetch, findBrowser, stopBrowser } from "../lib/voice/browserFetch";
 
 const [id, dir = "cache"] = process.argv.slice(2);
@@ -13,6 +15,7 @@ if (!/^[\w-]{11}$/.test(id ?? "")) {
 	console.error("usage: bun tools/browserFetch.ts <video id> [folder]");
 	process.exit(2);
 }
+if (!existsSync("data/setting.json")) provideSetting({ BROWSER_BIN: process.env.BROWSER_BIN } as Setting);
 mkdirSync(dir, { recursive: true });
 console.log(`Browser: ${findBrowser() ?? "none found"}`);
 async function run() {
