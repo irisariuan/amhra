@@ -79,3 +79,10 @@ rust/recordings/
 __pycache__/
 data/listenHistory.json
 data/listenHistory.json.tmp
+data/tickets.json
+data/tickets.json.tmp
+data/recordsInDatabase.json
+data/recordsInDatabase.json.tmp
+data/recordsUnsaved.json
+data/recordsUnsaved.json.tmp
+data/*.damaged

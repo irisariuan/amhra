@@ -39,8 +39,6 @@ export const MAY_START_OVER: Record<string, string[]> = {
 	"lib/server/status.js": ["cacheSize"],
 	// Made empty, and never filled.
 	"lib/serverSettingPlan.js": ["NO_FLAGS"],
-	// Every change is on the disk before the call that makes it returns.
-	"lib/tickets.js": ["file", "loaded"],
 	"lib/voice/segment.js": ["cache"],
 	"lib/youtube.js": ["client", "searches", "videoInfos"],
 	"lib/youtubePlaylist.js": ["visitorMint", "listings"],

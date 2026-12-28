@@ -131,3 +131,102 @@ model HelperBot {
   enabled   Boolean  @default(true)
   createdAt DateTime @default(now())
 }
+
+// ---- Records: what grows as the bot is used ----
+//
+// Written by lib/records.ts, which also says how they came here from the files
+// they used to be in. Each id is made from what the row holds, so writing the
+// same row twice leaves one. Discord ids, and an account's, are kept as they
+// are, with no relation: a row can be written after what it names is gone.
+
+/// Whose records these are: one bot folder's, so a second one (a developer's)
+/// on the same database leaves them alone.
+model RecordsInfo {
+  id         String    @id // always "records"
+  owner      String // the id in that folder's data/recordsInDatabase.json
+  since      DateTime  @default(now())
+  finishedAt DateTime? // when the files were deleted
+}
+
+/// A help ticket (lib/ticketPlan.ts), deleted a year after closing.
+model HelpTicket {
+  id          String    @id
+  accountId   String
+  displayName String?
+  discordId   String?
+  discordName String?
+  category    String
+  subject     String
+  status      String
+  createdAt   DateTime
+  updatedAt   DateTime
+  closedAt    DateTime?
+  messages    Json
+
+  @@index([accountId])
+}
+
+/// One line of a server's moderation log (lib/modLog.ts), kept 30 days.
+model ModLogEntry {
+  id      String   @id
+  guildId String
+  at      DateTime
+  kind    String
+  userId  String?
+  details Json // the other fields of a LogEntry
+
+  @@index([guildId, at])
+  @@index([userId])
+  @@index([at])
+}
+
+/// A command someone used (lib/usageHistory.ts), kept 90 days.
+model CommandUse {
+  id      String   @id
+  userId  String
+  at      DateTime
+  kind    String
+  name    String
+  guildId String?
+
+  @@index([userId, at])
+  @@index([at])
+}
+
+/// A song heard (lib/voice/listenHistory.ts), once for the server and once for
+/// each listener who allows it. The server's names nobody.
+model Listen {
+  id      String   @id
+  guildId String? // set on a server's
+  userId  String? // set on a person's
+  videoId String
+  title   String
+  channel String
+  at      DateTime
+  skipped Boolean  @default(false)
+  radio   Boolean  @default(false)
+
+  @@index([guildId, at])
+  @@index([userId, at])
+}
+
+/// A play counted against a play limit (lib/playLimit.ts).
+model PlayCount {
+  id     String   @id
+  bucket String // lib/playLimitPlan.ts bucketOf
+  at     DateTime
+
+  @@index([bucket, at])
+}
+
+/// One entry of a settings store (lib/settingStore.ts): what a server, a
+/// person or a level chose. The bot also keeps each store as a file in data/,
+/// to start from while the database is down.
+model SavedSetting {
+  id    String @id // "<store>:<key>"
+  store String // "guildSetting", "songBans"...
+  key   String // a guild or user id, "*" for every server, ...
+  value Json
+
+  @@index([store])
+}

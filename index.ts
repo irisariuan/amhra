@@ -16,6 +16,9 @@ import { bindSchedules } from "./lib/voice/schedule";
 import { bindAutoJoin } from "./lib/voice/autoJoin";
 import { bindVoiceCommands } from "./lib/voice/voiceCommands";
 import { startPrivacySweeps } from "./lib/privacy";
+import { prisma } from "./lib/db/core";
+import { type RecordDb, startRecords } from "./lib/records";
+import { recordStores } from "./lib/recordStores";
 import { voiceCommandsAllowed } from "./lib/voice/voiceSetting";
 import { bindMentionCommands } from "./lib/mention/mentionCommands";
 import { enableContentIntent } from "./lib/mention/messageContent";
@@ -84,6 +87,8 @@ const setting = readSetting();
 	}
 
 	const token = requireSecret(result === "prod" ? "TOKEN" : "TESTING_TOKEN");
+	// Before anything is recorded or looked up: the records may only be in the database.
+	await startRecords(prisma as unknown as RecordDb, recordStores);
 	// Bound before login so the very first track's `finished` report has a
 	// handler; the sidecar starts here rather than on the first join, so a
 	// failure to launch it is visible at boot instead of mid-song.

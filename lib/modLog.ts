@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { escapeMarkdown, type Client } from "discord.js";
 import { Language } from "./interaction";
 import { languageText, parseLocale } from "./language";
 import { logger } from "./log/logger";
 import { LOG_KEEP_MS, withEntry, type LogEntry, type LogKind } from "./moderationPlan";
+import { dropRecords, filesInUse, iso, ms, putRecords, readRecordFile, type RecordStore, type Row, writeRecordFile } from "./records";
 import { serverValue } from "./serverSetting";
 
 const log = logger("data");
@@ -15,13 +16,16 @@ const log = logger("data");
  * each server, kept 30 days for the dashboard, and posted in the server's
  * log channel when it chose one (the modLogChannel setting).
  *
- * One file per server under data/modLog/, so a busy server does not rewrite
+ * In the database's ModLogEntry table (lib/records.ts), and, until the files
+ * are left, one file per server under data/modLog/, so a busy server does not rewrite
  * every other server's log on each entry. Writes are put off a moment and
  * made together.
  */
 let dir = join(process.cwd(), "data", "modLog");
 const loaded = new Map<string, LogEntry[]>();
 const dirty = new Set<string>();
+/** Servers whose file was not there or could not be read. */
+const lost = new Set<string>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let discord: Client | null = null;
 
@@ -30,6 +34,7 @@ export function useModLogDir(path: string) {
 	flushModLog();
 	dir = path;
 	loaded.clear();
+	lost.clear();
 }
 
 /** The client to post log lines with; until it is given, entries are only kept. */
@@ -43,15 +48,59 @@ const fileOf = (guildId: string) => join(dir, `${guildId}.json`);
 function entriesOf(guildId: string): LogEntry[] {
 	let entries = loaded.get(guildId);
 	if (!entries) {
-		try {
-			entries = existsSync(fileOf(guildId)) ? (JSON.parse(readFileSync(fileOf(guildId), "utf8")) as LogEntry[]) : [];
-		} catch (error) {
-			log.warn("Could not read the moderation log", { guild: guildId, error });
-			entries = [];
-		}
+		const saved = readRecordFile<LogEntry[]>(fileOf(guildId));
+		if (saved.lost) lost.add(guildId);
+		entries = saved.value ?? [];
 		loaded.set(guildId, entries);
 	}
 	return entries;
+}
+
+const toRow = (guildId: string, { id, at, kind, userId, ...details }: LogEntry): Row => ({
+	id,
+	guildId,
+	at: iso(at),
+	kind,
+	userId: userId ?? null,
+	details,
+});
+
+function fromRows(rows: Row[]) {
+	const guilds = new Map<string, LogEntry[]>();
+	for (const { id, guildId, at, kind, userId, details } of rows) {
+		const entry = { id, at: ms(at), kind, ...(userId ? { userId } : {}), ...(details as object) } as LogEntry;
+		guilds.set(guildId as string, [...(guilds.get(guildId as string) ?? []), entry]);
+	}
+	for (const entries of guilds.values()) entries.sort((a, b) => a.at - b.at);
+	return guilds;
+}
+
+export const modLogRecords: RecordStore = {
+	table: "modLogEntry",
+	rows: () => everyGuild().flatMap((guildId) => entriesOf(guildId).map((entry) => toRow(guildId, entry))),
+	lost: (row) => (entriesOf(row.guildId as string), lost.has(row.guildId as string)),
+	restore(rows) {
+		lost.clear();
+		for (const [guildId, entries] of fromRows(rows)) {
+			loaded.set(guildId, [...entries, ...entriesOf(guildId)]);
+			dirty.add(guildId);
+		}
+		flushModLog();
+	},
+	replace(rows) {
+		loaded.clear();
+		for (const [guildId, entries] of fromRows(rows)) loaded.set(guildId, entries);
+	},
+	removeFiles: () => rmSync(dir, { recursive: true, force: true }),
+};
+
+/** Keep `after` as a server's log in place of `before`, telling the database what went. */
+function keep(guildId: string, before: LogEntry[], after: LogEntry[]) {
+	loaded.set(guildId, after);
+	dirty.add(guildId);
+	const ids = new Set(after.map((entry) => entry.id));
+	const gone = before.filter((entry) => !ids.has(entry.id)).map((entry) => entry.id);
+	if (gone.length) dropRecords("modLogEntry", { id: { in: gone } });
 }
 
 /** Write every log changed since the last write. */
@@ -59,12 +108,7 @@ export function flushModLog() {
 	if (flushTimer) clearTimeout(flushTimer);
 	flushTimer = null;
 	if (!dirty.size) return;
-	mkdirSync(dir, { recursive: true });
-	for (const guildId of dirty) {
-		const file = fileOf(guildId);
-		writeFileSync(`${file}.tmp`, JSON.stringify(loaded.get(guildId) ?? []));
-		renameSync(`${file}.tmp`, file);
-	}
+	for (const guildId of dirty) writeRecordFile(fileOf(guildId), loaded.get(guildId) ?? []);
 	dirty.clear();
 }
 
@@ -85,8 +129,9 @@ export function modLog(guildId: string | null | undefined, kind: LogKind, fields
 	try {
 		const now = Date.now();
 		const entry: LogEntry = { id: randomUUID(), at: now, kind, ...fields };
-		loaded.set(guildId, withEntry(entriesOf(guildId), entry, now));
-		dirty.add(guildId);
+		const before = entriesOf(guildId);
+		keep(guildId, before, withEntry(before, entry, now));
+		putRecords("modLogEntry", [toRow(guildId, entry)]);
 		if (!flushTimer) {
 			flushTimer = setTimeout(() => {
 				try {
@@ -123,7 +168,7 @@ export function accountAuthor(account: { id: string; displayName: string | null 
 function everyGuild(): string[] {
 	const ids = new Set(loaded.keys());
 	try {
-		if (existsSync(dir)) {
+		if (filesInUse() && existsSync(dir)) {
 			for (const file of readdirSync(dir)) {
 				const id = file.replace(/\.json$/, "");
 				if (file.endsWith(".json") && GUILD_ID.test(id)) ids.add(id);
@@ -147,16 +192,27 @@ export function modLogOf(userId: string, now = Date.now()): (LogEntry & { guildI
 /** Delete the log entries about someone in every server, for `/privacy forget`; how many went. */
 export function forgetModLog(userId: string): number {
 	let count = 0;
+	// Asked of the database too, even if none are known here: it may not have been read yet
+	dropRecords("modLogEntry", { userId }, true);
 	for (const guildId of everyGuild()) {
 		const entries = entriesOf(guildId);
 		const kept = entries.filter((entry) => entry.userId !== userId);
 		if (kept.length === entries.length) continue;
 		count += entries.length - kept.length;
-		loaded.set(guildId, kept);
-		dirty.add(guildId);
+		keep(guildId, entries, kept);
 	}
 	if (count) flushModLog();
 	return count;
+}
+
+/** Delete entries past their 30 days in every server, also where nothing new is noted. */
+export function pruneModLog(now = Date.now()) {
+	for (const guildId of everyGuild()) {
+		const entries = entriesOf(guildId);
+		const kept = entries.filter((entry) => now - entry.at < LOG_KEEP_MS);
+		if (kept.length < entries.length) keep(guildId, entries, kept);
+	}
+	flushModLog();
 }
 
 /** The language a server's own notices are in. */
