@@ -13,7 +13,8 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 | File | What |
 | --- | --- |
 | `lib/songInfoPlan.ts` | what to ask, reading answers, picking the match (pure) |
-| `lib/songInfo.ts` | the line of requests, and what is kept |
+| `lib/songInfo.ts` | what is asked, and what is kept |
+| `lib/scheduledFetch.ts` | the line of requests and its limits, for any service |
 | `lib/movingCover.ts`, `lib/movingCoverPlan.ts` | the album's moving cover on Apple Music |
 | `lib/songTitle.ts` | reading a song and artist out of a YouTube title |
 | `lib/voice/radioPlan.ts` | what the radio does with it (`SongFacts`) |
@@ -23,11 +24,15 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 - **Covers, live takes and remixes** use the original's names for lyrics and to tell repeats, but the
   player shows the video's own title. The radio ranks covers lower, unless a third or more of what the
   listeners choose are covers.
-- **One request a second** is what MusicBrainz allows. Requests wait in one line, the playing song and
+- **One request a second, on average,** is what MusicBrainz allows from one address. After a quiet time up
+  to ten go out within a second, then one a second again. Requests wait in one line, the playing song and
   lyrics first. Lyrics wait at most 2.5 s for the names. The radio never waits: what it does not know
   yet is looked up for its next picks.
-- **Busy answers:** MusicBrainz often answers 503 for being busy with everyone. The same request is sent up
-  to six times, a little further apart each time.
+- **Refused requests** (503) are sent again, up to ten times in all. MusicBrainz says which kind it is in
+  `x-ratelimit-zone`:
+  - `global`, or nothing: it is busy with everyone. The line waits as long as it asks, usually a second,
+    and goes on at the same pace.
+  - anything else: we ask too fast. The line waits longer each time in a row, with no bursts for ten minutes.
 - **New songs:** for the two most liked artists, what they first released in the last 180 days. With none
   listed, a YouTube search for the artist's new songs, as before.
 - **Kept:** songs and genres 90 days, "not found" 7 days, new releases a day. By video, with nothing
