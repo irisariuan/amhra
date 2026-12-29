@@ -35,6 +35,9 @@ pub enum DownloadError {
 	/// a different client profile, not a different request shape.
 	#[error("media host refused the URL at offset {offset} (status {status})")]
 	Forbidden { offset: u64, status: u16 },
+	/// The media host has trouble of its own, and still had after some tries.
+	#[error("media host failed at offset {offset} (status {status})")]
+	HostTrouble { offset: u64, status: u16 },
 	#[error("chunk at {offset} failed after {attempts} attempts: {source}")]
 	ChunkFailed { offset: u64, attempts: u32, source: reqwest::Error },
 	#[error("download produced no bytes")]

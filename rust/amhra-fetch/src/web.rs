@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::download::DownloadError;
 use crate::page_script;
+use crate::quic::{Quic, Reply};
 use crate::wire::{self, Message};
 
 /// The build of the player's script that gives its address reader away. The
@@ -28,15 +29,18 @@ const PATIENCE: Duration = Duration::from_secs(45);
 /// Answers in a row that may bring nothing and ask for no wait either.
 const EMPTY_ANSWERS: u32 = 5;
 /// Longest wait for one page or one answer.
-const ANSWER_TIME: Duration = Duration::from_secs(15);
+pub(crate) const ANSWER_TIME: Duration = Duration::from_secs(15);
 /// How many times each request is tried when the connection fails.
 const ATTEMPTS: u32 = 3;
 
 /// Say nothing about the steps, for `--quiet`.
 pub(crate) static QUIET: AtomicBool = AtomicBool::new(false);
 
+/// Ask over HTTP/2 only, to compare the two.
+pub(crate) static WITHOUT_QUIC: AtomicBool = AtomicBool::new(false);
+
 /// Tell what is being done, so that a long wait can be told from a hang.
-fn say(step: &str) {
+pub(crate) fn say(step: &str) {
 	if !QUIET.load(Ordering::Relaxed) {
 		eprintln!("web page: {step}");
 	}
@@ -78,24 +82,65 @@ pub(crate) struct Song {
 #[derive(Clone, Copy)]
 pub(crate) struct Browser<'a> {
 	pub client: &'a reqwest::Client,
+	/// Tried first, where the way out allows it.
+	pub quic: Option<&'a Quic>,
 	pub user_agent: &'a str,
 	/// The `Cookie` header, for youtube.com only.
 	pub cookies: &'a str,
 }
 
 impl Browser<'_> {
-	async fn page(&self, url: &str) -> Result<String, WebError> {
+	pub(crate) async fn page(&self, url: &str) -> Result<Reply, WebError> {
 		let mut request = self
 			.client
 			.get(url)
-			.timeout(ANSWER_TIME)
 			.header("User-Agent", self.user_agent)
+			.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 			.header("Accept-Language", "en-US,en;q=0.9");
 		if !self.cookies.is_empty() {
 			request = request.header("Cookie", self.cookies);
 		}
-		Ok(request.send().await?.error_for_status()?.text().await?)
+		Ok(self.send(request).await?)
 	}
+
+	async fn text(&self, url: &str) -> Result<String, WebError> {
+		let reply = self.page(url).await?;
+		if !reply.status.is_success() {
+			return Err(WebError::Refused(format!("{} for a page", reply.status)));
+		}
+		Ok(String::from_utf8_lossy(&reply.body).into_owned())
+	}
+
+	/// Over QUIC when that works for this host, and as usual when not.
+	async fn send(&self, request: reqwest::RequestBuilder) -> reqwest::Result<Reply> {
+		let request = request.timeout(ANSWER_TIME).build()?;
+		if let Some(quic) = self.quic
+			&& !WITHOUT_QUIC.load(Ordering::Relaxed)
+			&& let Some(same) = same_request(&request)
+			&& let Some(reply) = quic.send(&same).await
+			// Followed the usual way: they can lead to any host.
+			&& !reply.status.is_redirection()
+		{
+			return Ok(reply);
+		}
+		let response = self.client.execute(request).await?;
+		Ok(Reply {
+			status: response.status(),
+			headers: response.headers().clone(),
+			body: response.bytes().await?,
+		})
+	}
+}
+
+fn same_request(request: &reqwest::Request) -> Option<http::Request<bytes::Bytes>> {
+	let body = request.body().and_then(reqwest::Body::as_bytes).unwrap_or_default();
+	let mut same = http::Request::builder().method(request.method()).uri(request.url().as_str());
+	*same.headers_mut()? = request.headers().clone();
+	same = match body.len() {
+		0 => same.header("Accept-Encoding", "gzip"),
+		length => same.header("Content-Length", length),
+	};
+	same.body(bytes::Bytes::copy_from_slice(body)).ok()
 }
 
 /// Open the video's page and get its audio address ready.
@@ -107,7 +152,7 @@ pub(crate) async fn open(
 	scripts: Option<&Path>,
 ) -> Result<Song, WebError> {
 	say("opening the video's page");
-	let page = browser.page(&format!("https://www.youtube.com/watch?v={video_id}")).await?;
+	let page = browser.text(&format!("https://www.youtube.com/watch?v={video_id}")).await?;
 	let mut song = song_in(&page)?;
 	let (version, path) =
 		page_script::player_in(&page).ok_or(WebError::Page("the page names no player script"))?;
@@ -122,7 +167,7 @@ pub(crate) async fn open(
 			break;
 		}
 		say("getting the player's script");
-		let Ok(script) = browser.page(&format!("https://www.youtube.com{path}")).await else {
+		let Ok(script) = browser.text(&format!("https://www.youtube.com{path}")).await else {
 			continue;
 		};
 		answer = page_script::rewrite(script.clone(), n.clone()).await;
@@ -513,32 +558,28 @@ async fn ask(
 	let mut attempt = 0;
 	loop {
 		attempt += 1;
-		let sent = browser
+		let request = browser
 			.client
 			.post(url.clone())
-			.timeout(ANSWER_TIME)
 			.header("User-Agent", browser.user_agent)
 			.header("Accept-Language", "en-US,en;q=0.9")
 			.header("Origin", "https://www.youtube.com")
 			.header("Referer", "https://www.youtube.com/")
-			.body(body.clone())
-			.send()
-			.await;
-		let error = match sent {
-			Ok(response) if response.status().is_client_error() => {
-				return Err(DownloadError::Forbidden { offset, status: response.status().as_u16() });
+			.body(body.clone());
+		let error = match browser.send(request).await {
+			Ok(reply) if reply.status.is_success() => return Ok(reply.body),
+			// Asking again helps only when the host itself is in trouble.
+			Ok(reply) if !reply.status.is_server_error() => {
+				return Err(DownloadError::Forbidden { offset, status: reply.status.as_u16() });
 			}
-			Ok(response) => match response.error_for_status() {
-				Ok(response) => match response.bytes().await {
-					Ok(body) => return Ok(body),
-					Err(error) => error,
-				},
-				Err(error) => error,
-			},
-			Err(error) => error,
+			Ok(reply) if attempt == ATTEMPTS => {
+				return Err(DownloadError::HostTrouble { offset, status: reply.status.as_u16() });
+			}
+			Ok(_) => None,
+			Err(error) => Some(error),
 		};
-		if attempt == ATTEMPTS {
-			return Err(DownloadError::ChunkFailed { offset, attempts: ATTEMPTS, source: error });
+		if attempt == ATTEMPTS && let Some(source) = error {
+			return Err(DownloadError::ChunkFailed { offset, attempts: ATTEMPTS, source });
 		}
 		tokio::time::sleep(Duration::from_millis(100 << attempt)).await;
 	}
@@ -635,7 +676,7 @@ mod tests {
 	fn a_page_opened_again_carries_on_where_the_audio_stopped() {
 		let song = song_in(&page("OK", false)).unwrap();
 		let client = reqwest::Client::new();
-		let browser = Browser { client: &client, user_agent: "", cookies: "" };
+		let browser = Browser { client: &client, quic: None, user_agent: "", cookies: "" };
 		let mut stream = Stream::new(browser, song.clone());
 		assert!(!stream.may_resume(), "nothing came, so the same page would not help");
 		let body = [piece(0, 251, 0, b"ini"), piece(1, 251, 1, b"one"), part(46, b"")].concat();

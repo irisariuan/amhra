@@ -7,6 +7,7 @@ mod account;
 mod guest;
 mod page_script;
 mod player_js;
+mod quic;
 mod web;
 mod wire;
 pub mod innertube;
@@ -19,6 +20,11 @@ use std::sync::atomic::AtomicBool;
 
 use download::{CachePaths, DownloadOptions};
 pub use innertube::Extractor;
+
+/// Never use QUIC, to compare it with HTTP/2.
+pub fn without_quic() {
+	web::WITHOUT_QUIC.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// Leave out the lines on stderr that say what is being done.
 pub fn quiet() {

@@ -9,6 +9,7 @@
 //!                            [--chunk-size BYTES] [--concurrency N]
 //!                            [--max-bytes BYTES] [--background]
 //!                            [--no-fallback] [--force] [--quiet]
+//!                            [--no-quic]
 //!
 //! With `--max-bytes`, a track larger than that is not downloaded: the result
 //! is `{"ok":false,"tooLarge":true,"bytes":N,"limit":N,"error":"..."}`.
@@ -30,7 +31,7 @@ fn usage() -> ! {
 	eprintln!(
 		"usage: amhra-fetch <url|video-id> [--cache-dir DIR] [--profiles FILE]\n\
 		 \x20                  [--chunk-size BYTES] [--concurrency N] [--max-bytes BYTES]\n\
-		 \x20                  [--background] [--no-fallback] [--force] [--quiet]"
+		 \x20                  [--background] [--no-fallback] [--force] [--quiet] [--no-quic]"
 	);
 	std::process::exit(2)
 }
@@ -76,6 +77,7 @@ fn parse_args() -> Args {
 			"--background" => background = true,
 			"--no-fallback" => allow_fallback = false,
 			"--force" => force = true,
+			"--no-quic" => amhra_fetch::without_quic(),
 			"--quiet" | "-q" => quiet = true,
 			"--help" | "-h" => usage(),
 			// A leading dash is valid in an eleven-character YouTube ID.

@@ -73,3 +73,21 @@ tried with plain requests. `rust/amhra-fetch/src/web.rs` is built on this.
 - On a machine that YouTube refuses, real Chrome got 60 s of two songs and no
   more, while others came whole. Why is not proven; the audio formats of a
   song that failed and one that worked are the same.
+
+## QUIC (2026-12-29)
+
+Measured by ariuan on a machine that YouTube refuses, each time as a new guest:
+
+| Client | Watch page over | Verdict |
+| --- | --- | --- |
+| Light version | HTTP/2 | `LOGIN_REQUIRED` |
+| Chrome | HTTP/3 | `OK` |
+| Chrome, QUIC turned off | HTTP/2 | `LOGIN_REQUIRED` |
+| Chrome | HTTP/3 | `OK` |
+| Chrome, QUIC turned off | HTTP/2 | `OK` |
+
+So HTTP/2 is not always refused, and five runs do not prove that HTTP/3 never
+is. QUIC may also leave by another address, such as IPv6. The light version now
+asks for the home page, the video's page and the audio over QUIC
+(`rust/amhra-fetch/src/quic.rs`), and over HTTP/2 when the network drops QUIC or
+a proxy is set. `amhra-fetch --no-quic` turns it off, to compare the two.
