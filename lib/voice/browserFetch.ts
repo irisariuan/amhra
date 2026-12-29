@@ -220,7 +220,12 @@ async function withTab<T>(work: (tab: Tab) => Promise<T>): Promise<T> {
 	clearTimeout(idle);
 	try {
 		const { tools } = await running();
-		const { targetId } = await tools.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+		// A window of its own: a tab opened over another hides it, and Chrome does
+		// not start a video in a hidden tab.
+		const { targetId } = await tools.send<{ targetId: string }>("Target.createTarget", {
+			url: "about:blank",
+			newWindow: true,
+		});
 		let sessionId = "";
 		try {
 			({ sessionId } = await tools.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true }));
