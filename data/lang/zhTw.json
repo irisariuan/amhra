@@ -95,6 +95,7 @@
 	"LYRICS_CAPTIONS": "YouTube 字幕：{language}",
 	"LYRICS_AUTO": "自動產生",
 	"LYRICS_PICK_SOURCE": "這首歌的其他歌詞",
+	"LYRICS_AUTOMATIC": "自動選擇",
 	"LYRICS_MORE_SOURCES": "更多…",
 	"LYRICS_SOURCE_FAILED": "無法載入這份歌詞，請試試其他來源",
 	"LYRICS_PAGE": "第 {page}/{total} 頁",

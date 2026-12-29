@@ -95,6 +95,7 @@
 	"LYRICS_CAPTIONS": "YouTube subtitles: {language}",
 	"LYRICS_AUTO": "automatic",
 	"LYRICS_PICK_SOURCE": "Other lyrics for this song",
+	"LYRICS_AUTOMATIC": "Choose automatically",
 	"LYRICS_MORE_SOURCES": "More…",
 	"LYRICS_SOURCE_FAILED": "These lyrics couldn't be loaded, try another source",
 	"LYRICS_PAGE": "Page {page}/{total}",

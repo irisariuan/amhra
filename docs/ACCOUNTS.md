@@ -168,7 +168,7 @@ Files from before are read as they are.
 
 ### Player & data (auth via Session or Anon)
 `/api/players`, `/api/joinable`, `/api/join`, `/api/song/get/:playerId`, `/api/song/edit`, `/api/live`, `/api/search`, `/api/getVideoDetail`,
-`/api/getPlaylistDetail`, `/api/suggestions/:playerId`, `/api/lyrics/:playerId`, `/api/playingGuildIds` (older dashboards), `/api/setting` (GET/POST).
+`/api/getPlaylistDetail`, `/api/suggestions/:playerId`, `/api/lyrics/:playerId`, `/api/lyrics/:playerId/source`, `/api/playingGuildIds` (older dashboards), `/api/setting` (GET/POST).
 
 `/api/setting` reads and writes the signed-in person's own settings in `data/userSetting.json`,
 under their linked Discord id: the same store `/transcript`, `/voicefeedback` and

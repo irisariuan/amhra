@@ -95,6 +95,7 @@
 	"LYRICS_CAPTIONS": "YouTube 字幕: {language}",
 	"LYRICS_AUTO": "自動生成",
 	"LYRICS_PICK_SOURCE": "この曲のほかの歌詞",
+	"LYRICS_AUTOMATIC": "自動で選ぶ",
 	"LYRICS_MORE_SOURCES": "さらに表示…",
 	"LYRICS_SOURCE_FAILED": "この歌詞を読み込めませんでした。ほかの提供元をお試しください",
 	"LYRICS_PAGE": "{page}/{total} ページ",

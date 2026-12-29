@@ -36,7 +36,8 @@ import {
 	lyricsDelayMs,
 	setLyricsDelayMs,
 } from "../lyrics";
-import { findQueryLyrics, findTrackLyrics, isSourceOf } from "../lyricsSources";
+import { findQueryLyrics, findTrackLyrics, isSourceOf, sourceOf } from "../lyricsSources";
+import { choiceOf, readChoice } from "../lyricsChoice";
 import { logger, recentLog } from "../log/logger";
 import { logCounts, searchLog } from "../log/search";
 import { readSetting, reloadSetting, writeJsonSync } from "../setting";
@@ -68,7 +69,7 @@ import { dashboardMember, registerModerationRoutes } from "./moderationRoutes";
 import { Language } from "../interaction";
 import { getAccountSetting } from "../db/accountSetting";
 import { applyPersonalPatch, fromAccountSetting, type PersonalPatch, personalReport } from "../personalSettings";
-import { replaceUserSetting, setUserSetting, userSetting } from "../userSetting";
+import { rememberLyrics, replaceUserSetting, setUserSetting, userSetting } from "../userSetting";
 import { pinnedLanguage } from "../voice/voiceSetting";
 import { languageText } from "../language";
 import { connectionAt, queueAt } from "../voice/core";
@@ -85,7 +86,7 @@ import { behindItsFiles, tryHotUpgrade } from "../hotUpgrade";
 import { cancelMaintenance, scheduleMaintenance } from "../maintenance";
 import { collectStatus } from "./status";
 import { registerJoinRoutes } from "./joinRoutes";
-import { checkPlayerMiddleware, hidesFrom, playersFor, requestedPlayer } from "./playerAccess";
+import { checkPlayerMiddleware, discordIdOf, hidesFrom, playersFor, requestedPlayer } from "./playerAccess";
 import { LogQuerySchema } from "./logQuery";
 import { nudgePlayer, playerData, playerDataFor, registerStream, servedEntry } from "./stream";
 import { registerPipelineRoutes } from "./pipelineRoutes";
@@ -824,6 +825,12 @@ export function initServer(client: CustomClient) {
 		},
 	);
 
+	/** Whose lyrics pick counts: the person's behind the account, when it is linked to one. */
+	const lyricsUser = async (res: Response) => {
+		const account = getRequestAccount(res);
+		return account ? discordIdOf(account) : null;
+	};
+
 	// Lyrics for a guild's current track. `link` says which track they belong
 	// to, so a dashboard polling across a song change can tell a stale answer
 	// from a fresh one. `?q=` replaces the automatic match with a search, for
@@ -831,15 +838,20 @@ export function initServer(client: CustomClient) {
 	// song's lyrics delay, which is echoed as `delayMs` for display. `sources`
 	// are all that have lyrics, `source` the one `content` is from, and
 	// `?source=` asks for another. `more` says that some have yet to answer.
+	// Without `?source=`, what they picked before comes first (`picked` says
+	// that there is such a pick), then subtitles in `?lang=`, a language code.
 	app.get("/api/lyrics/:playerId", auth(Permission.User), checkPlayerMiddleware(client), async (req, res) => {
 		const player = queueAt(client, keyOf(requestedPlayer(res)));
 		const track = player?.isPlaying ? player.nowPlaying : null;
 		const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
 		if (!track && !query) return res.json({ link: null, content: null });
 		const wanted = typeof req.query.source === "string" ? req.query.source : null;
+		const discordId = await lyricsUser(res);
+		const choice = discordId ? readChoice(userSetting(discordId).lyricsChoice) : null;
+		const prefs = { choice, language: typeof req.query.lang === "string" ? req.query.lang : null };
 		try {
 			const { sources, source, lyrics: content, more } = query
-				? await findQueryLyrics(query, track?.details.durationInSec, wanted)
+				? await findQueryLyrics(query, track?.details.durationInSec, wanted, prefs)
 				: await findTrackLyrics(
 						{
 							url: track!.url,
@@ -848,6 +860,8 @@ export function initServer(client: CustomClient) {
 							durationInSec: track!.details.durationInSec,
 						},
 						wanted,
+						false,
+						prefs,
 					);
 			// A search is still timed against the playing video
 			const delayMs = lyricsDelayMs(track?.url, undefined, source ?? undefined);
@@ -858,11 +872,39 @@ export function initServer(client: CustomClient) {
 				sources,
 				source,
 				more: more ?? false,
+				picked: choice !== null,
 			});
 		} catch {
 			return res.sendStatus(502);
 		}
 	});
+
+	// Remembers where someone picked their lyrics from, for every song after
+	// this one; null forgets it. `link` is the playing track, whose subtitles
+	// the pick may be. `saved` is false for an account of no known person.
+	app.post(
+		"/api/lyrics/:playerId/source",
+		jsonParser,
+		auth(Permission.User),
+		checkPlayerMiddleware(client),
+		basicCheckBuilder(["source"]),
+		async (req, res) => {
+			const { link, source } = req.body;
+			if (source !== null && typeof source !== "string") return res.sendStatus(400);
+			const discordId = await lyricsUser(res);
+			if (!discordId) return res.json({ saved: false });
+			if (source === null) {
+				rememberLyrics(discordId, null);
+				return res.json({ saved: true });
+			}
+			const player = queueAt(client, keyOf(requestedPlayer(res)));
+			const track = player?.isPlaying ? player.nowPlaying : null;
+			const picked = await sourceOf(track && track.url === link ? track.url : null, source);
+			if (!picked) return res.sendStatus(409);
+			rememberLyrics(discordId, choiceOf(picked));
+			return res.json({ saved: true });
+		},
+	);
 
 	// Sets the playing song's lyrics delay for everyone who plays it, for the
 	// lyrics of one `source` (LRCLIB's when left out); a null
