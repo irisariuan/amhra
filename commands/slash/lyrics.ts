@@ -354,6 +354,8 @@ export default {
 
 		/** Which pick is the latest, so a slow answer to an earlier one is dropped */
 		let picks = 0;
+		/** Whose picks "automatic" takes back; anyone else's stay as they saved them */
+		const pickers = new Set([interaction.user.id]);
 		const pickSource = async (id: string, userId: string) => {
 			if (id === MORE) {
 				state.menuPage++;
@@ -364,15 +366,17 @@ export default {
 			let failed = false;
 			if (automatic) {
 				prefs.choice = null;
-				rememberLyrics(userId, null);
+				if (pickers.has(userId)) rememberLyrics(userId, null);
 			}
 			try {
 				const now = await lookup(automatic ? undefined : id);
 				if (pick !== picks || state.ended) return;
-				if ((automatic || now.source === id) && now.lyrics) {
+				// Left to itself, the answer may be that the song has no words
+				if (automatic ? now.lyrics || !now.source : now.source === id && now.lyrics) {
 					const source = now.sources.find((source) => source.id === id);
 					if (source) {
 						prefs.choice = choiceOf(source);
+						pickers.add(userId);
 						// Anyone may use the menu, and the pick is theirs. Nothing is
 						// kept about someone who has not agreed to it
 						if (isAmhraUser(userId)) rememberLyrics(userId, prefs.choice);
@@ -396,8 +400,12 @@ export default {
 		if (found.more) {
 			lookup(undefined, true)
 				.then((now) => {
-					if (state.ended || now.sources.length <= found.sources.length) return;
-					if (touched || !now.lyrics || songChanged()) found = { ...found, sources: now.sources };
+					if (state.ended) return;
+					const added = now.sources.length > found.sources.length;
+					if (touched || !now.lyrics || songChanged()) {
+						if (!added) return;
+						found = { ...found, sources: now.sources };
+					} else if (!added && now.source === found.source) return;
 					else {
 						found = now;
 						shown = view(now);

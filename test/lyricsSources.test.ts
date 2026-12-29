@@ -54,10 +54,12 @@ interface Answers {
 	timesDown?: boolean;
 	/** Subtitles are listed but cannot be read */
 	textDown?: boolean;
+	/** How long the subtitles' words take */
+	textMs?: number;
 }
 
 /** Stands in for LRCLIB (null: down) and YouTube (`captions` null: refused). `lyrics` are the pages that have words. */
-function answer({ lrclib = [], lyrics = [], captions = [], songLength = "3:20", playerMs = 0, timesDown = false, textDown = false }: Answers) {
+function answer({ lrclib = [], lyrics = [], captions = [], songLength = "3:20", playerMs = 0, timesDown = false, textDown = false, textMs = 0 }: Answers) {
 	const asked: string[] = [];
 	globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 		const url = new URL(input);
@@ -81,6 +83,7 @@ function answer({ lrclib = [], lyrics = [], captions = [], songLength = "3:20", 
 			return Response.json(captions
 				? { playabilityStatus: { status: "OK" }, captions: { playerCaptionsTracklistRenderer: { captionTracks: captions } } }
 				: { playabilityStatus: { status: "LOGIN_REQUIRED" } });
+		await new Promise((resolve) => setTimeout(resolve, textMs));
 		if (textDown) return new Response("", { status: 429 });
 		return Response.json({ events: [{ tStartMs: 500, dDurationMs: 900, segs: [{ utf8: url.searchParams.get("lang") }] }] });
 	}) as unknown as typeof fetch;
@@ -293,6 +296,33 @@ describe("whose lyrics come first for someone", () => {
 		answer({ ...all, textDown: true });
 		expect(await first({ language: "zh-TW" })).toBe("youtube-music");
 		await expect(findTrackLyrics(track, "captions:.zh-TW")).rejects.toThrow();
+	});
+
+	test("which is remembered, but picking them by name tries again", async () => {
+		const asked = answer({ ...all, textDown: true });
+		await first({ language: "zh-TW" });
+		await first({ language: "zh-TW" });
+		expect(asked.filter((what) => what.startsWith("timedtext"))).toHaveLength(1);
+		answer(all);
+		expect((await findTrackLyrics(track, "captions:.zh-TW")).lyrics?.plain).toBe(".zh-TW");
+	});
+
+	test("words that are here do not wait for slow subtitles, which come when asked again", async () => {
+		answer({ ...all, textMs: 2500 });
+		const start = performance.now();
+		const early = await findTrackLyrics(track, null, false, { language: "zh-TW" });
+		expect(performance.now() - start).toBeLessThan(2300);
+		expect(early).toMatchObject({ source: "youtube-music", more: true });
+		const late = await findTrackLyrics(track, null, true, { language: "zh-TW" });
+		expect(late.source).toBe("captions:.zh-TW");
+		expect(late.more).toBeUndefined();
+	});
+
+	test("an instrumental stays one, whatever a machine heard and they picked before", async () => {
+		answer({ lrclib: [{ ...LRCLIB_SONG, plainLyrics: null, instrumental: true }], captions: [caption("a.en", "en", "asr")] });
+		const found = await findTrackLyrics(track, null, false, { choice: { kind: "captions", language: "en", auto: true } });
+		expect(found).toMatchObject({ source: null, lyrics: { instrumental: true } });
+		expect(found.sources).toHaveLength(1);
 	});
 
 	test("picked subtitles are waited for longer", async () => {

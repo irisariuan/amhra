@@ -60,6 +60,8 @@ const CAPTIONS_TTL = 4 * 60 * 60 * 1000;
 const OTHERS_WAIT_MS = 1500;
 /** And when subtitles were picked before, so that others do not show first only to change */
 const PICKED_WAIT_MS = 4000;
+/** How long subtitles that could not be read are not tried again, unless they are asked for by name */
+const UNREAD_TTL = 5 * 60 * 1000;
 const INCOMPLETE_TTL = 5 * 60 * 1000;
 
 const musicTtl = (lyrics: Lyrics) => (lyrics.incomplete ? INCOMPLETE_TTL : FOUND_TTL);
@@ -167,19 +169,20 @@ export async function findTrackLyrics(
 		await Promise.race([everything, new Promise((resolve) => (timer = setTimeout(resolve, wait)))]);
 		clearTimeout(timer);
 	} else await everything;
-	return chooseLyrics(track, videoId, wanted, prefs, lrclib, music, captions);
+	return chooseLyrics(track, videoId, wanted, patient, prefs, lrclib, music, captions);
 }
 
 async function chooseLyrics(
 	track: LyricsTrack,
 	videoId: string | undefined,
 	wanted: string | null | undefined,
+	patient: boolean,
 	prefs: LyricsPrefs,
 	lrclib: PromiseSettledResult<Lyrics | null> | undefined,
 	music: PromiseSettledResult<Lyrics | null> | undefined,
 	captions: PromiseSettledResult<CaptionTrack[]> | undefined,
 ): Promise<FoundLyrics> {
-	const more = !lrclib || !music || !captions;
+	let more = !lrclib || !music || !captions;
 	const tracks = captions?.status === "fulfilled" ? orderCaptions(captions.value) : [];
 	const { found, sources } = gather([[LRCLIB, lrclib], [MUSIC, music]], tracks);
 	// LRCLIB knows it has no words; what a machine heard in it is still there to choose
@@ -190,15 +193,35 @@ async function chooseLyrics(
 			? getLyrics(`${source}:${videoId}`, () => captionLyrics(chosen, track))
 			: (found.get(source) ?? null);
 	};
+	/**
+	 * For what nobody asked for by name: words that are here already do not wait
+	 * long for it, and it is not tried again for a while after it failed.
+	 */
+	const glance = async (source: string): Promise<Lyrics | null> => {
+		if (found.has(source)) return read(source);
+		const reading = getLyrics<{ lyrics: Lyrics | null }>(
+			`glance:${source}:${videoId}`,
+			() => read(source).then((lyrics) => ({ lyrics }), () => ({ lyrics: null })),
+			({ lyrics }) => (lyrics ? FOUND_TTL : UNREAD_TTL),
+		);
+		if (patient || !found.size) return (await reading)?.lyrics ?? null;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<"late">((resolve) => (timer = setTimeout(resolve, OTHERS_WAIT_MS, "late")));
+		const first = await Promise.race([reading, late]);
+		clearTimeout(timer);
+		if (first !== "late") return first?.lyrics ?? null;
+		more = true;
+		return null;
+	};
 	const answer = (source: string, lyrics: Lyrics | null) => ({ sources, source, lyrics, ...(more && { more }) });
 
 	const asked = sources.find((source) => source.id === wanted)?.id;
 	if (asked) return answer(asked, await read(asked));
 	const usual = wordless ? null : defaultSource(sources);
-	for (const source of preferredSources(sources, prefs)) {
+	for (const source of wordless ? [] : preferredSources(sources, prefs)) {
 		if (source === usual) break;
-		// Nobody asked for these by name, so one YouTube won't give is passed over
-		const lyrics = await read(source).catch(() => null);
+		// One YouTube won't give is passed over
+		const lyrics = await glance(source);
 		if (lyrics) return answer(source, lyrics);
 	}
 	return usual ? answer(usual, await read(usual)) : { ...nothing(lrclib), sources };
