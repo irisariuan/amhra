@@ -15,16 +15,26 @@ export interface MovingCover {
 	tall?: string;
 }
 
+/** What there is to show of an album, the standard edition's first. Those that look the same are in here once. */
+export interface AlbumCovers {
+	moving: MovingCover[];
+	/** The normal covers: paths of pictures on is1-ssl.mzstatic.com, to which a size is added. */
+	still: string[];
+}
+
 export interface FoundAlbum {
 	id: string;
 	name: string;
 	artists: string[];
 }
 
-/** Most albums whose page is looked at: the standard edition may have no moving cover where another has. */
-const MAX_ALBUMS = 3;
+/** Most albums whose page is looked at. Many are there twice, with and without explicit words. */
+const MAX_ALBUMS = 6;
 /** What the brackets after an album's name may say for it to have the same cover. */
 const EDITION = /deluxe|edition|expanded|version|remaster|bonus|complete|anniversary|explicit|feat/i;
+const PICTURE = /^https:\/\/is\d-ssl\.mzstatic\.com(\/image\/thumb\/[\w/.-]+)\/\{w\}x\{h\}bb\.\{f\}$/;
+/** How far apart two covers' colours (0 to 255) may be for them to be the same picture. */
+const SAME_COLOUR = 24;
 const VIDEO = /^https:\/\/mvod\.itunes\.apple\.com(\/itunes-assets\/[\w/.-]+\.m3u8)$/;
 
 interface Links {
@@ -35,6 +45,7 @@ interface Section {
 		contentDescriptor?: { kind?: unknown; identifiers?: { storeAdamID?: unknown } };
 		titleLinks?: Links[];
 		subtitleLinks?: Links[];
+		artwork?: unknown;
 		videoArtwork?: unknown;
 		tallVideoArtwork?: unknown;
 	}[];
@@ -88,17 +99,62 @@ export function pickAlbums(albums: FoundAlbum[], info: SongInfo): FoundAlbum[] {
 		.slice(0, MAX_ALBUMS);
 }
 
+/** A picture as Apple describes it: with the colours it goes with, which tell pictures apart without fetching them. */
+interface Artwork {
+	url?: unknown;
+	bgColor?: unknown;
+	textColor1?: unknown;
+}
+interface VideoArtwork {
+	dictionary?: Record<string, { video?: unknown; previewFrame?: Artwork }>;
+}
+
 function videoPath(artwork: unknown, name: string): string | undefined {
-	const video = (artwork as { dictionary?: Record<string, { video?: unknown }> } | null)?.dictionary?.[name]?.video;
+	const video = (artwork as VideoArtwork | null)?.dictionary?.[name]?.video;
 	return typeof video === "string" ? VIDEO.exec(video)?.[1] : undefined;
 }
 
-/** The moving cover on an album's page, or null when it has none. */
-export function readMovingCover(html: string): MovingCover | null {
+/** Its colours as numbers from 0 to 255; empty when Apple does not say them. */
+function coloursOf(picture: Artwork | undefined): number[] {
+	const colours = [picture?.bgColor, picture?.textColor1];
+	if (!colours.every((colour) => typeof colour === "string" && /^[0-9a-f]{6}$/i.test(colour))) return [];
+	return (colours as string[]).flatMap((colour) => [0, 2, 4].map((at) => Number.parseInt(colour.slice(at, at + 2), 16)));
+}
+
+const alike = (a: number[], b: number[]) => a.length > 0 && a.length === b.length && a.every((value, i) => Math.abs(value - b[i]!) <= SAME_COLOUR);
+
+/** What an album's page shows of it. */
+export interface ShownAlbum {
+	moving: MovingCover | null;
+	movingColours: number[];
+	still: string | null;
+	stillColours: number[];
+}
+
+export function readAlbum(html: string): ShownAlbum {
 	// The album itself is the first thing on its page; further down are others
 	const header = sectionsOf(html)[0]?.items?.[0];
 	if (!header) throw new Error("Apple Music's album page has an unknown shape");
 	const square = videoPath(header.videoArtwork, "motionDetailSquare");
 	const tall = videoPath(header.tallVideoArtwork, "motionDetailTall");
-	return square || tall ? { ...(square ? { square } : {}), ...(tall ? { tall } : {}) } : null;
+	const picture = (header.artwork as { dictionary?: Artwork } | null | undefined)?.dictionary;
+	return {
+		moving: square || tall ? { ...(square ? { square } : {}), ...(tall ? { tall } : {}) } : null,
+		movingColours: coloursOf((header.videoArtwork as VideoArtwork | null | undefined)?.dictionary?.motionDetailSquare?.previewFrame),
+		still: typeof picture?.url === "string" ? (PICTURE.exec(picture.url)?.[1] ?? null) : null,
+		stillColours: coloursOf(picture),
+	};
+}
+
+/** The covers of an album's editions, each that looks different once. */
+export function coversOf(albums: ShownAlbum[]): AlbumCovers {
+	const unlike = (all: ShownAlbum[], key: "moving" | "still", colours: "movingColours" | "stillColours") =>
+		all.filter((album, i) => {
+			const own = JSON.stringify(album[key]);
+			return album[key] && !all.slice(0, i).some((other) => JSON.stringify(other[key]) === own || (other[key] && alike(other[colours], album[colours])));
+		});
+	return {
+		moving: unlike(albums, "moving", "movingColours").map((album) => album.moving!),
+		still: unlike(albums, "still", "stillColours").map((album) => album.still!),
+	};
 }

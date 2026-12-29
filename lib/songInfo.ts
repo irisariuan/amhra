@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { logger } from "./log/logger";
-import { findMovingCover, movingCoversOn } from "./movingCover";
-import type { MovingCover } from "./movingCoverPlan";
+import { findAlbumCovers, movingCoversOn } from "./movingCover";
+import type { AlbumCovers, MovingCover } from "./movingCoverPlan";
 import { type Refusal, ScheduledFetcher, type ScheduledFetch } from "./scheduledFetch";
 import {
 	type NewRelease,
@@ -94,8 +94,8 @@ interface Store {
 	releases: Map<string, Kept<NewRelease[]>>;
 	/** Whether an album has a cover, by release group id. */
 	covers: Map<string, Kept<boolean>>;
-	/** Its moving cover on Apple Music, or null, by release group id. */
-	moving: Map<string, Kept<MovingCover | null>>;
+	/** Its covers on Apple Music, or null, by release group id. */
+	editions: Map<string, Kept<AlbumCovers | null>>;
 }
 
 let file = `${process.cwd()}/data/songInfo.json`;
@@ -116,7 +116,7 @@ function load(): Store {
 		log.warn("Saved song info unreadable, starting empty", { error });
 	}
 	const map = (name: string) => new Map(Object.entries(saved[name] ?? {}));
-	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers"), moving: map("moving") };
+	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers"), editions: map("editions") };
 	return store;
 }
 
@@ -226,18 +226,18 @@ const APPLE_BACKOFF_MS = 60_000;
 let appleQuietUntil = 0;
 const findingCovers = new Set<string>();
 
-/** Look for the moving cover of a song's album, unless that was done before. Not in MusicBrainz's line: it is another service. */
-async function learnMovingCover(info: SongInfo) {
+/** Look for the covers of a song's album on Apple Music, unless that was done before. Not in MusicBrainz's line: it is another service. */
+async function learnEditions(info: SongInfo) {
 	const { albumId } = info;
 	if (!albumId || info.altered || !enabled() || !movingCoversOn() || Date.now() < appleQuietUntil) return;
-	const kept = load().moving.get(albumId);
-	if (fresh(kept, kept?.value ? FOUND_TTL : MISSING_TTL) || findingCovers.has(albumId)) return;
+	const kept = load().editions.get(albumId);
+	if (fresh(kept, kept?.value?.moving.length ? FOUND_TTL : MISSING_TTL) || findingCovers.has(albumId)) return;
 	findingCovers.add(albumId);
 	try {
-		keep(load().moving, albumId, await findMovingCover(info), MAX_SONGS);
+		keep(load().editions, albumId, await findAlbumCovers(info), MAX_SONGS);
 	} catch (error) {
 		appleQuietUntil = Date.now() + APPLE_BACKOFF_MS;
-		log.warn("Could not look for a moving cover on Apple Music", { error });
+		log.warn("Could not look for album covers on Apple Music", { error });
 	} finally {
 		findingCovers.delete(albumId);
 	}
@@ -249,7 +249,7 @@ export async function learnPlaying(song: SongQuery, urgent = true) {
 	const info = knownSong(song.id);
 	if (!info) return;
 	learnMore(info, true);
-	await learnMovingCover(info);
+	await learnEditions(info);
 }
 
 /** The names {@link namesFor} gives, if they are known already; undefined when the song was never looked up. */
@@ -295,6 +295,10 @@ export interface ShownSongInfo {
 	coverId: string | null;
 	/** Its album's moving cover, when there is one. */
 	movingCover: MovingCover | null;
+	/** Those of its other editions that look different. */
+	otherMovingCovers: MovingCover[];
+	/** Its other editions' normal covers: paths of pictures on Apple's is1-ssl.mzstatic.com, without their size. */
+	otherCovers: string[];
 	/** Its page on MusicBrainz. */
 	url: string;
 }
@@ -307,6 +311,7 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 	const id = url && getYouTubeVideoId(url);
 	const info = id ? knownSong(id) : null;
 	if (!info || info.altered) return null;
+	const editions = movingCoversOn() && info.albumId ? load().editions.get(info.albumId)?.value : null;
 	return {
 		title: info.title,
 		artist: info.artist,
@@ -314,7 +319,10 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 		year: info.year ?? null,
 		genres: knownGenres(info.artistId).slice(0, 3),
 		coverId: info.albumId && load().covers.get(info.albumId)?.value ? info.albumId : null,
-		movingCover: (movingCoversOn() && info.albumId && load().moving.get(info.albumId)?.value) || null,
+		movingCover: editions?.moving[0] ?? null,
+		otherMovingCovers: editions?.moving.slice(1) ?? [],
+		// The first is the standard edition's, which the Cover Art Archive has too
+		otherCovers: editions?.still.slice(1) ?? [],
 		url: `https://musicbrainz.org/recording/${info.recording}`,
 	};
 }

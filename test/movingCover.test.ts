@@ -2,8 +2,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findMovingCover } from "../lib/movingCover";
-import { pickAlbums, readAlbums, readMovingCover } from "../lib/movingCoverPlan";
+import { findAlbumCovers } from "../lib/movingCover";
+import { coversOf, pickAlbums, readAlbum, readAlbums } from "../lib/movingCoverPlan";
 import { learnPlaying, shownSongInfo, useSongInfoFile } from "../lib/songInfo";
 import type { SongInfo } from "../lib/songInfoPlan";
 import { songLevels } from "../lib/voice/songLevels";
@@ -47,10 +47,34 @@ describe("which album", () => {
 });
 
 test("only videos from Apple's own address are taken", () => {
-	expect(readMovingCover(albumPage())).toEqual({ square: path("P1"), tall: path("P2") });
-	expect(readMovingCover(albumPage("evil.example"))).toBeNull();
-	expect(readMovingCover(page([{ items: [{}] }]))).toBeNull();
-	expect(() => readMovingCover("<html></html>")).toThrow();
+	expect(readAlbum(albumPage()).moving).toEqual({ square: path("P1"), tall: path("P2") });
+	expect(readAlbum(albumPage("evil.example")).moving).toBeNull();
+	expect(readAlbum(page([{ items: [{}] }]))).toMatchObject({ moving: null, still: null });
+	expect(() => readAlbum("<html></html>")).toThrow();
+	const picture = (host: string) => readAlbum(page([{ items: [{ artwork: { dictionary: { url: `https://${host}/image/thumb/Music/v4/ab/a.rgb.jpg/{w}x{h}bb.{f}` } } }] }])).still;
+	expect(picture("is1-ssl.mzstatic.com")).toBe("/image/thumb/Music/v4/ab/a.rgb.jpg");
+	expect(picture("evil.example")).toBeNull();
+});
+
+test("covers that look the same are given once, the standard edition's first", () => {
+	/** With colours as Apple gives them for editions of real albums */
+	const edition = (name: string, video: string | null, bgColor: string, textColor1: string) =>
+		readAlbum(page([{ items: [{
+			artwork: { dictionary: { url: `https://is1-ssl.mzstatic.com/image/thumb/${name}.jpg/{w}x{h}bb.{f}`, bgColor, textColor1 } },
+			videoArtwork: video && { dictionary: { motionDetailSquare: { video: `https://mvod.itunes.apple.com${path(video)}`, previewFrame: { bgColor, textColor1 } } } },
+		}] }]));
+	const covers = coversOf([
+		edition("standard", "A", "25170c", "ffffff"),
+		edition("clean", "B", "1a120c", "ffffff"),
+		edition("deluxe", "C", "69b2c4", "0d0705"),
+		edition("live", null, "20170e", "e6c08e"),
+		edition("again", "C", "ffffff", "000000"),
+	]);
+	expect(covers.moving).toEqual([{ square: path("A") }, { square: path("C") }]);
+	expect(covers.still).toEqual(["standard", "deluxe", "live", "again"].map((name) => `/image/thumb/${name}.jpg`));
+	// Without colours only the same picture is the same
+	const plain = (name: string) => ({ moving: { square: name }, movingColours: [], still: name, stillColours: [] });
+	expect(coversOf([plain("a"), plain("b"), plain("a")]).still).toEqual(["a", "b"]);
 });
 
 describe("asking Apple", () => {
@@ -87,7 +111,7 @@ describe("asking Apple", () => {
 		answer(({ pathname }) =>
 			new Response(pathname === "/jp/search" ? page([{ items: [album("7", "After Hours", "The Weeknd")] }]) : pathname === "/jp/album/7" ? albumPage() : page([])),
 		);
-		expect(await findMovingCover(info)).toEqual({ square: path("P1"), tall: path("P2") });
+		expect(await findAlbumCovers(info)).toEqual({ moving: [{ square: path("P1"), tall: path("P2") }], still: [] });
 		expect(asked).toHaveLength(3);
 		expect(new URL(asked[0]!).searchParams.get("term")).toBe("The Weeknd After Hours");
 	});

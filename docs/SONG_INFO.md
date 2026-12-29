@@ -48,7 +48,9 @@ For some albums Apple Music has a cover that moves, a silent video of about 20 s
 have the address, without a key: the bot searches by artist and album, takes only an album of the same
 name by the same artist, and keeps the answer like a cover. The dashboard fetches the video through its own server
 and fills the player with it. This reads a web page, not an official interface, so it can stop working
-when Apple changes the page; songs then have their normal cover. `MOVING_COVERS=0` in `.env` turns it off.
+when Apple changes the page; songs then have their normal cover. Up to six editions
+of the album are looked at, for `otherMovingCovers` and `otherCovers`: those that look different, told by the
+colours Apple gives with each. On the dashboard a click on the cover goes to the next one. `MOVING_COVERS=0` in `.env` turns it off.
 
 While someone has the player open, the song after the playing one is looked up too (`nextSongInfo` in the
 player's data), so that the dashboard has its covers ready when it starts.
