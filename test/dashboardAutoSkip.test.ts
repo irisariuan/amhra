@@ -46,3 +46,21 @@ describe("the autoSkip edit", () => {
 		expect(SongEditRequestSchema.safeParse({ action: "autoSkip", guildId: "open", detail: {} }).success).toBe(false);
 	});
 });
+
+describe("the non-music parts", () => {
+	test("are listed for the song that plays, in seconds", () => {
+		const { player } = playerIn("parts");
+		expect(player.getData().nonMusic).toEqual([]);
+		player.nowPlaying = {
+			url: "https://www.youtube.com/watch?v=parts",
+			title: "Parts",
+			channel: { name: "", url: "" },
+			details: { title: "Parts", durationInSec: 200, thumbnails: [] },
+			segments: [{ segment: [0, 12.5] }, { segment: [190, 200] }],
+		} as never;
+		player.isPlaying = true;
+		expect(player.getData().nonMusic).toEqual([[0, 12.5], [190, 200]]);
+		player.nowPlaying = { ...player.nowPlaying, segments: null } as never;
+		expect(player.getData().nonMusic).toEqual([]);
+	});
+});

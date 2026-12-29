@@ -156,7 +156,10 @@ export interface SongDataPacket {
 	autoSuggest: boolean;
 	/** Whether non-music parts are skipped by themselves. */
 	autoSkip: boolean;
+	/** Where the non-music part playing now ends, in seconds into the song. */
 	skipToTimestamp: number | null;
+	/** The playing song's non-music parts, each from and to in seconds. */
+	nonMusic: [number, number][];
 	/**
 	 * Whether songs can be mixed in over the queue. Like fades, only the
 	 * sidecar can do it, so a dashboard should hide the controls otherwise.
@@ -1369,6 +1372,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			autoSuggest: this.customSetting.autoSuggest ?? false,
 			autoSkip: this.customSetting.autoSkipSegment ?? false,
 			skipToTimestamp: this.currentSegment()?.segment[1] ?? null,
+			nonMusic: this.heardNow?.segments?.map(({ segment }) => segment) ?? [],
 			canMix: this.native,
 			mix: this.mixData(),
 			gapMs: this.gapMs,
