@@ -25,3 +25,23 @@ The native client keeps watch and player requests in the same session.
 It uses ranged GET requests for direct Opus URLs and sends only the YouTube
 origin as a referrer to Google Video. The browser's media POST uses a different
 request format. The downloader does not replay its payload.
+
+## Who is asked to sign in (2026-12-28)
+
+Measured from a cloud machine, whose address changes between requests, on
+`jNQXAC9IVRw`. Every row is a brand-new guest asking for the watch page.
+
+| Visitor | Let through |
+| --- | ---: |
+| First request ever, straight to the video | 4 of 21 |
+| Asks again without the cookies it was given | 2 of 7 |
+| Asks again with the cookies it was given | 13 of 14 |
+| Opened the home page first, kept its cookies | 18 of 19 |
+
+The refusal is already in the first HTML answer, before any script runs. The
+user agent made no clear difference: `curl/8.5.0` did as well as Chrome, and a
+headless Chrome that says so passed 7 of 8 times after the home page. The
+clients amhra-fetch asks as (visionos and ios) also passed, 23 of 24 times,
+once they had the home page's cookies. So this explains refusals of new
+guests here, and does not prove what a server that is refused with those
+cookies is refused for.

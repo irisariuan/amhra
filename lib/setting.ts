@@ -88,6 +88,13 @@ export interface Setting {
 	USE_NATIVE_FETCH?: boolean;
 	/** Override the amhra-fetch binary path; defaults to the cargo build output */
 	NATIVE_FETCH_BIN?: string;
+	/**
+	 * When the Rust fetcher is refused, play the song in a signed-out browser
+	 * and keep the audio its player loads (lib/voice/browserFetch.ts).
+	 */
+	USE_BROWSER_FETCH?: boolean;
+	/** Chrome or Chromium for USE_BROWSER_FETCH; found by itself when unset */
+	BROWSER_BIN?: string;
 	/** Play through the Rust voice sidecar instead of @discordjs/voice */
 	USE_RUST_VOICE?: boolean;
 	/**
