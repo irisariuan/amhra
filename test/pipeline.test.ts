@@ -13,6 +13,7 @@ import {
 	CHECK_STUCK_MS,
 	botDeploy,
 	buildNumber,
+	dashboardDeploy,
 	latestBuild,
 	releasesBehind,
 	toReleases,
@@ -161,6 +162,28 @@ describe("the bot's deploy", () => {
 		const state = { checkRequested: at };
 		expect(botDeploy({ ...base, now: t + 1000, state, runningSha: null }).checkRequested?.stuck).toBe(false);
 		expect(botDeploy({ ...base, now: t + CHECK_STUCK_MS + 1, state, runningSha: null }).checkRequested?.stuck).toBe(true);
+	});
+
+	describe("a failed release", () => {
+		const failed = { sha: sha("b"), failedAt: "2026-12-22T10:00:00.000Z", step: "apply" };
+		const shown = (appliedAt?: string) => {
+			const part = { failed, ...(appliedAt ? { applied: { sha: sha("c"), appliedAt } } : {}) };
+			return [
+				botDeploy({ ...base, now: 0, state: part, runningSha: null }).failed,
+				dashboardDeploy({ state: { dashboard: part }, managed: true, releases: [] }).failed,
+			];
+		};
+
+		test("shows while nothing was applied after it", () => {
+			expect(shown()).toEqual([failed, failed]);
+			expect(shown("2026-12-21T10:00:00.000Z")).toEqual([failed, failed]);
+			// A rollback can write both in the same millisecond.
+			expect(shown(failed.failedAt)).toEqual([failed, failed]);
+		});
+
+		test("goes once a later release is applied", () => {
+			expect(shown("2026-12-23T10:00:00.000Z")).toEqual([null, null]);
+		});
 	});
 
 	test("carries what runs and what waits", () => {

@@ -70,6 +70,14 @@ describe("upgrade", () => {
 		).toBe(false);
 		expect(summariseStatus(input()).upgrade.automatic).toBe(false);
 	});
+
+	test("a failed release is shown until a later one is applied", () => {
+		const failed = { sha: "bad", failedAt: "2026-12-12T07:00:00Z", step: "apply" };
+		const after = (appliedAt: string) =>
+			summariseStatus(input({ deploy: { failed, applied: { sha: "abc", appliedAt } } })).upgrade.failed;
+		expect(after("2026-12-12T06:00:00Z")).toEqual(failed);
+		expect(after("2026-12-12T07:30:00Z")).toBeNull();
+	});
 });
 
 describe("maintenance", () => {

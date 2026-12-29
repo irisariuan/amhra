@@ -18,6 +18,7 @@ import {
 	readDeployState,
 	requestApply,
 	requestRestart,
+	standingFailure,
 	updateDeployState,
 	writeDeployState,
 } from "../lib/deploy";
@@ -352,6 +353,8 @@ describe("swapping a release in and out", () => {
 			applied: { sha: first },
 			failed: { sha: second, step: "startup" },
 		});
+		// Going back is not a later release: the failure still shows.
+		expect(standingFailure(readDeployState())?.sha).toBe(second);
 		expect(decideStage(readDeployState(), manifest({ sha: second }))).toEqual({ stage: false, reason: "failed" });
 		expect(readDeployHistory().map((e) => e.kind)).toEqual(["rolled-back", "applied"]);
 	});

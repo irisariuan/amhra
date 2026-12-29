@@ -1,4 +1,4 @@
-import { type DeployState, handPulled } from "./deploy";
+import { type DeployState, handPulled, standingFailure } from "./deploy";
 import type { DeployEvent } from "./deployHistory";
 
 /**
@@ -149,7 +149,7 @@ export function botDeploy(input: {
 		behind: releasesBehind(runningSha, releases),
 		pending: state?.pending ?? null,
 		staging: state?.staging ?? null,
-		failed: state?.failed ?? null,
+		failed: standingFailure(state),
 		nativeStaged: state?.nativeStaged ? { sha: state.nativeStaged.sha } : null,
 		lastCheck: state?.lastCheck ?? null,
 		checkRequested: Number.isNaN(requested)
@@ -183,7 +183,7 @@ export function dashboardDeploy(input: {
 		latest: latestBuild(input.releases),
 		behind: releasesBehind(sha, input.releases),
 		staging: d?.staging ?? null,
-		failed: d?.failed ?? null,
+		failed: standingFailure(d),
 		lastCheck: d?.lastCheck ?? null,
 	};
 }
