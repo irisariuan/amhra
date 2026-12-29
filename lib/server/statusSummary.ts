@@ -1,4 +1,4 @@
-import type { DeployState } from "../deploy";
+import { type DeployState, standingFailure } from "../deploy";
 import type { RepeatingWindow } from "../maintenancePlan";
 import type { HoldReason } from "../upgradePlan";
 
@@ -72,7 +72,7 @@ export function summariseStatus(input: StatusInput) {
 			/** Whether applying `pending` now would cut nobody off. */
 			withoutRestart: Boolean(pending) && input.withoutRestart,
 			staging: deploy?.staging ?? null,
-			failed: deploy?.failed ?? null,
+			failed: standingFailure(deploy),
 			nativeStaged: deploy?.nativeStaged ?? null,
 			serversOnOldVoiceBuild: servers.filter((s) => s.onOldVoiceBuild).length,
 		},

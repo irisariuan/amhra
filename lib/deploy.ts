@@ -210,6 +210,22 @@ export interface LastCheck {
 	error?: string;
 }
 
+/**
+ * The failure still worth showing: one that nothing was applied after. The
+ * record itself stays in the state, so that the release is not tried again,
+ * but once a later release is in, it says nothing about the version running.
+ * A rollback writes `applied` and `failed` together, `applied` first, so its
+ * failure still shows. Works for the bot's state and for the dashboard's.
+ */
+export function standingFailure(
+	state: Pick<DeployState, "applied" | "failed"> | null | undefined,
+): { sha: string; failedAt: string; step: string } | null {
+	const failed = state?.failed;
+	if (!failed) return null;
+	const appliedAt = Date.parse(state?.applied?.appliedAt ?? "");
+	return appliedAt > Date.parse(failed.failedAt) ? null : failed;
+}
+
 export function statePath(): string {
 	return (
 		process.env.AMHRA_DEPLOY_STATE ?? join(homedir(), ".amhra", "state.json")
