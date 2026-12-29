@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cleanChannel, loosely, normalize, stripFeat, stripNoise, type LyricLine, type Lyrics } from "./lyrics";
+import type { LyricLine, Lyrics } from "./lyrics";
+import { cleanChannel, loosely, normalize, stripFeat, stripNoise } from "./songTitle";
 import { cacheDir } from "./voice/cache";
 import { nativeFetchBin } from "./voice/nativeFetch";
 import { proxyList } from "./voice/proxyStore";

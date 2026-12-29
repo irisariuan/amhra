@@ -18,3 +18,5 @@ delete process.env.SPOTIFY_CLIENT_ID;
 delete process.env.SPOTIFY_CLIENT_SECRET;
 // Nor should a test connect to a real proxy.
 delete process.env.YOUTUBE_PROXIES;
+// Nor ask MusicBrainz, which allows one request a second (songInfo.test.ts turns it on).
+process.env.MUSICBRAINZ = "0";

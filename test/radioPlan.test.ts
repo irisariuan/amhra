@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
 	agoToDays,
+	artistKey,
+	artistName,
 	channelAffinity,
 	choose,
 	discoverySeeds,
 	freshness,
+	genreBonus,
+	genreTaste,
 	HALF_LIFE_MS,
+	likesCovers,
 	listenWeight,
 	localReason,
 	PRIVATE_REASON,
@@ -18,6 +23,7 @@ import {
 	songTitle,
 	type Candidate,
 	type ListenEvent,
+	type SongFacts,
 } from "../lib/voice/radioPlan";
 
 const NOW = 1_800_000_000_000;
@@ -82,7 +88,7 @@ describe("seeds", () => {
 
 	test("liked artists get a search for their new songs", () => {
 		const affinity = channelAffinity([listen("a", "Band"), listen("b", "Band"), listen("c", "Rare", 200)], NOW);
-		const seeds = discoverySeeds(affinity, new Map([["band", "BandVEVO"]]), 2026);
+		const seeds = discoverySeeds(affinity, new Map([["band", "BandVEVO"]]), Date.UTC(2026, 5));
 		expect(seeds.map((s) => s.title)).toEqual(["Band new song 2026"]);
 	});
 });
@@ -214,7 +220,7 @@ describe("reasons in a server", () => {
 		[[video("a", "X")], [video("b", "X")], [video("c", "X")], [video("d", "X")]],
 		none,
 	);
-	const local = { ids: new Set(["here"]), channels: new Set(["localband"]) };
+	const local = { ids: new Set(["here"]), artists: new Set(["localband"]) };
 	const reason = (id: string) => localReason(ranked.find((r) => r.id === id)!, local);
 
 	test("a seed played in this server keeps its title", () => {
@@ -226,5 +232,85 @@ describe("reasons in a server", () => {
 		expect(reason("b")).toBe(PRIVATE_REASON);
 		expect(reason("d")).toBe(PRIVATE_REASON);
 		expect(PRIVATE_REASON).toBe("Based on your listening");
+	});
+});
+
+describe("with MusicBrainz info", () => {
+	const facts = (title: string, artistId: string, genres: string[] = []): { facts: SongFacts } => ({
+		facts: { info: { recording: title, title, artist: `${artistId} feat. B`, mainArtist: artistId, artistId, artistNames: [] }, genres },
+	});
+	const seed = { id: "s", title: "Seed", channel: "A", score: 1 };
+
+	test("an artist is the same on every channel, and a label's artists are not one", () => {
+		const events = [
+			listen("a", "Label", 0, facts("One", "joji")),
+			listen("b", "Joji", 0, facts("Two", "joji")),
+			listen("c", "Label", 0, facts("Three", "niki")),
+		];
+		expect(pickSeeds(events, NOW, 4).map((s) => s.id)).toEqual(["a", "c"]);
+		const affinity = channelAffinity(events, NOW);
+		const ranked = rankCandidates([seed], [[video("rich", "Label", facts("X", "rich")), video("more", "Other", facts("Y", "joji"))]], { ...none, affinity });
+		expect(ranked[0]?.id).toBe("more");
+		// Not looked up yet: the channel has to do
+		const unknown = rankCandidates([seed], [[video("new", "Label")]], { ...none, affinity })[0]!;
+		expect(unknown.score).toBeGreaterThan(1);
+	});
+
+	test("a song heard lately is not played again under another title", () => {
+		const heard = recentlyHeard([listen("a", "Band", 0, facts("Lemon", "yonezu"))]);
+		const again = video("b", "Singer", { title: "レモン 歌ってみた", ...facts("Lemon", "yonezu") });
+		expect(rankCandidates([seed], [[again]], { ...none, ...heard })).toEqual([]);
+	});
+
+	test("a song found under two titles is picked once", () => {
+		const twice = [video("a", "X", facts("Song", "x")), video("b", "Y", facts("Song", "x"))];
+		expect(rankCandidates([seed], [twice], none).map((r) => r.id)).toEqual(["a"]);
+	});
+
+	test("covers rank lower, unless covers are what is played", () => {
+		const found = [[video("cover", "X", { title: "Song (cover)" }), video("own", "Y")]];
+		expect(rankCandidates([seed], found, none)[0]?.id).toBe("own");
+		expect(rankCandidates([seed], found, { ...none, coversWelcome: true })[0]?.id).toBe("cover");
+		expect(likesCovers([listen("a", "X", 0, { title: "Song cover" }), listen("b", "Y")], NOW)).toBe(true);
+		expect(likesCovers([listen("b", "Y")], NOW)).toBe(false);
+	});
+
+	test("genres that are liked rise, ones that are skipped sink", () => {
+		const taste = genreTaste([listen("a", "X", 0, facts("A", "a", ["j-pop"])), listen("b", "Y", 0, { ...facts("B", "b", ["metal"]), skipped: true })], NOW);
+		expect(genreBonus(taste, ["j-pop"])).toBeGreaterThan(0);
+		expect(genreBonus(taste, ["metal"])).toBeLessThan(0);
+		expect(genreBonus(taste, ["jazz"])).toBe(0);
+	});
+
+	test("new songs are searched for by name, and only they come of it", () => {
+		const affinity = channelAffinity([listen("a", "Band", 0, facts("One", "band")), listen("b", "Band", 0, facts("Two", "band"))], NOW);
+		const release = (title: string) => ({ title, artist: "Band", date: "2026-12-01" });
+		const seeds = discoverySeeds(affinity, new Map([["mb:band", "Band"]]), NOW, () => [release("One"), release("Fresh")], new Set(["one|band"]));
+		expect(seeds.map((s) => s.title)).toEqual(["Fresh"]);
+		const ranked = rankCandidates(seeds, [[video("x", "Band", { title: "Band - Other" }), video("y", "Band", { title: "Fresh (Official Video)" })]], none);
+		expect(ranked.map((r) => [r.id, r.because])).toEqual([["y", "New from Band"]]);
+	});
+
+	test("with nothing new listed, the old search still runs", () => {
+		const affinity = channelAffinity([listen("a", "Band", 0, facts("One", "band"))], NOW);
+		const names = new Map([["mb:band", "Band"]]);
+		const year = new Date(NOW).getFullYear();
+		for (const list of [undefined, [], [{ title: "One", artist: "Band", date: "2026-12-01" }]]) {
+			expect(discoverySeeds(affinity, names, NOW, () => list, new Set(["one|band"])).map((s) => s.title)).toEqual([`Band new song ${year}`]);
+		}
+	});
+
+	test("a cover counts for its singer by name, and a guest is not part of the artist's", () => {
+		const own = facts("Lemon", "Yonezu");
+		const cover = { channel: "Kobasolo", facts: { ...own.facts, info: { ...own.facts.info, altered: true } } };
+		expect([artistKey(cover), artistName(cover)]).toEqual(["kobasolo", "Kobasolo"]);
+		expect(artistName({ channel: "Label", ...own })).toBe("Yonezu");
+	});
+
+	test("a new song is known by any of its artist's names", () => {
+		const release = { title: "IRIS OUT", artist: "米津玄師", artistNames: ["Kenshi Yonezu"], date: "2026-12-01" };
+		const seed = { id: "new:mb:y", title: "IRIS OUT", channel: "米津玄師", score: 1, release };
+		const found = [video("a", "Kenshi Yonezu", { title: "IRIS OUT" }), video("b", "Someone", { title: "IRIS OUT" })];
+		expect(rankCandidates([seed], [found], none).map((r) => r.id)).toEqual(["a"]);
 	});
 });

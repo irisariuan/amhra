@@ -1,5 +1,6 @@
 import { parseVideoId } from "@distube/ytdl-core";
-import { FOUND_TTL, getLyrics, LRCLIB, lyricsForQuery, lyricsForTrack, normalize, type Lyrics } from "./lyrics";
+import { FOUND_TTL, getLyrics, LRCLIB, lyricsForQuery, lyricsForTrack, type Lyrics } from "./lyrics";
+import { normalize } from "./songTitle";
 import {
 	captionLabel,
 	captionLyrics,
@@ -208,7 +209,7 @@ export async function findQueryLyrics(text: string, durationInSec?: number, want
  */
 export async function wordsOfTrack(track: LyricsTrack): Promise<Lyrics | null> {
 	const videoId = parseVideoId(track.url);
-	const lrclib = await lyricsForTrack(track).catch(() => null);
+	const lrclib = await lyricsForTrack(track, true).catch(() => null);
 	if (lrclib || !videoId) return lrclib;
 	const music = await musicOf(videoId).catch(() => null);
 	if (music) return music;
