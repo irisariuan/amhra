@@ -91,3 +91,9 @@ is. QUIC may also leave by another address, such as IPv6. The light version now
 asks for the home page, the video's page and the audio over QUIC
 (`rust/amhra-fetch/src/quic.rs`), and over HTTP/2 when the network drops QUIC or
 a proxy is set. `amhra-fetch --no-quic` turns it off, to compare the two.
+
+On that machine the light version then got the page over QUIC 3 of 3 times, and
+was asked to sign in 3 of 3 times with `--no-quic`. All three times the audio
+stopped after 983679 of 3468904 bytes, about 60 s, where Chrome stopped too, and
+a page opened again gave nothing past it. The light version now says the host's
+`standing` (part 58) when audio stops; it was 1 in every playback that went well.

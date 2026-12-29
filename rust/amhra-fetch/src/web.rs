@@ -337,6 +337,8 @@ struct Answer {
 	wait: Duration,
 	/// The host wants the page opened again, and gives nothing on this one.
 	reopen: bool,
+	/// What the host makes of this player: 1 in every playback seen to go well.
+	standing: Option<u64>,
 	/// Parts not known here, to name when the song stops coming.
 	unknown: Vec<u64>,
 }
@@ -442,7 +444,10 @@ impl Playback {
 						self.held_notes.push((kind, note.to_vec()));
 					}
 				}
-				42 | 47 | 52 | 53 | 58 | 67 => {}
+				58 => {
+					answer.standing = wire::fields(part).and_then(|part| wire::number(&part, 1));
+				}
+				42 | 47 | 52 | 53 | 67 => {}
 				other => answer.unknown.push(other),
 			}
 		}
@@ -523,8 +528,8 @@ impl<'a> Stream<'a> {
 			}
 			if answer.reopen {
 				return Err(WebError::Refused(format!(
-					"the audio host stopped after {} of {} bytes and asked for a new page",
-					self.done, song.bytes
+					"the audio host stopped after {} of {} bytes and asked for a new page (standing: {:?})",
+					self.done, song.bytes, answer.standing
 				)));
 			}
 			if answer.wait.is_zero() {
@@ -535,11 +540,12 @@ impl<'a> Stream<'a> {
 			let wait = if moved { answer.wait } else { answer.wait.max(Duration::from_secs(1)) };
 			if empty == EMPTY_ANSWERS || started.elapsed() + wait > PATIENCE {
 				return Err(WebError::Refused(format!(
-					"no audio in {} s, after {} of {} bytes (last wait asked for: {:.1} s, unknown parts: {:?})",
+					"no audio in {} s, after {} of {} bytes (last wait asked for: {:.1} s, standing: {:?}, unknown parts: {:?})",
 					started.elapsed().as_secs(),
 					self.done,
 					song.bytes,
 					answer.wait.as_secs_f32(),
+					answer.standing,
 					answer.unknown
 				)));
 			}
@@ -660,11 +666,13 @@ mod tests {
 			piece(4, 251, 1, b"one"),
 			piece(5, 251, 2, b"tw"),
 			part(35, &Message::default().number(4, 1500).bytes(7, b"note").done()),
+			part(58, &Message::default().number(1, 3).done()),
 		]
 		.concat();
 		let answer = playback.take(&song, &body).unwrap();
 		assert_eq!(answer.audio, b"inione");
 		assert_eq!(answer.wait, Duration::from_millis(1500));
+		assert_eq!(answer.standing, Some(3));
 		assert_eq!((playback.piece, playback.end_ms), (1, 10_000));
 		assert_eq!(playback.note, b"note");
 		let answer = playback.take(&song, &piece(0, 251, 2, b"two")).unwrap();
