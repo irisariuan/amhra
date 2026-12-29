@@ -123,3 +123,13 @@ and later, like the last row, and got nothing. Once a page stops it now gets the
 rest in parts of 50 s, each from a page opened with `&t=` at its start, up to 4
 at the same time. After 8 parts there is one each 15 s, so that a long song does
 not open dozens of pages in a few minutes.
+
+Since 2026-12-29 what others have written may be used too. It agrees: the same
+stop at about 60 s (979,340 bytes) with a proof, without one, and with one from a
+real iPhone ([googlevideo #52](https://github.com/LuanRT/googlevideo/issues/52)),
+while one project says that a proof its page's script fully trusts lifts it
+([starwave #989](https://github.com/fmauNeko/starwave/pull/989)). The `visionos`
+client has no such stop
+([playlet #937](https://github.com/iBicha/playlet/discussions/937)), and the client
+ladder tries it first. It was refused on ariuan's machine, but over HTTP/2 only,
+like the page was. The ladder now asks over QUIC as well.

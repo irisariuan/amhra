@@ -38,6 +38,10 @@ pub enum ExtractError {
 	Player(&'static str),
 	#[error("http: {0}")]
 	Http(#[from] reqwest::Error),
+	#[error("http: status {0}")]
+	Status(reqwest::StatusCode),
+	#[error("an answer that is not JSON")]
+	Unreadable,
 	#[error(transparent)]
 	BadProxy(#[from] crate::proxy::BadProxy),
 	#[error("profile file is not valid json: {0}")]
@@ -473,19 +477,15 @@ impl Extractor {
 			return Arc::clone(visitor);
 		}
 		let kept = guest.file.as_deref().and_then(guest::load);
-		let as_browser = std::ptr::eq(guest, &self.web_guest);
-		let visitor = Arc::new(self.mint(kept, as_browser).await);
+		let visitor = Arc::new(self.mint(kept).await);
 		*held = Some(Arc::clone(&visitor));
 		visitor
 	}
 
 	/// Ask the home page who we are: the `kept` guest again, or a new one
 	/// without it or when YouTube no longer knows it.
-	async fn mint(&self, mut kept: Option<String>, as_browser: bool) -> Visitor {
-		let mut browser = self.browser(kept.as_deref().unwrap_or_default());
-		if !as_browser {
-			browser.quic = None;
-		}
+	async fn mint(&self, mut kept: Option<String>) -> Visitor {
+		let browser = self.browser(kept.as_deref().unwrap_or_default());
 		let mut new = Vec::new();
 		let mut id = None;
 		if let Ok(reply) = browser.page(HOME_PAGE).await {
@@ -593,7 +593,12 @@ impl Extractor {
 			request = request.header(name.as_str(), value.as_str());
 		}
 
-		let response = request.json(&body).send().await?.error_for_status()?.json::<Value>().await?;
+		// Over QUIC like a browser: some addresses are asked to sign in without it.
+		let reply = self.browser("").send(request.json(&body)).await?;
+		if !reply.status.is_success() {
+			return Err(ExtractError::Status(reply.status));
+		}
+		let response = serde_json::from_slice(&reply.body).map_err(|_| ExtractError::Unreadable)?;
 		Ok((response, player))
 	}
 

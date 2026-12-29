@@ -127,7 +127,7 @@ impl Browser<'_> {
 	}
 
 	/// Over QUIC when that works for this host, and as usual when not.
-	async fn send(&self, request: reqwest::RequestBuilder) -> reqwest::Result<Reply> {
+	pub(crate) async fn send(&self, request: reqwest::RequestBuilder) -> reqwest::Result<Reply> {
 		let request = request.timeout(ANSWER_TIME).build()?;
 		if let Some(quic) = self.quic
 			&& !WITHOUT_QUIC.load(Ordering::Relaxed)
