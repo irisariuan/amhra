@@ -9,7 +9,8 @@
 //!                            [--chunk-size BYTES] [--concurrency N]
 //!                            [--max-bytes BYTES] [--background]
 //!                            [--no-fallback] [--force] [--quiet]
-//!                            [--no-quic] [--captions]
+//!                            [--no-quic] [--embed-only]
+//!                            [--captions]
 //!
 //! With `--captions`, nothing is downloaded: the result is the subtitles the
 //! video has, `{"ok":true,"captions":[{"id","language","name","auto","url"}]}`.
@@ -34,7 +35,7 @@ fn usage() -> ! {
 	eprintln!(
 		"usage: amhra-fetch <url|video-id> [--cache-dir DIR] [--profiles FILE]\n\
 		 \x20                  [--chunk-size BYTES] [--concurrency N] [--max-bytes BYTES]\n\
-		 \x20                  [--background] [--no-fallback] [--force] [--quiet] [--no-quic]\n\
+		 \x20                  [--background] [--no-fallback] [--force] [--quiet] [--no-quic] [--embed-only]\n\
 		 \x20                  [--captions]"
 	);
 	std::process::exit(2)
@@ -86,6 +87,7 @@ fn parse_args() -> Args {
 			"--force" => force = true,
 			"--no-quic" => amhra_fetch::without_quic(),
 			"--captions" => captions = true,
+			"--embed-only" => amhra_fetch::embed_only(),
 			"--quiet" | "-q" => quiet = true,
 			"--help" | "-h" => usage(),
 			// A leading dash is valid in an eleven-character YouTube ID.

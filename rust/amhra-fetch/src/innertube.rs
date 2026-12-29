@@ -21,7 +21,7 @@ use crate::account::{self, BrowserSession};
 use crate::player_js::Player;
 use crate::quic::Quic;
 use crate::proxy::Route;
-use crate::web::{self, Browser, Song, WebError};
+use crate::web::{self, Browser, Door, Song, WebError};
 
 const PLAYER_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/player";
 const DEFAULT_PROFILES: &str = include_str!("profiles.json");
@@ -492,13 +492,18 @@ impl Extractor {
 
 	/// Open the video's page like a signed-out browser, for when every profile
 	/// was refused. A guest that is refused is replaced once by a new one.
-	pub(crate) async fn open_page(&self, video_id: &str, start_ms: u64) -> Result<Song, WebError> {
+	pub(crate) async fn open_page(
+		&self,
+		door: Door,
+		video_id: &str,
+		start_ms: u64,
+	) -> Result<Song, WebError> {
 		// Next to the guests, which are in the cache too.
 		let scripts = self.guest.file.as_deref().and_then(Path::parent).map(|dir| dir.with_file_name("player"));
 		let mut visitor = self.visitor(&self.web_guest).await;
 		let mut again = true;
 		loop {
-			let opened = web::open(self.browser(&visitor.cookies), video_id, start_ms, scripts.as_deref()).await;
+			let opened = web::open(self.browser(&visitor.cookies), door, video_id, start_ms, scripts.as_deref()).await;
 			match &opened {
 				Err(WebError::Refused(reason)) if again && guest::is_refusal(reason) => {
 					again = false;
