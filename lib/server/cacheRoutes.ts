@@ -50,7 +50,7 @@ export function songsInUse(client: CustomClient): Set<string> {
 		if (player.isPlaying) add(player.nowPlaying?.url);
 		add(player.loading?.url);
 		add(player.upNext?.url);
-		if (player.nativePlayback?.armed) ids.add(player.nativePlayback.armed);
+		if (player.nativePlayback.armed) ids.add(player.nativePlayback.armed);
 	}
 	return ids;
 }

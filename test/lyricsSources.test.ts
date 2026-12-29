@@ -13,7 +13,7 @@ import { captionLabel, captionLines, captionTracks, musicLyrics, searchMusicLyri
 
 const realFetch = globalThis.fetch;
 const setting = readSetting();
-beforeEach(() => provideSetting({ ...setting, USE_NATIVE_FETCH: false }));
+beforeEach(() => provideSetting({ ...setting, NATIVE_FETCH_BIN: "/nowhere/amhra-fetch" }));
 afterEach(() => {
 	globalThis.fetch = realFetch;
 	provideSetting(setting);

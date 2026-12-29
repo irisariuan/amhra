@@ -11,6 +11,7 @@ import { replaceGuildSetting, useGuildSettingFile } from "../lib/guildSetting";
 import { callHelper, helperAvailable, helperResting, helperSeatLost } from "../lib/voice/alwaysOn";
 import * as core from "../lib/voice/core";
 import { sweepLeave } from "../lib/voice/leave";
+import * as native from "../lib/voice/native";
 import { bindHelperVoice, helperConnections } from "../lib/voice/native";
 import { seatLost, type SeatLoss, sentAway } from "../lib/voice/seatLoss";
 
@@ -120,13 +121,14 @@ function seatMain(channelId: string): MainSeat {
 		mainSeat = null;
 		mainIn = null;
 	};
-	const seat = { guildId: G, channelId, helper: null, subscribe() {}, disconnect: end, destroy() {} };
+	const seat = { guildId: G, channelId, helper: null, disconnect: end, destroy() {} };
 	mainSeat = seat as unknown as MainSeat;
 	mainIn = channelId;
 	return mainSeat;
 }
 const spies = [
 	running,
+	spyOn(native, "voiceReady").mockReturnValue(true),
 	spyOn(core, "getConnection").mockImplementation(() => mainSeat ?? undefined),
 	spyOn(core, "joinVoice").mockImplementation((to) => {
 		mainJoined.push(to.id);
@@ -327,6 +329,20 @@ describe("auto reconnect", () => {
 			await sweep();
 			expect(mainIn).toBe(LOFI);
 		}
+	});
+
+	test("with no channel picked, it waits for a voice program that stopped, then comes back", async () => {
+		const ready = spyOn(native, "voiceReady");
+		set([]);
+		seatMain(LOFI);
+		await sweep();
+		ready.mockReturnValue(false);
+		loseMain("connection");
+		await sweep(5);
+		expect(mainIn).toBeNull();
+		ready.mockReturnValue(true);
+		await sweep(HOUR);
+		expect(mainIn).toBe(LOFI);
 	});
 
 	test("the main bot comes back after what the server chose", async () => {

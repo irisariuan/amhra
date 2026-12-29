@@ -4,7 +4,6 @@ import { CustomClient, type CustomAudioPlayer, type QueueItem } from "../custom"
 import { languageText } from "../language";
 import { logger } from "../log/logger";
 import {
-	createResource,
 	connectionAt,
 	destroyAudioPlayer,
 	pauseAll,
@@ -18,7 +17,6 @@ import { tellLoadFailed } from "../voice/stallWatch";
 import { sentAway } from "../voice/seatLoss";
 import { deleteSkipMessage, sendSkipMessage } from "../voice/segment";
 import { getYouTubePlaylist } from "../youtube";
-import { readSetting } from "../setting";
 import { findUpcoming, requestSchedule } from "../voice/schedule";
 import {
 	addTrack,
@@ -307,18 +305,7 @@ async function editSong(
 
 			if (!player.canReach(data.detail.sec)) return refused(409, "processing");
 
-			// Prefer moving the live stream's anchor over rebuilding it
-			if (!player.seekTo(data.detail.sec)) {
-				const res = await createResource(
-					player.nowPlaying.url,
-					data.detail.sec,
-				);
-				if (!res) {
-					log.error(`Could not load ${player.nowPlaying.url}`, { guild: guildId });
-					return 500;
-				}
-				player.playResource(res, true);
-			}
+			if (!player.seekTo(data.detail.sec)) return 409;
 			await sendSkipMessage(player);
 			break;
 		}
@@ -475,12 +462,6 @@ async function editSong(
 				return refused(403, "locked");
 			}
 			player.setFades(data.detail);
-			// Accepted either way so the control keeps working, but only the
-			// sidecar can mix two tracks — on the discord.js path the value is
-			// stored and does nothing until USE_RUST_VOICE is on.
-			if (!player.native) {
-				log.warn("Crossfade was set, but it needs USE_RUST_VOICE to be heard", { guild: guildId });
-			}
 			break;
 		}
 		case SongEditType.SetQueue: {
@@ -559,7 +540,6 @@ async function editSong(
 			break;
 		}
 		case SongEditType.AddMixTrack: {
-			if (!player.native) return 501;
 			const track = addTrack(player, player.channel, {
 				...data.detail,
 				// Held under the server's cap, as every other volume is
@@ -599,8 +579,6 @@ async function editSong(
 			break;
 		}
 		case SongEditType.AddMixSong: {
-			// Only the sidecar can play two things at once
-			if (!player.native) return 501;
 			if (!connectionAt(key)) return 409;
 			const { url, index, volume, gapMs, loop } = data.detail;
 			let track: CustomAudioPlayer | undefined;
@@ -634,20 +612,17 @@ async function editSong(
 			break;
 		}
 		case SongEditType.MoveMixSong: {
-			if (!player.native) return 501;
 			const status = await moveMixSong(player, data.detail);
 			if (status !== 200) return status;
 			break;
 		}
 		case SongEditType.SetSpeed: {
-			if (!player.native) return 501;
 			const track = data.detail.track === undefined ? player : laneById(player, data.detail.track);
 			if (!track) return 404;
 			track.setSpeed(data.detail.speed);
 			break;
 		}
 		case SongEditType.SetMainVolume: {
-			if (!player.native) return 501;
 			const volume = cappedVolume(guildId, percent(data.detail.volume));
 			player.setMainVolume(volume);
 			break;

@@ -71,7 +71,7 @@ else process.env.DATABASE_URL = hadUrl;
 const [PLAYING, NEXT, IDLE, BUSY] = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"];
 const link = (id: string) => ({ url: `https://www.youtube.com/watch?v=${id}` });
 const client = {
-	player: new Map([["g", { isPlaying: true, nowPlaying: link(PLAYING), loading: null, upNext: link(NEXT), nativePlayback: null } as unknown as CustomAudioPlayer]]),
+	player: new Map([["g", { isPlaying: true, nowPlaying: link(PLAYING), loading: null, upNext: link(NEXT), nativePlayback: { armed: null } } as unknown as CustomAudioPlayer]]),
 } as unknown as CustomClient;
 
 let songs: string[] = [];

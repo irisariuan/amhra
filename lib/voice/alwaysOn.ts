@@ -31,6 +31,8 @@ import {
 	joinHelperVoice,
 	pendingHelperChannels,
 	type NativeConnection,
+	voiceProblem,
+	voiceReady,
 } from "./native";
 import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
@@ -260,11 +262,7 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 		}
 		const state = stateOf(guildId);
 		const connection = getConnection(guildId);
-		const connectedTo = !connection
-			? null
-			: "channelId" in connection
-				? connection.channelId
-				: connection.joinConfig.channelId;
+		const connectedTo = connection?.channelId ?? null;
 		if (connection) state.back = null;
 		if (connectedTo && channels.includes(connectedTo)) state.home = connectedTo;
 		if (connectedTo && keepsSeat(on, channels, connectedTo)) triesOf(state, connectedTo).seatedAt ??= now;
@@ -298,7 +296,8 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 		if (plan.join) {
 			if (!join(client, guildId, plan.join) && channels.includes(plan.join)) want(guildId, plan.join);
 		} else if (state.back && !channels.length && mayTry(state.back)) {
-			if (!join(client, guildId, state.back)) state.back = null;
+			// While the voice program is down, it only waits
+			if (!join(client, guildId, state.back) && voiceReady()) state.back = null;
 		} else if (main && connection) {
 			startRadio(client, main, seatOf(client, guildId), now);
 		}
@@ -374,13 +373,10 @@ function playable(client: CustomClient, guildId: string, channelId: string): Voi
 function join(client: CustomClient, guildId: string, channelId: string) {
 	const guild = client.guilds.cache.get(guildId);
 	const channel = playable(client, guildId, channelId);
-	if (!guild || !channel?.joinable) return false;
+	if (!guild || !channel?.joinable || !voiceReady()) return false;
 	log.info(`24/7 mode: joining channel ${channelId}`, { guild: guildId });
-	const connection = joinVoice(channel, guild);
-	const player = getAudioPlayer(client, guildId, channel, guildLanguage(guild));
-	if (!player) return false;
-	connection.subscribe(player);
-	return true;
+	joinVoice(channel);
+	return !!getAudioPlayer(client, guildId, channel, guildLanguage(guild));
 }
 
 /** Send a free helper to a channel, if there is one; the channel stays wanted until it is seated. */
@@ -510,6 +506,16 @@ export function helperAvailable(client: CustomClient, guildId: string, channelId
 		helperJoinPending(guildId, channelId) ||
 		!!spareHelper(client, guildId, channelId)
 	);
+}
+
+/**
+ * Whether a bot can play in this channel. Helpers have a voice program of
+ * their own, so they still can while the main bot's keeps stopping.
+ */
+export function voiceReachable(client: CustomClient, guildId: string, channelId: string) {
+	if (voiceReady()) return true;
+	if (voiceProblem() === "missing") return false;
+	return !!helperConnectionIn(guildId, channelId) || helperAvailable(client, guildId, channelId);
 }
 
 /**

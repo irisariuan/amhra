@@ -3,7 +3,7 @@ import { languageText } from "../language";
 import { logger } from "../log/logger";
 import { withTimeout } from "../serverAccess";
 import { helperSeatLost } from "../voice/alwaysOn";
-import { bindHelperVoice, nativeVoiceActive } from "../voice/native";
+import { bindHelperVoice, voiceProblem } from "../voice/native";
 import { bindHelperVoiceCommands } from "../voice/voiceCommands";
 import { fleet, runningFleet, stopFleet, type Fleet } from "./fleet";
 import { helperConfigs } from "./helpers";
@@ -16,8 +16,8 @@ const log = logger("helpers");
  * Starting the helper fleet and keeping its list of helpers in step with the
  * database.
  *
- * Helpers play through the Rust voice path only, so nothing starts unless that
- * path is on (`USE_RUST_VOICE`) and at least one helper is added. Adding or
+ * Nothing starts unless the Rust programs are there and at least one helper is
+ * added. Adding or
  * removing one from the dashboard calls {@link refreshHelpers}, which logs the
  * new list in without a restart.
  */
@@ -58,7 +58,7 @@ export function refreshHelpers(client: CustomClient | null = boundClient): Promi
 }
 
 async function applyHelpers(): Promise<void> {
-	if (!nativeVoiceActive()) return;
+	if (voiceProblem() === "missing") return;
 	let configs: Awaited<ReturnType<typeof helperConfigs>>;
 	try {
 		// Bounded, so one stuck read cannot hold up every later refresh

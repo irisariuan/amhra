@@ -18,7 +18,6 @@ import {
 } from "../../lib/voice/core";
 import { indexChoices } from "../../lib/autocompletePlan";
 import { botForCaller } from "../../lib/voice/callerBot";
-import { nativeVoiceActive } from "../../lib/voice/native";
 import {
 	isFull,
 	mixTracks,
@@ -171,12 +170,6 @@ export default {
 			return await interaction.reply({
 				content: languageText("server_only_command", language),
 			});
-		// Mixing happens in the Rust sidecar; the discord.js path has one
-		// stream per guild and nowhere to put a second.
-		if (!nativeVoiceActive())
-			return await interaction.reply({
-				content: languageText("mix_native_only", language),
-			});
 		const guildId = interaction.guild.id;
 		const subcommand = interaction.options.getSubcommand(true);
 
@@ -241,7 +234,6 @@ export default {
 			const player = getAudioPlayer(client, guildId, interaction.channel, language);
 			if (!connection || !player)
 				return interaction.editReply(misc.errorMessageObj(language));
-			connection.subscribe(player);
 
 			let url = input;
 			// Kept so the user can switch to another hit afterwards

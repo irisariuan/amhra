@@ -48,6 +48,9 @@ tokio = { version = "1", features = [
 	"time",
 ] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 amhra-audio.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }

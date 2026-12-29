@@ -7,7 +7,6 @@ import {
 import { type Command } from "../../lib/interaction";
 import { misc } from "../../lib/misc";
 import {
-	createResource,
 	getAudioPlayer,
 	getBotVoiceChannel,
 	getConnection,
@@ -113,18 +112,11 @@ export default {
 				(content) => interaction.reply({ content }),
 				(content) => interaction.editReply({ content }),
 			);
-		// Moving the anchor of the live stream avoids rebuilding the resource,
-		// so playback jumps rather than stopping and starting again
-		let resource = player.nowPlaying;
-		if (!player.seekTo(position)) {
-			const rebuilt = await createResource(player.nowPlaying.url, position);
-			if (!rebuilt)
-				return await interaction.reply({
-					content: languageText("fail_resource", language),
-				});
-			player.playResource(rebuilt, true);
-			resource = rebuilt;
-		}
+		const resource = player.nowPlaying;
+		if (!player.seekTo(position))
+			return await interaction.reply({
+				content: languageText("not_playing", language),
+			});
 		await interaction.reply({
 			content: languageText("relocate", language, {
 				pos: timeFormat(position),

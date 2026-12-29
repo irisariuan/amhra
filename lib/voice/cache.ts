@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readdir, readFile, stat, unlink, utimes } from "node:fs/promises";
+import { open, readdir, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { logger } from "../log/logger";
 import { readSetting } from "../setting";
 import { type CacheFile, cachedSongs, parseCacheName, planCacheClear, planCacheReview } from "./cachePlan";
@@ -110,6 +110,33 @@ export async function dropCached(id: string, dir = cacheDir()) {
 		unlink(musicPath(id, dir)).catch(() => {}),
 		unlink(indexPath(id, dir)).catch(() => {}),
 	]);
+}
+
+/** The first bytes of any WebM file */
+const WEBM_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
+
+/**
+ * Delete the songs the Rust voice cannot play. It takes WebM only; older
+ * versions also cached other kinds of audio, as they came. Played again, such
+ * a song is downloaded anew, and converted on the way.
+ */
+export async function dropUnplayable(dir = cacheDir()) {
+	let dropped = 0;
+	for (const { name } of await listCache(dir)) {
+		const file = parseCacheName(name);
+		if (file?.kind !== "music") continue;
+		const handle = await open(`${dir}/${name}`).catch(() => null);
+		if (!handle) continue;
+		const head = Buffer.alloc(WEBM_MAGIC.length);
+		const read = await handle.read(head, 0, head.length, 0).catch(() => null);
+		await handle.close();
+		// A file that could not be read says nothing about what is in it
+		if (!read || head.equals(WEBM_MAGIC)) continue;
+		await dropCached(file.id, dir);
+		dropped++;
+	}
+	if (dropped) log.info(`Song cache: removed ${dropped} songs in a format only older versions could play`);
+	return dropped;
 }
 
 async function listCache(dir: string): Promise<CacheFile[]> {

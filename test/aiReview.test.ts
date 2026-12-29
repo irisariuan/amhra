@@ -38,6 +38,11 @@ import { GLOBAL_SERVER_ID } from "../lib/guildSetting";
 import { addBan, useSongBanFile } from "../lib/songBan";
 import { provideSetting, readSetting } from "../lib/setting";
 import * as youtube from "../lib/youtube";
+import * as youtubeLyrics from "../lib/youtubeLyrics";
+
+// With the downloader built, the review would ask YouTube for subtitles
+const captions = spyOn(youtubeLyrics, "listCaptions").mockResolvedValue([]);
+afterAll(() => captions.mockRestore());
 
 describe("switches", () => {
 	test("a server follows the every-server switch unless it has its own", () => {

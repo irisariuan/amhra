@@ -13,7 +13,8 @@
 //! A track streamed with caching off has no file at all. Its bytes arrive
 //! through a [`StreamFeed`], are demuxed on arrival, and are kept in one buffer
 //! for as long as the reader lives, so it seeks both ways like a file does.
-//! Dropping the reader is what gives the memory back.
+//! Dropping the reader is what gives the memory back. Only a broadcast that has
+//! played for hours lets go of its oldest audio.
 //!
 //! The `.idx` sidecar is not needed to seek within a file this reader has
 //! already walked; it answers the questions asked *before* that — how long is
@@ -70,7 +71,18 @@ pub struct CacheReader {
 	/// wherever its download happened to be — from the top, for a stream that
 	/// has not delivered a byte yet.
 	pending_seek: Option<u32>,
+	/// Where in the track a stream's kept bytes begin: 0 until any were let go.
+	trimmed: u64,
+	/// How much a stream may keep behind playback, see [`KEEP_BEHIND`].
+	keep_behind: usize,
+	/// A broadcast on air. While it is paused its unplayed audio grows without
+	/// end too, so of that also only the newest is kept.
+	live: bool,
 }
+
+/// How much already played audio a stream of unknown length keeps: about two
+/// hours. A live broadcast never ends, and would fill the memory otherwise.
+const KEEP_BEHIND: usize = 128 << 20;
 
 impl std::fmt::Debug for CacheReader {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -151,6 +163,9 @@ impl CacheReader {
 			header,
 			complete: header.is_some_and(|header| header.complete),
 			pending_seek: None,
+			trimmed: 0,
+			keep_behind: KEEP_BEHIND,
+			live: false,
 		}
 	}
 
@@ -238,7 +253,7 @@ impl CacheReader {
 			Backing::File { map, .. } => map,
 			Backing::Stream { bytes, .. } => bytes,
 		};
-		let start = frame.offset as usize;
+		let start = (frame.offset - self.trimmed) as usize;
 		// A frame the demuxer found must lie inside the bytes it was found in;
 		// fewer here would mean the file was replaced underneath.
 		source.get(start..start + frame.len as usize)
@@ -321,6 +336,8 @@ impl CacheReader {
 		loop {
 			match feed.poll() {
 				Arrival::Expect(total) => {
+					// It ends, so all of it can stay to seek in.
+					self.keep_behind = usize::MAX;
 					let total = usize::try_from(total).unwrap_or(usize::MAX);
 					bytes.reserve_exact(total.saturating_sub(bytes.len()));
 				}
@@ -337,6 +354,7 @@ impl CacheReader {
 					}
 					grew = true;
 				}
+				Arrival::Live => self.live = true,
 				Arrival::Waiting => break,
 				// The channel delivers in order and its end comes last, so every
 				// byte the writer sent is already here.
@@ -346,7 +364,36 @@ impl CacheReader {
 				}
 			}
 		}
+		if grew {
+			self.trim();
+		}
 		Ok(grew)
+	}
+
+	/// Let go of a stream's oldest audio once far more than enough is kept.
+	fn trim(&mut self) {
+		let Backing::Stream { bytes, .. } = &mut self.backing else { return };
+		let end = self.trimmed + bytes.len() as u64;
+		// Up to where audio may go: on a broadcast, whether played or not.
+		let until = match self.frames.get(self.cursor) {
+			Some(next) if !self.live => next.offset,
+			None if !self.live => return,
+			_ => end,
+		};
+		// Half of it at a time, as each time moves everything that stays.
+		if (until - self.trimmed) as usize <= self.keep_behind {
+			return;
+		}
+		let from = until - (self.keep_behind / 2) as u64;
+		let gone = self.frames.partition_point(|frame| frame.offset < from);
+		if gone >= self.frames.len() {
+			return;
+		}
+		let start = self.frames[gone].offset;
+		self.frames.drain(..gone);
+		self.cursor = self.cursor.saturating_sub(gone);
+		bytes.drain(..(start - self.trimmed) as usize);
+		self.trimmed = start;
 	}
 
 	/// Land a held seek once the audio has reached it, or once it never will.
@@ -464,6 +511,56 @@ mod tests {
 		let mut path = std::env::temp_dir();
 		path.push(format!("amhra-reader-{name}-{}.music", std::process::id()));
 		path
+	}
+
+	#[test]
+	fn an_endless_stream_lets_go_of_its_oldest_audio() {
+		let whole = webm(4, 50);
+		let (mut writer, feed) = crate::stream::channel();
+		let mut reader = CacheReader::streaming(feed);
+		reader.keep_behind = 2_000;
+		let mut played = Vec::new();
+		for chunk in whole.chunks(700) {
+			assert!(writer.push(chunk));
+			reader.refresh().unwrap();
+			while let Some((bytes, frame)) = reader.next_frame() {
+				played.push((bytes[1], frame.timestamp_ms));
+			}
+		}
+		let expected: Vec<_> = (0..200u32).map(|n| (n as u8, n * 20)).collect();
+		assert_eq!(played, expected, "nothing is lost or repeated");
+		assert!(reader.frame_count() < 100, "{} frames kept", reader.frame_count());
+		let Backing::Stream { bytes, .. } = &reader.backing else { unreachable!() };
+		assert!(bytes.len() < 4_000, "{} bytes kept", bytes.len());
+
+		// Before what is kept: the oldest there is.
+		reader.seek(0);
+		let (bytes, frame) = reader.next_frame().unwrap();
+		assert_eq!(u32::from(bytes[1]) * 20, frame.timestamp_ms);
+		assert!(frame.timestamp_ms > 0);
+	}
+
+	#[test]
+	fn a_paused_broadcast_keeps_only_its_newest_audio() {
+		let whole = webm(4, 50);
+		for live in [true, false] {
+			let (mut writer, feed) = crate::stream::channel();
+			let mut reader = CacheReader::streaming(feed);
+			reader.keep_behind = 2_000;
+			if live {
+				writer.live();
+			}
+			for chunk in whole.chunks(700) {
+				assert!(writer.push(chunk));
+				reader.refresh().unwrap();
+			}
+			let kept = reader.frame_count();
+			let (bytes, frame) = reader.next_frame().unwrap();
+			assert_eq!(u32::from(bytes[1]) * 20, frame.timestamp_ms);
+			// A song keeps all that was not played, however long it is
+			assert_eq!(frame.timestamp_ms > 0, live);
+			assert_eq!(kept < 100, live, "{kept} frames kept");
+		}
 	}
 
 	#[test]

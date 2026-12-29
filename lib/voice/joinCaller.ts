@@ -35,7 +35,9 @@ export async function joinCaller({
 		beforeWait: () => interaction.deferReply(),
 	});
 	const content = languageText(
-		!("refused" in brought) ? "joined_voice" : brought.refused === "busy" ? "already_connected" : "no_free_helper",
+		!("refused" in brought)
+			? "joined_voice"
+			: ({ busy: "already_connected", "no-voice": "voice_unavailable", "no-helper": "no_free_helper" } as const)[brought.refused],
 		language,
 	);
 	return interaction.deferred ? interaction.editReply(content) : interaction.reply({ content });

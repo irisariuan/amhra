@@ -103,10 +103,10 @@ class FakeFleet extends EventEmitter {
 }
 let fleet = new FakeFleet();
 
-let mainSeat: object | undefined = { channelId: MAIN, subscribe: () => undefined };
+let mainSeat: object | undefined = { channelId: MAIN };
 const spies = [
 	spyOn(fleetModule, "runningFleet").mockImplementation(() => fleet as never),
-	spyOn(native, "nativeVoiceActive").mockReturnValue(true),
+	spyOn(native, "voiceReady").mockReturnValue(true),
 	spyOn(native, "getNativeConnection").mockImplementation((id) => (id === G ? (mainSeat as never) : undefined)),
 	spyOn(core, "getVideoInfo").mockResolvedValue({ video_details: { title: "Song", url: "https://www.youtube.com/watch?v=aaaaaaaaaaa", durationInSec: 100 } } as never),
 ];
@@ -151,7 +151,7 @@ beforeEach(() => {
 	replaceGuildSetting(G, {});
 	listeners = 1;
 	guild.members.me.voice.channelId = MAIN;
-	mainSeat = { channelId: MAIN, subscribe: () => undefined };
+	mainSeat = { channelId: MAIN };
 	fleet = new FakeFleet();
 	native.bindHelperVoice(fleet as never);
 });
@@ -321,7 +321,7 @@ describe("schedules on a helper", () => {
 		mainSeat = undefined;
 		guild.members.me.voice.channelId = null;
 		const search = spyOn(youtube, "searchYouTube").mockImplementation((async () => {
-			mainSeat = { channelId: MAIN, subscribe: () => undefined };
+			mainSeat = { channelId: MAIN };
 			guild.members.me.voice.channelId = MAIN;
 			return [{ url: "https://www.youtube.com/watch?v=aaaaaaaaaaa", title: "Song" }];
 		}) as never);

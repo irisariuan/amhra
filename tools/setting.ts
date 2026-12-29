@@ -46,14 +46,11 @@ runTool(async () => {
 		WEBSITE: null,
 		HTTPS: false,
 		REDIRECT_URI: "",
-		USE_YOUTUBE_DL: false,
 		VOLUME_MODIFIER: 1,
 		AUTO_LEAVE: 15 * 60 * 1000,
 		AUTO_LEAVE_ALONE: 60 * 1000,
 		USE_COOKIES: false,
 		MAX_CACHE_IN_GB: 1,
-		MAX_REPLAY_BUFFER_IN_SEC: 30,
-		MAX_STREAM_BUFFER_IN_MB: 34,
 	};
 
 	// Tokens are typed into a masked prompt so they do not stay on screen or
@@ -162,10 +159,6 @@ runTool(async () => {
 			1,
 		) as number;
 	}
-	setting.USE_YOUTUBE_DL = await confirm({
-		message: "Download with yt-dlp?",
-		default: true,
-	});
 	setting.VOLUME_MODIFIER = parsePositive(
 		await input({
 			message: "Volume multiplier",
@@ -222,10 +215,7 @@ runTool(async () => {
 		: {};
 	// Defaults for what was not asked go in only where nothing is saved yet:
 	// a rerun must not forget the development bot.
-	const unasked: (keyof Setting)[] = [
-		"MAX_REPLAY_BUFFER_IN_SEC",
-		"MAX_STREAM_BUFFER_IN_MB",
-	];
+	const unasked: (keyof Setting)[] = [];
 	if (!secrets.TESTING_TOKEN) unasked.push("TEST_CLIENT_ID");
 	const merged: Setting = { ...existing, ...setting };
 	for (const key of unasked) {

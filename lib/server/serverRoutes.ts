@@ -53,7 +53,7 @@ import { readSetting } from "../setting";
 import { alwaysOnLimit } from "../voice/alwaysOnSetting";
 import { applyGuildListening } from "../voice/voiceCommands";
 import { guildListens } from "../voice/voiceSetting";
-import { nativeVoiceActive, syncNormalize } from "../voice/native";
+import { syncNormalize } from "../voice/native";
 import { auth, getRequestAccount } from "./auth";
 import { byPlace, categoryOf } from "./channelPlace";
 
@@ -208,9 +208,6 @@ function settingNote(
 			return { code: "channelsOver", text: "There are more channels here than bots in this server, so some stay empty." };
 		}
 		return null;
-	}
-	if (key === "normalizeVolume" && value === true && !nativeVoiceActive()) {
-		return { code: "needsRust", text: "Not working: it needs the bot's Rust voice engine (USE_RUST_VOICE), which is off." };
 	}
 	if (key !== "mentionByName") return null;
 	if (settingJson().MENTION_COMMANDS === false) {

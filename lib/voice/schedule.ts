@@ -417,7 +417,6 @@ async function fire(armed: Armed) {
 
 	const player = queueOf(client, entry) ?? playerFor(client, entry);
 	if (!player) return;
-	connection.subscribe(player);
 	const resumed = player.interruptWith(resource);
 	event.emit("songInfo", entry.url);
 	log.info(`Scheduled song cut in${resumed ? "; the one before resumes after it" : ""}`, { guild: entry.guildId });

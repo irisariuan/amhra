@@ -69,6 +69,19 @@ describe("upToDate", () => {
 		const saved = { CLIENT_ID: "1", PREFIX: "!", MESSAGE_LOGGING: true, VOICE_LOGGING: false, PRELOAD: [], LEGACY: 3 };
 		expect(upToDate(saved as Partial<Setting>)).toEqual({ CLIENT_ID: "1", LEGACY: 3 } as Partial<Setting>);
 	});
+
+	test("drops the switches and buffers of the old TypeScript voice", () => {
+		const saved = {
+			CLIENT_ID: "1",
+			USE_RUST_VOICE: false,
+			USE_NATIVE_FETCH: false,
+			USE_YOUTUBE_DL: true,
+			MAX_REPLAY_BUFFER_IN_SEC: 30,
+			MAX_STREAM_BUFFER_IN_MB: 34,
+			NATIVE_NO_CACHE: true,
+		};
+		expect(upToDate(saved as Partial<Setting>)).toEqual({ CLIENT_ID: "1", NATIVE_NO_CACHE: true });
+	});
 });
 
 describe("upToDate, for values that were saved badly", () => {

@@ -102,12 +102,12 @@ interface Seat {
 	channelId: string;
 	connected: Promise<void>;
 	helper: { botId: string } | null;
-	subscribe: () => void;
 	disconnect: () => void;
 	destroy: () => void;
 }
 let main: Seat | undefined;
 let helper: Seat | undefined;
+let voiceThere = true;
 let helperFree = false;
 let helperFails: Error | null = null;
 let extra: CustomAudioPlayer[] = [];
@@ -119,7 +119,6 @@ const seat = (channelId: string, bot: string | null): Seat => ({
 	channelId,
 	connected: connects,
 	helper: bot ? { botId: bot } : null,
-	subscribe: () => {},
 	disconnect: () => {},
 	destroy: () => {
 		if (bot) helper = undefined;
@@ -139,6 +138,7 @@ const spies = [
 	spyOn(discordAuth, "getLinkedUserGuilds").mockImplementation(async () => memberOfServers.map((id) => ({ id })) as never),
 	spyOn(native, "helperConnectionIn").mockImplementation((_guild, id) => (helper?.channelId === id ? (helper as never) : undefined)),
 	spyOn(native, "getNativeConnection").mockImplementation(() => main as never),
+	spyOn(native, "voiceReady").mockImplementation(() => voiceThere),
 	spyOn(core, "joinVoice").mockImplementation((to) => mainTo(to.id) as never),
 	spyOn(core, "getAudioPlayer").mockImplementation((_client, _guild, _channel, _language, option) => {
 		if (!client.player.has(G) && option?.createPlayer !== false) client.player.set(G, player());
@@ -338,6 +338,16 @@ describe("joining", () => {
 		expect(await joinFor(client, serverAdmin(), to("200000000000000099"))).toEqual({ status: 404, error: "no-channel" });
 		expect(await joinFor(client, member(LOCKED), to(LOCKED))).toEqual({ status: 409, error: "no-access" });
 		expect(main).toBeUndefined();
+	});
+	test("without the voice program it says so, and nothing is left half joined", async () => {
+		voiceThere = false;
+		try {
+			expect(await joinFor(client, member(LOUNGE), to(LOUNGE))).toEqual({ status: 503, error: "no-voice" });
+			expect(main).toBeUndefined();
+			expect(client.player.size).toBe(0);
+		} finally {
+			voiceThere = true;
+		}
 	});
 	test("a /dashboard link brings one to its maker's channel, and nowhere else whoever made it", async () => {
 		const other = { status: 403, error: "other-channel" } as const;

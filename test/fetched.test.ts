@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { PassThrough } from "node:stream";
 import type { CustomClient } from "../lib/custom";
 import { CustomAudioPlayer, type Resource } from "../lib/custom";
 import { Language } from "../lib/interaction";
@@ -7,7 +6,6 @@ import { SongEditType } from "../lib/server/event";
 import { SongEditRequestSchema } from "../lib/server/schema";
 import { handleSongInterruption } from "../lib/server/songEdit";
 import * as native from "../lib/voice/native";
-import { OpusStream } from "../lib/voice/opusStream";
 import { answerProcessing, processingText } from "../lib/voice/processing";
 import { parseEvent } from "../lib/voice/sidecar";
 
@@ -24,22 +22,20 @@ const song = (over: Partial<Resource> = {}) =>
 		...over,
 	}) as unknown as Resource;
 
-const active = spyOn(native, "nativeVoiceActive");
 const play = spyOn(native, "nativePlay");
 const seek = spyOn(native, "nativeSeek");
 beforeEach(() => {
-	active.mockReturnValue(true);
 	play.mockImplementation(() => {});
 	seek.mockImplementation(() => {});
 });
 afterEach(() => {
-	for (const spy of [active, play, seek]) spy.mockReset();
+	for (const spy of [play, seek]) spy.mockReset();
 });
 
 function playing(guild: string, ms: number | null, over?: Partial<Resource>) {
 	const player = new CustomAudioPlayer(guild);
 	player.playResource(song(over));
-	player.nativePlayback!.fetched = { trackId: ID, ms };
+	player.nativePlayback.fetched = { trackId: ID, ms };
 	return player;
 }
 
@@ -53,12 +49,12 @@ test("only what is fetched can be jumped to, and more as it comes", () => {
 	const player = playing("fetched-1", 80_000);
 	expect(player.getData().fetchedMs).toBe(80_000);
 	expect([player.canReach(79), player.canReach(80), player.canReach(150)]).toEqual([true, false, false]);
-	player.nativePlayback!.fetched!.ms = 160_000;
+	player.nativePlayback.fetched!.ms = 160_000;
 	expect(player.canReach(150)).toBe(true);
-	player.nativePlayback!.fetched!.ms = null;
+	player.nativePlayback.fetched!.ms = null;
 	expect(player.canReach(199)).toBe(true);
 	// A report about another song says nothing about this one
-	player.nativePlayback!.fetched = { trackId: "ddddddddddd", ms: 1000 };
+	player.nativePlayback.fetched = { trackId: "ddddddddddd", ms: 1000 };
 	expect(player.getData().fetchedMs).toBeNull();
 });
 
@@ -87,11 +83,11 @@ test("the answer in Discord follows along until the place is ready", async () =>
 	const said: string[] = [];
 	const say = async (text: string) => void said.push(text);
 	await answerProcessing(player, 150, Language.English, say, say, 5);
-	player.nativePlayback!.fetched!.ms = 80_000;
+	player.nativePlayback.fetched!.ms = 80_000;
 	await Bun.sleep(30);
-	player.nativePlayback!.fetched!.ms = 160_000;
+	player.nativePlayback.fetched!.ms = 160_000;
 	await Bun.sleep(30);
-	player.nativePlayback!.fetched!.ms = 170_000;
+	player.nativePlayback.fetched!.ms = 170_000;
 	await Bun.sleep(30);
 	expect(said).toHaveLength(3);
 	expect(said[0]).toBe("⏳ This part is still being processed");
@@ -107,17 +103,4 @@ test("it is said in every language", () => {
 		expect(text).toContain("1:20");
 		expect(text).not.toMatch(/seek_|\{/i);
 	}
-});
-
-test("without the sidecar, what was read of the song counts", async () => {
-	const source = new PassThrough({ objectMode: true });
-	const stream = new OpusStream(source, { aheadWindow: 10 });
-	// More than it keeps in memory: the rest is still in the cache file
-	for (let i = 0; i < 50; i++) source.write(Buffer.from([0xfc, i]));
-	await Bun.sleep(5);
-	expect(stream.fetchedMs).toBe(1000);
-	source.end();
-	await Bun.sleep(5);
-	expect(stream.fetchedMs).toBeNull();
-	stream.destroy();
 });

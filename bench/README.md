@@ -1,17 +1,16 @@
 # Benchmarks
 
-Compares the Rust audio path against the pipeline it replaces, on the same
-inputs, in one command:
+Measures the Rust audio path, and its downloader against yt-dlp, in one
+command:
 
 ```bash
 bun run bench            # audio path only, no network
-bun run bench -- --fetch # also compare the downloaders
+bun run bench -- --fetch # also the downloaders
 bun run bench -- --file cache/<id>.music
 ```
 
-Numbers are not portable across machines and are not meant to be: what is being
-compared is two implementations, not two computers. Run it yourself before
-believing any of them.
+Numbers are not portable across machines and are not meant to be. Run it
+yourself, before and after a change, on the same one.
 
 ## Method
 
@@ -32,13 +31,10 @@ believing any of them.
 
 - **The voice handshake.** Connecting needs a real guild and a real channel, so
   it is exercised by `amhra-voice`'s `play_file` example rather than timed here.
-- **DAVE framing on the TypeScript side.** `@snazzah/davey` is itself Rust, so
-  there is nothing to compare against.
-- **Seeking on the TypeScript side.** The current player has no seek index; it
-  re-reads and re-demuxes. That absence is the difference the index exists to
-  remove, so it is reported as "no equivalent" rather than as a ratio.
 
 ## Findings this suite produced
+
+Some compare against the TypeScript voice the bot had before, which is gone.
 
 **Hardware AES was off.** The `aes` crate uses ARMv8 intrinsics only behind an
 opt-in cfg; without it the build got a software implementation, and transport

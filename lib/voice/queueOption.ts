@@ -8,7 +8,6 @@ import type { CustomAudioPlayer, CustomClient } from "../custom";
 import type { Language } from "../interaction";
 import { languageText } from "../language";
 import { guildQueues } from "./core";
-import { nativeVoiceActive } from "./native";
 import { MAX_QUEUES, freeQueueNumber } from "./queuePlan";
 
 /**
@@ -66,18 +65,9 @@ export function respondQueues(
 	if (!mixOnly && !queues.some((queue) => queue.queueId === 1)) {
 		entries.unshift({ value: 1, label: languageText("queue_choice_idle", language, { queue: 1, queued: 0 }) });
 	}
-	if (offerNew && nativeVoiceActive()) {
+	if (offerNew) {
 		const free = freeQueueNumber(queues.map((queue) => queue.queueId));
 		if (free !== null) entries.push({ value: free, label: languageText("queue_choice_new", language, { queue: free }) });
 	}
 	return interaction.respond(numberedChoices(entries, String(interaction.options.getFocused())));
-}
-
-/**
- * Why a command naming queue `n` cannot have it, as a reply, or null when it
- * can: only the sidecar plays more than one.
- */
-export function queueRefusal(n: number | null, language: Language) {
-	if (n === null || n === 1 || nativeVoiceActive()) return null;
-	return languageText("queue_native_only", language);
 }

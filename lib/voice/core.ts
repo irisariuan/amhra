@@ -1,18 +1,4 @@
 import {
-    AudioPlayerStatus,
-    createAudioResource,
-    entersState,
-    getVoiceConnection,
-    joinVoiceChannel,
-    StreamType,
-    VoiceConnectionDisconnectReason,
-    VoiceConnectionStatus,
-    type CreateAudioPlayerOptions,
-    type DiscordGatewayAdapterCreator,
-    type VoiceConnection,
-} from "@discordjs/voice";
-import { Quality } from "@distube/ytdl-core";
-import {
     Guild,
     type APIInteractionGuildMember,
     type CacheType,
@@ -23,11 +9,9 @@ import {
     type VoiceChannel,
 } from "discord.js";
 import "dotenv/config";
-import type { Readable } from "node:stream";
 import {
 	getYouTubeVideoId,
 	getYouTubeVideoInfo,
-	getYtdl,
 	isYouTubePlaylist,
 	isYouTubeVideo,
 	type YouTubeVideoInfo,
@@ -37,22 +21,7 @@ import { Language } from "../interaction";
 import { logger } from "../log/logger";
 import { event } from "../server/event";
 import { serverLocked } from "../serverSetting";
-import { readSetting } from "../setting";
 import { getSegments, SegmentCategory, sendSkipMessage } from "./segment";
-import {
-	clipAudio,
-	createYtDlpStream,
-	decodeToPcm,
-	openCacheStream,
-	peekWebm,
-} from "./stream";
-import { VolumeOpusStream, type VolumeControl } from "./volume";
-import {
-	OpusStream,
-	replayWindowPackets,
-	streamWindowPackets,
-} from "./opusStream";
-import { WebmOpusDemuxer } from "./webm";
 import { LoadDropped } from "./loading";
 import { bindStallWatch, tellLoadFailed } from "./stallWatch";
 import { topUpRadio } from "./suggest";
@@ -67,66 +36,47 @@ import {
 	helperOfKey,
 	joinVoiceNative,
 	nativeNoCache,
-	nativeVoiceActive,
+	voiceProblem,
+	voiceReady,
 	type NativeConnection,
 } from "./native";
 import { nativeFetchReady } from "./nativeFetch";
 import { helperHasLeft, helperPlayers } from "../fleet/players";
 import { scopedChannel, withoutVoiceScope } from "../fleet/scope";
-import { seatLost } from "./seatLoss";
 import { TooLargeToCacheError, markUsed } from "./cache";
 
 const log = logger("player");
 
-const setting = readSetting();
+/** A bot's seat in a voice channel, to ask about or to leave. */
+export type VoiceHandle = NativeConnection;
 
-/**
- * Either backend's handle on a voice channel.
- *
- * Commands mostly only ask "is the bot in voice?" and "leave", which both
- * paths answer identically, so they do not need to know which one is running.
- */
-export type VoiceHandle = VoiceConnection | NativeConnection;
+/** Asked to join voice, or to play there, while the Rust voice program is missing or does not start. */
+export class VoiceUnavailable extends Error {
+	constructor() {
+		super("The Rust voice program is missing or does not start; the log says why");
+		this.name = "VoiceUnavailable";
+	}
+}
 
 export function disconnectConnection(connection: VoiceHandle) {
 	connection.disconnect();
 	connection.destroy();
 }
 
-/**
- * How many 20 ms frames in a row a song may have nothing for before
- * @discordjs/voice ends it. Its own 5 skip a song whose download pauses for a
- * tenth of a second; this waits a little longer than the reader of a growing
- * file does (30 s), which ends the song itself.
- */
-const MAX_MISSED_FRAMES = 1_600;
-
 function createAudioPlayer(
 	guildId: string,
 	channel: Channel | null,
-	createOpts?: CreateAudioPlayerOptions,
 	queueId = 1,
 	helper: CustomAudioPlayer["helper"] = null,
 ) {
 	//create a player and initialize it if there isn't one
-	const player = new CustomAudioPlayer(
-		guildId,
-		channel,
-		{ ...createOpts, behaviors: { maxMissedFrames: MAX_MISSED_FRAMES, ...createOpts?.behaviors } },
-		queueId,
-		helper,
-	);
+	const player = new CustomAudioPlayer(guildId, channel, queueId, helper);
 
 	// Nothing arms a leave timer here any more: lib/voice/leave.ts sweeps every
 	// player and decides from the state it finds. See leavePlan.ts for why.
 
-	// will be triggered when player unpaused
-	player.on(AudioPlayerStatus.Playing, () => {
-		if (!player.nowPlaying) return;
-		player.isPlaying = true;
-	});
 	//continue to play song after ending one
-	player.on(AudioPlayerStatus.Idle, () => advance(player));
+	player.onSongEnd = () => void advance(player);
 	return player;
 }
 
@@ -229,8 +179,7 @@ export interface QueueOptions {
 
 /**
  * Open another queue on the bot whose queue 1 is `main`, mixed in over the
- * others. Only the sidecar can play two things at once, so this is null
- * without it, when the bot already has as many queues as it may, and when it
+ * others. Null when the bot already has as many queues as it may, and when it
  * is a helper that has left.
  */
 export function createQueue(
@@ -240,10 +189,10 @@ export function createQueue(
 	/** The number to give it, when it is free; the lowest free one otherwise. */
 	number?: number,
 ) {
-	if (!nativeVoiceActive() || helperHasLeft(main)) return null;
+	if (helperHasLeft(main)) return null;
 	const { guildId } = main;
 	return addQueue(main.voiceKey, number, (n) => {
-		const player = createAudioPlayer(guildId, channel, {}, n, main.helper);
+		const player = createAudioPlayer(guildId, channel, n, main.helper);
 		if (gapMs !== undefined) player.gapMs = clampGap(gapMs);
 		// A web admin's loop lock keeps new queues as they start
 		if (loop && !serverLocked(guildId, "loop")) player.customSetting.looping = true;
@@ -317,8 +266,7 @@ interface GetAudioPlayerOption {
 	createPlayer: boolean;
 	/**
 	 * Which of the bot's queues, as a command's `queue` option names it;
-	 * queue 1 when null or left out. A queue past the first is only made with
-	 * the sidecar, which is the only backend that can play two at once.
+	 * queue 1 when null or left out.
 	 */
 	queue?: number | null;
 }
@@ -339,7 +287,7 @@ export function getAudioPlayer(
 	if (!first && option.createPlayer) {
 		// Made for queue 1 as well when another is asked for: the bot's own
 		// state (its volume, the leave sweep) lives on queue 1.
-		first = createAudioPlayer(guildId, channel, {}, 1, helper?.helper);
+		first = createAudioPlayer(guildId, channel, 1, helper?.helper);
 		players.set(key, first);
 	}
 	let player = first;
@@ -385,56 +333,21 @@ export function scopedHelper(guildId: string | null) {
 
 /**
  * Whether the caller of the running command needs a helper: the main bot is in
- * another channel of this server, and no helper is in theirs yet.
+ * another channel of this server or cannot play now, and no helper is in
+ * theirs yet.
  */
 export function needsHelper(guild: Guild, channelId: string): boolean {
+	if (voiceProblem() === "failing") return !helperConnectionIn(guild.id, channelId);
 	const mainChannel = guild.members.me?.voice.channelId;
 	if (!mainChannel || mainChannel === channelId) return false;
-	if (!getNativeConnection(guild.id) && !getVoiceConnection(guild.id)) return false;
+	if (!getNativeConnection(guild.id)) return false;
 	return !helperConnectionIn(guild.id, channelId);
 }
 
 export function getConnection(guildId: string | null): VoiceHandle | undefined {
 	if (!guildId) return;
 	const helper = scopedHelper(guildId);
-	if (helper) return helper;
-	// Checked first so a guild joined natively is not reported as absent just
-	// because @discordjs/voice has never heard of it.
-	return getNativeConnection(guildId) ?? getVoiceConnection(guildId);
-}
-
-export interface Stream {
-	stream: Readable;
-	type: StreamType;
-}
-
-export async function createStream(
-	url: string,
-	seek?: number,
-	skipCache = false,
-): Promise<Stream> {
-	if (setting.USE_YOUTUBE_DL) {
-		const stream = await createYtDlpStream(url, skipCache);
-		if (seek && seek > 0) {
-			const { copied } = clipAudio(stream, seek);
-			return {
-				stream: copied,
-				type: StreamType.Arbitrary,
-			};
-		}
-		// const stream = ytdl(url, { filter: 'audioonly', quality: 'highestaudio', begin: seek, agent })
-		return { stream, type: StreamType.Arbitrary };
-	}
-	const source = getYtdl().download(url, {
-		filter: { hasAudio: true, hasVideo: false },
-		quality: Quality.HighestAudio,
-	});
-	// v5 only seeks SABR formats (startTimeMs throws on any format with a
-	// URL), so seek through ffmpeg as the yt-dlp path does
-	if (seek && seek > 0) {
-		return { stream: clipAudio(source, seek).copied, type: StreamType.Arbitrary };
-	}
-	return { stream: source, type: StreamType.Arbitrary };
+	return helper ?? getNativeConnection(guildId);
 }
 
 export async function getVideoInfo(
@@ -447,24 +360,22 @@ export async function getVideoInfo(
 }
 
 /**
- * The metadata half of a resource, for playback that happens elsewhere.
+ * A song ready to be handed to the sidecar.
  *
- * The sidecar reads the cache file itself, so there is no stream to build, no
- * demuxer to run and no buffer to hold here — only the track's details, the
- * segments, and the cache id it should be asked to play. What this does do is
- * make sure the file exists first, unless caching is off or the track is over
- * `DIRECT_STREAM_OVER_MB`: then the sidecar downloads the track itself, and
- * nothing touches the cache.
+ * The sidecar reads the audio itself, so what is needed here is the track's
+ * details, its segments, and the cache id to ask for. What this does do is
+ * make sure the file is in the cache first, unless the sidecar streams the
+ * track: with caching off, one over `DIRECT_STREAM_OVER_MB`, or a livestream.
  */
-async function createNativeResource(
+export async function createResource(
 	url: string,
-	detail: YouTubeVideoInfo["video_details"],
 	seek?: number,
 	skipCache = false,
 ): Promise<Resource | null> {
+	const detail = (await getVideoInfo(url))?.video_details;
 	const id = getYouTubeVideoId(url);
-	if (!id) return null;
-	if (!nativeNoCache()) {
+	if (!detail || !id) return null;
+	if (!nativeNoCache() && !detail.live) {
 		try {
 			await nativeFetchReady(id, skipCache);
 			await markUsed(id);
@@ -487,73 +398,8 @@ async function createNativeResource(
 		details: detail,
 		segments,
 		url,
-		startFrom: (seek ?? 0) * 1000,
-	};
-}
-
-export async function createResource(
-	url: string,
-	seek?: number,
-	skipCache = false,
-): Promise<Resource | null> {
-	const detail = (await getVideoInfo(url))?.video_details;
-	if (!detail) return null;
-	if (nativeVoiceActive()) return createNativeResource(url, detail, seek, skipCache);
-	// WebM/Opus goes through our own demuxer, which skips ffmpeg entirely: the
-	// packets in the container are already the 20ms Opus frames Discord wants.
-	// Anything else (rare, but yt-dlp does occasionally hand back AAC) keeps
-	// the ffmpeg decode path.
-	const id = getYouTubeVideoId(url);
-	// Seek is applied per branch below, so the source is always unclipped here
-	const raw = await createStream(url, undefined, skipCache);
-	const { isWebm, stream } = await peekWebm(raw.stream);
-
-	let volume: VolumeControl & Readable;
-	if (isWebm) {
-		const demuxer = new WebmOpusDemuxer();
-		stream.pipe(demuxer);
-		const opus = new OpusStream(demuxer, {
-			playedWindow: replayWindowPackets(setting.MAX_REPLAY_BUFFER_IN_SEC),
-			aheadWindow: streamWindowPackets(setting.MAX_STREAM_BUFFER_IN_MB),
-			// follow=true so a livestream keeps reading as the file grows
-			openCache: id ? () => openCacheStream(id, true) : undefined,
-		});
-		// Seeking is an anchor move, so no second ffmpeg pass and no re-read
-		if (seek && seek > 0) opus.relocate(seek * 1000);
-		volume = opus;
-	} else {
-		log.info(`${url} is not WebM; decoding it with ffmpeg`);
-		const seeked =
-			seek && seek > 0 ? clipAudio(stream, seek).copied : stream;
-		const { stream: pcm, kill } = decodeToPcm(seeked);
-		// Gain is applied by our own encoder instead of inlineVolume so that a
-		// volume change is not stuck behind the buffered, already-scaled audio
-		// of the built-in pipeline
-		volume = new VolumeOpusStream(pcm, { onClose: kill });
-	}
-
-	const res = createAudioResource(volume, {
-		inputType: StreamType.Opus,
-		inlineVolume: false,
-	});
-	const segments = await getSegments(getYouTubeVideoId(url) ?? "", [
-		SegmentCategory.MusicOffTopic,
-	]);
-	if (!detail.channel || !detail.title) {
-		throw new Error(
-			"Resource could not be created due to channel and title missing",
-		);
-	}
-	return {
-		resource: res,
-		volume,
-		stream: raw,
-		channel: detail.channel,
-		title: detail.title,
-		details: detail,
-		segments,
-		url,
-		startFrom: (seek ?? 0) * 1000,
+		// What is on air now is the start of a livestream
+		startFrom: detail.live ? 0 : (seek ?? 0) * 1000,
 	};
 }
 
@@ -569,7 +415,7 @@ export function ensureVoiceConnection(
 			!interaction.guild
 		)
 			return null;
-		return joinVoice(interaction.member.voice.channel, interaction.guild);
+		return joinVoice(interaction.member.voice.channel);
 	}
 	return connection;
 }
@@ -580,56 +426,10 @@ export function isGuildMember(
 	return "voice" in member;
 }
 
-export function joinVoice(
-	voiceChannel: VoiceChannel | VoiceBasedChannel,
-	guild: Guild,
-	record = true,
-): VoiceHandle {
-	if (nativeVoiceActive()) return joinVoiceNative(voiceChannel);
-	const connection = joinVoiceChannel({
-		channelId: voiceChannel.id,
-		guildId: voiceChannel.guildId,
-		adapterCreator:
-			guild.voiceAdapterCreator as DiscordGatewayAdapterCreator,
-		selfDeaf: false,
-		selfMute: false,
-	});
-	connection.once(VoiceConnectionStatus.Ready, () => log.info("Joined voice", { guild: guild.id }));
-	connection.on(VoiceConnectionStatus.Disconnected, async (_, lost) => {
-		try {
-			await Promise.race([
-				entersState(
-					connection,
-					VoiceConnectionStatus.Signalling,
-					5_000,
-				),
-				entersState(
-					connection,
-					VoiceConnectionStatus.Connecting,
-					5_000,
-				),
-			]);
-			// Seems to be reconnecting to a new channel - ignore disconnect
-		} catch {
-			// Closed by the bot itself meanwhile, such as by /disconnect
-			if (connection.state.status === VoiceConnectionStatus.Destroyed) return;
-			// Seems to be a real disconnect which SHOULDN'T be recovered from
-			try {
-				connection.destroy();
-			} catch {
-				log.warn("Could not close a dropped voice connection", { guild: guild.id });
-			}
-			// 4014 is how Discord closes the socket of a bot someone disconnected
-			const kicked = lost.reason === VoiceConnectionDisconnectReason.WebSocketClose && lost.closeCode === 4014;
-			const channelId = connection.joinConfig.channelId ?? voiceChannel.id;
-			seatLost({ guildId: guild.id, channelId, cause: kicked ? "disconnect" : "connection", main: true });
-		}
-	});
-	if (record) {
-		log.info("Recording started", { guild: guild.id });
-		// startRecord(interaction)
-	}
-	return connection;
+/** Take the main bot to a channel. Throws {@link VoiceUnavailable} when it could not be heard there. */
+export function joinVoice(voiceChannel: VoiceChannel | VoiceBasedChannel): VoiceHandle {
+	if (!voiceReady()) throw new VoiceUnavailable();
+	return joinVoiceNative(voiceChannel);
 }
 
 export function getBotVoiceChannel(

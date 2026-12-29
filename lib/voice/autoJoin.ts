@@ -15,7 +15,7 @@ import {
 import { HELPER_RETRY_MS } from "./alwaysOnPlan";
 import { planFollow } from "./autoJoinPlan";
 import { getAudioPlayer, getConnection, joinVoice } from "./core";
-import { joinHelperVoice, pendingHelperChannels } from "./native";
+import { joinHelperVoice, pendingHelperChannels, voiceProblem, voiceReady } from "./native";
 import { guildLanguage } from "./voiceCommands";
 
 const log = logger("voice");
@@ -42,15 +42,15 @@ function follow(client: CustomClient, before: VoiceState, after: VoiceState) {
 	const guild = after.guild;
 	if (!serverValue(guild.id, "autoJoin")) return;
 	if (channel.id === guild.afkChannelId || !channel.joinable) return;
+	const ready = voiceReady();
+	if (!ready && voiceProblem() === "missing") return;
 	// The connection is registered the moment a join starts, so two members
 	// arriving together still make one join between them.
-	const connection = getConnection(guild.id);
-	const connectedTo =
-		connection && ("channelId" in connection ? connection.channelId : connection.joinConfig.channelId);
+	const connectedTo = getConnection(guild.id)?.channelId;
 	const seatedIn = guild.members.me?.voice.channelId;
 	const fleet = runningFleet();
 	const awaiting = channelsAwaitingBot(client, guild.id);
-	const bot = planFollow({
+	const planned = planFollow({
 		channelId: channel.id,
 		mainIn: [connectedTo, seatedIn].filter((id) => !!id) as string[],
 		helpersIn: fleet?.seatedChannels(guild.id) ?? [],
@@ -58,6 +58,8 @@ function follow(client: CustomClient, before: VoiceState, after: VoiceState) {
 		freeHelpers: fleet?.freeHelpers(guild.id) ?? 0,
 		awaiting,
 	});
+	// Helpers have a voice program of their own, which works while the main bot's is down
+	const bot = planned !== "main" || ready ? planned : fleet?.hasFreeHelper(guild.id) ? "helper" : null;
 	if (bot === "main") sendMain(client, channel);
 	else if (bot === "helper") sendHelper(client, channel, awaiting.includes(channel.id));
 }
@@ -65,9 +67,8 @@ function follow(client: CustomClient, before: VoiceState, after: VoiceState) {
 function sendMain(client: CustomClient, channel: VoiceBasedChannel) {
 	const { guild } = channel;
 	log.info(`Auto-joining channel ${channel.id}`, { guild: guild.id });
-	const connection = joinVoice(channel, guild);
-	const player = getAudioPlayer(client, guild.id, channel, guildLanguage(guild));
-	if (player) connection.subscribe(player);
+	joinVoice(channel);
+	getAudioPlayer(client, guild.id, channel, guildLanguage(guild));
 }
 
 /** Channels a helper could not get into, and until when none is sent there. */

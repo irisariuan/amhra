@@ -29,11 +29,10 @@ import {
 	findUpcoming,
 	requestSchedule,
 } from "../../lib/voice/schedule";
-import { readSetting } from "../../lib/setting";
 import { banUntilText, songBanFor, songFacts } from "../../lib/songBan";
 import type { FoundBan } from "../../lib/songBanPlan";
 import { reportFound } from "../../lib/voice/voiceInteraction";
-import { queueOf, queueOption, queueRefusal, respondQueues } from "../../lib/voice/queueOption";
+import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
 import { isMusicLink, readMusicLink, resolveMusicLink } from "../../lib/musicLinks";
 import {
 	firstMatch,
@@ -47,7 +46,6 @@ import { modLog } from "../../lib/modLog";
 
 const log = logger("commands");
 
-const setting = readSetting();
 
 export default {
 	data: new SlashCommandBuilder()
@@ -98,8 +96,6 @@ export default {
 		const bot = botForCaller(client, interaction.guild, interaction.member.voice.channel, language);
 		if ("refusal" in bot) return await interaction.reply({ content: bot.refusal });
 		const queue = queueOf(interaction);
-		const refusal = queueRefusal(queue, language);
-		if (refusal) return interaction.reply({ content: refusal });
 		// The server's limits on how much one person queues, and how often
 		// (lib/moderation.ts). DJs are held to neither.
 		const dj = memberIsDj(guildMemberOf(interaction.guild, interaction.user));
@@ -148,7 +144,6 @@ export default {
 			unmark();
 			throw new Error("Execution Error");
 		}
-		connection.subscribe(player);
 		// The first song of a session: their own start choices apply
 		player.startedBy(interaction.user.id);
 

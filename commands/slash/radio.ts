@@ -85,7 +85,6 @@ export default {
 		if (!player || !connection) {
 			return interaction.editReply(misc.errorMessageObj(language));
 		}
-		connection.subscribe(player);
 		player.customSetting.autoSuggest = true;
 
 		// Something is on: the radio takes over once the queue runs out
