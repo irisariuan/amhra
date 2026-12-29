@@ -162,6 +162,8 @@ describe("asking", () => {
 
 	function answer(reply: (url: string) => Response) {
 		globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+			// Left over from a test file before this one: a download still asks YouTube
+			if (!/musicbrainz|coverartarchive|lrclib/.test(String(input))) return new Response("", { status: 404 });
 			asked.push({ url: decodeURIComponent(String(input)), at: Date.now(), agent: new Headers(init?.headers).get("user-agent") });
 			return reply(String(input));
 		}) as typeof fetch;
