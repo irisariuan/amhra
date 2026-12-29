@@ -3,14 +3,16 @@
 //! A browser opens the home page, then the video's page, and its player asks
 //! the audio host for the next few seconds, over and over. This sends those
 //! same requests and keeps the audio. It never asks for the adverts, which are
-//! separate videos the page's player is told to play first.
+//! separate videos the page's player is told to play first. The audio host
+//! still holds the song back for some seconds when the page has adverts.
 //!
 //! Written from what a real browser was seen to send, see
 //! `docs/YOUTUBE_BROWSER_CHECK.md`. Used when every client in the ladder has
 //! been refused.
 
 use std::path::Path;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -21,10 +23,24 @@ use crate::wire::{self, Message};
 /// The build of the player's script that gives its address reader away. The
 /// page may name another build of the same version, which rewrites alike.
 const BUILD: &str = "player_ias_tcl.vflset/en_US/base.js";
-/// Requests in a row that may bring no new audio, a second or more apart.
-const PATIENCE: u32 = 20;
+/// Longest time without new audio, waits the host asks for included.
+const PATIENCE: Duration = Duration::from_secs(45);
+/// Answers in a row that may bring nothing and ask for no wait either.
+const EMPTY_ANSWERS: u32 = 5;
+/// Longest wait for one page or one answer.
+const ANSWER_TIME: Duration = Duration::from_secs(15);
 /// How many times each request is tried when the connection fails.
 const ATTEMPTS: u32 = 3;
+
+/// Say nothing about the steps, for `--quiet`.
+pub(crate) static QUIET: AtomicBool = AtomicBool::new(false);
+
+/// Tell what is being done, so that a long wait can be told from a hang.
+fn say(step: &str) {
+	if !QUIET.load(Ordering::Relaxed) {
+		eprintln!("web page: {step}");
+	}
+}
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum WebError {
@@ -72,6 +88,7 @@ impl Browser<'_> {
 		let mut request = self
 			.client
 			.get(url)
+			.timeout(ANSWER_TIME)
 			.header("User-Agent", self.user_agent)
 			.header("Accept-Language", "en-US,en;q=0.9");
 		if !self.cookies.is_empty() {
@@ -89,6 +106,7 @@ pub(crate) async fn open(
 	video_id: &str,
 	scripts: Option<&Path>,
 ) -> Result<Song, WebError> {
+	say("opening the video's page");
 	let page = browser.page(&format!("https://www.youtube.com/watch?v={video_id}")).await?;
 	let mut song = song_in(&page)?;
 	let (version, path) =
@@ -103,6 +121,7 @@ pub(crate) async fn open(
 		if answer.is_some() {
 			break;
 		}
+		say("getting the player's script");
 		let Ok(script) = browser.page(&format!("https://www.youtube.com{path}")).await else {
 			continue;
 		};
@@ -260,6 +279,9 @@ struct Playback {
 	started: bool,
 	/// The host's note to itself, handed back with the next request.
 	note: Vec<u8>,
+	/// More of them, by kind. One holds when an advert break began: without it
+	/// the host starts the break over with every request, and no song comes.
+	held_notes: Vec<(u64, Vec<u8>)>,
 }
 
 /// What one answer brought.
@@ -292,6 +314,9 @@ impl Playback {
 		if !self.note.is_empty() {
 			about = about.bytes(3, &self.note);
 		}
+		for (kind, note) in &self.held_notes {
+			about = about.bytes(5, Message::default().number(1, *kind).bytes(2, note).done());
+		}
 		request.bytes(5, &song.config).bytes(16, &song.format).bytes(19, about.done()).done()
 	}
 
@@ -319,7 +344,7 @@ impl Playback {
 						wanted: number(3) == Some(u64::from(song.itag)),
 						first: number(8).unwrap_or(0) != 0,
 						number: number(9).unwrap_or(0),
-						end_ms: number(11).unwrap_or(0) + number(12).unwrap_or(0),
+						end_ms: number(11).unwrap_or(0).saturating_add(number(12).unwrap_or(0)),
 						length: number(14),
 						data: Vec::new(),
 					});
@@ -360,7 +385,16 @@ impl Playback {
 						.and_then(|url| std::str::from_utf8(url).ok())
 						.and_then(audio_host);
 				}
-				42 | 47 | 52 | 53 | 58 => {}
+				57 => {
+					let update = wire::fields(part)?;
+					if let (Some(kind), Some(note)) =
+						(wire::number(&update, 1), wire::bytes(&update, 3))
+					{
+						self.held_notes.retain(|(held, _)| *held != kind);
+						self.held_notes.push((kind, note.to_vec()));
+					}
+				}
+				42 | 47 | 52 | 53 | 58 | 67 => {}
 				other => answer.unknown.push(other),
 			}
 		}
@@ -391,8 +425,12 @@ impl<'a> Stream<'a> {
 		if self.done == song.bytes {
 			return Ok(None);
 		}
-		let mut unknown = Vec::new();
-		for _ in 0..PATIENCE {
+		if self.count == 0 {
+			say("asking for the audio");
+		}
+		let started = Instant::now();
+		let mut empty = 0;
+		loop {
 			self.count += 1;
 			let mut url = self.url.clone();
 			url.query_pairs_mut().append_pair("rn", &self.count.to_string());
@@ -412,16 +450,24 @@ impl<'a> Stream<'a> {
 				}
 				return Ok(Some(answer.audio));
 			}
-			unknown = answer.unknown;
-			if !moved {
-				let wait = answer.wait.clamp(Duration::from_secs(1), Duration::from_secs(10));
-				tokio::time::sleep(wait).await;
+			if answer.wait.is_zero() {
+				empty += 1;
+			} else {
+				say(&format!("YouTube asks to wait {:.1} s", answer.wait.as_secs_f32()));
 			}
+			let wait = if moved { answer.wait } else { answer.wait.max(Duration::from_secs(1)) };
+			if empty == EMPTY_ANSWERS || started.elapsed() + wait > PATIENCE {
+				return Err(WebError::Refused(format!(
+					"no audio in {} s, after {} of {} bytes (last wait asked for: {:.1} s, unknown parts: {:?})",
+					started.elapsed().as_secs(),
+					self.done,
+					song.bytes,
+					answer.wait.as_secs_f32(),
+					answer.unknown
+				)));
+			}
+			tokio::time::sleep(wait).await;
 		}
-		Err(WebError::Refused(format!(
-			"no more audio after {} of {} bytes (parts {unknown:?})",
-			self.done, song.bytes
-		)))
 	}
 }
 
@@ -438,6 +484,7 @@ async fn ask(
 		let sent = browser
 			.client
 			.post(url.clone())
+			.timeout(ANSWER_TIME)
 			.header("User-Agent", browser.user_agent)
 			.header("Accept-Language", "en-US,en;q=0.9")
 			.header("Origin", "https://www.youtube.com")
@@ -550,6 +597,26 @@ mod tests {
 		let answer = playback.take(&song, &piece(0, 251, 2, b"two")).unwrap();
 		assert_eq!((answer.audio.as_slice(), playback.end_ms), (&b"two"[..], 20_000));
 		assert!(playback.take(&song, &body[..body.len() - 1]).is_none());
+	}
+
+	#[test]
+	fn an_advert_note_goes_back_with_every_request() {
+		let song = song_in(&page("OK", false)).unwrap();
+		let mut playback = Playback::default();
+		let update = |note: &str| {
+			let note = Message::default().number(1, 5).number(2, 4).bytes(3, note).done();
+			[part(57, &note), part(35, &Message::default().number(4, 8800).done())].concat()
+		};
+		playback.take(&song, &update("old")).unwrap();
+		let answer = playback.take(&song, &update("new")).unwrap();
+		assert!(answer.audio.is_empty() && answer.unknown.is_empty());
+		assert_eq!(answer.wait, Duration::from_millis(8800));
+		let request = playback.request(&song);
+		let request = wire::fields(&request).unwrap();
+		let about = wire::fields(wire::bytes(&request, 19).unwrap()).unwrap();
+		let notes: Vec<_> = about.iter().filter(|(field, _)| *field == 5).collect();
+		let held = Message::default().number(1, 5).bytes(2, "new").done();
+		assert_eq!(notes, [&(5, wire::Field::Bytes(&held))]);
 	}
 
 	#[test]

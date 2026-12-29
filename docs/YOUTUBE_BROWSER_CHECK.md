@@ -62,4 +62,8 @@ tried with plain requests. `rust/amhra-fetch/src/web.rs` is built on this.
 - No cookies, and nothing from the "are you human" script, were needed. That
   was from a cloud machine; YouTube may ask more of other addresses.
 - A 213 s song came whole, byte for byte the declared size, in 1.4 s to 2.4 s.
-  Nothing held it back for the length of an advert.
+  That is on a page without adverts.
+- A page with adverts makes the host hold the song back, 4 s to 9 s when seen.
+  Its first answer is a note (part 57) and how long to wait (part 35, field 4).
+  The browser waits, then sends the note back as field 5 of field 19 with every
+  request. Without the note each request starts the hold over, and no song comes.

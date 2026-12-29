@@ -122,8 +122,9 @@ audio host       "I have up to 20 s, what is next?", over and over
 
 The script is YouTube's own, 3.4 MB, kept in `cache/player` until its version
 changes. It runs in QuickJS inside the program (about 1 MB, no files, no
-network, limited in memory and time). Adverts are never asked for, so there are
-none to skip. It works through `YOUTUBE_PROXIES` and keeps to the size limit.
+network, limited in memory and time). Adverts are never asked for, but on a page
+that has them YouTube holds the song back for some seconds, and the wait it asks
+for is kept. It gives up after 45 s without audio, and says each step on stderr. It works through `YOUTUBE_PROXIES` and keeps to the size limit.
 Results name it as the profile `web page`.
 
 Try it alone, with no other client in the way:

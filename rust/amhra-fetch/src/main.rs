@@ -171,6 +171,9 @@ async fn main() -> ExitCode {
 	// the log the bot writes every line of to disk.
 	let mut last_reported = 0u64;
 	let quiet = args.quiet;
+	if quiet {
+		amhra_fetch::quiet();
+	}
 	let on_progress = move |done: u64, total: u64| {
 		if quiet || total == 0 {
 			return;

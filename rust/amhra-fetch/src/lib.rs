@@ -20,6 +20,11 @@ use std::sync::atomic::AtomicBool;
 use download::{CachePaths, DownloadOptions};
 pub use innertube::Extractor;
 
+/// Leave out the lines on stderr that say what is being done.
+pub fn quiet() {
+	web::QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Which path produced a cache entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
