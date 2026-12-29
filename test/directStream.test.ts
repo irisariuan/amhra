@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CustomAudioPlayer } from "../lib/custom";
 import { provideSetting, readSetting } from "../lib/setting";
 import {
 	TooLargeToCacheError,
@@ -10,7 +11,7 @@ import {
 	oversizedBytes,
 	streamsDirect,
 } from "../lib/voice/cache";
-import { nativeFetch, nativeFetchReady } from "../lib/voice/nativeFetch";
+import { nativeFetch, nativeFetchingIds, nativeFetchReady } from "../lib/voice/nativeFetch";
 import { streamTrack } from "../lib/voice/native";
 import { prefetch } from "../lib/voice/stream";
 
@@ -190,6 +191,26 @@ esac
 			provideSetting({ ...readSetting(), NATIVE_FETCH_BIN: join(dir, "fake-fetch") });
 		}
 	});
+});
+
+test("the song after the one starting is fetched, though nothing played when it was queued", async () => {
+	const previous = readSetting();
+	const fake = join(dir, "slow-fetch");
+	writeFileSync(fake, "#!/bin/sh\nexec sleep 5\n", { mode: 0o755 });
+	provideSetting({ ...previous, USE_NATIVE_FETCH: true, NATIVE_FETCH_BIN: fake, USE_YOUTUBE_DL: true });
+	const [first, next, later] = ["startNow001", "comesNext01", "afterThat01"];
+	const urlOf = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+	const player = new CustomAudioPlayer("prefetch-next");
+	try {
+		player.bulkAddToQueue([next, later].map(urlOf));
+		expect(nativeFetchingIds()).not.toContain(next);
+		player.playResource({ url: urlOf(first), title: "", videoId: first } as Parameters<typeof player.playResource>[0]);
+		expect(nativeFetchingIds()).toContain(next);
+		expect(nativeFetchingIds()).not.toContain(later);
+	} finally {
+		player.cleanStop();
+		provideSetting(previous);
+	}
 });
 
 test("a leading dash reaches older fetchers as a watch URL", async () => {
