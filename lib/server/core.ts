@@ -78,6 +78,7 @@ import {
 	requestSchedule,
 	respondToSchedule,
 } from "../voice/schedule";
+import { LEVEL_PART_MS, LEVEL_STEP_MS, songLevels } from "../voice/songLevels";
 import { runningSidecar, syncVoiceTimings } from "../voice/sidecar";
 import { exitCleanly, supervised } from "../autoUpgrade";
 import { pendingRelease, requestApply, requestRestart } from "../deploy";
@@ -994,6 +995,21 @@ export function initServer(client: CustomClient) {
 		const ref = requestedPlayer(res);
 		const hides = await hidesFrom(client, account, [ref.guildId]);
 		return res.json(playerDataFor(playerData(client, ref), ref.guildId, hides));
+	});
+
+	// What the glow around the playing song's cover moves by, a part at a time
+	app.get("/api/song/levels/:playerId", auth(Permission.User), checkPlayerMiddleware(client), async (req, res) => {
+		const part = Number(req.query.part ?? 0);
+		if (!Number.isInteger(part) || part < 0 || part > 1_000) return res.sendStatus(400);
+		const song = queueAt(client, keyOf(requestedPlayer(res)))?.nowPlaying;
+		const levels = song?.videoId ? await songLevels(song.videoId, part, song.details.durationInSec) : null;
+		res.json({
+			// Another song may have started since the page was told of one
+			link: song?.url ?? null,
+			partMs: LEVEL_PART_MS,
+			stepMs: LEVEL_STEP_MS,
+			levels: levels?.toString("base64") ?? null,
+		});
 	});
 
 	// ---- Privacy: what the bot keeps about the linked Discord user ----
