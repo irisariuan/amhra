@@ -1,0 +1,39 @@
+# Song info from MusicBrainz
+
+A YouTube title such as `米津玄師 MV「Lemon」` is matched to its song in
+[MusicBrainz](https://musicbrainz.org), a free music database that needs no key.
+
+```
+YouTube title + channel + length ──► search ──► pick the sure match ──► data/songInfo.json
+                                                                          ├─ lyrics: search by the real names first
+                                                                          ├─ radio: real artist, genres, new songs, no repeats
+                                                                          └─ dashboard: title, artist, album, year, genres, cover
+```
+
+| File | What |
+| --- | --- |
+| `lib/songInfoPlan.ts` | what to ask, reading answers, picking the match (pure) |
+| `lib/songInfo.ts` | the line of requests, and what is kept |
+| `lib/songTitle.ts` | reading a song and artist out of a YouTube title |
+| `lib/voice/radioPlan.ts` | what the radio does with it (`SongFacts`) |
+
+- **A match has to be sure.** Title and artist must both agree, and the length too where a title agrees
+  only in part. Otherwise everything works from the title and channel, as without MusicBrainz.
+- **Covers, live takes and remixes** use the original's names for lyrics and to tell repeats, but the
+  player shows the video's own title. The radio ranks covers lower, unless a third or more of what the
+  listeners choose are covers.
+- **One request a second** is what MusicBrainz allows. Requests wait in one line, the playing song and
+  lyrics first. Lyrics wait at most 2.5 s for the names. The radio never waits: what it does not know
+  yet is looked up for its next picks.
+- **Busy answers:** MusicBrainz often answers 503 for being busy with everyone. The same request is sent up
+  to six times, a little further apart each time.
+- **New songs:** for the two most liked artists, what they first released in the last 180 days. With none
+  listed, a YouTube search for the artist's new songs, as before.
+- **Kept:** songs and genres 90 days, "not found" 7 days, new releases a day. By video, with nothing
+  about who played it. Deleting `data/songInfo.json` while the bot is off only means asking again.
+- **Sent:** song and artist names. Covers come from the Cover Art Archive through the dashboard's
+  server, so it does not see who is looking.
+- After a failed request MusicBrainz is left alone for 5 seconds, then a minute, then ten.
+
+MusicBrainz is free for non-commercial use. `MUSICBRAINZ=0` in `.env` turns it all off, for example if
+you charge for your bot.

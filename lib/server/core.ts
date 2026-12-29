@@ -1,5 +1,5 @@
 import bodyParser from "body-parser";
-import { keyOf, nativeVoiceActive } from "../voice/native";
+import { keyOf, nativeVoiceActive, syncNormalize } from "../voice/native";
 import { readFileSync } from "node:fs";
 import express, { type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -35,9 +35,8 @@ import {
 	delayLyrics,
 	lyricsDelayMs,
 	setLyricsDelayMs,
-	lyricsForQuery,
-	lyricsForTrack,
 } from "../lyrics";
+import { findQueryLyrics, findTrackLyrics, isSourceOf } from "../lyricsSources";
 import { logger, recentLog } from "../log/logger";
 import { logCounts, searchLog } from "../log/search";
 import { readSetting, reloadSetting, writeJsonSync } from "../setting";
@@ -615,6 +614,7 @@ export function initServer(client: CustomClient) {
 				for (const player of client.player.values()) {
 					player.syncFadesWithSetting();
 				}
+				syncNormalize();
 				// So are voice commands' timings, which apply at once.
 				syncVoiceTimings();
 				return res.json(publicGlobalSettings(nextResult.data));
@@ -827,34 +827,44 @@ export function initServer(client: CustomClient) {
 	// to, so a dashboard polling across a song change can tell a stale answer
 	// from a fresh one. `?q=` replaces the automatic match with a search, for
 	// when the title was read wrong. Synced times already include the playing
-	// song's lyrics delay, which is echoed as `delayMs` for display.
+	// song's lyrics delay, which is echoed as `delayMs` for display. `sources`
+	// are all that have lyrics, `source` the one `content` is from, and
+	// `?source=` asks for another. `more` says that some have yet to answer.
 	app.get("/api/lyrics/:playerId", auth(Permission.User), checkPlayerMiddleware(client), async (req, res) => {
 		const player = queueAt(client, keyOf(requestedPlayer(res)));
 		const track = player?.isPlaying ? player.nowPlaying : null;
 		const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
 		if (!track && !query) return res.json({ link: null, content: null });
+		const wanted = typeof req.query.source === "string" ? req.query.source : null;
 		try {
-			const content = query
-				? await lyricsForQuery(query, track?.details.durationInSec)
-				: await lyricsForTrack({
-						url: track!.url,
-						title: track!.details.title,
-						channel: track!.channel.name,
-						durationInSec: track!.details.durationInSec,
-					});
+			const { sources, source, lyrics: content, more } = query
+				? await findQueryLyrics(query, track?.details.durationInSec, wanted)
+				: await findTrackLyrics(
+						{
+							url: track!.url,
+							title: track!.details.title,
+							channel: track!.channel.name,
+							durationInSec: track!.details.durationInSec,
+						},
+						wanted,
+					);
 			// A search is still timed against the playing video
-			const delayMs = lyricsDelayMs(track?.url);
+			const delayMs = lyricsDelayMs(track?.url, undefined, source ?? undefined);
 			return res.json({
 				link: track?.url ?? null,
 				content: content && delayLyrics(content, delayMs),
 				delayMs,
+				sources,
+				source,
+				more: more ?? false,
 			});
 		} catch {
 			return res.sendStatus(502);
 		}
 	});
 
-	// Sets the playing song's lyrics delay for everyone who plays it; a null
+	// Sets the playing song's lyrics delay for everyone who plays it, for the
+	// lyrics of one `source` (LRCLIB's when left out); a null
 	// `delayMs` returns it to LYRICS_DELAY_MS. `link` must name the playing
 	// track, so a nudge sent just as the song changed lands on nothing rather
 	// than on the next song.
@@ -865,7 +875,10 @@ export function initServer(client: CustomClient) {
 		checkPlayerMiddleware(client),
 		basicCheckBuilder(["link", "delayMs"]),
 		async (req, res) => {
-			const { link, delayMs } = req.body;
+			const { link, delayMs, source } = req.body;
+			if (source !== undefined && typeof source !== "string") {
+				return res.sendStatus(400);
+			}
 			if (
 				delayMs !== null &&
 				(typeof delayMs !== "number" || !Number.isFinite(delayMs))
@@ -875,9 +888,10 @@ export function initServer(client: CustomClient) {
 			const player = queueAt(client, keyOf(requestedPlayer(res)));
 			const track = player?.isPlaying ? player.nowPlaying : null;
 			if (!track || track.url !== link) return res.sendStatus(409);
+			if (source !== undefined && !(await isSourceOf(track.url, source))) return res.sendStatus(400);
 			return res.json({
 				link: track.url,
-				delayMs: setLyricsDelayMs(track.url, delayMs),
+				delayMs: setLyricsDelayMs(track.url, delayMs, undefined, source),
 			});
 		},
 	);

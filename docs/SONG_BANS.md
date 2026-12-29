@@ -62,8 +62,8 @@ API: `POST /api/servers/:id/ai-review/overrides` (`{ video, allow }`, a link or 
 plus refused songs from the moderation log. `recent` is empty for
 those who may not open that log.
 
-AI review (and topic limits below) also gets the song's lyrics from LRCLIB when they
-can be found within 5 s, marked to the model as a reference only that may be wrong.
+AI review (and topic limits below) also gets the song's lyrics when they can be found
+within 5 s (LRCLIB, else YouTube Music, else uploaded subtitles), marked to the model as a reference only that may be wrong.
 They are only looked up when the model is about to be asked.
 
 ## Play limits (`lib/playLimitPlan.ts`, `lib/playLimit.ts`)

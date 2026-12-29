@@ -116,6 +116,39 @@ pub enum FetchError {
 	TooLarge { bytes: u64, limit: u64 },
 }
 
+/// The subtitles a video has, from the first client profile that is let in.
+///
+/// Nothing is downloaded. The video's page is not tried when all profiles are
+/// refused: the subtitles it lists are only given to a player that passed
+/// YouTube's check.
+pub async fn captions(
+	input: &str,
+	options: &FetchOptions,
+) -> Result<Vec<innertube::CaptionTrack>, String> {
+	let video_id = innertube::video_id(input).ok_or_else(|| format!("not a YouTube video: {input}"))?;
+	let extractors = innertube::load_profiles(options.profiles.as_deref())
+		.and_then(|profiles| Extractor::for_routes(&profiles, &options.cache_dir))
+		.map_err(|error| error.to_string())?;
+	let mut reasons = Vec::new();
+	for extractor in &extractors {
+		// Asking again after a refusal only gives YouTube more to refuse.
+		if extractor.refused_lately() {
+			reasons.push("refused lately; not asked again".to_owned());
+			continue;
+		}
+		let mut refusals = Vec::new();
+		match extractor.extract_from(&video_id, 0, &mut refusals).await {
+			Ok(attempt) => return Ok(attempt.extraction.captions),
+			Err(error) => {
+				extractor.note_refusal(&refusals);
+				reasons.append(&mut refusals);
+				reasons.push(error.to_string());
+			}
+		}
+	}
+	Err(reasons.join("; "))
+}
+
 /// Fetch a track into the cache, returning where it landed.
 pub async fn fetch(
 	input: &str,

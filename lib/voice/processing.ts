@@ -40,11 +40,11 @@ export async function answerProcessing(
 	await answer(shown);
 	const look = async () => {
 		const over = player.nowPlaying !== song || !player.isPlaying;
-		const ready = !over && player.canReach(seconds);
+		const ready = !over && player.canReach(Math.ceil(seconds));
 		const text = over
 			? languageText("skip_cancel_song_changed", language)
 			: ready
-				? languageText("seek_ready", language, { pos: timeFormat(seconds) })
+				? languageText("seek_ready", language, { pos: timeFormat(seconds), posNum: Math.ceil(seconds) })
 				: processingText(player, language);
 		try {
 			if (text !== shown) await edit(text);

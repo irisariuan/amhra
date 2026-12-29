@@ -26,6 +26,7 @@ import {
 	nativeSetVolume,
 	nativeSkip,
 	nativeStop,
+	nativePushNormalize,
 	nativeSetFades,
 	nativeSetSpeed,
 	nativeVoiceActive,
@@ -50,6 +51,7 @@ import { prefetch } from "./voice/stream";
 import { Language } from "./interaction";
 import { clearRadioPicks, isRadioPick, listenersOf, markRadioPick, noteTrackStart } from "./voice/listenHistory";
 import { topUpRadio } from "./voice/suggest";
+import { learnPlaying } from "./songInfo";
 import { keeps247Channel } from "./voice/alwaysOnSetting";
 import { announceBanned, songBanFor, songFacts } from "./songBan";
 import { announceRefused, cachedVerdict, refusalEntry, reviewAfterStart, reviewAhead, reviewSongOf, reviewSongOfUrl } from "./aiReview";
@@ -1059,6 +1061,14 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (!replay) {
 			this.history.push(resource.url);
 			noteTrackStart(this, resource);
+			if (resource.videoId) {
+				void learnPlaying({
+					id: resource.videoId,
+					title: resource.title,
+					channel: resource.channel?.name,
+					durationInSec: resource.details?.durationInSec,
+				});
+			}
 			const lane = this.queueId === 1 ? "" : ` on queue ${this.queueId}`;
 			log.info(`${resource.resumed ? "Resumed" : "Playing"} "${resource.title}" (${resource.videoId ?? resource.url})${lane}`, { guild: this.guildId });
 			// Radio mode: find what follows the queue now, while this plays,
@@ -1125,6 +1135,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		// restart, or a player created after the connection came up all end up
 		// with this guild's fades rather than the sidecar's defaults.
 		this.pushFades();
+		nativePushNormalize(this.voiceKey);
 		nativeSetSpeed(this.voiceKey, this.sidecarQueue, this.speed);
 		const promoted = playback.takePromotion();
 		if (shouldSendPlay(promoted, trackId, startMs, Date.now())) {

@@ -3,11 +3,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	cleanChannel,
 	delayLyrics,
 	findLyrics,
 	forgetLyrics,
-	guessTitle,
 	lineIndexAt,
 	lyricsDelayMs,
 	lyricsForTrack,
@@ -16,6 +14,7 @@ import {
 	searchLyrics,
 	setLyricsDelayMs,
 } from "../lib/lyrics";
+import { cleanChannel, guessTitle } from "../lib/songTitle";
 import { provideSetting, readSetting } from "../lib/setting";
 
 /**

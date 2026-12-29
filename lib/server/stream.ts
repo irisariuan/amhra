@@ -5,6 +5,7 @@ import { hasAnyAdminFlag, hasPermission, Permission } from "../db/account";
 import type { LogEntry } from "../log/entry";
 import { logger, onLog, recentLog } from "../log/logger";
 import { logCounts } from "../log/search";
+import { shownSongInfo } from "../songInfo";
 import { queueAt } from "../voice/core";
 import { keyOf } from "../voice/native";
 import { publicSchedules } from "../voice/schedule";
@@ -98,7 +99,7 @@ export function playerDataFor(data: PlayerData | null, guildId: string, hides: H
 /** A bot's player with every bot beside it, or null without one: playerDataFor it before it goes out. */
 export function playerData(client: CustomClient, ref: PlayerRef) {
 	const data = queueAt(client, keyOf(ref))?.getData();
-	return data ? { ...data, schedules: publicSchedules(keyOf(ref)), helpers: botsBeside(client, ref) } : null;
+	return data ? { ...data, songInfo: shownSongInfo(data.song?.link), schedules: publicSchedules(keyOf(ref)), helpers: botsBeside(client, ref) } : null;
 }
 
 /** A log line as the dashboard gets it: with its server's name, and the type older dashboards read. */

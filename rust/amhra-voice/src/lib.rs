@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod dave;
 pub mod dsp;
 pub mod gateway;
+pub mod loudness;
 pub mod mixer;
 pub mod player;
 pub mod receive;
