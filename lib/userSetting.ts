@@ -1,6 +1,7 @@
 import { settingStore } from "./settingStore";
 import type { PrivacyChoices } from "./privacyPlan";
 import type { Language } from "./interaction";
+import type { LyricsChoice } from "./lyricsChoice";
 import type { VoiceLanguage } from "./voice/voiceSetting";
 
 /** What each user has chosen for themselves, in every guild. */
@@ -38,6 +39,8 @@ export interface UserSetting {
 	 * admin locked its language still answers in that.
 	 */
 	language?: Language;
+	/** Where they last picked a song's lyrics from, tried first for every song (lib/lyricsChoice.ts). */
+	lyricsChoice?: LyricsChoice;
 	/**
 	 * How a session they start begins: radio, loop and skipping non-music
 	 * on or off. Unset, as the server starts it. A lock on the server wins.
@@ -70,3 +73,9 @@ export const allUserSettings = store.all;
 export const replaceUserSetting = store.replace;
 /** Point the store at another file, for tests. */
 export const useUserSettingFile = store.use;
+
+/** Remember where they picked their lyrics from, or with null forget it. */
+export function rememberLyrics(userId: string, choice: LyricsChoice | null) {
+	const { lyricsChoice: _old, ...rest } = userSetting(userId);
+	replaceUserSetting(userId, choice ? { ...rest, lyricsChoice: choice } : rest);
+}
