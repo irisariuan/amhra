@@ -68,8 +68,7 @@ tried with plain requests. `rust/amhra-fetch/src/web.rs` is built on this.
   The browser waits, then sends the note back as field 5 of field 19 with every
   request. Without the note each request starts the hold over, and no song comes.
 - The host can refuse to go on with part 46, which asks for the page to be
-  opened again. Taking the song up from the next piece on a new page gives the
-  same file, byte for byte (tried by stopping on purpose after 1 MB).
+  opened again.
 - On a machine that YouTube refuses, real Chrome got 60 s of two songs and no
   more, while others came whole. Why is not proven; the audio formats of a
   song that failed and one that worked are the same.
@@ -97,3 +96,17 @@ was asked to sign in 3 of 3 times with `--no-quic`. All three times the audio
 stopped after 983679 of 3468904 bytes, about 60 s, where Chrome stopped too, and
 a page opened again gave nothing past it. The light version now says the host's
 `standing` (part 58) when audio stops; it was 1 in every playback that went well.
+
+## About 60 s for each page (2026-12-29)
+
+On ariuan's machine Chrome, hidden and in a window alike, got `ZtypD4FM61Y` up to
+60 s, and no more on that page. Opened again 5 s before that point, a page gave
+up to 120 s, the next up to 180 s, and the last the rest. So each page gives about
+60 s from where its player starts.
+
+The light version had opened the page again too, and got nothing: its requests
+said that the pieces before that point were held, which a player moved there on
+a new page does not say. It now asks as that player does, and once a page stops,
+gets the rest in parts of 40 s, up to 4 pages at the same time. Tried from the
+cloud by cutting every page off at 60 s: the same file, byte for byte. Whether
+YouTube minds 4 pages at once is not known.
