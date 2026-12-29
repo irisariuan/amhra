@@ -1,5 +1,5 @@
 import z from "zod";
-import { cleanChannel, guessTitle, loosely, normalize, type TitleGuess } from "./songTitle";
+import { cleanChannel, guessTitle, loosely, normalize, stripNoise, type TitleGuess } from "./songTitle";
 
 /**
  * Matching a YouTube video to a song in MusicBrainz: what to ask, how the
@@ -64,20 +64,54 @@ function words(text: string) {
 	return plain ? `(${plain.toLowerCase()})` : null;
 }
 
-/** Most searches spent on one video. */
-const MAX_SEARCHES = 3;
+/** Titles in the brackets and quotes that guessTitle leaves alone, with the artist before them. */
+const TITLE_IN = /^(.+?)\s*(?:【([^】]+)】|《([^》]+)》|["“]([^"”]+)["”]|(?<=\s)['‘]([^'’]+)['’])/;
+const COVERED_BY = /[([（【]?\s*(covered\b.*|cover by\b.*|cover)$/i;
 
-/** The searches for a video, best first. */
-export function searchesFor(song: SongQuery): string[] {
-	const searches: string[] = [];
-	for (const guess of guessTitle(song.title, song.channel)) {
-		const track = plainTitle(guess.track);
-		const artist = guess.artist && words(guess.artist);
-		// A title alone would match songs by anyone
-		if (!normalize(track) || !artist) continue;
-		searches.push(`recording:${phrase(track)} AND artist:${artist}`);
+/** One name written in two scripts as each: "晴天 Sunny Day" and "밤편지(Through the Night)" are two names of a song. */
+function spellings(name: string): string[] {
+	const inner = [...name.matchAll(/[([（]([^)\]）]+)[)\]）]/g)].map((match) => match[1]!);
+	const plain = plainTitle(name);
+	const latin = plain.replace(/[^\p{Script=Latin}\p{N}\p{P}\s]+/gu, " ").trim();
+	const other = plain.replace(/[\p{Script=Latin}\p{N}\p{P}\s]+/gu, " ").trim();
+	const split = normalize(latin).length > 1 && normalize(other).length > 1 ? [latin, other] : [];
+	return [...new Set([plain, ...split, ...inner])].filter((text) => normalize(text));
+}
+
+/** Every way to read a video's title as a song and its artist, best first. */
+export function readingsOf(song: SongQuery): Required<TitleGuess>[] {
+	const title = song.title.replace(COVERED_BY, "").trim() || song.title;
+	const guesses = guessTitle(title, song.channel);
+	const quoted = stripNoise(title).match(TITLE_IN);
+	if (quoted) guesses.unshift({ track: quoted.slice(2).find(Boolean)!, artist: quoted[1]! });
+	// "Song / Artist", as Japanese uploads write it
+	const [first, second] = stripNoise(title).split(/\s*[/／]\s*/);
+	if (first && second) guesses.push({ track: first, artist: second }, { track: second, artist: first });
+
+	const seen = new Set<string>();
+	return guesses.flatMap(({ track, artist }) =>
+		spellings(track).flatMap((spelling) => {
+			const key = `${normalize(spelling)}|${normalize(artist ?? "")}`;
+			// A title alone would match songs by anyone
+			if (!artist || !normalize(artist) || seen.has(key)) return [];
+			seen.add(key);
+			return [{ track: spelling, artist }];
+		}),
+	);
+}
+
+/** Most readings one search asks about. */
+const MAX_READINGS = 8;
+
+/** The one search that asks about every reading of a video's title, or null when there is none to ask about. */
+export function searchFor(song: SongQuery): string | null {
+	const byArtist = new Map<string, string[]>();
+	for (const { track, artist } of readingsOf(song).slice(0, MAX_READINGS)) {
+		const names = words(artist);
+		if (names) byArtist.set(names, [...(byArtist.get(names) ?? []), phrase(track)]);
 	}
-	return [...new Set(searches)].slice(0, MAX_SEARCHES);
+	const asks = [...byArtist].map(([names, tracks]) => `(recording:(${tracks.join(" OR ")}) AND artist:${names})`);
+	return asks.length ? asks.join(" OR ") : null;
 }
 
 /** The songs an artist first released between two days ("2026-07-01"). */
@@ -188,6 +222,17 @@ function plainTitle(title: string) {
 	return plain || title;
 }
 
+/** 2 when `text` is the artist's name, 1 when it has it as words of its own ("IU" is not in "Genius"), else 0. */
+function hasName(text: string, name: string) {
+	if (normalize(text) === normalize(name)) return normalize(name) ? 2 : 0;
+	const spaced = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+	const word = spaced(name);
+	if (!word) return 0;
+	// Scripts without spaces between words
+	if (!/[\p{Script=Latin}\p{N}]/u.test(word)) return word.length > 1 && spaced(text).includes(word) ? 1 : 0;
+	return ` ${spaced(text)} `.includes(` ${word} `) ? 1 : 0;
+}
+
 /** Below this a recording is not the song. */
 const MIN_SCORE = 5;
 
@@ -196,19 +241,18 @@ const MIN_SCORE = 5;
  * and artist must both agree with one reading of the video's title; the channel
  * may stand for the artist.
  */
-export function scoreRecording(recording: Recording, song: SongQuery, guesses: TitleGuess[]): number {
+export function scoreRecording(recording: Recording, song: SongQuery, readings: Required<TitleGuess>[]): number {
 	const names = artistNames(recording);
 	const channel = song.channel ? cleanChannel(song.channel) : "";
-	const byArtist = (text: string) => Math.max(0, ...names.map((name) => loosely(name, text)));
+	const byArtist = (text: string) => 
+		Math.max(0, ...[text, ...spellings(text)].flatMap((part) => names.map((name) => hasName(part, name))));
 	const fromChannel = channel ? byArtist(channel) : 0;
 
 	let named = 0;
-	for (const guess of guesses) {
-		const title = Math.max(
-			loosely(plainTitle(recording.title), plainTitle(guess.track)),
-			loosely(recording.title, guess.track),
-		);
-		const artist = Math.max(guess.artist ? byArtist(guess.artist) : 0, fromChannel);
+	const titles = spellings(recording.title);
+	for (const reading of readings) {
+		const title = Math.max(...[recording.title, ...titles].map((name) => loosely(name, reading.track)));
+		const artist = Math.max(byArtist(reading.artist), fromChannel);
 		if (!title || !artist) continue;
 		named = Math.max(named, title * 2 + artist);
 	}
@@ -220,8 +264,9 @@ export function scoreRecording(recording: Recording, song: SongQuery, guesses: T
 	if (off !== null) {
 		if (off <= 4) score += 2;
 		else if (off <= 15) score += 1;
-		// A video may have an intro or an outro, but rarely a minute of it
-		else if (off > 90) score -= 2;
+		// A music video may tell a story around the song; hours of it are a loop
+		else if (off > 240) score -= 2;
+		else if (off > 90) score -= 1;
 	}
 	// "Lemon" is in "Lemonade" too: a part of a title needs the length to agree
 	if (named < 5 && (off === null || off > 15)) return 0;
@@ -239,10 +284,10 @@ function dateOf(recording: Recording) {
 
 /** The recording a video is, or null when none fits. Of equal ones, the first released. */
 export function pickRecording(recordings: Recording[], song: SongQuery): Recording | null {
-	const guesses = guessTitle(song.title, song.channel);
+	const readings = readingsOf(song);
 	let best: { recording: Recording; score: number } | null = null;
 	for (const recording of recordings) {
-		const score = scoreRecording(recording, song, guesses);
+		const score = scoreRecording(recording, song, readings);
 		if (score < MIN_SCORE) continue;
 		if (
 			!best ||
@@ -258,8 +303,8 @@ export function pickRecording(recordings: Recording[], song: SongQuery): Recordi
 const TYPE_ORDER = ["Album", "EP", "Single"];
 
 /** The release a song is best known from: its first official album, else EP, else single. No compilations or live albums. */
-function homeRelease(recording: Recording) {
-	const fitting = (recording.releases ?? []).flatMap((release) => {
+function homeRelease(recordings: Recording[]) {
+	const fitting = recordings.flatMap((recording) => recording.releases ?? []).flatMap((release) => {
 		const group = release["release-group"];
 		const type = TYPE_ORDER.indexOf(group?.["primary-type"] ?? "");
 		if (!group || !release.title || type < 0) return [];
@@ -272,12 +317,25 @@ function homeRelease(recording: Recording) {
 /** Most other names of an artist that are kept. */
 const MAX_NAMES = 4;
 
-/** A matched recording as the bot keeps it. */
-export function toSongInfo(recording: Recording, song: SongQuery): SongInfo {
+/** The song's recordings among those found: a remaster is one of its own, with its own date and releases. */
+function sameSong(recording: Recording, found: Recording[]) {
+	const key = (one: Recording) => `${normalize(plainTitle(one.title))}|${one["artist-credit"][0]!.artist.id}`;
+	return [recording, ...found.filter((one) => key(one) === key(recording))];
+}
+
+/** The year a song first came out. */
+function firstYear(recordings: Recording[]) {
+	const years = recordings.map((one) => Number(one["first-release-date"]?.slice(0, 4))).filter((year) => year > 0);
+	return years.length ? Math.min(...years) : undefined;
+}
+
+/** A matched recording as the bot keeps it. `found` is all the search gave. */
+export function toSongInfo(recording: Recording, song: SongQuery, found: Recording[] = []): SongInfo {
 	const [first] = recording["artist-credit"];
 	const artist = creditText(recording);
-	const release = homeRelease(recording);
-	const year = Number(recording["first-release-date"]?.slice(0, 4)) || undefined;
+	const recordings = sameSong(recording, found);
+	const release = homeRelease(recordings);
+	const year = firstYear(recordings);
 	const seen = new Set([normalize(artist)]);
 	const others = [
 		first!.artist.name,

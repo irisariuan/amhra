@@ -8,7 +8,7 @@ import {
 	readGenres,
 	readRecordings,
 	type Recording,
-	searchesFor,
+	searchFor,
 	type SongInfo,
 	type SongQuery,
 	toNewReleases,
@@ -37,6 +37,12 @@ const USER_AGENT = "Amhra/1.0 (https://github.com/irisariuan/amhra)";
 /** One a second is the limit; a little over, as their clock is not ours. */
 const SPACING_MS = 1_100;
 const TIMEOUT_MS = 10_000;
+/**
+ * MusicBrainz often answers 503 for being busy with everyone, and the same
+ * request goes through a moment later: this many in all, a little further apart
+ * each time.
+ */
+const BUSY_TRIES = 6;
 /** After a failed request, how long to leave the service alone: longer each time in a row. */
 const BACKOFF_MS = [5_000, 60_000, 10 * 60_000];
 
@@ -140,16 +146,27 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** One request, in its turn. Null for "not found", or a question it cannot read. Throws on anything else. */
 async function ask(url: string): Promise<unknown> {
-	const wait = nextAt - Date.now();
-	if (wait > 0) await sleep(wait);
-	nextAt = Date.now() + SPACING_MS;
-	const response = await fetch(url, {
-		headers: { "user-agent": USER_AGENT, accept: "application/json" },
-		signal: AbortSignal.timeout(TIMEOUT_MS),
-	});
+	const response = await request(url);
 	if (response.status === 404 || response.status === 400) return null;
 	if (!response.ok) throw new Error(`${new URL(url).host} answered ${response.status}`);
 	return response.json();
+}
+
+/** The same, for the answer itself. Asked again while the service is busy. */
+async function request(url: string, redirect: RequestRedirect = "follow"): Promise<Response> {
+	for (let tries = 1; ; tries++) {
+		const wait = nextAt - Date.now();
+		if (wait > 0) await sleep(wait);
+		nextAt = Date.now() + SPACING_MS;
+		const response = await fetch(url, {
+			redirect,
+			headers: { "user-agent": USER_AGENT, accept: "application/json" },
+			signal: AbortSignal.timeout(TIMEOUT_MS),
+		});
+		if (response.status !== 503 || tries >= BUSY_TRIES) return response;
+		await response.body?.cancel();
+		nextAt += (tries - 1) * 500;
+	}
 }
 
 async function work() {
@@ -222,16 +239,12 @@ function recordingsIn(answer: unknown): Recording[] {
 }
 
 async function lookUp(song: SongQuery) {
-	const found = new Map<string, Recording>();
-	let match: Recording | null = null;
-	for (const query of searchesFor(song)) {
-		const answer = await ask(`${API}/recording?fmt=json&limit=25&query=${encodeURIComponent(query)}`);
-		const recordings = recordingsIn(answer);
-		for (const recording of recordings) found.set(recording.id, recording);
-		match = pickRecording([...found.values()], song);
-		if (match) break;
-	}
-	keep(load().songs, song.id, match && toSongInfo(match, song), MAX_SONGS);
+	const query = searchFor(song);
+	const found = query
+		? recordingsIn(await ask(`${API}/recording?fmt=json&limit=100&query=${encodeURIComponent(query)}`))
+		: [];
+	const match = pickRecording(found, song);
+	keep(load().songs, song.id, match && toSongInfo(match, song, found), MAX_SONGS);
 }
 
 /**
@@ -256,8 +269,10 @@ export function learnMore(info: SongInfo, urgent = false) {
 	}
 	if (albumId && urgent && !fresh(load().covers.get(albumId), FOUND_TTL)) {
 		void queue(`cover:${albumId}`, urgent, async () => {
-			const answer = await ask(`${COVERS}/release-group/${albumId}`);
-			keep(load().covers, albumId, answer !== null, MAX_SONGS);
+			// It sends on to where the picture is; that it does is all there is to know
+			const { status } = await request(`${COVERS}/release-group/${albumId}/front-500`, "manual");
+			if (status >= 400 && status !== 404) throw new Error(`Cover Art Archive answered ${status}`);
+			keep(load().covers, albumId, status !== 404, MAX_SONGS);
 		});
 	}
 }

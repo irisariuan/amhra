@@ -25,6 +25,8 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 - **One request a second** is what MusicBrainz allows. Requests wait in one line, the playing song and
   lyrics first. Lyrics wait at most 2.5 s for the names. The radio never waits: what it does not know
   yet is looked up for its next picks.
+- **Busy answers:** MusicBrainz often answers 503 for being busy with everyone. The same request is sent up
+  to six times, a little further apart each time.
 - **New songs:** for the two most liked artists, what they first released in the last 180 days.
 - **Kept:** songs and genres 90 days, "not found" 7 days, new releases a day. By video, with nothing
   about who played it. Deleting `data/songInfo.json` while the bot is off only means asking again.

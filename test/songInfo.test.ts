@@ -19,7 +19,7 @@ import {
 	readGenres,
 	readRecordings,
 	type Recording,
-	searchesFor,
+	searchFor,
 	toNewReleases,
 	toSongInfo,
 	workKey,
@@ -103,10 +103,29 @@ describe("matching", () => {
 	});
 
 	test("nothing is asked without an artist, and orders to the search are taken out", () => {
-		expect(searchesFor({ id: "x", title: "Lemon" })).toEqual([]);
-		expect(searchesFor({ id: "x", title: 'A "B" OR', channel: "X AND (Y)" })).toEqual([
-			'recording:"A B OR" AND artist:(x and y)',
-		]);
+		expect(searchFor({ id: "x", title: "Lemon" })).toBeNull();
+		expect(searchFor({ id: "x", title: "A OR", channel: "X AND (Y)" })).toBe('(recording:("A OR") AND artist:(x and y))');
+	});
+
+	// Titles as these uploads have them, with the names MusicBrainz has
+	const by = (title: string, name: string, ms: number) => recording({ title, length: ms, "artist-credit": [{ name, artist: { id: name, name } }] });
+	test.each([
+		["IU(아이유) _ Through the Night(밤편지) MV", "1theK (원더케이)", 256, by("밤편지", "아이유", 253_000)],
+		["周杰倫 Jay Chou【晴天 Sunny Day】-Official Music Video", "周杰倫 Jay Chou", 270, by("晴天", "周杰倫", 269_000)],
+		["NewJeans (뉴진스) 'Ditto' Official MV (side A)", "HYBE LABELS", 326, by("Ditto", "NewJeans", 185_000)],
+		["Lemon / 米津玄師 covered by 春茶", "春茶", 250, by("Lemon", "米津玄師", 256_000)],
+	])("%s", (title, channel, durationInSec, item) => {
+		expect(pickRecording(read(item), { id: "x", title, channel, durationInSec })).not.toBeNull();
+	});
+
+	test("a short name inside a longer word is not the artist", () => {
+		const song = { id: "x", title: "Palette", channel: "Genius", durationInSec: 217 };
+		expect(pickRecording(read(by("Palette", "IU", 217_000)), song)).toBeNull();
+	});
+
+	test("a remaster's year is the song's first", () => {
+		const remaster = recording({ id: "r2", "first-release-date": "2024-01-01" });
+		expect(toSongInfo(read(remaster)[0]!, video, read(remaster, recording())).year).toBe(2018);
 	});
 });
 
@@ -149,7 +168,7 @@ describe("asking", () => {
 	}
 	const usual = (url: string) =>
 		url.includes("coverartarchive")
-			? Response.json({ images: [] })
+			? new Response(null, { status: 307, headers: { location: "https://archive.org/x.jpg" } })
 			: url.includes("/artist/")
 				? Response.json({ genres: [{ name: "j-pop", count: 3 }] })
 				: Response.json({ recordings: [recording()] });
@@ -194,11 +213,18 @@ describe("asking", () => {
 	});
 
 	test("after a refusal nothing is kept, and it is left alone for a while", async () => {
-		answer(() => new Response("", { status: 503 }));
+		answer(() => new Response("", { status: 500 }));
 		await learnSong(video);
 		await learnSong({ ...video, id: "aaaaaaaaaaa" });
 		expect(knownSong(video.id)).toBeUndefined();
 		expect(asked).toHaveLength(1);
+	});
+
+	test("a busy answer is asked again", async () => {
+		answer((asking) => (asked.length === 1 ? new Response("", { status: 503 }) : usual(asking)));
+		await learnSong(video);
+		expect(knownSong(video.id)?.title).toBe("Lemon");
+		expect(asked).toHaveLength(2);
 	});
 
 	test("MUSICBRAINZ=0 asks nothing", async () => {
@@ -212,7 +238,7 @@ describe("asking", () => {
 	test("only names are sent, and a cover shows no info", async () => {
 		answer(usual);
 		await learnSong({ ...video, title: "Lemon cover", channel: "米津玄師" });
-		expect(asked[0]!.url).toContain('query=recording:"Lemon cover" AND artist:(米津玄師)');
+		expect(asked[0]!.url).toContain('query=(recording:("Lemon") AND artist:(米津玄師))');
 		expect(shownSongInfo(url)).toBeNull();
 	});
 
