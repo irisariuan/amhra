@@ -66,6 +66,7 @@ export const CAPTURE_SCRIPT = `(() => {
 	const audio = new WeakMap();
 	MediaSource.prototype.addSourceBuffer = function (type) {
 		const buffer = addSourceBuffer.call(this, type);
+		if (/^audio\\//.test(type)) window.__amhraSound = type;
 		if (/^audio\\/webm/.test(type)) {
 			audio.set(buffer, { stream: idOf(this), source: this });
 		}
@@ -112,6 +113,8 @@ export interface PageState {
 	/** Where playback is, and up to where the player has loaded, in seconds */
 	at: number;
 	loaded: number;
+	/** The kind of audio the player was last given */
+	sound: string | null;
 	error: string | null;
 }
 
@@ -143,6 +146,7 @@ export const STEP_SCRIPT = `(() => {
 		ended: false,
 		at: 0,
 		loaded: 0,
+		sound: window.__amhraSound || null,
 		error: video && video.error ? video.error.message || "code " + video.error.code : null,
 	};
 	if (!video) return state;
