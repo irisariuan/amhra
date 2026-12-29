@@ -1002,7 +1002,7 @@ export function initServer(client: CustomClient) {
 		const part = Number(req.query.part ?? 0);
 		if (!Number.isInteger(part) || part < 0 || part > 1_000) return res.sendStatus(400);
 		const song = queueAt(client, keyOf(requestedPlayer(res)))?.nowPlaying;
-		const levels = song?.videoId ? await songLevels(song.videoId, part) : null;
+		const levels = song?.videoId ? await songLevels(song.videoId, part, song.details.durationInSec) : null;
 		res.json({
 			// Another song may have started since the page was told of one
 			link: song?.url ?? null,
