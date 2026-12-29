@@ -14,8 +14,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use amhra_audio::CacheIndexer;
-use tokio::io::AsyncReadExt;
-use tokio::process::Command;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::{Child, Command};
+use tokio::task::JoinHandle;
 
 use crate::download::CachePaths;
 use crate::guest::{self, Borrowed};
@@ -25,6 +26,10 @@ use crate::proxy::{BadProxy, Route};
 pub enum FallbackError {
 	#[error("yt-dlp was not found; set YTDLP_PATH if it is installed somewhere unusual")]
 	NotInstalled,
+	#[error("this one has no Opus audio, and ffmpeg, which converts it, was not found")]
+	NoFfmpeg,
+	#[error("ffmpeg could not convert it: {0}")]
+	NotConverted(String),
 	#[error("yt-dlp exited with {code}: {stderr}")]
 	Failed {
 		code: i32,
@@ -66,9 +71,8 @@ pub struct FallbackSummary {
 	pub bytes: u64,
 	pub frames: u64,
 	pub duration_ms: u32,
-	/// False when yt-dlp handed back a container this build cannot demux —
-	/// AAC, most often. The audio is cached, but there is no seek index and no
-	/// passthrough playback for it.
+	/// False when the audio could not be demuxed, not even once converted.
+	/// It is cached, but nothing can play it.
 	pub indexed: bool,
 }
 
@@ -84,25 +88,109 @@ pub(crate) fn ytdlp_command() -> String {
 	{
 		return path;
 	}
+	find_program("yt-dlp")
+}
+
+fn find_program(name: &str) -> String {
 	// Use the same PATH installation that the bot updates, including uv tools.
 	if let Some(path) = std::env::var_os("PATH")
-		&& std::env::split_paths(&path).any(|dir| dir.join("yt-dlp").is_file())
+		&& std::env::split_paths(&path).any(|dir| dir.join(name).is_file())
 	{
-		return "yt-dlp".to_owned();
+		return name.to_owned();
 	}
 	const COMMON: [&str; 5] = [
-		"/opt/homebrew/bin/yt-dlp",
-		"/usr/local/bin/yt-dlp",
-		"/usr/bin/yt-dlp",
-		"/Library/Frameworks/Python.framework/Versions/Current/bin/yt-dlp",
-		"/snap/bin/yt-dlp",
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		"/usr/bin",
+		"/Library/Frameworks/Python.framework/Versions/Current/bin",
+		"/snap/bin",
 	];
-	for candidate in COMMON {
-		if std::path::Path::new(candidate).exists() {
-			return candidate.to_owned();
-		}
+	COMMON
+		.iter()
+		.map(|dir| Path::new(dir).join(name))
+		.find(|candidate| candidate.exists())
+		.map_or_else(|| name.to_owned(), |candidate| candidate.display().to_string())
+}
+
+/// What yt-dlp sends, as WebM Opus: the only audio playback reads.
+///
+/// Nearly always it is that already and goes through untouched. A song with no
+/// Opus version (AAC, most often) and a live broadcast are converted by ffmpeg
+/// on the way.
+struct Audio {
+	reader: Box<dyn AsyncRead + Send + Unpin>,
+	ffmpeg: Option<(Child, JoinHandle<String>)>,
+}
+
+impl Audio {
+	async fn from(source: impl AsyncRead + Send + Unpin + 'static) -> Result<Self, FallbackError> {
+		Self::through(&find_program("ffmpeg"), source).await
 	}
-	"yt-dlp".to_owned()
+
+	async fn through(
+		ffmpeg: &str,
+		mut source: impl AsyncRead + Send + Unpin + 'static,
+	) -> Result<Self, FallbackError> {
+		// A file names its codec near its start. One that has not by then is
+		// converted, which is never wrong, only slower.
+		const HEAD: u64 = 4096;
+		const EBML: [u8; 4] = [0x1a, 0x45, 0xdf, 0xa3];
+		let mut head = Vec::new();
+		let mut opus = false;
+		while (head.len() as u64) < HEAD {
+			if (&mut source).take(HEAD - head.len() as u64).read_buf(&mut head).await? == 0 {
+				break;
+			}
+			if head.len() >= EBML.len() && !head.starts_with(&EBML) {
+				break;
+			}
+			opus = head.windows(6).any(|name| name == b"A_OPUS");
+			if opus {
+				break;
+			}
+		}
+		let empty = head.is_empty();
+		let mut source = std::io::Cursor::new(head).chain(source);
+		// Nothing came: yt-dlp has the reason, not ffmpeg.
+		if opus || empty {
+			return Ok(Self { reader: Box::new(source), ffmpeg: None });
+		}
+
+		let mut child = Command::new(ffmpeg)
+			.args(["-loglevel", "error", "-i", "pipe:0", "-vn"])
+			.args(["-c:a", "libopus", "-b:a", "128k", "-ar", "48000", "-ac", "2"])
+			// Handed on every second, not every five, so a broadcast starts soon.
+			.args(["-f", "webm", "-cluster_time_limit", "1000", "-flush_packets", "1", "pipe:1"])
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.kill_on_drop(true)
+			.spawn()
+			.map_err(|error| match error.kind() {
+				std::io::ErrorKind::NotFound => FallbackError::NoFfmpeg,
+				_ => error.into(),
+			})?;
+		let mut stdin = child.stdin.take().expect("stdin is piped");
+		// Ends with either side: ffmpeg gone breaks the pipe.
+		tokio::spawn(async move {
+			let _ = tokio::io::copy(&mut source, &mut stdin).await;
+		});
+		let errors = drain_errors(&mut child);
+		let reader = Box::new(child.stdout.take().expect("stdout is piped"));
+		Ok(Self { reader, ffmpeg: Some((child, errors)) })
+	}
+
+	/// Once all of it is read: whether the conversion, if there was one, worked.
+	async fn finish(self) -> Result<(), FallbackError> {
+		let Some((mut child, errors)) = self.ffmpeg else { return Ok(()) };
+		let status = child.wait().await?;
+		if status.success() {
+			return Ok(());
+		}
+		let errors = errors.await.unwrap_or_default();
+		let reason = errors.trim().lines().last().unwrap_or("no reason given");
+		Err(FallbackError::NotConverted(reason.chars().take(400).collect()))
+	}
 }
 
 /// `--js-runtimes` arguments from `YTDLP_JS_RUNTIMES`, one `RUNTIME[:PATH]` a
@@ -195,18 +283,24 @@ fn account(route: &Route) -> Result<Option<Borrowed>, FallbackError> {
 	})
 }
 
+/// Opus where there is any, else what [`Audio`] can convert. A broadcast may
+/// only come with its picture, so then not a large one.
+const FORMAT: &str = "251/250/249/bestaudio/best[height<=480]/best";
+/// For a download, which a broadcast would never finish.
+const NOT_LIVE: [&str; 2] = ["--match-filters", "!is_live"];
+
 fn launch(
 	route: &Route,
 	program: &str,
 	url: &str,
-	format: &str,
+	kind: &[&str],
 	guest: Option<&Borrowed>,
-) -> Result<tokio::process::Child, FallbackError> {
+) -> Result<Child, FallbackError> {
 	let runtimes = std::env::var("YTDLP_JS_RUNTIMES").unwrap_or_default();
 	let mut args = vec![
 		url,
 		"--format",
-		format,
+		FORMAT,
 		"--check-formats",
 		"-q",
 		"--no-playlist",
@@ -214,6 +308,7 @@ fn launch(
 		"-o",
 		"-",
 	];
+	args.extend(kind);
 	args.extend(js_runtime_args(&runtimes));
 	if guest.is_some_and(Borrowed::is_account) {
 		args.extend(["--ignore-config", "--proxy", ""]);
@@ -240,7 +335,7 @@ fn launch(
 }
 
 // Drain warnings while reading audio so a full stderr pipe cannot stall playback.
-fn drain_errors(child: &mut tokio::process::Child) -> tokio::task::JoinHandle<String> {
+fn drain_errors(child: &mut Child) -> JoinHandle<String> {
 	let mut pipe = child.stderr.take().expect("stderr is piped");
 	tokio::spawn(async move {
 		let mut errors = String::new();
@@ -256,15 +351,15 @@ pub(crate) async fn stream(
 	writer: &mut amhra_audio::StreamWriter,
 ) -> Result<crate::Streamed, crate::StreamError> {
 	use crate::StreamError::{Abandoned, Failed};
-	// The in-memory reader only accepts WebM Opus. A cached file can use AAC.
 	let session = account(route).map_err(|error| Failed(error.to_string()))?;
-	let mut child = launch(route, program, url, "bestaudio[ext=webm][acodec=opus]", session.as_ref())
+	let mut child = launch(route, program, url, &[], session.as_ref())
 		.map_err(|error| Failed(error.to_string()))?;
 	let errors = drain_errors(&mut child);
-	let mut stdout = child.stdout.take().expect("stdout is piped");
+	let stdout = child.stdout.take().expect("stdout is piped");
+	let mut audio = Audio::from(stdout).await.map_err(|error| Failed(error.to_string()))?;
 	let mut buffer = vec![0; 64 * 1024];
 	loop {
-		let n = stdout.read(&mut buffer).await.map_err(|e| Failed(e.to_string()))?;
+		let n = audio.reader.read(&mut buffer).await.map_err(|e| Failed(e.to_string()))?;
 		if n == 0 {
 			break;
 		}
@@ -278,6 +373,7 @@ pub(crate) async fn stream(
 		let reason = failure_reason(&route.hide_login(&stderr));
 		return Err(Failed(format!("yt-dlp {status}, {} bytes: {reason}", writer.sent())));
 	}
+	audio.finish().await.map_err(|error| Failed(error.to_string()))?;
 	Ok(crate::Streamed {
 		title: None,
 		bytes: writer.sent(),
@@ -296,9 +392,10 @@ async fn download_with(
 	let guest = account(route)?.or_else(|| {
 		paths.music.parent().map(|dir| Borrowed::new(guest::path(dir, route)))
 	});
-	let mut child = launch(route, program, url, "251/250/249/bestaudio", guest.as_ref())?;
-	let mut stdout = child.stdout.take().expect("stdout is piped");
+	let mut child = launch(route, program, url, &NOT_LIVE, guest.as_ref())?;
+	let stdout = child.stdout.take().expect("stdout is piped");
 	let errors = drain_errors(&mut child);
+	let mut audio = Audio::from(stdout).await?;
 
 	// The native path creates this; the fallback used to assume it existed and
 	// died with a bare "No such file or directory" that named nothing.
@@ -320,7 +417,7 @@ async fn download_with(
 	let mut demux_failed = false;
 
 	loop {
-		let read = stdout.read(&mut buffer).await?;
+		let read = audio.reader.read(&mut buffer).await?;
 		if read == 0 {
 			break;
 		}
@@ -341,8 +438,7 @@ async fn download_with(
 			return Err(FallbackError::TooLarge { bytes: written, limit: limit.bytes });
 		}
 
-		// A non-WebM container is a normal outcome here, not an error: keep the
-		// audio, drop the index, let the caller fall back to a decoding path.
+		// Not one the demuxer can follow after all: keep the audio, drop the index.
 		if let Some(active) = indexer.as_mut()
 			&& active.feed(&buffer[..read]).is_err()
 		{
@@ -373,6 +469,11 @@ async fn download_with(
 
 	if let Some(guest) = &guest {
 		guest.keep();
+	}
+	if let Err(error) = audio.finish().await {
+		let _ = tokio::fs::remove_file(&paths.temp_music).await;
+		let _ = tokio::fs::remove_file(&paths.temp_index).await;
+		return Err(error);
 	}
 
 	use tokio::io::AsyncWriteExt;
@@ -481,12 +582,16 @@ mod tests {
 		);
 	}
 
+	/// Enough of a WebM file's start to be taken for Opus, for `printf`.
+	const OPUS_HEAD: &str = r"\032E\337\243A_OPUS";
+	const OPUS_HEAD_LEN: u64 = 10;
+
 	/// A stand-in for yt-dlp that sends `bytes` of output and then hangs, the
 	/// way a real download of a long track would keep going.
 	fn fake_ytdlp(dir: &Path, bytes: usize) -> String {
 		use std::os::unix::fs::PermissionsExt;
 		let script = dir.join("fake-yt-dlp");
-		std::fs::write(&script, format!("#!/bin/sh\nhead -c {bytes} /dev/zero\nexec sleep 30\n"))
+		std::fs::write(&script, format!("#!/bin/sh\nprintf '{OPUS_HEAD}'\nhead -c {bytes} /dev/zero\nexec sleep 30\n"))
 			.unwrap();
 		std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 		script.display().to_string()
@@ -528,7 +633,9 @@ mod tests {
 	fn finite_ytdlp(dir: &Path, bytes: usize) -> String {
 		use std::os::unix::fs::PermissionsExt;
 		let script = dir.join("finite-yt-dlp");
-		std::fs::write(&script, format!("#!/bin/sh\nhead -c {bytes} /dev/zero\n")).unwrap();
+		let head = if bytes > 0 { OPUS_HEAD } else { "" };
+		std::fs::write(&script, format!("#!/bin/sh\nprintf '{head}'\nhead -c {bytes} /dev/zero\n"))
+			.unwrap();
 		std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 		script.display().to_string()
 	}
@@ -567,7 +674,7 @@ mod tests {
 		std::fs::write(
 			&script,
 			format!(
-				"#!/bin/sh\ncase \"$https_proxy\" in\n*{second_at}*) head -c 5000 /dev/zero ;;\n*) echo \"ERROR: refused via $https_proxy\" >&2; exit 1 ;;\nesac\n"
+				"#!/bin/sh\ncase \"$https_proxy\" in\n*{second_at}*) printf '{OPUS_HEAD}'; head -c 5000 /dev/zero ;;\n*) echo \"ERROR: refused via $https_proxy\" >&2; exit 1 ;;\nesac\n"
 			),
 		)
 		.unwrap();
@@ -586,10 +693,62 @@ mod tests {
 
 		let routes = crate::proxy::tests::list(&format!("{refused}, http://{second_at}"));
 		let summary = download_over(&routes, &program, url, &paths, None).await.expect("the third works");
-		assert_eq!(summary.bytes, 5000);
+		assert_eq!(summary.bytes, OPUS_HEAD_LEN + 5000);
 		assert!(paths.music.exists());
 
 		std::fs::remove_dir_all(&dir).ok();
+	}
+
+	#[tokio::test]
+	async fn opus_goes_through_untouched_and_needs_no_ffmpeg() {
+		let sent = [b"\x1aE\xdf\xa3..A_OPUS".as_slice(), &[7; 9000]].concat();
+		let mut audio =
+			Audio::through("no-such-ffmpeg", std::io::Cursor::new(sent.clone())).await.unwrap();
+		let mut got = Vec::new();
+		audio.reader.read_to_end(&mut got).await.unwrap();
+		assert_eq!(got, sent);
+		audio.finish().await.unwrap();
+
+		// Nor does yt-dlp sending nothing, which it explains itself.
+		let mut audio = Audio::through("no-such-ffmpeg", std::io::Cursor::new([])).await.unwrap();
+		assert_eq!(audio.reader.read(&mut [0; 8]).await.unwrap(), 0);
+
+		let aac = std::io::Cursor::new([0xff_u8; 9000]);
+		assert!(matches!(
+			Audio::through("no-such-ffmpeg", aac).await,
+			Err(FallbackError::NoFfmpeg)
+		));
+	}
+
+	/// With the real ffmpeg, where there is one: what it writes has to be what
+	/// the demuxer reads.
+	#[tokio::test]
+	async fn other_audio_becomes_playable_opus() {
+		let ffmpeg = find_program("ffmpeg");
+		// Two seconds of silence, as a WAV file of unknown length.
+		let mut wav = Vec::from(*b"RIFF\xff\xff\xff\xffWAVEfmt \x10\0\0\0\x01\0\x01\0");
+		wav.extend_from_slice(&48_000u32.to_le_bytes());
+		wav.extend_from_slice(&96_000u32.to_le_bytes());
+		wav.extend_from_slice(b"\x02\0\x10\0data\xff\xff\xff\xff");
+		wav.resize(wav.len() + 192_000, 0);
+		let mut audio = match Audio::through(&ffmpeg, std::io::Cursor::new(wav)).await {
+			Err(FallbackError::NoFfmpeg) => return eprintln!("skipped: no ffmpeg here"),
+			audio => audio.unwrap(),
+		};
+		let mut webm = Vec::new();
+		audio.reader.read_to_end(&mut webm).await.unwrap();
+		audio.finish().await.unwrap();
+
+		let mut demuxer = amhra_audio::WebmDemuxer::new();
+		let mut frames = Vec::new();
+		demuxer.feed(&webm, &mut |frame| frames.push(frame)).unwrap();
+		assert!((100..=102).contains(&frames.len()), "{} frames", frames.len());
+		assert!(frames.iter().all(|frame| frame.duration_us == 20_000));
+
+		let noise = std::io::Cursor::new(vec![0x11; 9000]);
+		let mut audio = Audio::through(&ffmpeg, noise).await.unwrap();
+		audio.reader.read_to_end(&mut Vec::new()).await.unwrap();
+		assert!(matches!(audio.finish().await, Err(FallbackError::NotConverted(_))));
 	}
 
 	/// Playback follows the partial file, so once a player has joined, the
@@ -606,7 +765,7 @@ mod tests {
 			.await
 			.expect("a joined download runs to the end");
 
-		assert_eq!(summary.bytes, 3 * 256 * 1024);
+		assert_eq!(summary.bytes, OPUS_HEAD_LEN + 3 * 256 * 1024);
 		assert!(paths.music.exists(), "the whole track should be cached");
 		assert!(!paths.temp_music.exists());
 

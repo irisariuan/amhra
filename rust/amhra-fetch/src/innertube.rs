@@ -52,6 +52,9 @@ pub enum ExtractError {
 	NoProfileWorked(String),
 	#[error("video is unavailable: {0}")]
 	Unplayable(String),
+	/// It has no file to download: only yt-dlp can follow it.
+	#[error("this is a live broadcast")]
+	Live,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -417,6 +420,11 @@ impl Extractor {
 					let _ = std::fs::remove_file(file);
 				}
 				self.answered(&self.guest, visitor);
+			}
+			// Its formats look like any other's, but each address gives only the
+			// few seconds on air as it is asked.
+			if response.pointer("/videoDetails/isLive").and_then(Value::as_bool) == Some(true) {
+				return Err(ExtractError::Live);
 			}
 			let resolved = match player.as_ref() {
 				Some(player) => crate::format::resolved_opus(&response, player).await,

@@ -187,6 +187,54 @@ async fn no_native_profiles_streams_opus_through_ytdlp() {
 	assert!(frames > 900, "only {frames} frames came through");
 }
 
+/// A channel that is always on air, by whatever id its broadcast has now:
+/// `AMHRA_LIVE_ID=... cargo test -p amhra-fetch --test live -- --ignored broadcast`.
+#[tokio::test]
+#[ignore = "talks to YouTube, needs yt-dlp and ffmpeg, and AMHRA_LIVE_ID"]
+async fn a_broadcast_is_streamed_and_never_downloaded() {
+	let id = std::env::var("AMHRA_LIVE_ID").expect("AMHRA_LIVE_ID names a video on air");
+	let extractor = Extractor::new(load_profiles(None).unwrap()).unwrap();
+	let (mut writer, feed) = amhra_audio::stream::channel();
+	let mut reader = amhra_audio::CacheReader::streaming(feed);
+	let started = std::time::Instant::now();
+	let video = id.clone();
+	let streaming = tokio::spawn(async move {
+		amhra_fetch::stream(&video, &[extractor], Default::default(), &mut writer).await
+	});
+	let mut frames = 0;
+	while frames < 500 {
+		tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+		assert!(!streaming.is_finished(), "{:?}", streaming.await);
+		assert!(started.elapsed().as_secs() < 60, "only {frames} frames in a minute");
+		reader.refresh().expect("WebM Opus");
+		while reader.next_frame().is_some() {
+			if frames == 0 {
+				println!("first audio after {:?}", started.elapsed());
+			}
+			frames += 1;
+		}
+	}
+	println!("{frames} frames after {:?}", started.elapsed());
+	// A skip: the download has to end by itself.
+	drop(reader);
+	let ended = tokio::time::timeout(std::time::Duration::from_secs(15), streaming).await;
+	assert!(matches!(ended.unwrap().unwrap(), Err(amhra_fetch::StreamError::Abandoned)));
+
+	let dir = scratch_dir("broadcast");
+	let options = amhra_fetch::FetchOptions {
+		cache_dir: dir.clone(),
+		profiles: None,
+		download: Default::default(),
+		allow_fallback: true,
+		force: false,
+		max_bytes: None,
+		background: None,
+	};
+	let error = amhra_fetch::fetch(&id, &options, |_, _| {}).await.expect_err("it never ends");
+	println!("{error}");
+	tokio::fs::remove_dir_all(&dir).await.ok();
+}
+
 /// Exercise the shipped CLI with only the JS profile and no downloader fallback.
 #[test]
 #[ignore = "talks to YouTube and requires Deno plus local EJS"]

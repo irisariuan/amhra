@@ -114,6 +114,9 @@ pub enum FetchError {
 	/// fallback, `bytes` is how much arrived before it was stopped.
 	#[error("track is {bytes} bytes, over the {limit} byte cache limit")]
 	TooLarge { bytes: u64, limit: u64 },
+	/// It never ends, so it can only be streamed ([`stream`]).
+	#[error("a live broadcast cannot be downloaded, only streamed")]
+	Live,
 }
 
 /// The subtitles a video has, from the first client profile that is let in.
@@ -185,6 +188,7 @@ pub async fn fetch(
 		Err(NativeFailure::TooLarge { bytes, limit }) => {
 			return Err(FetchError::TooLarge { bytes, limit });
 		}
+		Err(NativeFailure::Live) => return Err(FetchError::Live),
 		Err(NativeFailure::Failed(reason)) => reason,
 	};
 
@@ -289,6 +293,7 @@ async fn native_fetch_via(
 	while next < extractor.profile_count() {
 		let attempt = match extractor.extract_from(video_id, next, &mut reasons).await {
 			Ok(found) => found,
+			Err(innertube::ExtractError::Live) => return Err(NativeFailure::Live),
 			Err(error) => {
 				// The walk already recorded each profile's own refusal. Only the
 				// conclusion drawn from them is new, and `Unplayable` just quotes
@@ -441,6 +446,8 @@ enum NativeFailure {
 	/// Over the size limit. Not a failure to work around: yt-dlp would find
 	/// the same file.
 	TooLarge { bytes: u64, limit: u64 },
+	/// A live broadcast. yt-dlp would record it until it was stopped.
+	Live,
 	/// Every profile failed; the reasons, joined, for the fallback's log line.
 	Failed(String),
 }
@@ -531,6 +538,10 @@ async fn stream_via(
 	while next < extractor.profile_count() {
 		let attempt = match extractor.extract_from(video_id, next, &mut reasons).await {
 			Ok(found) => found,
+			// The page has nothing for it either: over to yt-dlp.
+			Err(error @ innertube::ExtractError::Live) => {
+				return Err(StreamError::Failed(error.to_string()));
+			}
 			Err(error) => {
 				let text = error.to_string();
 				if !reasons.last().is_some_and(|last| text.ends_with(last.as_str())) {
@@ -675,14 +686,13 @@ pub enum StreamError {
 /// Whether a cached track is already on disk, and what is known about it.
 ///
 /// An entry downloaded before indexing existed is backfilled in place. One that
-/// cannot be indexed at all — AAC, which yt-dlp falls back to when a video has
-/// no Opus — is still a hit, reported with no index.
+/// cannot be indexed at all — AAC, from before the fallback converted it — is
+/// still a hit, reported with no index. The bot deletes those as it starts.
 ///
 /// Reporting it as a miss instead would re-download it on every single play:
 /// the fetch would succeed, produce the same un-indexable file, and be a miss
-/// again next time. The file is there; what it lacks is passthrough playback,
-/// and that is the caller's decision to make, not a reason to hit YouTube in a
-/// loop.
+/// again next time. What to do about it is the caller's decision to make, not a
+/// reason to hit YouTube in a loop.
 async fn cache_hit(
 	video_id: &str,
 	paths: &CachePaths,
