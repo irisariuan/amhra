@@ -44,6 +44,9 @@ name by the same artist, and keeps the answer like a cover. The dashboard fetche
 and fills the player with it. This reads a web page, not an official interface, so it can stop working
 when Apple changes the page; songs then have their normal cover. `MOVING_COVERS=0` in `.env` turns it off.
 
+While someone has the player open, the song after the playing one is looked up too (`nextSongInfo` in the
+player's data), so that the dashboard has its covers ready when it starts.
+
 Around a normal cover, the dashboard shows a glow that moves with the bass, middle and high sounds of the
 song. `amhra-sidecar --levels` works those out from the cached file (`lib/voice/songLevels.ts`), so a song
 that is still downloading, or streamed without being cached, has a calm glow.

@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,6 +18,7 @@ import { mayOpen, parsePlayerId, playerId } from "../lib/server/playerPlan";
 import { SongEditRequestSchema } from "../lib/server/schema";
 import { handleSongInterruption } from "../lib/server/songEdit";
 import * as native from "../lib/voice/native";
+import { useSongInfoFile } from "../lib/songInfo";
 import { addSchedule, clearSchedules, publicSchedules } from "../lib/voice/schedule";
 
 /** Which players the dashboard opens: the one in your voice channel, and the rest with the right to. */
@@ -245,6 +246,23 @@ describe("a helper's player", () => {
 		});
 		expect(playerData(client, main)).toMatchObject({ schedules: [], helpers: [{ playerId: `${G}.h1`, channelName: "Studio" }] });
 		expect(publicSchedules(G)).toEqual([]);
+	});
+	test("says what is known of the song that plays next", () => {
+		const file = join(dir, "songs.json");
+		const info = { recording: "r", title: "Next One", artist: "Someone", mainArtist: "Someone", artistId: "a", album: "Album", albumId: "g" };
+		const kept = (value: unknown) => ({ at: Date.now(), value });
+		writeFileSync(file, JSON.stringify({ songs: { bbbbbbbbbbb: kept(info) }, genres: { a: kept([]) }, covers: { g: kept(true) } }));
+		useSongInfoFile(file);
+		const player = client.player.get(G)!;
+		try {
+			expect(playerData(client, main)?.nextSongInfo).toBeNull();
+			player.queue = [{ url: "https://www.youtube.com/watch?v=bbbbbbbbbbb", repeating: false }];
+			expect(playerData(client, main)?.nextSongInfo).toMatchObject({ title: "Next One", coverId: "g" });
+			expect(playerData(client, helper)?.nextSongInfo).toBeNull();
+		} finally {
+			player.queue = [];
+			useSongInfoFile(join(dir, "none.json"));
+		}
 	});
 	test("a bot beside it in a channel hidden from someone is left out for them", async () => {
 		hidden.add(`m-out ${STUDIO}`);

@@ -5,9 +5,10 @@ import { hasAnyAdminFlag, hasPermission, Permission } from "../db/account";
 import type { LogEntry } from "../log/entry";
 import { logger, onLog, recentLog } from "../log/logger";
 import { logCounts } from "../log/search";
-import { shownSongInfo } from "../songInfo";
+import { learnPlaying, shownSongInfo } from "../songInfo";
 import { queueAt } from "../voice/core";
 import { keyOf } from "../voice/native";
+import { cachedVideoDetails } from "../youtube";
 import { publicSchedules } from "../voice/schedule";
 import { authenticate } from "./auth";
 import { botsBeside } from "./helperRoutes";
@@ -96,10 +97,22 @@ export function playerDataFor(data: PlayerData | null, guildId: string, hides: H
 	return data && { ...data, helpers: data.helpers.filter(({ channelId }) => !hides(guildId, channelId)) };
 }
 
+/**
+ * What there is to show of the song that plays next, for the page to have its
+ * covers ready. Looked up while somebody watches, once the video's title is
+ * known: right after the start of the song before, or when the page lists it.
+ */
+function nextSongInfo(url: string | undefined) {
+	const video = url ? cachedVideoDetails(url) : null;
+	if (video) void learnPlaying({ id: video.id, title: video.title, channel: video.channel?.name, durationInSec: video.durationInSec }, false);
+	return shownSongInfo(url);
+}
+
 /** A bot's player with every bot beside it, or null without one: playerDataFor it before it goes out. */
 export function playerData(client: CustomClient, ref: PlayerRef) {
-	const data = queueAt(client, keyOf(ref))?.getData();
-	return data ? { ...data, songInfo: shownSongInfo(data.song?.link), schedules: publicSchedules(keyOf(ref)), helpers: botsBeside(client, ref) } : null;
+	const player = queueAt(client, keyOf(ref));
+	const data = player?.getData();
+	return data ? { ...data, songInfo: shownSongInfo(data.song?.link), nextSongInfo: nextSongInfo(player?.upNext?.url), schedules: publicSchedules(keyOf(ref)), helpers: botsBeside(client, ref) } : null;
 }
 
 /** A log line as the dashboard gets it: with its server's name, and the type older dashboards read. */
