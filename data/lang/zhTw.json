@@ -954,5 +954,6 @@
 	"STALLED_SONG": "**[{title}]({url})** 正在等待下載，之後會自動繼續播放",
 	"STALLED_SHORT": "正在等待下載",
 	"STALL_GAVE_UP": "無法下載 **[{title}]({url})** 的其餘部分，已跳過",
-	"LOAD_FAILED": "無法載入 **[{title}]({url})**"
+	"LOAD_FAILED": "無法載入 **[{title}]({url})**",
+	"LOAD_FAILED_STOPPED": "無法載入 **[{title}]({url})**，已停止播放。其餘的佇列會保留，下次加入歌曲時會繼續播放"
 }

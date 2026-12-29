@@ -360,8 +360,8 @@ function stopRefused(player: CustomAudioPlayer, playing: Resource, verdict: AiVe
 export function skipNowBlocked(players: Iterable<CustomAudioPlayer>, level: string, videoId: string) {
 	for (const player of players) {
 		if (level !== GLOBAL_SERVER_ID && player.guildId !== level) continue;
-		const playing = player.nowPlaying;
-		if (!playing || !player.isPlaying || reviewSongOf(playing).videoId !== videoId) continue;
+		const playing = player.heardNow;
+		if (!playing || reviewSongOf(playing).videoId !== videoId) continue;
 		const verdict = overriddenVerdict(player.guildId, videoId);
 		if (verdict?.allow === false) stopRefused(player, playing, verdict);
 	}
@@ -418,7 +418,7 @@ export function reviewAfterStart(player: CustomAudioPlayer, resource: Resource) 
 	void reviewInGuild(player.guildId, song).then((verdict) => {
 		if (!verdict) return;
 		noteReview(player.guildId, song, verdict);
-		if (verdict.allow || player.nowPlaying !== resource || !player.isPlaying) return;
+		if (verdict.allow || player.heardNow !== resource) return;
 		stopRefused(player, resource, verdict);
 	});
 	reviewAhead(player);

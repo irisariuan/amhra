@@ -63,6 +63,11 @@ const log = logger("player");
 /** A song that ends with more than this left did not end by itself. */
 const CUT_OFF_MS = 5_000;
 
+/** After this many songs in a row could not be loaded, the queue stops and keeps the rest. */
+const MAX_FAILURES = 3;
+/** Failures longer ago than this say nothing about the next song. */
+const FAILURES_FORGOTTEN_MS = 30_000;
+
 const setting = readSetting();
 
 export interface Resource {
@@ -540,7 +545,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 */
 	private hardStop({ keepMix = false } = {}) {
 		const wasLoading = this.loading !== null;
-		this.loading = null;
+		this.dropLoading();
 		this.stall.reset();
 		if (!this.nativePlayback) return this.stop() || wasLoading;
 		const wasPlaying = this.isPlaying || wasLoading;
@@ -567,7 +572,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.isPlaying = false;
 		this.isPaused = false;
 		this.nowPlaying = null;
-		this.loading = null;
+		this.dropLoading();
 		this.stall.reset();
 
 		this.customSetting = this.startingChoices();
@@ -749,44 +754,84 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 */
 	async load(item: ToLoad, { force = false, told = false } = {}): Promise<Resource | null> {
 		this.putBackLoading();
+		// Not a streak of failures any more once somebody comes back to it later
+		if (Date.now() - this.failedAt > FAILURES_FORGOTTEN_MS) this.failures = 0;
 		const { url, seek } = item;
-		const mine: Loading = { item, url, since: Date.now(), title: item.title ?? cachedVideoDetails(url)?.title ?? null, told };
+		const { promise: dropped, reject } = Promise.withResolvers<never>();
+		const mine: Loading = {
+			item,
+			url,
+			since: Date.now(),
+			title: item.title ?? cachedVideoDetails(url)?.title ?? null,
+			told,
+			dropped: null,
+			drop: (queued) => {
+				mine.dropped = new LoadDropped(queued);
+				reject(mine.dropped);
+			},
+		};
 		this.loading = mine;
+		const getting = createResource(url, seek, force);
 		let resource: Resource | null = null;
 		try {
-			resource = await createResource(url, seek, force);
-			return this.stillWanted(mine, resource);
+			resource = await Promise.race([getting, dropped]);
+			// Dropped in the very moment it was ready
+			if (mine.dropped) throw mine.dropped;
+			if (resource && item.resumed) resource.resumed = true;
+			return resource;
 		} catch (error) {
-			return this.stillWanted(mine, null, error);
+			if (!mine.dropped) throw error;
+			// Opened for nothing, once it is
+			void getting.then((late) => late?.stream?.stream.destroy(), () => {});
+			throw mine.dropped;
 		} finally {
 			if (this.loading === mine) {
 				this.loading = null;
-				if (!resource && !this.isPlaying && this.queue.length) this.wait = { from: Date.now(), after: "skip" };
+				if (!resource) {
+					this.failures++;
+					this.failedAt = Date.now();
+					if (!this.isPlaying) this.goOnAfterFailure(url);
+				}
 			}
 		}
 	}
 
-	/** What came of loading `mine`, unless it was dropped meanwhile. */
-	private stillWanted(mine: Loading, resource: Resource | null, error?: unknown) {
-		if (this.loading !== mine || this.closed) {
-			resource?.stream?.stream.destroy();
-			throw new LoadDropped(this.putBack.has(mine));
-		}
-		if (error !== undefined) throw error;
-		return resource;
+	/** Songs in a row that could not be loaded, and when the last one was. */
+	private failures = 0;
+	private failedAt = 0;
+
+	/**
+	 * A song could not be loaded: the next one is due, unless several in a row
+	 * failed or it is the same one again. Then YouTube or the network is most
+	 * likely down, and going on would only use up the queue.
+	 */
+	goOnAfterFailure(url: string) {
+		const next = this.upNext;
+		const goOn = next && next.url !== url && this.failures < MAX_FAILURES;
+		this.wait = goOn ? { from: Date.now(), after: "skip" } : null;
 	}
 
-	/** Songs put back in the queue while they loaded. */
-	private readonly putBack = new WeakSet<Loading>();
+	/** The song being loaded is not wanted any more; `queued` when it is back in the queue. */
+	private dropLoading(queued = false) {
+		const { loading } = this;
+		this.loading = null;
+		loading?.drop(queued);
+	}
 
-	/** Another song goes first: the one loading waits at the head of the queue. */
+	/** Another song goes first: the one loading waits at the head of the queue it came from. */
 	private putBackLoading() {
 		const { loading } = this;
 		if (!loading) return;
-		this.loading = null;
-		this.putBack.add(loading);
+		const { item } = loading;
+		if (item.fromRadio) this.radioQueue.unshift(item.fromRadio);
 		// On repeat, its next turn is at the back of the queue already
-		this.queue.unshift({ ...loading.item, repeating: false });
+		else this.queue.unshift({ ...item, repeating: false });
+		this.dropLoading(true);
+	}
+
+	/** The song that is heard now. While the next one loads, the last one only still looks like it. */
+	get heardNow() {
+		return this.isPlaying && !this.loading ? this.nowPlaying : null;
 	}
 
 	/**
@@ -855,13 +900,13 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * Take the song that plays next: the head of the queue, re-appending it if
 	 * it repeats, or the radio's when the queue is empty.
 	 */
-	shiftQueue(): QueueItem | null {
+	shiftQueue(): ToLoad & QueueItem | null {
 		if (!this.queue.length) {
-			const pick = this.upNext;
+			const pick = this.upNext && this.radioQueue[0];
 			if (!pick) return null;
 			this.radioQueue.shift();
 			markRadioPick(this.voiceKey, pick.url);
-			return pick;
+			return { ...pick, fromRadio: pick };
 		}
 		const item = this.queue.shift();
 		if (!item) return null;
@@ -890,7 +935,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * active slot, so neither path advances the queue for the track cut off.
 	 */
 	interruptWith(resource: Resource) {
-		const current = this.isPlaying && !this.loading ? this.nowPlaying : null;
+		const current = this.heardNow;
 		const position = this.getCurrentSongPosition();
 		const resumed = !!(
 			current &&
@@ -992,6 +1037,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		)
 			this.playCounter++;
 		this.radioRefusalNoted.clear();
+		this.failures = 0;
 		resource.radio ||= radioPick;
 		this.nowPlaying = resource;
 		this.isPlaying = true;
@@ -1039,7 +1085,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (!again) {
 			countPlay(place, song, (hit) => {
 				// A topic judged late: this play is one too many
-				if (this.nowPlaying !== resource || !this.isPlaying) return;
+				if (this.heardNow !== resource) return;
 				modLog(this.guildId, "play_limited", { title: resource.title, url: resource.url });
 				announceLimited(this, resource.title, hit);
 				this.stop();
@@ -1554,9 +1600,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 	}
 
 	currentSegment() {
-		if (!this.nowPlaying || !this.isPlaying) return null;
+		const { heardNow } = this;
+		if (!heardNow) return null;
 		return segmentAt(
-			this.nowPlaying.segments,
+			heardNow.segments,
 			this.getCurrentSongPosition(),
 		);
 	}

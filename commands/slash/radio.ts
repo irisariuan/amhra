@@ -99,12 +99,15 @@ export default {
 			return interaction.editReply(languageText("radio_no_history", language));
 		}
 		const item = player.shiftQueue();
+		const loading = item && player.load(item, { told: true });
 		const answered = followLoading(player, language, (content) =>
 			interaction.editReply({ content, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } }),
 		);
 		let resource: Resource | null = null;
 		try {
-			resource = item && (await player.load(item, { told: true }));
+			resource = await loading;
+			// Before anything else is waited for: a stop in between would miss it
+			if (resource) player.playResource(resource);
 		} catch (error) {
 			// Skipped, stopped, or another song went first: the radio is on all the same
 			await answered();
@@ -116,7 +119,6 @@ export default {
 		if (!resource) {
 			return interaction.editReply(misc.errorMessageObj(language));
 		}
-		player.playResource(resource);
 		return interaction.editReply({
 			content: languageText("radio_started", language, {
 				title: resource.title,

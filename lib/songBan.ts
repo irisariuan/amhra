@@ -188,8 +188,8 @@ export function announceBanned(player: CustomAudioPlayer, title: string, found: 
 export function skipNowBanned(players: Iterable<CustomAudioPlayer>, level: string) {
 	for (const player of players) {
 		if (level !== GLOBAL_SERVER_ID && player.guildId !== level) continue;
-		const playing = player.nowPlaying;
-		if (!playing || !player.isPlaying) continue;
+		const playing = player.heardNow;
+		if (!playing) continue;
 		const found = songBanFor(player.guildId, songFacts(playing.url, playing.title, playing.videoId));
 		if (!found) continue;
 		announceBanned(player, playing.title, found);

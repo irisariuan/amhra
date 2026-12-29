@@ -1,8 +1,11 @@
-import type { QueueItem } from "../custom";
+import type { QueueItem, RadioPick } from "../custom";
 import type { FetchStage } from "./stallPlan";
 
 /** What {@link Loading} needs of a queue's song. */
-export type ToLoad = Pick<QueueItem, "url"> & Partial<QueueItem>;
+export type ToLoad = Pick<QueueItem, "url"> & Partial<QueueItem> & {
+	/** The radio's own pick, to give back to it rather than to the queue. */
+	fromRadio?: RadioPick;
+};
 
 /** The song a queue is getting ready to play, while nothing plays yet. */
 export interface Loading {
@@ -12,6 +15,10 @@ export interface Loading {
 	title: string | null;
 	/** Whoever asked is told how it goes already, so the channel is not. */
 	told: boolean;
+	/** Tell whoever waits for it that it is not wanted any more. */
+	drop: (queued: boolean) => void;
+	/** What they were told. */
+	dropped: LoadDropped | null;
 }
 
 /** As the dashboard gets it. */

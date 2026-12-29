@@ -777,5 +777,6 @@
 	"STALLED_SONG": "**[{title}]({url})** is waiting for its download. It goes on by itself",
 	"STALLED_SHORT": "Waiting for the download",
 	"STALL_GAVE_UP": "Skipped **[{title}]({url})**: the rest of it could not be downloaded",
-	"LOAD_FAILED": "Could not load **[{title}]({url})**"
+	"LOAD_FAILED": "Could not load **[{title}]({url})**",
+	"LOAD_FAILED_STOPPED": "Could not load **[{title}]({url})**, so playback stopped. The rest of the queue is kept, and goes on with the next song you add"
 }

@@ -15,7 +15,7 @@ import {
 	stageOf,
 	UNKNOWN_DOWNLOAD_MS,
 } from "../lib/voice/stallPlan";
-import { loadingText, sweepPlayback } from "../lib/voice/stallWatch";
+import { followLoading, loadingText, sweepPlayback } from "../lib/voice/stallWatch";
 
 const link = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const song = (id: string) =>
@@ -168,6 +168,79 @@ describe("a song being loaded", () => {
 		finish(null);
 		expect(await loading).toBeNull();
 		expect(player.isDue(Date.now() + 1)).toBe(true);
+	});
+
+	test("dropped, whoever waits hears so before its download ends", async () => {
+		const player = new CustomAudioPlayer("load-6");
+		const loading = player.load({ url: link("aaaaaaaaaaa") });
+		player.stop();
+		expect(loading).rejects.toBeInstanceOf(LoadDropped);
+		await loading.catch(() => {});
+	});
+
+	test("an answer follows its own song only", async () => {
+		const player = new CustomAudioPlayer("load-7");
+		const edits: string[] = [];
+		void player.load({ url: link("aaaaaaaaaaa"), title: "A" }).catch(() => {});
+		const done = followLoading(player, Language.English, async (text) => void edits.push(text));
+		player.stop();
+		void player.load({ url: link("bbbbbbbbbbb"), title: "B" });
+		player.loading!.since -= 10_000;
+		await Bun.sleep(600);
+		await done();
+		expect(edits).toEqual([]);
+	});
+
+	test("the song before it is not what a ban or a late verdict stops", () => {
+		const player = new CustomAudioPlayer("load-8");
+		player.playResource(song("aaaaaaaaaaa"));
+		expect(player.heardNow?.videoId).toBe("aaaaaaaaaaa");
+		void player.load({ url: link("bbbbbbbbbbb") });
+		expect(player.heardNow).toBeNull();
+		expect(player.currentSegment()).toBeNull();
+	});
+
+	test("a radio pick put back stays the radio's", () => {
+		const player = new CustomAudioPlayer("load-9");
+		const fromRadio = { url: link("aaaaaaaaaaa"), title: "A", repeating: false };
+		void player.load({ ...fromRadio, fromRadio }).catch(() => {});
+		player.playResource(song("bbbbbbbbbbb"));
+		expect(player.queue).toEqual([]);
+		expect(player.radioQueue).toEqual([fromRadio]);
+	});
+
+	test("the rest of a song cut in on is known as such", async () => {
+		const player = new CustomAudioPlayer("load-10");
+		const loading = player.load({ url: link("aaaaaaaaaaa"), resumed: true });
+		finish(song("aaaaaaaaaaa"));
+		expect((await loading)?.resumed).toBe(true);
+	});
+
+	/** Play on through a queue whose songs all fail, as the sweep does. */
+	async function playThrough(player: CustomAudioPlayer) {
+		create.mockRejectedValue(new Error("offline"));
+		let tries = 0;
+		do {
+			player.wait = null;
+			await core.playNext(player);
+			tries++;
+		} while (player.wait && tries < 50);
+		return tries;
+	}
+
+	test("several failures in a row stop the queue and keep the rest", async () => {
+		const player = new CustomAudioPlayer("load-11");
+		for (let i = 0; i < 20; i++) player.queue.push({ url: link(`song${String(i).padStart(7, "0")}`), repeating: false });
+		expect(await playThrough(player)).toBe(3);
+		expect(player.queue).toHaveLength(17);
+		expect(player.busy).toBe(false);
+	});
+
+	test("a failed song on repeat does not come straight back", async () => {
+		const player = new CustomAudioPlayer("load-12");
+		player.queue.push({ url: link("aaaaaaaaaaa"), repeating: true });
+		expect(await playThrough(player)).toBe(1);
+		expect(player.queue).toHaveLength(1);
 	});
 });
 

@@ -49,18 +49,18 @@ const LOAD_ANSWER_MS = 8_000;
 
 /** Load a song and play it on a queue nothing plays on. */
 async function startSong(player: CustomAudioPlayer, next: QueueItem, force?: boolean) {
+	const { generation } = player;
 	let answered = false;
 	const start = async () => {
 		try {
 			const resource = await player.load(next, { force });
 			if (resource) {
-				if (next.resumed) resource.resumed = true;
 				return player.playResource(resource) ? "started" : "refused";
 			}
 			log.error(`Could not load ${next.url}`, { guild: player.guildId });
 		} catch (error) {
 			// Skipped, stopped, or put behind another song: nothing went wrong
-			if (error instanceof LoadDropped) return "started";
+			if (error instanceof LoadDropped) return player.generation === generation ? "started" : "stopped";
 			log.error(`Could not load ${next.url}`, { guild: player.guildId, error });
 		}
 		if (answered) tellLoadFailed(player, next.url, next.title);
@@ -384,6 +384,8 @@ async function editSong(
 					// Turned down (a ban, its length): the rest is not queued
 					// behind a song that never started
 					if (started === "refused") return 400;
+					// The other songs were stopped along with it
+					if (started === "stopped") break;
 				}
 				void queueRestOfLink({
 					player,
@@ -432,11 +434,12 @@ async function editSong(
 			break;
 		}
 		case SongEditType.Skip: {
+			const skipping = player.loading ?? player.nowPlaying;
 			modLog(guildId, "skipped", {
 				...(by ? { userId: by } : {}),
 				...who.author,
-				title: player.nowPlaying?.title,
-				url: player.nowPlaying?.url,
+				title: skipping?.title ?? undefined,
+				url: skipping?.url,
 			});
 			player.stop();
 			break;

@@ -939,5 +939,6 @@
 	"STALLED_SONG": "**[{title}]({url})** はダウンロード待ちです。届きしだい自動で再開します",
 	"STALLED_SHORT": "ダウンロード待ち",
 	"STALL_GAVE_UP": "**[{title}]({url})** の続きをダウンロードできなかったため、スキップしました",
-	"LOAD_FAILED": "**[{title}]({url})** を読み込めませんでした"
+	"LOAD_FAILED": "**[{title}]({url})** を読み込めませんでした",
+	"LOAD_FAILED_STOPPED": "**[{title}]({url})** を読み込めなかったため、再生を停止しました。残りのキューはそのままで、次に曲を追加すると続きから再生します"
 }

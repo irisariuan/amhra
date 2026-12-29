@@ -427,6 +427,7 @@ export default {
 			// start playing if the player is not playing
 			if (!player.busy) {
 				const { generation } = player;
+				let answered = async () => {};
 				try {
 					const item = player.shiftQueue();
 					const videoUrl = item?.url;
@@ -436,29 +437,37 @@ export default {
 							misc.errorMessageObj(language),
 						);
 					}
-					const answered = followLoading(player, language, (content) =>
+					const loading = player.load(
+						{ ...item, title: item.title ?? (videoUrl === resultUrl ? resultTitle : undefined) },
+						{ force, told: true },
+					);
+					answered = followLoading(player, language, (content) =>
 						interaction.editReply({ content, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } }),
 					);
-					const data = await player.load({ ...item, title: item.title ?? (videoUrl === resultUrl ? resultTitle : undefined) }, { force, told: true }).finally(answered);
+					const data = await loading;
+					// Not announced in the channel: the reply below says why.
+					// Before anything else is waited for: a stop in between would miss it
+					const started = data && player.playResource(data, false, false);
+					const refusal = player.lastRefusal;
+					await answered();
 					if (!data) {
 						player.startFailed(interaction.user.id);
 						return interaction.editReply(
 							misc.errorMessageObj(language),
 						);
 					}
-					// Not announced in the channel: the reply below says why
-					if (!player.playResource(data, false, false)) {
+					if (!started) {
 						const found = bannedFor(videoUrl, data.title);
 						if (found) return refuseBanned(found, data.title);
 						player.startFailed(interaction.user.id);
-						if (!player.lastRefusal) return interaction.editReply(misc.errorMessageObj(language));
+						if (!refusal) return interaction.editReply(misc.errorMessageObj(language));
 						// The playlist's other songs stay queued and play on from here
 						const rest =
 							isPlaylist(input) && player.queue.length
 								? `\n${languageText("song_refused_playlist_rest", language)}`
 								: "";
 						return interaction.editReply({
-							content: player.lastRefusal + rest + banNote,
+							content: refusal + rest + banNote,
 							flags: ["SuppressEmbeds"],
 							allowedMentions: { parse: [] },
 						});
@@ -495,6 +504,7 @@ export default {
 					// to queue" and offer the search alternatives a second time.
 					return;
 				} catch (e) {
+					await answered();
 					if (e instanceof LoadDropped) {
 						// Skipped or stopped on the way, or another song went first
 						const stopped = player.generation !== generation;

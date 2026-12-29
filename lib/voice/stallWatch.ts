@@ -109,7 +109,9 @@ function tellOnce(player: CustomAudioPlayer, url: string, id: string, title: str
 /** A song nobody waits for an answer about could not be had. The radio's own picks are passed over quietly. */
 export function tellLoadFailed(player: CustomAudioPlayer, url: string, title?: string | null) {
 	if (isRadioPick(player.voiceKey, url)) return;
-	tellOnce(player, url, "load_failed", title ?? cachedVideoTitle(url) ?? url);
+	// The queue stopped there, with songs left (goOnAfterFailure)
+	const stopped = !player.busy && !player.wait && player.queue.length > 0;
+	tellOnce(player, url, stopped ? "load_failed_stopped" : "load_failed", title ?? cachedVideoTitle(url) ?? url);
 }
 
 /** "Loading <song>", and under it what that is waiting for. */
@@ -120,16 +122,18 @@ export function loadingText(loading: LoadingData, language: Language, emoji: str
 }
 
 /**
- * Keep the answer to whoever asked for a song up to date while it loads.
+ * Keep the answer to whoever asked for a song up to date while it loads: the
+ * one loading as this is called, and no other after it.
  * Call the returned function, and wait for it, before the final answer: it
  * stops the updates and lets one on its way land first.
  */
 export function followLoading(player: CustomAudioPlayer, language: Language, edit: (content: string) => Promise<unknown>) {
 	const emoji = loadingEmoji();
+	const mine = player.loading;
 	let shown = "";
 	let editing: Promise<unknown> | null = null;
 	const timer = setInterval(() => {
-		const loading = player.shownLoading();
+		const loading = player.loading === mine ? player.shownLoading() : null;
 		if (editing || !loading || Date.now() - loading.since < REPLY_AFTER_MS) return;
 		const text = loadingText(loading, language, emoji);
 		if (text === shown) return;

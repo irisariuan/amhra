@@ -937,5 +937,6 @@
 	"STALLED_SONG": "**[{title}]({url})** 의 다운로드를 기다리고 있습니다. 도착하면 자동으로 이어집니다",
 	"STALLED_SHORT": "다운로드를 기다리는 중",
 	"STALL_GAVE_UP": "**[{title}]({url})** 의 나머지를 다운로드하지 못해 건너뛰었습니다",
-	"LOAD_FAILED": "**[{title}]({url})** 을(를) 불러오지 못했습니다"
+	"LOAD_FAILED": "**[{title}]({url})** 을(를) 불러오지 못했습니다",
+	"LOAD_FAILED_STOPPED": "**[{title}]({url})** 을(를) 불러오지 못해 재생을 멈췄습니다. 남은 대기열은 그대로 있으며, 다음에 곡을 추가하면 이어서 재생됩니다"
 }

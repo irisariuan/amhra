@@ -312,6 +312,9 @@ describe("reviewing with a model", () => {
 				isPlaying: true,
 				skipping: false,
 				queue: [],
+				get heardNow() {
+					return this.isPlaying ? this.nowPlaying : null;
+				},
 				stops: 0,
 				stop() {
 					this.stops++;

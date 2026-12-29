@@ -158,6 +158,11 @@ async function advance(player: CustomAudioPlayer) {
 /** Take the song that is up next and play it. */
 export async function playNext(player: CustomAudioPlayer) {
 	const next = player.shiftQueue();
+	const failed = (url: string) => {
+		player.endPlayback();
+		player.goOnAfterFailure(url);
+		tellLoadFailed(player, url, next?.title);
+	};
 	try {
 		const nextUrl = next?.url;
 		if (!nextUrl) {
@@ -167,13 +172,10 @@ export async function playNext(player: CustomAudioPlayer) {
 		const resource = await player.load(next);
 		if (!resource) {
 			log.error(`Could not load ${nextUrl}; moving on`, { guild: player.guildId });
-			tellLoadFailed(player, nextUrl, next.title);
 			// Moved on from, as a skip would, rather than leaving the queue stuck
-			player.endPlayback();
-			if (player.upNext) player.wait = { from: Date.now(), after: "skip" };
+			failed(nextUrl);
 			return;
 		}
-		if (next.resumed) resource.resumed = true;
 		// Refused (banned, AI review, a play limit): it has already moved on
 		if (!player.playResource(resource)) return;
 		event.emit("songInfo", nextUrl);
@@ -187,9 +189,8 @@ export async function playNext(player: CustomAudioPlayer) {
 		// Skipped, stopped, or overtaken by another song: whatever did that goes on from there
 		if (error instanceof LoadDropped) return;
 		log.error("Could not play the next song", { guild: player.guildId, error });
-		if (next) tellLoadFailed(player, next.url, next.title);
-		player.endPlayback();
-		if (player.upNext) player.wait = { from: Date.now(), after: "skip" };
+		if (next) failed(next.url);
+		else player.endPlayback();
 	}
 }
 
