@@ -78,6 +78,11 @@ impl Quic {
 		Ok(Self { config, known: Mutex::default() })
 	}
 
+	/// Whether any host was reached so far.
+	pub(crate) async fn works(&self) -> bool {
+		self.known.lock().await.ipv6.is_some()
+	}
+
 	/// The answer, or `None` when this host cannot be asked over QUIC and has to
 	/// be asked another way.
 	pub(crate) async fn send(&self, request: &http::Request<Bytes>) -> Option<Reply> {
@@ -154,6 +159,9 @@ impl Quic {
 		for address in std::iter::once(first).chain(other) {
 			match tokio::time::timeout(CONNECT_TIME, self.open(host, address)).await {
 				Ok(Ok(sender)) => return Ok((sender, address)),
+				// Failed on this side, as with IPv6 turned off: no word from the host.
+				Ok(Err(error))
+					if error.is::<std::io::Error>() || error.is::<quinn::ConnectError>() => {}
 				Ok(Err(error)) => refusal = Some(error),
 				Err(_) => {}
 			}

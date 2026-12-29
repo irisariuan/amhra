@@ -68,8 +68,7 @@ tried with plain requests. `rust/amhra-fetch/src/web.rs` is built on this.
   The browser waits, then sends the note back as field 5 of field 19 with every
   request. Without the note each request starts the hold over, and no song comes.
 - The host can refuse to go on with part 46, which asks for the page to be
-  opened again. Taking the song up from the next piece on a new page gives the
-  same file, byte for byte (tried by stopping on purpose after 1 MB).
+  opened again.
 - On a machine that YouTube refuses, real Chrome got 60 s of two songs and no
   more, while others came whole. Why is not proven; the audio formats of a
   song that failed and one that worked are the same.
@@ -97,3 +96,41 @@ was asked to sign in 3 of 3 times with `--no-quic`. All three times the audio
 stopped after 983679 of 3468904 bytes, about 60 s, where Chrome stopped too, and
 a page opened again gave nothing past it. The light version now says the host's
 `standing` (part 58) when audio stops; it was 1 in every playback that went well.
+
+## About 60 s for each page (2026-12-29)
+
+On ariuan's machine Chrome, hidden and in a window alike, got `ZtypD4FM61Y` up to
+60 s, and no more on that page. Opened again 5 s before that point, a page gave
+up to 120 s, the next up to 180 s, and the last the rest. So each page gives about
+60 s from where its player starts.
+
+What Chrome sent and got on that machine, for the same song:
+
+| Page | Sound it gave |
+| --- | --- |
+| opened from the start | 0 to 60 s |
+| opened with `&t=55s` | 50 to 120 s |
+| opened with `&t=55s`, field 19.2 (a proof of 98 bytes) taken out | 50 to 120 s |
+| opened from the start, player moved to 100 s | nothing at 100 s |
+
+So the minute counts from where the **page** is opened, not from where the player
+goes, and the proof makes no difference. `standing` was 2 on all of them, also
+where sound came, so 2 is no refusal. Past its minute a page gets answers with
+nothing in them.
+
+The light version opened its extra pages without `&t=` and then asked for 60 s
+and later, like the last row, and got nothing. Once a page stops it now gets the
+rest in parts of 50 s, each from a page opened with `&t=` at its start, up to 4
+at the same time. After 8 parts there is one each 15 s, so that a long song does
+not open dozens of pages in a few minutes.
+
+Since 2026-12-29 what others have written may be used too. It agrees: the same
+stop at about 60 s (979,340 bytes) with a proof, without one, and with one from a
+real iPhone ([googlevideo #52](https://github.com/LuanRT/googlevideo/issues/52)),
+while one project says that a proof its page's script fully trusts lifts it
+([starwave #989](https://github.com/fmauNeko/starwave/pull/989)). The `visionos`
+client has no such stop
+([playlet #937](https://github.com/iBicha/playlet/discussions/937)), and the client
+ladder tries it first. It was refused on ariuan's machine, but over HTTP/2 only,
+like the page was. Once refused, the ladder now
+asks again over QUIC, and starts with it for 6 h when that works.

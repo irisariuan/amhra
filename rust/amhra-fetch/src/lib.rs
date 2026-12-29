@@ -266,7 +266,7 @@ async fn native_fetch_via(
 		let extraction = attempt.extraction;
 
 		match download::download(
-			extractor.client(),
+			&extractor.client_for(&extraction.format.url),
 			&extraction.format,
 			&extraction.user_agent,
 			paths,
@@ -325,25 +325,6 @@ async fn native_fetch_via(
 /// What [`web`] goes by in results and logs, where a client profile's name is.
 const WEB_PROFILE: &str = "web page";
 
-/// The next stretch of a song. When the audio host stops partway, the page is
-/// opened again for the rest.
-async fn web_audio(
-	extractor: &Extractor,
-	video_id: &str,
-	stream: &mut web::Stream<'_>,
-) -> Result<Option<Vec<u8>>, web::WebError> {
-	match stream.next().await {
-		Err(web::WebError::Refused(reason)) if stream.may_resume() => {
-			let song = extractor.open_page(video_id).await?;
-			if !stream.resume(song) {
-				return Err(web::WebError::Refused(reason));
-			}
-			stream.next().await
-		}
-		other => other,
-	}
-}
-
 /// The light copy of a browser, once no profile is left.
 async fn web_fetch(
 	extractor: &Extractor,
@@ -353,7 +334,7 @@ async fn web_fetch(
 	on_progress: &mut impl FnMut(u64, u64),
 ) -> Result<FetchResult, NativeFailure> {
 	let failed = |error: &dyn std::fmt::Display| NativeFailure::Failed(error.to_string());
-	let song = extractor.open_page(video_id).await.map_err(|error| failed(&error))?;
+	let song = extractor.open_page(video_id, 0).await.map_err(|error| failed(&error))?;
 	if let Some(limit) = max_bytes
 		&& song.bytes > limit
 	{
@@ -362,8 +343,8 @@ async fn web_fetch(
 
 	let saved = async {
 		let mut cache = download::CacheWriter::create(paths).await?;
-		let mut stream = web::Stream::new(extractor.browser(""), song.clone());
-		while let Some(audio) = web_audio(extractor, video_id, &mut stream).await? {
+		let mut stream = web::Download::new(extractor, video_id, song.clone());
+		while let Some(audio) = stream.next().await? {
 			cache.write(&audio).await?;
 			on_progress(cache.written, song.bytes);
 		}
@@ -511,8 +492,9 @@ async fn stream_via(
 		}
 
 		let offset = writer.sent();
+		let client = extractor.client_for(&format.url);
 		match download::stream(
-			extractor.client(),
+			&client,
 			format,
 			&extraction.user_agent,
 			offset,
@@ -535,7 +517,7 @@ async fn stream_via(
 				if writer.sent() > 0 && committed.is_none() {
 					// What the listener has heard fixes the format from here on.
 					let total = download::content_length(
-						extractor.client(),
+						&client,
 						format,
 						&extraction.user_agent,
 					)
@@ -572,14 +554,13 @@ async fn web_stream(
 	committed: &mut Option<(u32, u64)>,
 ) -> Result<Streamed, StreamError> {
 	let song = extractor
-		.open_page(video_id)
+		.open_page(video_id, 0)
 		.await
 		.map_err(|error| StreamError::Failed(error.to_string()))?;
 	writer.expect(song.bytes);
-	let mut stream = web::Stream::new(extractor.browser(""), song.clone());
-	while let Some(audio) = web_audio(extractor, video_id, &mut stream)
-		.await
-		.map_err(|error| StreamError::Failed(error.to_string()))?
+	let mut stream = web::Download::new(extractor, video_id, song.clone());
+	while let Some(audio) =
+		stream.next().await.map_err(|error| StreamError::Failed(error.to_string()))?
 	{
 		if !writer.push(&audio) {
 			return Err(StreamError::Abandoned);

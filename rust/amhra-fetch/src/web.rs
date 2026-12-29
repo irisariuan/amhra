@@ -11,12 +11,16 @@
 //! been refused.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
+use futures_util::stream::BoxStream;
 use serde_json::Value;
 
 use crate::download::DownloadError;
+use crate::innertube::Extractor;
 use crate::page_script;
 use crate::quic::{Quic, Reply};
 use crate::wire::{self, Message};
@@ -32,6 +36,17 @@ const EMPTY_ANSWERS: u32 = 5;
 pub(crate) const ANSWER_TIME: Duration = Duration::from_secs(15);
 /// How many times each request is tried when the connection fails.
 const ATTEMPTS: u32 = 3;
+
+/// How much of a song one page is asked for, once a page did not give it all.
+/// Less than the 60 s it was seen to give, as pieces of 10 s stick out.
+const PART_MS: u64 = 50_000;
+/// Pages opened at the same time for that.
+const AT_ONCE: usize = 4;
+/// Parts asked for as fast as they come: about 7 minutes of a song.
+const AT_FULL_SPEED: usize = 8;
+/// Time between the parts after those. Three times as fast as the song plays,
+/// so that a song of an hour does not open 70 pages in a few minutes.
+const BETWEEN_PARTS: Duration = Duration::from_secs(15);
 
 /// Say nothing about the steps, for `--quiet`.
 pub(crate) static QUIET: AtomicBool = AtomicBool::new(false);
@@ -112,7 +127,7 @@ impl Browser<'_> {
 	}
 
 	/// Over QUIC when that works for this host, and as usual when not.
-	async fn send(&self, request: reqwest::RequestBuilder) -> reqwest::Result<Reply> {
+	pub(crate) async fn send(&self, request: reqwest::RequestBuilder) -> reqwest::Result<Reply> {
 		let request = request.timeout(ANSWER_TIME).build()?;
 		if let Some(quic) = self.quic
 			&& !WITHOUT_QUIC.load(Ordering::Relaxed)
@@ -145,14 +160,17 @@ fn same_request(request: &reqwest::Request) -> Option<http::Request<bytes::Bytes
 
 /// Open the video's page and get its audio address ready.
 ///
-/// `scripts` is where the player's script is kept between songs.
+/// The page is opened at `start_ms`, to the second. That decides which 60 s of
+/// the song its audio address gives on some machines, not where the player goes
+/// later. `scripts` is where the player's script is kept between songs.
 pub(crate) async fn open(
 	browser: Browser<'_>,
 	video_id: &str,
+	start_ms: u64,
 	scripts: Option<&Path>,
 ) -> Result<Song, WebError> {
 	say("opening the video's page");
-	let page = browser.text(&format!("https://www.youtube.com/watch?v={video_id}")).await?;
+	let page = browser.text(&page_url(video_id, start_ms)).await?;
 	let mut song = song_in(&page)?;
 	let (version, path) =
 		page_script::player_in(&page).ok_or(WebError::Page("the page names no player script"))?;
@@ -195,6 +213,14 @@ pub(crate) async fn open(
 		.append_pair("cpn", &playback_id())
 		.append_pair("cver", &song.client_version);
 	Ok(song)
+}
+
+fn page_url(video_id: &str, start_ms: u64) -> String {
+	let start = match start_ms / 1000 {
+		0 => String::new(),
+		seconds => format!("&t={seconds}s"),
+	};
+	format!("https://www.youtube.com/watch?v={video_id}{start}")
 }
 
 fn query(url: &reqwest::Url, wanted: &str) -> Option<String> {
@@ -319,8 +345,13 @@ fn from_base64(text: &str) -> Option<Vec<u8>> {
 struct Playback {
 	/// Audio is held up to here, in milliseconds.
 	end_ms: u64,
-	/// The last piece held; they count from one.
-	piece: u64,
+	/// The last piece held; they count from one. `None` takes any as the first,
+	/// for a playback that starts somewhere in the song.
+	piece: Option<u64>,
+	/// When the first piece that came from this page starts, and its number.
+	/// `None` until one has.
+	from: Option<(u64, u64)>,
+	/// The file's header is held, or not wanted.
 	started: bool,
 	/// The host's note to itself, handed back with the next request.
 	note: Vec<u8>,
@@ -329,10 +360,19 @@ struct Playback {
 	held_notes: Vec<(u64, Vec<u8>)>,
 }
 
+/// About 10 s of the song. The file's header is number 0.
+#[derive(Debug, PartialEq)]
+struct Piece {
+	number: u64,
+	/// Where in the song it ends, in milliseconds.
+	end_ms: u64,
+	data: Vec<u8>,
+}
+
 /// What one answer brought.
 #[derive(Debug, Default)]
 struct Answer {
-	audio: Vec<u8>,
+	pieces: Vec<Piece>,
 	moved_to: Option<reqwest::Url>,
 	wait: Duration,
 	/// The host wants the page opened again, and gives nothing on this one.
@@ -344,17 +384,27 @@ struct Answer {
 }
 
 impl Playback {
+	/// At the beginning of the song.
+	fn new() -> Self {
+		Self { piece: Some(0), ..Self::default() }
+	}
+
+	/// A player on a page opened at `start_ms`, which holds nothing yet.
+	fn starting_at(start_ms: u64) -> Self {
+		Self { end_ms: start_ms, started: true, ..Self::default() }
+	}
+
 	fn request(&self, song: &Song) -> Vec<u8> {
 		// 40: only audio is wanted.
 		let mut request = Message::default()
 			.bytes(1, Message::default().number(28, self.end_ms).number(40, 1).done());
-		if self.piece > 0 {
+		if let Some((start_ms, first)) = self.from {
 			let held = Message::default()
 				.bytes(1, &song.format)
-				.number(2, 0)
-				.number(3, self.end_ms)
-				.number(4, 1)
-				.number(5, self.piece);
+				.number(2, start_ms)
+				.number(3, self.end_ms.saturating_sub(start_ms))
+				.number(4, first)
+				.number(5, self.piece.unwrap_or(0));
 			request = request.bytes(2, &song.format).bytes(3, held.done());
 		}
 		let player =
@@ -372,27 +422,29 @@ impl Playback {
 	/// Take the next pieces out of an answer. A piece out of turn, of another
 	/// format or cut short is left, and asked for again.
 	fn take(&mut self, song: &Song, body: &[u8]) -> Option<Answer> {
-		struct Piece {
+		struct Open {
 			id: u64,
 			wanted: bool,
 			first: bool,
 			number: u64,
+			start_ms: u64,
 			end_ms: u64,
 			length: Option<u64>,
 			data: Vec<u8>,
 		}
 		let mut answer = Answer::default();
-		let mut open: Vec<Piece> = Vec::new();
+		let mut open: Vec<Open> = Vec::new();
 		for (kind, part) in wire::parts(body)? {
 			match kind {
 				20 => {
 					let head = wire::fields(part)?;
 					let number = |field| wire::number(&head, field);
-					open.push(Piece {
+					open.push(Open {
 						id: number(1).unwrap_or(0),
 						wanted: number(3) == Some(u64::from(song.itag)),
 						first: number(8).unwrap_or(0) != 0,
 						number: number(9).unwrap_or(0),
+						start_ms: number(11).unwrap_or(0),
 						end_ms: number(11).unwrap_or(0).saturating_add(number(12).unwrap_or(0)),
 						length: number(14),
 						data: Vec::new(),
@@ -414,11 +466,19 @@ impl Playback {
 					}
 					if piece.first && !self.started {
 						self.started = true;
-						answer.audio.extend(piece.data);
-					} else if !piece.first && self.started && piece.number == self.piece + 1 {
-						self.piece = piece.number;
+						answer.pieces.push(Piece { number: 0, end_ms: 0, data: piece.data });
+					} else if !piece.first
+						&& self.started
+						&& self.piece.is_none_or(|last| piece.number == last + 1)
+					{
+						self.from.get_or_insert((piece.start_ms, piece.number));
+						self.piece = Some(piece.number);
 						self.end_ms = piece.end_ms;
-						answer.audio.extend(piece.data);
+						answer.pieces.push(Piece {
+							number: piece.number,
+							end_ms: piece.end_ms,
+							data: piece.data,
+						});
 					}
 				}
 				35 => {
@@ -455,55 +515,27 @@ impl Playback {
 	}
 }
 
-/// A song on its way, handed over stretch by stretch with [`Stream::next`].
-pub(crate) struct Stream<'a> {
+/// One page's playback of a song.
+struct Stream<'a> {
 	browser: Browser<'a>,
 	song: Song,
 	url: reqwest::Url,
 	playback: Playback,
+	/// Bytes that came.
 	done: u64,
-	/// What was held when the page was last opened again.
-	resumed_at: u64,
 	/// Requests made.
 	count: u32,
 }
 
 impl<'a> Stream<'a> {
-	pub(crate) fn new(browser: Browser<'a>, song: Song) -> Self {
+	fn new(browser: Browser<'a>, song: Song, playback: Playback) -> Self {
 		let url = song.url.clone();
-		Self { browser, song, url, playback: Playback::default(), done: 0, resumed_at: 0, count: 0 }
+		Self { browser, song, url, playback, done: 0, count: 0 }
 	}
 
-	/// Whether opening the page again may bring the rest: only after some audio,
-	/// and more of it than the last time.
-	pub(crate) fn may_resume(&self) -> bool {
-		self.done > self.resumed_at
-	}
-
-	/// Carry on from a page opened again, unless it now has another file.
-	pub(crate) fn resume(&mut self, song: Song) -> bool {
-		if song.format != self.song.format || song.bytes != self.song.bytes {
-			return false;
-		}
-		self.url = song.url.clone();
-		self.song = song;
-		// The notes were the old page's.
-		self.playback.note.clear();
-		self.playback.held_notes.clear();
-		self.resumed_at = self.done;
-		self.count = 0;
-		true
-	}
-
-	/// The next stretch of the file, or `None` once it is whole.
-	pub(crate) async fn next(&mut self) -> Result<Option<Vec<u8>>, WebError> {
+	/// The next pieces, at least one.
+	async fn next(&mut self) -> Result<Vec<Piece>, WebError> {
 		let song = &self.song;
-		if self.done == song.bytes {
-			return Ok(None);
-		}
-		if self.count == 0 {
-			say("asking for the audio");
-		}
 		let started = Instant::now();
 		let mut empty = 0;
 		loop {
@@ -519,28 +551,33 @@ impl<'a> Stream<'a> {
 			if let Some(to) = answer.moved_to {
 				self.url = to;
 			}
-			if !answer.audio.is_empty() {
-				self.done += answer.audio.len() as u64;
-				if self.done > song.bytes {
-					return Err(WebError::Page("more audio than the page said"));
-				}
-				return Ok(Some(answer.audio));
+			if !answer.pieces.is_empty() {
+				self.done += answer.pieces.iter().map(|piece| piece.data.len() as u64).sum::<u64>();
+				return Ok(answer.pieces);
 			}
 			if answer.reopen {
 				return Err(WebError::Refused(format!(
-					"the audio host stopped after {} of {} bytes and asked for a new page (standing: {:?})",
+					"the audio host stopped after {} bytes on this page (the song has {}) and asked for a new page (standing: {:?})",
 					self.done, song.bytes, answer.standing
 				)));
 			}
 			if answer.wait.is_zero() {
-				empty += 1;
+				// Being sent to another host is no sign that the audio stopped.
+				empty += u32::from(!moved);
 			} else {
 				say(&format!("YouTube asks to wait {:.1} s", answer.wait.as_secs_f32()));
 			}
 			let wait = if moved { answer.wait } else { answer.wait.max(Duration::from_secs(1)) };
-			if empty == EMPTY_ANSWERS || started.elapsed() + wait > PATIENCE {
+			// After some audio another page may have the rest at once.
+			// An answer with nothing in it at all is how a page's 60 s end.
+			let enough = match self.done {
+				0 => EMPTY_ANSWERS,
+				_ if body.is_empty() => 1,
+				_ => 2,
+			};
+			if empty >= enough || started.elapsed() + wait > PATIENCE {
 				return Err(WebError::Refused(format!(
-					"no audio in {} s, after {} of {} bytes (last wait asked for: {:.1} s, standing: {:?}, unknown parts: {:?})",
+					"no audio in {} s, after {} bytes on this page, the song has {} (last wait asked for: {:.1} s, standing: {:?}, unknown parts: {:?})",
 					started.elapsed().as_secs(),
 					self.done,
 					song.bytes,
@@ -552,6 +589,204 @@ impl<'a> Stream<'a> {
 			tokio::time::sleep(wait).await;
 		}
 	}
+}
+
+/// The part of the song from `start_ms` to `end_ms`, from a page of its own,
+/// or more when one stops short. It can begin a piece early.
+async fn part(
+	extractor: &Extractor,
+	video_id: &str,
+	song: &Song,
+	start_ms: u64,
+	end_ms: u64,
+) -> Result<Vec<Piece>, WebError> {
+	let mut pieces: Vec<Piece> = Vec::new();
+	let mut failed = false;
+	loop {
+		let from = pieces.last().map_or(start_ms, |last| last.end_ms);
+		let held = pieces.len();
+		let Err(error) = page_from(extractor, video_id, song, from, end_ms, &mut pieces).await
+		else {
+			return Ok(pieces);
+		};
+		// One page that brings nothing can be bad luck, two in a row are not.
+		if pieces.len() == held && failed {
+			say(&format!("nothing after {} s: {error}", from / 1000));
+			// What came is kept: the song can end before the page says it does.
+			return if pieces.is_empty() { Err(error) } else { Ok(pieces) };
+		}
+		failed = pieces.len() == held;
+		say(&format!(
+			"the page opened at {} s stopped at {} s, trying another: {error}",
+			from / 1000,
+			pieces.last().map_or(from, |last| last.end_ms) / 1000
+		));
+	}
+}
+
+/// Add what one page gives from `start_ms` on, until `end_ms` is reached.
+async fn page_from(
+	extractor: &Extractor,
+	video_id: &str,
+	song: &Song,
+	start_ms: u64,
+	end_ms: u64,
+	pieces: &mut Vec<Piece>,
+) -> Result<(), WebError> {
+	// To the second, as the page's own player starts.
+	let start_ms = start_ms / 1000 * 1000;
+	let again = extractor.open_page(video_id, start_ms).await?;
+	if again.format != song.format || again.bytes != song.bytes {
+		return Err(WebError::Page("the page opened again has another file"));
+	}
+	let playback = Playback::starting_at(start_ms);
+	let mut stream = Stream::new(extractor.browser(""), again, playback);
+	loop {
+		let last = pieces.last().map_or(0, |last| last.number);
+		pieces.extend(stream.next().await?.into_iter().filter(|piece| piece.number > last));
+		if stream.playback.end_ms >= end_ms {
+			return Ok(());
+		}
+	}
+}
+
+type Parts<'a> = BoxStream<'a, Result<Vec<Piece>, WebError>>;
+
+/// A song on its way, handed over stretch by stretch with [`Download::next`].
+///
+/// On some machines the host gives one page only about the first 60 s from
+/// where its player starts. The rest is then asked for in parts, some at the
+/// same time, each from a page of its own. A song that comes whole from its
+/// first page costs no more pages.
+pub(crate) struct Download<'a> {
+	extractor: &'a Extractor,
+	video_id: &'a str,
+	song: Song,
+	first: Stream<'a>,
+	parts: Option<Parts<'a>>,
+	/// The last piece handed over, and where the song has got to.
+	piece: Option<u64>,
+	end_ms: u64,
+	done: u64,
+	/// What had come when parts were last asked for.
+	tried_at: u64,
+}
+
+impl<'a> Download<'a> {
+	pub(crate) fn new(extractor: &'a Extractor, video_id: &'a str, song: Song) -> Self {
+		let first = Stream::new(extractor.browser(""), song.clone(), Playback::new());
+		Self {
+			extractor,
+			video_id,
+			song,
+			first,
+			parts: None,
+			piece: None,
+			end_ms: 0,
+			done: 0,
+			tried_at: 0,
+		}
+	}
+
+	/// The next stretch of the file, or `None` once it is whole.
+	pub(crate) async fn next(&mut self) -> Result<Option<Vec<u8>>, WebError> {
+		if self.done == 0 {
+			say("asking for the audio");
+		}
+		while self.done != self.song.bytes {
+			let came = match &mut self.parts {
+				None => self.first.next().await,
+				Some(parts) => match parts.next().await {
+					Some(came) => came,
+					None => Err(WebError::Page("the parts of the song do not reach its end")),
+				},
+			};
+			let error = match came.and_then(|pieces| self.join(pieces)) {
+				Ok(audio) if audio.is_empty() => continue,
+				Ok(audio) => {
+					self.done += audio.len() as u64;
+					if self.done > self.song.bytes {
+						return Err(WebError::Page("more audio than the page said"));
+					}
+					return Ok(Some(audio));
+				}
+				Err(error) => error,
+			};
+			// Parts see to their own new pages, but the last one can end before
+			// a very short last piece. Only while each time brings more.
+			if self.done == self.tried_at {
+				return Err(error);
+			}
+			self.tried_at = self.done;
+			say(&format!("not all came: {error}"));
+			self.ask_for_parts();
+		}
+		Ok(None)
+	}
+
+	/// The audio of the pieces that follow on what came before.
+	fn join(&mut self, pieces: Vec<Piece>) -> Result<Vec<u8>, WebError> {
+		let mut audio = Vec::new();
+		for piece in pieces {
+			let next = self.piece.map_or(0, |last| last + 1);
+			if piece.number > next {
+				// What came before it still counts; the gap shows with the next.
+				if audio.is_empty() {
+					return Err(WebError::Page("a part of the song is missing"));
+				}
+				break;
+			}
+			if piece.number == next {
+				self.piece = Some(next);
+				self.end_ms = piece.end_ms.max(self.end_ms);
+				audio.extend(piece.data);
+			}
+		}
+		Ok(audio)
+	}
+
+	fn ask_for_parts(&mut self) {
+		let (extractor, video_id) = (self.extractor, self.video_id);
+		let song = Arc::new(self.song.clone());
+		let parts = parts_from(self.end_ms, u64::from(song.duration_ms));
+		let asked = tokio::time::Instant::now();
+		say(&format!(
+			"the audio stopped at {} s of {}; getting the rest from {} more page(s), up to {AT_ONCE} at once",
+			self.end_ms / 1000,
+			song.duration_ms / 1000,
+			parts.len()
+		));
+		self.parts = Some(
+			futures_util::stream::iter(parts.into_iter().enumerate())
+				.map(move |(at, (start, end))| {
+					let song = Arc::clone(&song);
+					async move {
+						tokio::time::sleep_until(asked + time_of(at)).await;
+						part(extractor, video_id, &song, start, end).await
+					}
+				})
+				.buffered(AT_ONCE)
+				.boxed(),
+		);
+	}
+}
+
+/// How long after the first one a part may be asked for.
+fn time_of(part: usize) -> Duration {
+	BETWEEN_PARTS * part.saturating_sub(AT_FULL_SPEED - 1) as u32
+}
+
+/// Where each part of the rest of a song starts and ends.
+fn parts_from(start_ms: u64, length_ms: u64) -> Vec<(u64, u64)> {
+	let mut starts: Vec<u64> = (start_ms..length_ms).step_by(PART_MS as usize).collect();
+	if starts.is_empty() {
+		starts.push(start_ms);
+	}
+	// The last piece can end a little before the declared length.
+	let end = length_ms.saturating_sub(500);
+	(0..starts.len())
+		.map(|at| (starts[at], starts.get(at + 1).copied().unwrap_or(end)))
+		.collect()
 }
 
 /// One request to the audio host. It gets no cookies: they are youtube.com's.
@@ -635,6 +870,10 @@ mod tests {
 		.concat()
 	}
 
+	fn audio(answer: &Answer) -> Vec<u8> {
+		answer.pieces.iter().flat_map(|piece| piece.data.clone()).collect()
+	}
+
 	#[test]
 	fn the_song_is_read_from_its_page() {
 		let song = song_in(&page("OK", false)).unwrap();
@@ -657,7 +896,7 @@ mod tests {
 	#[test]
 	fn pieces_are_taken_once_and_in_turn() {
 		let song = song_in(&page("OK", false)).unwrap();
-		let mut playback = Playback::default();
+		let mut playback = Playback::new();
 		let body = [
 			piece(0, 251, 0, b"ini"),
 			piece(1, 251, 1, b"one"),
@@ -670,46 +909,89 @@ mod tests {
 		]
 		.concat();
 		let answer = playback.take(&song, &body).unwrap();
-		assert_eq!(answer.audio, b"inione");
+		assert_eq!(audio(&answer), b"inione");
 		assert_eq!(answer.wait, Duration::from_millis(1500));
 		assert_eq!(answer.standing, Some(3));
-		assert_eq!((playback.piece, playback.end_ms), (1, 10_000));
+		assert_eq!((playback.piece, playback.end_ms), (Some(1), 10_000));
 		assert_eq!(playback.note, b"note");
 		let answer = playback.take(&song, &piece(0, 251, 2, b"two")).unwrap();
-		assert_eq!((answer.audio.as_slice(), playback.end_ms), (&b"two"[..], 20_000));
+		assert_eq!((audio(&answer), playback.end_ms), (b"two".to_vec(), 20_000));
 		assert!(playback.take(&song, &body[..body.len() - 1]).is_none());
 	}
 
 	#[test]
-	fn a_page_opened_again_carries_on_where_the_audio_stopped() {
+	fn a_part_starts_in_the_song_and_holds_only_its_own_pieces() {
 		let song = song_in(&page("OK", false)).unwrap();
-		let client = reqwest::Client::new();
-		let browser = Browser { client: &client, quic: None, user_agent: "", cookies: "" };
-		let mut stream = Stream::new(browser, song.clone());
-		assert!(!stream.may_resume(), "nothing came, so the same page would not help");
-		let body = [piece(0, 251, 0, b"ini"), piece(1, 251, 1, b"one"), part(46, b"")].concat();
-		let answer = stream.playback.take(&song, &body).unwrap();
-		assert!(answer.reopen);
-		stream.done = answer.audio.len() as u64;
-		stream.playback.note = b"old".to_vec();
-		assert!(stream.may_resume() && stream.resume(song.clone()));
-		assert_eq!((stream.playback.piece, stream.playback.end_ms), (1, 10_000));
-		assert!(stream.playback.note.is_empty());
-		assert!(!stream.may_resume(), "the new page has brought nothing yet");
-		assert!(!stream.resume(Song { bytes: 10, ..song }), "another file cannot be joined on");
+		let asked = |playback: &Playback| {
+			let request = playback.request(&song);
+			let request = wire::fields(&request).unwrap();
+			let state = wire::fields(wire::bytes(&request, 1).unwrap()).unwrap();
+			let held = wire::bytes(&request, 3).map(|held| {
+				let held = wire::fields(held).unwrap();
+				[2, 3, 4, 5].map(|field| wire::number(&held, field).unwrap())
+			});
+			(wire::number(&state, 28).unwrap(), held)
+		};
+		let mut playback = Playback::starting_at(60_000);
+		assert_eq!(asked(&playback), (60_000, None));
+		let body =
+			[piece(0, 251, 0, b"ini"), piece(1, 251, 7, b"sev"), piece(2, 251, 8, b"eig")].concat();
+		let answer = playback.take(&song, &body).unwrap();
+		assert_eq!(audio(&answer), b"seveig", "the header is held already");
+		assert_eq!(asked(&playback), (80_000, Some([60_000, 20_000, 7, 8])));
+		let last = playback.take(&song, &part(46, b"")).unwrap();
+		assert!(last.reopen);
+	}
+
+	#[test]
+	fn parts_are_joined_once_each_and_a_gap_is_an_error() {
+		let song = song_in(&page("OK", false)).unwrap();
+		let extractor = Extractor::new(Vec::new()).unwrap();
+		let mut download = Download::new(&extractor, "", song);
+		let some = |numbers: &[u64]| {
+			let piece = |&number: &u64| Piece { number, end_ms: number * 10_000, data: vec![number as u8] };
+			numbers.iter().map(piece).collect()
+		};
+		assert_eq!(download.join(some(&[0, 1, 2])).unwrap(), [0, 1, 2]);
+		// A part can begin a piece early, or be cut short.
+		assert_eq!(download.join(some(&[2, 3])).unwrap(), [3]);
+		assert!(download.join(some(&[1, 2])).unwrap().is_empty());
+		assert_eq!(download.end_ms, 30_000);
+		assert!(download.join(some(&[5, 6])).is_err());
+		assert_eq!(download.join(some(&[4, 6])).unwrap(), [4]);
+		assert_eq!(download.join(some(&[5])).unwrap(), [5]);
+	}
+
+	#[test]
+	fn the_rest_of_a_song_is_cut_into_parts() {
+		let minute = [(60_000, 110_000), (110_000, 160_000), (160_000, 210_000), (210_000, 212_981)];
+		assert_eq!(parts_from(60_000, 213_481), minute);
+		assert_eq!(parts_from(100_001, 100_000), [(100_001, 99_500)]);
+	}
+
+	#[test]
+	fn a_page_is_opened_where_its_part_starts() {
+		assert_eq!(page_url("abc", 0), "https://www.youtube.com/watch?v=abc");
+		assert_eq!(page_url("abc", 60_001), "https://www.youtube.com/watch?v=abc&t=60s");
+	}
+
+	#[test]
+	fn a_long_song_opens_its_later_pages_slowly() {
+		let times: Vec<u64> = [0, 7, 8, 9, 70].map(|part| time_of(part).as_secs()).to_vec();
+		assert_eq!(times, [0, 0, 15, 30, 945]);
 	}
 
 	#[test]
 	fn an_advert_note_goes_back_with_every_request() {
 		let song = song_in(&page("OK", false)).unwrap();
-		let mut playback = Playback::default();
+		let mut playback = Playback::new();
 		let update = |note: &str| {
 			let note = Message::default().number(1, 5).number(2, 4).bytes(3, note).done();
 			[part(57, &note), part(35, &Message::default().number(4, 8800).done())].concat()
 		};
 		playback.take(&song, &update("old")).unwrap();
 		let answer = playback.take(&song, &update("new")).unwrap();
-		assert!(answer.audio.is_empty() && answer.unknown.is_empty());
+		assert!(answer.pieces.is_empty() && answer.unknown.is_empty());
 		assert_eq!(answer.wait, Duration::from_millis(8800));
 		let request = playback.request(&song);
 		let request = wire::fields(&request).unwrap();
