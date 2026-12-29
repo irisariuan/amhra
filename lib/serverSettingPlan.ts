@@ -43,6 +43,8 @@ export interface ServerValues {
 	autoLeaveAloneMs?: number;
 	/** What every volume is multiplied by. */
 	volumeModifier?: number;
+	/** Play every song at about the same loudness. */
+	normalizeVolume?: boolean;
 	/** Overlap between one track and the next, in milliseconds. */
 	crossfadeMs?: number;
 	/** Overlap when a listener skips, in milliseconds. */
@@ -216,6 +218,14 @@ export const SERVER_SETTINGS: Record<ServerSettingKey, Spec> = {
 		settingKey: "VOLUME_MODIFIER",
 		min: 0,
 		max: 4,
+	},
+	normalizeVolume: {
+		type: "boolean",
+		chunk: "playback",
+		label: "Normalize volume",
+		description: "Bring every song to about the same loudness: loud ones are turned down, quiet ones up. The volume members set still applies on top.",
+		builtin: false,
+		settingKey: "NORMALIZE_VOLUME",
 	},
 	crossfadeMs: {
 		type: "integer",

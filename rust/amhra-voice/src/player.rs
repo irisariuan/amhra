@@ -25,6 +25,7 @@
 use amhra_audio::{CacheReader, packet_info};
 
 use crate::dsp::{Crossfader, DspError, MAX_SAMPLES, UNITY_EPSILON, encoder};
+use crate::loudness::Loudness;
 use crate::stretch::{HOP, MAX_SPEED, Stretcher};
 
 /// How often a track still downloading is refreshed, in ticks. Once a second
@@ -36,11 +37,23 @@ const STANDBY_REFRESH_TICKS: u32 = 50;
 /// out up to 28% too quiet; on three or more they are within about 12%.
 const PRIME_FRAMES: usize = 4;
 
+/// Most the levelling gain moves in one frame, in dB. It only moves inside a
+/// song when a better estimate arrives or it is switched on or off, and at
+/// 6dB a second that is heard as a slow fade rather than a jump.
+const LEVEL_STEP_DB: f32 = 0.12;
+
+/// Chunks measured before a track's first frame when it has not been
+/// measured at all: about 10ms of work, for a level that is close from the
+/// first note.
+const FIRST_CHUNKS: usize = 4;
+
 /// What the caller should do with this tick.
 #[derive(Debug)]
 pub enum Tick<'a> {
 	/// Send this Opus packet, then advance the RTP clock by `samples`.
-	Frame { bytes: &'a [u8], samples: u32 },
+	/// `level` is the gain that brings the track to the common loudness: 1
+	/// unless [`Player::set_normalize`] is on.
+	Frame { bytes: &'a [u8], samples: u32, level: f32 },
 	/// A track is playing but its audio has not arrived yet. Send nothing and
 	/// keep the speaking state: this is a stall, not an ending.
 	Starving,
@@ -67,11 +80,38 @@ struct Slot {
 	/// Frames sent since the track started or last jumped, so a fade warms
 	/// its codecs only on audio the listener actually heard.
 	heard: usize,
+	loudness: Loudness,
+	/// The levelling gain of the last frame, in dB. `None` before the first.
+	level_db: Option<f32>,
 }
 
 impl Slot {
 	fn new(id: String, reader: CacheReader) -> Self {
-		Self { id, reader, started: false, heard: 0 }
+		Self { id, reader, started: false, heard: 0, loudness: Loudness::default(), level_db: None }
+	}
+
+	/// Have at least a rough measure, for a track about to be heard.
+	fn measure_first(&mut self) {
+		if !self.loudness.is_measured() {
+			for _ in 0..FIRST_CHUNKS {
+				self.loudness.measure(&self.reader);
+			}
+		}
+	}
+
+	/// The levelling gain for the next frame, in dB. A track starts at its
+	/// own level and then only moves slowly.
+	fn step_level(&mut self, normalize: bool) -> f32 {
+		if normalize && self.level_db.is_none() {
+			self.measure_first();
+		}
+		let target = if normalize { self.loudness.gain_db() } else { 0.0 };
+		let level = match self.level_db {
+			Some(level) => level + (target - level).clamp(-LEVEL_STEP_DB, LEVEL_STEP_DB),
+			None => target,
+		};
+		self.level_db = Some(level);
+		level
 	}
 
 	/// Up to `PRIME_FRAMES` of the frames just heard, oldest first.
@@ -140,6 +180,8 @@ pub struct Player {
 	speed: Speed,
 	/// Built the first time the speed leaves 1, dropped when it returns.
 	stretch: Option<Box<SpeedCodec>>,
+	/// Whether tracks are brought to one loudness.
+	normalize: bool,
 }
 
 /// The speed, defaulting to 1 rather than the 0 `Default` would give a float.
@@ -219,6 +261,27 @@ impl Player {
 
 	pub fn fades(&self) -> FadeSettings {
 		self.fades
+	}
+
+	/// Bring every track to the same loudness, or stop doing so. The track
+	/// playing moves there over a second or two.
+	pub fn set_normalize(&mut self, normalize: bool) {
+		self.normalize = normalize;
+	}
+
+	pub fn normalizes(&self) -> bool {
+		self.normalize
+	}
+
+	/// Measure a little more of the track playing, or of the next one once
+	/// that is done. A couple of milliseconds of work, meant for the time left
+	/// after a frame is sent. False when there was nothing to do.
+	pub fn measure(&mut self) -> bool {
+		self.normalize
+			&& [self.active.as_mut(), self.standby.as_mut()]
+				.into_iter()
+				.flatten()
+				.any(|slot| slot.loudness.measure(&slot.reader))
 	}
 
 	/// Set the playback speed, 0 to 10, pitch kept. 1 passes frames through
@@ -411,10 +474,10 @@ impl Player {
 			self.hand_over(self.fades.crossfade_ms);
 		}
 		if self.fade.is_some()
-			&& let Some(samples) = self.mix_fade_frame()
+			&& let Some((samples, level)) = self.mix_fade_frame()
 		{
 			let bytes = self.fader.as_ref().expect("mixed above").output();
-			return Tick::Frame { bytes, samples };
+			return Tick::Frame { bytes, samples, level };
 		}
 
 		// Resolved before borrowing the reader for the frame, because the
@@ -427,10 +490,11 @@ impl Player {
 					self.events.push(Event::Started(slot.id.clone()));
 				}
 				self.starving = false;
+				let level = from_db(slot.step_level(self.normalize));
 				slot.heard += 1;
 				let (bytes, _) = slot.reader.next_frame().expect("step checked a frame is ready");
 				let samples = packet_info(bytes).map_or(960, |info| info.samples());
-				Tick::Frame { bytes, samples }
+				Tick::Frame { bytes, samples, level }
 			}
 			Step::Starve => Tick::Starving,
 			Step::Idle => Tick::Idle,
@@ -482,8 +546,9 @@ impl Player {
 				}
 			}
 		}
+		let level = self.active.as_mut().map_or(1.0, |slot| from_db(slot.step_level(self.normalize)));
 		let bytes = self.stretch.as_ref().expect("built above").output();
-		Tick::Frame { bytes, samples: HOP as u32 }
+		Tick::Frame { bytes, samples: HOP as u32, level }
 	}
 
 	/// Whether the active track is close enough to its end to start mixing.
@@ -540,12 +605,17 @@ impl Player {
 		self.fade = Some(Fade::over(total_ms));
 	}
 
-	/// Mix one frame into the fader's buffer, returning its sample count.
+	/// Mix one frame into the fader's buffer, returning its sample count and
+	/// the levelling gain to play it at.
+	///
+	/// The two tracks each have a gain of their own, but the mix is one signal:
+	/// its gain slides from the outgoing track's to the incoming one's along
+	/// with the blend, so it is right for whichever of them is heard most.
 	///
 	/// `None` means the fade is over — either it ran its length or a side ran
 	/// dry — and the caller should fall through to normal playback, which
 	/// carries on with the incoming track from exactly where the mix left it.
-	fn mix_fade_frame(&mut self) -> Option<u32> {
+	fn mix_fade_frame(&mut self) -> Option<(u32, f32)> {
 		let fade = self.fade?;
 		if fade.elapsed_ms >= fade.total_ms {
 			self.drop_outgoing();
@@ -562,7 +632,7 @@ impl Player {
 			}
 		}
 
-		let Self { active, outgoing, fader, events, .. } = self;
+		let Self { active, outgoing, fader, events, normalize, .. } = self;
 		let (Some(going), Some(coming)) = (outgoing.as_mut(), active.as_mut()) else {
 			self.drop_outgoing();
 			return None;
@@ -590,6 +660,8 @@ impl Player {
 		}
 		let fader = fader.as_mut().expect("built above");
 
+		// Counted at the end of this frame, so the last one lands on 1.
+		let progress = (fade.elapsed_ms + 20) as f32 / fade.total_ms.max(1) as f32;
 		let mixed = (|| {
 			if !fade.primed {
 				// Oldest first, stopping at the start of the track or at the
@@ -606,8 +678,6 @@ impl Player {
 					(1..=PRIME_FRAMES).rev().filter_map(|back| coming.reader.previous_frame(back)).collect();
 				fader.reseat_incoming(&before, coming.reader.peek_frame(0).expect("checked ready"))?;
 			}
-			// Counted at the end of this frame, so the last one lands on 1.
-			let progress = (fade.elapsed_ms + 20) as f32 / fade.total_ms.max(1) as f32;
 			let bytes = fader.mix(
 				going.reader.peek_frame(1).expect("checked ready"),
 				coming.reader.peek_frame(1).expect("checked ready"),
@@ -620,6 +690,14 @@ impl Player {
 			return None;
 		};
 
+		if *normalize {
+			coming.measure_first();
+		}
+		let to = if *normalize { coming.loudness.gain_db() } else { 0.0 };
+		let from = going.level_db.unwrap_or(to);
+		let level = from + (to - from) * progress.min(1.0);
+		coming.level_db = Some(level);
+
 		// Both sides move on by the frame just sent.
 		going.reader.next_frame();
 		coming.reader.next_frame();
@@ -631,7 +709,7 @@ impl Player {
 			events.push(Event::Started(coming.id.clone()));
 		}
 		self.fade = Some(Fade { elapsed_ms: fade.elapsed_ms + 20, primed: true, reseat: false, ..fade });
-		Some(samples)
+		Some((samples, from_db(level)))
 	}
 
 	/// End a fade, if one is running: the track going out is dropped, and the
@@ -691,6 +769,11 @@ impl Player {
 	}
 }
 
+fn from_db(db: f32) -> f32 {
+	// Exactly 1 for no gain, so the frame can still go out untouched.
+	if db == 0.0 { 1.0 } else { 10f32.powf(db / 20.0) }
+}
+
 enum Step {
 	Play,
 	Starve,
@@ -726,7 +809,7 @@ mod tests {
 		player.play("a", source);
 
 		for _ in 0..5 {
-			let Tick::Frame { bytes, samples } = player.tick() else {
+			let Tick::Frame { bytes, samples, .. } = player.tick() else {
 				panic!("expected a frame");
 			};
 			assert_eq!(bytes[1], 0xaa);
@@ -1123,6 +1206,76 @@ mod tests {
 		std::fs::remove_file(&second_path).ok();
 	}
 
+	/// The level of each of the next `count` frames.
+	fn levels(player: &mut Player, count: usize) -> Vec<f32> {
+		(0..count)
+			.map(|_| match player.tick() {
+				Tick::Frame { level, .. } => level,
+				other => panic!("expected a frame, got {other:?}"),
+			})
+			.collect()
+	}
+
+	fn loud_and_quiet(name: &str) -> (Player, [PathBuf; 2]) {
+		let loud = test_support::tone_stream(200, 20_000);
+		let quiet = test_support::tone_stream(200, 3_200);
+		let (first, first_path) = test_support::timed_reader(&format!("player-{name}-a"), &loud);
+		let (second, second_path) = test_support::timed_reader(&format!("player-{name}-b"), &quiet);
+		let mut player = Player::new();
+		player.play("loud", first);
+		player.set_next("quiet", second);
+		(player, [first_path, second_path])
+	}
+
+	#[test]
+	fn tracks_are_brought_to_one_loudness_only_when_asked() {
+		let (mut player, paths) = loud_and_quiet("level-off");
+		assert!(!player.measure(), "nothing is measured while it is off");
+		assert!(levels(&mut player, 400).iter().all(|level| *level == 1.0));
+		paths.iter().for_each(|path| drop(std::fs::remove_file(path)));
+
+		let (mut player, paths) = loud_and_quiet("level-on");
+		player.set_normalize(true);
+		let level = levels(&mut player, 400);
+		// Right from the first frame, and changed on the very frame the song does.
+		assert!(level[0] < 0.5, "the loud song is turned down, got {}", level[0]);
+		assert!((level[0] - level[199]).abs() < 0.05, "{} to {}", level[0], level[199]);
+		assert!(level[200] > 1.5, "the quiet song is turned up, got {}", level[200]);
+		// And both come out as loud as each other.
+		let ratio = (level[0] * 20_000.0) / (level[200] * 3_200.0);
+		assert!((0.85..1.18).contains(&ratio), "{ratio}");
+		paths.iter().for_each(|path| drop(std::fs::remove_file(path)));
+	}
+
+	#[test]
+	fn a_crossfade_slides_from_one_level_to_the_other() {
+		let (mut player, paths) = loud_and_quiet("level-fade");
+		player.set_normalize(true);
+		player.set_fades(FadeSettings { crossfade_ms: 1_000, skip_fade_ms: 0 });
+		let level = levels(&mut player, 300);
+		let (loud, quiet) = (level[0], level[299]);
+		assert!(loud < 0.5 && quiet > 1.5, "{loud} then {quiet}");
+		// Never a jump: 50 frames of blend cover the whole way.
+		for pair in level.windows(2) {
+			assert!(pair[1] / pair[0] < 1.06, "jumped from {} to {}", pair[0], pair[1]);
+		}
+		let moving = level.iter().filter(|level| **level > loud * 1.05 && **level < quiet * 0.95).count();
+		assert!((40..=50).contains(&moving), "{moving} frames of blend");
+		paths.iter().for_each(|path| drop(std::fs::remove_file(path)));
+	}
+
+	#[test]
+	fn switching_levelling_off_mid_song_is_gradual() {
+		let (mut player, paths) = loud_and_quiet("level-switch");
+		player.set_normalize(true);
+		let before = levels(&mut player, 10)[9];
+		player.set_normalize(false);
+		let after = levels(&mut player, 150);
+		assert!(after[0] < before * 1.05, "{before} jumped to {}", after[0]);
+		assert_eq!(after[149], 1.0);
+		paths.iter().for_each(|path| drop(std::fs::remove_file(path)));
+	}
+
 	#[test]
 	fn a_skip_mid_crossfade_skips_the_track_coming_in() {
 		let (first, first_path) = timed("midskip-a", 20, 0x73);
@@ -1298,7 +1451,7 @@ mod tests {
 		player.set_next("b", second);
 		player.tick();
 		player.skip();
-		let Tick::Frame { bytes, samples } = player.tick() else { panic!("expected a frame") };
+		let Tick::Frame { bytes, samples, .. } = player.tick() else { panic!("expected a frame") };
 		assert_eq!(bytes, long.as_slice(), "the next track plays as it is, unmixed");
 		assert_eq!(samples, 1920);
 		assert!(!player.is_fading());

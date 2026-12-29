@@ -52,6 +52,10 @@ const WARM_FRAMES: usize = 4;
 pub struct Frame<'a> {
 	pub bytes: &'a [u8],
 	pub samples: u32,
+	/// A gain that belongs to the audio rather than to the listener's volume:
+	/// what brings this track to the common loudness. It changes with the
+	/// track, so it is followed as given instead of gliding like a volume.
+	pub level: f32,
 }
 
 /// A queue's place in the mix: its level, and the decoder its frames need
@@ -62,6 +66,8 @@ struct Source {
 	/// Effective gain (own × master) the last mixed frame ended at. Starts at
 	/// unity, because a queue that starts alone is passed through untouched.
 	applied: f32,
+	/// The [`Frame::level`] the last mixed frame ended at, on top of `applied`.
+	applied_level: f32,
 	/// The level change in progress, if any.
 	glide: Option<Glide>,
 	/// The next change is a join or a leave rather than a volume change, so it
@@ -84,7 +90,7 @@ impl std::fmt::Debug for Source {
 impl Source {
 	fn new(id: &str) -> Self {
 		// Not heard yet, so its first level is a join, not a change.
-		Self { id: id.to_owned(), gain: 1.0, applied: 1.0, glide: None, snap: true, stalled: false, decoder: None }
+		Self { id: id.to_owned(), gain: 1.0, applied: 1.0, applied_level: 1.0, glide: None, snap: true, stalled: false, decoder: None }
 	}
 
 	/// The gain this frame should end at, moving towards `target` by one
@@ -223,12 +229,13 @@ impl Mixer {
 		}
 	}
 
-	/// Whether this frame from `id`, sounding alone, would go out untouched.
-	pub fn is_passthrough(&self, id: &str) -> bool {
+	/// Whether a frame from `id` at `level`, sounding alone, would go out
+	/// untouched.
+	pub fn is_passthrough(&self, id: &str, level: f32) -> bool {
 		let Some(source) = self.sources.iter().find(|source| source.id == id) else {
-			return is_unity(self.master);
+			return is_unity(self.master * level);
 		};
-		is_unity(source.gain * self.master) && is_unity(source.applied)
+		is_unity(source.gain * self.master * level) && is_unity(source.applied * source.applied_level)
 	}
 
 	/// Queues whose frame could not be decoded since the last call, with why.
@@ -243,12 +250,13 @@ impl Mixer {
 	/// `None` means there is nothing to send.
 	pub fn mix<'a>(&'a mut self, frames: &[(&str, Frame<'a>)]) -> Result<Option<Frame<'a>>, DspError> {
 		if let [(id, frame)] = frames
-			&& self.is_passthrough(id)
+			&& self.is_passthrough(id, frame.level)
 		{
 			// Back on the free path: the codec state is dead weight, and
 			// holding it would cost every idle guild ~50KB per queue. The
 			// others are silent, so they fade in when they next sound.
 			self.source_mut(id);
+			let master = self.master;
 			for source in &mut self.sources {
 				source.stalled = false;
 				source.decoder = None;
@@ -256,7 +264,10 @@ impl Mixer {
 				// The one passed through is being heard at unity, so a change
 				// to it glides; the rest are silent and join when they return.
 				source.snap = source.id != *id;
-				if source.id != *id {
+				if source.id == *id {
+					source.applied = source.gain * master;
+					source.applied_level = frame.level;
+				} else {
 					source.applied = 0.0;
 				}
 			}
@@ -327,8 +338,10 @@ impl Mixer {
 			let span = decoded.min(filled);
 			let frame_ms = (span / CHANNELS as usize * 1000 / SAMPLE_RATE as usize) as u32;
 			let next = source.step(source.gain * *master, frame_ms);
-			accumulate(&mut sum[..span], &pcm[..span], source.applied, next);
+			let from = source.applied * source.applied_level;
+			accumulate(&mut sum[..span], &pcm[..span], from, next * frame.level);
 			source.applied = next;
+			source.applied_level = frame.level;
 		}
 
 		if filled == 0 {
@@ -349,7 +362,8 @@ impl Mixer {
 		let samples = packet_info(bytes).map_or((filled / CHANNELS as usize) as u32, |info| {
 			info.samples()
 		});
-		Ok(Some(Frame { bytes, samples }))
+		// The level is in the audio now.
+		Ok(Some(Frame { bytes, samples, level: 1.0 }))
 	}
 
 	/// Keep a copy of a packet passed through, for [`Self::warm_up`].
@@ -456,7 +470,7 @@ mod tests {
 	}
 
 	fn frame(bytes: &[u8]) -> Frame<'_> {
-		Frame { bytes, samples: 960 }
+		Frame { bytes, samples: 960, level: 1.0 }
 	}
 
 	/// Run `ticks` frames of the given queues through the mixer and return the
@@ -501,7 +515,7 @@ mod tests {
 		let mut mixer = Mixer::new();
 		mixer.set_gain("1", 0.5);
 		mixer.set_master(2.0);
-		assert!(mixer.is_passthrough("1"));
+		assert!(mixer.is_passthrough("1", 1.0));
 		assert_eq!(mixer.mix(&[("1", frame(&packet))]).unwrap().unwrap().bytes, packet.as_slice());
 	}
 
@@ -562,7 +576,7 @@ mod tests {
 		// ...so it comes back from silence, not at full level.
 		let source = mixer.sources.iter().find(|source| source.id == "2").unwrap();
 		assert_eq!(source.applied, 0.0);
-		assert!(!mixer.is_passthrough("2"));
+		assert!(!mixer.is_passthrough("2", 1.0));
 	}
 
 	#[test]
@@ -638,6 +652,32 @@ mod tests {
 		// And it settles at the new level.
 		let settled = level[20 + glide_frames + 5] / source;
 		assert!((0.2..0.3).contains(&settled), "it settled at {settled:.2}");
+	}
+
+	#[test]
+	fn a_track_level_applies_within_a_frame_and_leaves_the_volume_alone() {
+		let tone = crate::test_support::tone_stream(40, 16_000);
+		let source = levels(&tone)[20];
+		let mut mixer = Mixer::new();
+		let mut sent = Vec::new();
+		for (index, packet) in tone.iter().enumerate() {
+			// Two songs back to back: the first levelled to half, the second to
+			// a quarter.
+			let level = if index < 20 { 0.5 } else { 0.25 };
+			let out = mixer.mix(&[("1", Frame { level, ..frame(packet) })]).unwrap().unwrap();
+			assert_eq!(out.level, 1.0, "it must not be applied a second time");
+			sent.push(out.bytes.to_vec());
+		}
+		let level = levels(&sent);
+		assert!((0.45..0.55).contains(&(level[18] / source)), "{:.2}", level[18] / source);
+		// No 300ms glide: that would play the new song's start too loud.
+		assert!((0.2..0.3).contains(&(level[23] / source)), "{:.2}", level[23] / source);
+		assert_eq!(mixer.gain("1"), 1.0);
+
+		// A level of 1 again is the free path again, once it has got there.
+		mixer.mix(&[("1", frame(&tone[0]))]).unwrap();
+		assert!(mixer.is_passthrough("1", 1.0));
+		assert_eq!(mixer.mix(&[("1", frame(&tone[1]))]).unwrap().unwrap().bytes, tone[1]);
 	}
 
 	#[test]

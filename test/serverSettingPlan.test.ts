@@ -56,6 +56,8 @@ describe("which value a server runs with", () => {
 	test("a choice of false or 0 is a choice, not a gap to fall through", () => {
 		expect(resolveServerValue("mentionCommands", {}, { mentionCommands: false })).toBe(false);
 		expect(resolveServerValue("crossfadeMs", { crossfadeMs: 2000 }, { crossfadeMs: 0 })).toBe(0);
+		expect(resolveServerValue("normalizeVolume", {}, {})).toBe(false);
+		expect(resolveServerValue("normalizeVolume", {}, {}, { NORMALIZE_VOLUME: true })).toBe(true);
 	});
 
 	test("a global lock makes every server run the global value", () => {

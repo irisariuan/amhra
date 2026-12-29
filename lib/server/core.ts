@@ -1,5 +1,5 @@
 import bodyParser from "body-parser";
-import { keyOf, nativeVoiceActive } from "../voice/native";
+import { keyOf, nativeVoiceActive, syncNormalize } from "../voice/native";
 import { readFileSync } from "node:fs";
 import express, { type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -615,6 +615,7 @@ export function initServer(client: CustomClient) {
 				for (const player of client.player.values()) {
 					player.syncFadesWithSetting();
 				}
+				syncNormalize();
 				// So are voice commands' timings, which apply at once.
 				syncVoiceTimings();
 				return res.json(publicGlobalSettings(nextResult.data));

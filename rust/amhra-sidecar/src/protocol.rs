@@ -152,6 +152,11 @@ pub enum Command {
 		crossfade_ms: u16,
 		skip_fade_ms: u16,
 	},
+	/// Whether every queue plays its tracks at one loudness, so a quiet song
+	/// is not followed by a loud one. Off until told; the track playing moves
+	/// to its new level over a second or two.
+	#[serde(rename_all = "camelCase")]
+	SetNormalize { guild_id: String, normalize: bool },
 	/// Say `text` in the call, over the music, lowered meanwhile. Only a
 	/// sidecar started with `--speech` speaks; others ignore it.
 	#[serde(rename_all = "camelCase")]
@@ -411,6 +416,7 @@ impl Command {
 			| Self::SetSpeed { guild_id, .. }
 			| Self::RemoveQueue { guild_id, .. }
 			| Self::SetFades { guild_id, .. }
+			| Self::SetNormalize { guild_id, .. }
 			| Self::SetListen { guild_id, .. }
 			| Self::Speak { guild_id, .. }
 			| Self::Settle { guild_id, .. }
@@ -576,6 +582,7 @@ mod tests {
 			r#"{"type":"seek","guildId":"g","positionMs":1}"#,
 			r#"{"type":"setVolume","guildId":"g","gain":0.5}"#,
 			r#"{"type":"setFades","guildId":"g","crossfadeMs":0,"skipFadeMs":40}"#,
+			r#"{"type":"setNormalize","guildId":"g","normalize":true}"#,
 			r#"{"type":"setQueueVolume","guildId":"g","queueId":"2","gain":0.5}"#,
 			r#"{"type":"removeQueue","guildId":"g","queueId":"2"}"#,
 			r#"{"type":"setSpeed","guildId":"g","queueId":"2","speed":0}"#,

@@ -20,6 +20,7 @@ import { guildListens } from "./voiceSetting";
 import {
 	joinVoiceViaSidecar,
 	LeftVoiceError,
+	normalizesVolume,
 	sidecar,
 	sidecarBin,
 	type SidecarCommand,
@@ -544,6 +545,22 @@ export function nativeSetFades(
 	skipFadeMs: number,
 ) {
 	send(key, { type: "setFades", guildId: guildOfKey(key), queueId, crossfadeMs, skipFadeMs });
+}
+
+/** Tell one bot's sidecar whether its guild levels the loudness of songs. */
+export function nativePushNormalize(key: string) {
+	const guildId = guildOfKey(key);
+	send(key, { type: "setNormalize", guildId, normalize: normalizesVolume(guildId) });
+}
+
+/**
+ * Apply a saved change to loudness levelling to what is playing now, for the
+ * main bot and helpers alike: in one guild, or in all of them.
+ */
+export function syncNormalize(guildId?: string) {
+	for (const key of connections.keys()) {
+		if (!guildId || guildOfKey(key) === guildId) nativePushNormalize(key);
+	}
 }
 
 /** The cache id for a URL, but only when the whole track is already on disk. */

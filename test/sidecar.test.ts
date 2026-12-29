@@ -190,6 +190,15 @@ describeBuilt("Sidecar", () => {
 		expect(sessions.guilds).toEqual([]);
 	});
 
+	test("understands a loudness levelling change", async () => {
+		const sidecar = start();
+		await next(sidecar, "hello");
+		sidecar.send({ type: "setNormalize", guildId: "404", normalize: true });
+		// Complaining about the guild means the command itself was read
+		const error = await next(sidecar, "error");
+		expect(error.guildId).toBe("404");
+	});
+
 	test("accepts a fade change for a guild it knows nothing about", async () => {
 		const sidecar = start();
 		await next(sidecar, "hello");

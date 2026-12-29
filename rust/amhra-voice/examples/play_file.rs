@@ -386,7 +386,7 @@ async fn main() {
 	let mut elapsed_us = 0u64;
 	loop {
 		match player.tick() {
-			Tick::Frame { bytes, samples } => {
+			Tick::Frame { bytes, samples, .. } => {
 				let scaled = volume.process(bytes).expect("gain").to_vec();
 				let framed = encrypt(&scaled, &mut dave);
 				session.seal(&framed, &mut packet).expect("seal frame");

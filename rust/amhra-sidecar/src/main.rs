@@ -588,6 +588,11 @@ async fn dispatch(
 				});
 			})
 		}
+		Command::SetNormalize { guild_id, normalize } => {
+			with_guild(guilds, events, &guild_id, |session| {
+				session.worker.send(WorkerCommand::SetNormalize(normalize));
+			})
+		}
 
 		Command::SetListen { guild_id, listen } => {
 			with_guild(guilds, events, &guild_id, |session| {
