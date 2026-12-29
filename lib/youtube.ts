@@ -149,13 +149,29 @@ const searches = new Memo<string, YouTubeVideo[]>(
 	(videos) => videos.length === 0,
 );
 
-/** Recent video details, by video ID. Titles and lengths do not change. */
-const videoInfos = new Memo<string, YouTubeVideoInfo>(6 * 60 * 60 * 1000, 2000);
+/**
+ * Recent video details, by video ID. Titles and lengths do not change. An
+ * answer without a title is not kept, so the next one to ask tries again.
+ */
+const videoInfos = new Memo<string, YouTubeVideoInfo>(
+	6 * 60 * 60 * 1000,
+	2000,
+	(info) => !info.video_details.title,
+);
+
+interface VideoNames {
+	title: string;
+	channel: YouTubeChannel;
+}
+
+/** Title and channel of the videos searches found lately, by video ID. */
+const foundNames = new Memo<string, VideoNames>(60 * 60 * 1000, 2000);
 
 /** Forget every cached search and video. For tests and a manual cache clear. */
 export function forgetYouTubeLookups() {
 	searches.clear();
 	videoInfos.clear();
+	foundNames.clear();
 }
 
 export function searchYouTube(query: string): Promise<YouTubeVideo[]> {
@@ -167,9 +183,13 @@ async function fetchSearch(query: string): Promise<YouTubeVideo[]> {
 	try {
 		const result = await ytSearch(query);
 		// A malformed entry should cost one row, not the whole search
-		return result.videos
+		const videos = result.videos
 			.filter((video) => video && typeof video.title === "string")
 			.map(normalizeVideo);
+		for (const { id, title, channel } of videos) {
+			if (title && channel.name) foundNames.set(id, { title, channel });
+		}
+		return videos;
 	} catch (error) {
 		// yt-search throws while parsing some result pages, where a non-string
 		// title reaches .trim() inside its own parser and so cannot be guarded
@@ -212,21 +232,55 @@ export function cachedVideoDetails(url: string): YouTubeVideo | null {
 	return videoInfos.peek(id)?.video_details ?? null;
 }
 
+/**
+ * A video's title and channel from YouTube's oEmbed endpoint, which sites use
+ * to show a link: public, and no player is asked for. Null when it says nothing.
+ */
+async function fetchNames(id: string): Promise<VideoNames | null> {
+	try {
+		const link = encodeURIComponent(`${WATCH_URL}${id}`);
+		const response = await fetch(`https://www.youtube.com/oembed?format=json&url=${link}`, {
+			signal: AbortSignal.timeout(10_000),
+		});
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const { title, author_name, author_url } = (await response.json()) as Record<string, unknown>;
+		if (typeof title !== "string" || !title) return null;
+		return {
+			title,
+			channel: {
+				name: typeof author_name === "string" ? author_name : "",
+				url: typeof author_url === "string" ? author_url : "",
+			},
+		};
+	} catch (error) {
+		log.warn(`Could not look up the title of ${id}`, { error });
+		return null;
+	}
+}
+
 async function fetchVideoInfo(url: string): Promise<YouTubeVideoInfo> {
 	const info = await getYtdl().getInfo(url);
 	const details = info.videoDetails;
 	const channelId = details.author.id;
+	// YouTube's TV client, which ytdl-core turns to when the others are
+	// refused, answers without title and author. ytdl-core then takes them from
+	// the web client, but a machine YouTube distrusts is refused there as well.
+	const names =
+		details.title && details.author.name
+			? null
+			: (foundNames.peek(details.id) ?? (await fetchNames(details.id)));
 	return {
 		video_details: {
 			id: details.id,
 			url: `${WATCH_URL}${details.id}`,
-			title: details.title,
+			title: details.title || names?.title || "",
 			durationInSec: details.lengthSeconds,
 			ageRestricted: details.isAgeRestricted === true,
 			channel: {
-				name: details.author.name,
+				name: details.author.name || names?.channel.name || "",
 				url:
 					details.author.url ||
+					names?.channel.url ||
 					(channelId
 						? `https://www.youtube.com/channel/${channelId}`
 						: ""),
