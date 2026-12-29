@@ -932,6 +932,9 @@ export class CustomAudioPlayer extends AudioPlayer {
 			reviewAfterStart(this, resource);
 			const next = this.upNext;
 			if (next) {
+				// Adding songs only fetches the first few of a list, and none while
+				// nothing plays. Asking now hides a wait of seconds at the change.
+				if (readSetting().USE_YOUTUBE_DL) prefetch(next.url, false, true).catch(() => {});
 				void reviewSongOfUrl(next.url).then((nextSong) => nextSong && prejudgeTopics(this.guildId, nextSong));
 			}
 		}
