@@ -1,8 +1,10 @@
 import { serverLocked } from "../../lib/serverSetting";
+import type { Resource } from "../../lib/custom";
+import { LoadDropped } from "../../lib/voice/loading";
+import { followLoading } from "../../lib/voice/stallWatch";
 import { type Command } from "../../lib/interaction";
 import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import {
-	createResource,
 	ensureVoiceConnection,
 	getAudioPlayer,
 } from "../../lib/voice/core";
@@ -87,7 +89,7 @@ export default {
 		player.customSetting.autoSuggest = true;
 
 		// Something is on: the radio takes over once the queue runs out
-		if (player.isPlaying) {
+		if (player.busy) {
 			void topUpRadio(player);
 			return interaction.editReply(languageText("radio_on", language));
 		}
@@ -96,8 +98,21 @@ export default {
 		if (!player.upNext && !(await topUpRadio(player))) {
 			return interaction.editReply(languageText("radio_no_history", language));
 		}
-		const url = player.getNextQueueItem();
-		const resource = url ? await createResource(url) : null;
+		const item = player.shiftQueue();
+		const answered = followLoading(player, language, (content) =>
+			interaction.editReply({ content, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } }),
+		);
+		let resource: Resource | null = null;
+		try {
+			resource = item && (await player.load(item, { told: true }));
+		} catch (error) {
+			// Skipped, stopped, or another song went first: the radio is on all the same
+			await answered();
+			if (error instanceof LoadDropped) return interaction.editReply(languageText("radio_on", language));
+			throw error;
+		} finally {
+			await answered();
+		}
 		if (!resource) {
 			return interaction.editReply(misc.errorMessageObj(language));
 		}

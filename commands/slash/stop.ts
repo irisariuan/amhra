@@ -57,7 +57,7 @@ export default {
 		} else if (player) {
 			// Every queue, which stopping queue 1 outright does
 			stopped = guildQueues(client, interaction.guild.id).some(
-				(each) => each.isPlaying || each.wait !== null,
+				(each) => each.busy || each.wait !== null,
 			);
 			player.cleanStop();
 		}

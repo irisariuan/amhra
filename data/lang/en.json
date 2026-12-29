@@ -766,5 +766,16 @@
 	"MODLOG_VOLUME_CAPPED": "Volume held to the cap",
 	"MODLOG_BY_ACCOUNT": "by dashboard account {id}",
 	"MODLOG_SCOPE_SERVER": "this server's ban",
-	"MODLOG_SCOPE_GLOBAL": "ban on every server"
+	"MODLOG_SCOPE_GLOBAL": "ban on every server",
+	"LOADING_SONG": "Loading **[{title}]({url})**",
+	"LOADING_ASKING": "Asking YouTube for the song",
+	"LOADING_HELD": "YouTube makes it wait a few seconds",
+	"LOADING_OTHERWAY": "YouTube refused, trying another way",
+	"LOADING_BROWSER": "Trying with a browser, which can take a minute",
+	"LOADING_DOWNLOADING": "Downloading",
+	"LOADING_DROPPED": "**[{title}]({url})** was skipped or stopped before it loaded",
+	"STALLED_SONG": "**[{title}]({url})** is waiting for its download. It goes on by itself",
+	"STALLED_SHORT": "Waiting for the download",
+	"STALL_GAVE_UP": "Skipped **[{title}]({url})**: the rest of it could not be downloaded",
+	"LOAD_FAILED": "Could not load **[{title}]({url})**"
 }

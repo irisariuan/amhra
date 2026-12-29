@@ -53,6 +53,8 @@ import {
 	streamWindowPackets,
 } from "./opusStream";
 import { WebmOpusDemuxer } from "./webm";
+import { LoadDropped } from "./loading";
+import { bindStallWatch, tellLoadFailed } from "./stallWatch";
 import { topUpRadio } from "./suggest";
 import { recordSkip } from "./listenHistory";
 import { clampGap, gapBefore } from "./queuePlan";
@@ -91,6 +93,14 @@ export function disconnectConnection(connection: VoiceHandle) {
 	connection.destroy();
 }
 
+/**
+ * How many 20 ms frames in a row a song may have nothing for before
+ * @discordjs/voice ends it. Its own 5 skip a song whose download pauses for a
+ * tenth of a second; this waits a little longer than the reader of a growing
+ * file does (30 s), which ends the song itself.
+ */
+const MAX_MISSED_FRAMES = 1_600;
+
 function createAudioPlayer(
 	guildId: string,
 	channel: Channel | null,
@@ -99,7 +109,13 @@ function createAudioPlayer(
 	helper: CustomAudioPlayer["helper"] = null,
 ) {
 	//create a player and initialize it if there isn't one
-	const player = new CustomAudioPlayer(guildId, channel, createOpts, queueId, helper);
+	const player = new CustomAudioPlayer(
+		guildId,
+		channel,
+		{ ...createOpts, behaviors: { maxMissedFrames: MAX_MISSED_FRAMES, ...createOpts?.behaviors } },
+		queueId,
+		helper,
+	);
 
 	// Nothing arms a leave timer here any more: lib/voice/leave.ts sweeps every
 	// player and decides from the state it finds. See leavePlan.ts for why.
@@ -141,18 +157,17 @@ async function advance(player: CustomAudioPlayer) {
 
 /** Take the song that is up next and play it. */
 export async function playNext(player: CustomAudioPlayer) {
+	const next = player.shiftQueue();
 	try {
-		const next = player.shiftQueue();
 		const nextUrl = next?.url;
 		if (!nextUrl) {
 			log.debug("Nothing left to play", { guild: player.guildId });
 			return player.endPlayback();
 		}
-		const resource = await createResource(nextUrl, next.seek);
-		// The queue may have been dropped while the lookup ran
-		if (player.closed) return;
+		const resource = await player.load(next);
 		if (!resource) {
 			log.error(`Could not load ${nextUrl}; moving on`, { guild: player.guildId });
+			tellLoadFailed(player, nextUrl, next.title);
 			// Moved on from, as a skip would, rather than leaving the queue stuck
 			player.endPlayback();
 			if (player.upNext) player.wait = { from: Date.now(), after: "skip" };
@@ -169,8 +184,12 @@ export async function playNext(player: CustomAudioPlayer) {
 			}
 		}
 	} catch (error) {
+		// Skipped, stopped, or overtaken by another song: whatever did that goes on from there
+		if (error instanceof LoadDropped) return;
 		log.error("Could not play the next song", { guild: player.guildId, error });
+		if (next) tellLoadFailed(player, next.url, next.title);
 		player.endPlayback();
+		if (player.upNext) player.wait = { from: Date.now(), after: "skip" };
 	}
 }
 
@@ -187,9 +206,11 @@ let waitSweeper: ReturnType<typeof setInterval> | null = null;
  */
 export function bindQueueWaits(client: CustomClient) {
 	if (waitSweeper) return;
+	const everyQueue = () => [...client.player.values(), ...allExtraQueues(), ...helperPlayers.values()];
+	bindStallWatch(everyQueue);
 	waitSweeper = setInterval(() => {
 		const now = Date.now();
-		for (const player of [...client.player.values(), ...allExtraQueues(), ...helperPlayers.values()]) {
+		for (const player of everyQueue()) {
 			if (!player.isDue(now)) continue;
 			player.wait = null;
 			void playNext(player);
@@ -242,7 +263,7 @@ export function closeQueue(player: CustomAudioPlayer) {
 export function pauseAll(main: CustomAudioPlayer) {
 	let paused = main.pause();
 	for (const queue of extraQueues(main.voiceKey)) {
-		if ((queue.isPlaying || queue.wait) && queue.pause()) paused = true;
+		if ((queue.busy || queue.wait) && queue.pause()) paused = true;
 	}
 	return paused;
 }

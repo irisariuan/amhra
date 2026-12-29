@@ -63,7 +63,7 @@ export function guildActivity(client: CustomClient): GuildActivity[] {
 		activity.push({
 			guildId,
 			busy: queues.some(
-				(queue) => !queue.isPaused && (queue.isPlaying || queue.wait !== null),
+				(queue) => !queue.isPaused && (queue.busy || queue.wait !== null),
 			),
 			listeners: listenersIn(client, guildId),
 			scheduled: guildHasSchedule(guildId),

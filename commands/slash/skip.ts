@@ -78,7 +78,7 @@ export default {
 			language,
 			{ createPlayer: false, queue: queueOf(interaction) },
 		);
-		if (!player || !player.isPlaying)
+		if (!player || !player.busy)
 			return await interaction.reply(
 				languageText("not_playing", language),
 			);
@@ -100,7 +100,7 @@ export default {
 		if (plan.kind === "refuse") {
 			return await interaction.reply({ content: languageText("dj_only_skip", language) });
 		}
-		const skipping = player.nowPlaying;
+		const skipping = player.loading ?? player.nowPlaying;
 		const message = await interaction.deferReply({ withResponse: true });
 		if (botVoiceChannel?.members && plan.kind === "vote") {
 			const requiredAmount = plan.needed;
@@ -187,7 +187,7 @@ export default {
 					languageText("skip_vote_success", language),
 				);
 				modLog(guildId, "vote_skipped", {
-					title: skipping?.title,
+					title: skipping?.title ?? undefined,
 					url: skipping?.url,
 					detail: `${voters.size}/${listeners}`,
 				});
@@ -201,7 +201,7 @@ export default {
 			modLog(guildId, "skipped", {
 				userId: interaction.user.id,
 				by: interaction.user.username,
-				title: skipping?.title,
+				title: skipping?.title ?? undefined,
 				url: skipping?.url,
 			});
 		}

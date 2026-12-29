@@ -80,7 +80,7 @@ export function sweepLeave(client: CustomClient, now = Date.now()) {
 				// the case the old timers left running forever. The other
 				// queues keep the bot busy on their own, as does a gap.
 				busy: [player, ...extraQueues(guildId)].some(
-					(queue) => !queue.isPaused && (queue.isPlaying || queue.wait !== null),
+					(queue) => !queue.isPaused && (queue.busy || queue.wait !== null),
 				),
 				listeners: listenersIn(client, guildId),
 				idleSince: player.idleSince,
@@ -125,7 +125,7 @@ function sweepHelpers(client: CustomClient, now: number) {
 		const carried = player ?? bareHelpers.get(connection.key);
 		const extras = extraQueues(connection.key);
 		const busy = [...(player ? [player] : []), ...extras].some(
-			(queue) => !queue.isPaused && (queue.isPlaying || queue.wait !== null),
+			(queue) => !queue.isPaused && (queue.busy || queue.wait !== null),
 		);
 		const scheduled = hasSchedule(connection.key);
 		// The main bot was moved into this channel: a helper with nothing

@@ -131,7 +131,7 @@ const mainTo = (channelId: string) => {
 	me.voice.channelId = channelId;
 	return main;
 };
-const player = (extra: object = {}) => ({ isPlaying: false, queue: [], ...extra }) as unknown as CustomAudioPlayer;
+const player = (extra: object = {}) => ({ isPlaying: false, queue: [], ...extra, busy: "isPlaying" in extra && extra.isPlaying }) as unknown as CustomAudioPlayer;
 /** The servers Discord says a signed-in member is in */
 let memberOfServers = [G];
 const spies = [

@@ -928,5 +928,16 @@
 	"MODLOG_VOLUME_CAPPED": "音量を上限に制限",
 	"MODLOG_BY_ACCOUNT": "実行：ダッシュボードアカウント {id}",
 	"MODLOG_SCOPE_SERVER": "このサーバーの再生禁止",
-	"MODLOG_SCOPE_GLOBAL": "全サーバー共通の再生禁止"
+	"MODLOG_SCOPE_GLOBAL": "全サーバー共通の再生禁止",
+	"LOADING_SONG": "**[{title}]({url})** を読み込み中",
+	"LOADING_ASKING": "YouTube に曲を問い合わせています",
+	"LOADING_HELD": "YouTube の指示で数秒待っています",
+	"LOADING_OTHERWAY": "YouTube に断られたため、別の方法を試しています",
+	"LOADING_BROWSER": "ブラウザで試しています。1分ほどかかることがあります",
+	"LOADING_DOWNLOADING": "ダウンロード中",
+	"LOADING_DROPPED": "**[{title}]({url})** は読み込みが終わる前にスキップまたは停止されました",
+	"STALLED_SONG": "**[{title}]({url})** はダウンロード待ちです。届きしだい自動で再開します",
+	"STALLED_SHORT": "ダウンロード待ち",
+	"STALL_GAVE_UP": "**[{title}]({url})** の続きをダウンロードできなかったため、スキップしました",
+	"LOAD_FAILED": "**[{title}]({url})** を読み込めませんでした"
 }
