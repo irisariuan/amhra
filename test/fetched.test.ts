@@ -97,6 +97,7 @@ test("the answer in Discord follows along until the place is ready", async () =>
 	expect(said[0]).toBe("⏳ This part is still being processed");
 	expect(said[1]).toContain("before `1:20`");
 	expect(said[2]).toContain("`2:30` is ready");
+	expect(said[2]).toContain("/relocate 150");
 });
 
 test("it is said in every language", () => {

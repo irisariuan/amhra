@@ -942,7 +942,7 @@
 	"STALLED_SONG": "**[{title}]({url})** 의 다운로드를 기다리고 있습니다. 도착하면 자동으로 이어집니다",
 	"SEEK_PROCESSING": "⏳ 이 부분은 아직 처리 중입니다",
 	"SEEK_PROCESSING_UNTIL": "지금은 `{pos}` 이전 어디로든 이동할 수 있습니다",
-	"SEEK_READY": "이제 `{pos}`(으)로 이동할 수 있습니다",
+	"SEEK_READY": "이제 `{pos}`(으)로 이동할 수 있습니다. `/relocate {posNum}`을 입력하면 이동합니다",
 	"STALLED_SHORT": "다운로드를 기다리는 중",
 	"STALL_GAVE_UP": "**[{title}]({url})** 의 나머지를 다운로드하지 못해 건너뛰었습니다",
 	"LOAD_FAILED": "**[{title}]({url})** 을(를) 불러오지 못했습니다",
