@@ -67,3 +67,9 @@ tried with plain requests. `rust/amhra-fetch/src/web.rs` is built on this.
   Its first answer is a note (part 57) and how long to wait (part 35, field 4).
   The browser waits, then sends the note back as field 5 of field 19 with every
   request. Without the note each request starts the hold over, and no song comes.
+- The host can refuse to go on with part 46, which asks for the page to be
+  opened again. Taking the song up from the next piece on a new page gives the
+  same file, byte for byte (tried by stopping on purpose after 1 MB).
+- On a machine that YouTube refuses, real Chrome got 60 s of two songs and no
+  more, while others came whole. Why is not proven; the audio formats of a
+  song that failed and one that worked are the same.

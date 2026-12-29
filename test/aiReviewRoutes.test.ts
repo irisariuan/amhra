@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { Permission } from "../lib/db/permission";
 import { aiReviewLevel, replaceAiReviewLevel, useAiReviewFile } from "../lib/aiReview";
 import { GLOBAL_SERVER_ID } from "../lib/guildSetting";
 import { modLog, useModLogDir } from "../lib/modLog";
+import * as youtube from "../lib/youtube";
 
 // The routes reach the database module, which only wants a URL to exist; nothing connects.
 const hadUrl = process.env.DATABASE_URL;
@@ -174,15 +175,16 @@ describe("overriding AI review as a server's admin", () => {
 	});
 	test("a flip needs no title, but a bare word that is no video is refused", async () => {
 		replaceAiReviewLevel(GUILD, { enabled: true, overrides: [{ videoId: VIDEO, allow: true, by: "Bob", at: 1 }] });
-		// Looking a video up finds nothing here
-		const realFetch = globalThis.fetch;
-		globalThis.fetch = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+		// Looking a video up finds nothing here. Not by a stand-in for fetch: the
+		// lookup does not use it, and would wait for the real YouTube.
+		const lookup = spyOn(youtube, "getYouTubeVideoInfo").mockRejectedValue(new Error("no such video"));
 		try {
 			expect((await block(GUILD)).status).toBe(200);
 			const word = await call(`POST ${OVERRIDES}`, { id: GUILD }, { video: "nevergonnag", allow: false }, plain);
 			expect([word.status, word.body?.error]).toEqual([400, "bad-video"]);
+			expect(lookup).toHaveBeenCalled();
 		} finally {
-			globalThis.fetch = realFetch;
+			lookup.mockRestore();
 		}
 	});
 	test("the AI's recent answers go only to those who may open the moderation log", async () => {

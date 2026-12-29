@@ -290,6 +290,8 @@ struct Answer {
 	audio: Vec<u8>,
 	moved_to: Option<reqwest::Url>,
 	wait: Duration,
+	/// The host wants the page opened again, and gives nothing on this one.
+	reopen: bool,
 	/// Parts not known here, to name when the song stops coming.
 	unknown: Vec<u64>,
 }
@@ -385,6 +387,7 @@ impl Playback {
 						.and_then(|url| std::str::from_utf8(url).ok())
 						.and_then(audio_host);
 				}
+				46 => answer.reopen = true,
 				57 => {
 					let update = wire::fields(part)?;
 					if let (Some(kind), Some(note)) =
@@ -405,23 +408,46 @@ impl Playback {
 /// A song on its way, handed over stretch by stretch with [`Stream::next`].
 pub(crate) struct Stream<'a> {
 	browser: Browser<'a>,
-	song: &'a Song,
+	song: Song,
 	url: reqwest::Url,
 	playback: Playback,
 	done: u64,
+	/// What was held when the page was last opened again.
+	resumed_at: u64,
 	/// Requests made.
 	count: u32,
 }
 
 impl<'a> Stream<'a> {
-	pub(crate) fn new(browser: Browser<'a>, song: &'a Song) -> Self {
+	pub(crate) fn new(browser: Browser<'a>, song: Song) -> Self {
 		let url = song.url.clone();
-		Self { browser, song, url, playback: Playback::default(), done: 0, count: 0 }
+		Self { browser, song, url, playback: Playback::default(), done: 0, resumed_at: 0, count: 0 }
+	}
+
+	/// Whether opening the page again may bring the rest: only after some audio,
+	/// and more of it than the last time.
+	pub(crate) fn may_resume(&self) -> bool {
+		self.done > self.resumed_at
+	}
+
+	/// Carry on from a page opened again, unless it now has another file.
+	pub(crate) fn resume(&mut self, song: Song) -> bool {
+		if song.format != self.song.format || song.bytes != self.song.bytes {
+			return false;
+		}
+		self.url = song.url.clone();
+		self.song = song;
+		// The notes were the old page's.
+		self.playback.note.clear();
+		self.playback.held_notes.clear();
+		self.resumed_at = self.done;
+		self.count = 0;
+		true
 	}
 
 	/// The next stretch of the file, or `None` once it is whole.
 	pub(crate) async fn next(&mut self) -> Result<Option<Vec<u8>>, WebError> {
-		let song = self.song;
+		let song = &self.song;
 		if self.done == song.bytes {
 			return Ok(None);
 		}
@@ -449,6 +475,12 @@ impl<'a> Stream<'a> {
 					return Err(WebError::Page("more audio than the page said"));
 				}
 				return Ok(Some(answer.audio));
+			}
+			if answer.reopen {
+				return Err(WebError::Refused(format!(
+					"the audio host stopped after {} of {} bytes and asked for a new page",
+					self.done, song.bytes
+				)));
 			}
 			if answer.wait.is_zero() {
 				empty += 1;
@@ -597,6 +629,25 @@ mod tests {
 		let answer = playback.take(&song, &piece(0, 251, 2, b"two")).unwrap();
 		assert_eq!((answer.audio.as_slice(), playback.end_ms), (&b"two"[..], 20_000));
 		assert!(playback.take(&song, &body[..body.len() - 1]).is_none());
+	}
+
+	#[test]
+	fn a_page_opened_again_carries_on_where_the_audio_stopped() {
+		let song = song_in(&page("OK", false)).unwrap();
+		let client = reqwest::Client::new();
+		let browser = Browser { client: &client, user_agent: "", cookies: "" };
+		let mut stream = Stream::new(browser, song.clone());
+		assert!(!stream.may_resume(), "nothing came, so the same page would not help");
+		let body = [piece(0, 251, 0, b"ini"), piece(1, 251, 1, b"one"), part(46, b"")].concat();
+		let answer = stream.playback.take(&song, &body).unwrap();
+		assert!(answer.reopen);
+		stream.done = answer.audio.len() as u64;
+		stream.playback.note = b"old".to_vec();
+		assert!(stream.may_resume() && stream.resume(song.clone()));
+		assert_eq!((stream.playback.piece, stream.playback.end_ms), (1, 10_000));
+		assert!(stream.playback.note.is_empty());
+		assert!(!stream.may_resume(), "the new page has brought nothing yet");
+		assert!(!stream.resume(Song { bytes: 10, ..song }), "another file cannot be joined on");
 	}
 
 	#[test]
