@@ -81,6 +81,9 @@ export interface PageState {
 	/** The player shows the video asked for, and has started it */
 	playing: boolean;
 	ended: boolean;
+	/** Where playback is, and up to where the player has loaded, in seconds */
+	at: number;
+	loaded: number;
 	error: string | null;
 }
 
@@ -109,6 +112,8 @@ export const STEP_SCRIPT = `(() => {
 		stream: (video && window.__amhraStreams && window.__amhraStreams.get(video.src)) || null,
 		playing: false,
 		ended: false,
+		at: 0,
+		loaded: 0,
 		error: video && video.error ? video.error.message || "code " + video.error.code : null,
 	};
 	if (!video) return state;
@@ -117,6 +122,7 @@ export const STEP_SCRIPT = `(() => {
 	if (ad || video.readyState < 2) return state;
 	state.playing = true;
 	state.ended = video.ended;
+	state.at = video.currentTime;
 	if (player.setPlaybackQualityRange && !window.__amhraSmall) {
 		window.__amhraSmall = true;
 		player.setPlaybackQualityRange("tiny", "tiny");
@@ -124,6 +130,7 @@ export const STEP_SCRIPT = `(() => {
 	for (let i = 0; i < video.buffered.length; i++) {
 		if (video.buffered.start(i) > video.currentTime + 0.1) continue;
 		const end = video.buffered.end(i);
+		state.loaded = end;
 		if (end - video.currentTime > 4) video.currentTime = end - 1;
 	}
 	return state;
