@@ -20,3 +20,5 @@ delete process.env.SPOTIFY_CLIENT_SECRET;
 delete process.env.YOUTUBE_PROXIES;
 // Nor ask MusicBrainz, which allows one request a second (songInfo.test.ts turns it on).
 process.env.MUSICBRAINZ = "0";
+// Nor look for covers at Apple (movingCover.test.ts turns it on).
+process.env.MOVING_COVERS = "0";

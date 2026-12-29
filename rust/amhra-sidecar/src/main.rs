@@ -83,6 +83,11 @@
 //! lowers the music to `--wake-duck` meanwhile. A `Speak` that answers a
 //! member can ask to listen to them again afterwards, without the name.
 //!
+//! `--levels <video id> --part <n>` is another job altogether: it writes how
+//! strong the bass, middle and high sounds of five minutes of a cached song
+//! are (see `amhra_voice::levels`) to stdout and exits. The dashboard's glow
+//! moves by them.
+//!
 //! Paths are relative to the directory the sidecar is started in. A model
 //! that will not load is reported once as an `Error` event and the sidecar
 //! carries on without voice commands: playback never depends on them.
@@ -265,6 +270,20 @@ impl Streamer {
 	}
 }
 
+/// Write part `part` of a cached song's levels (`amhra_voice::levels`) to
+/// stdout, as they are.
+fn print_levels(cache_dir: &std::path::Path, video_id: &str, part: usize) {
+	use std::io::Write;
+	let levels = CacheReader::open(cache_dir, video_id)
+		.map_err(|error| error.to_string())
+		.and_then(|reader| amhra_voice::levels::levels(&reader, part).map_err(|error| error.to_string()));
+	let written = levels.and_then(|levels| std::io::stdout().write_all(&levels).map_err(|error| error.to_string()));
+	if let Err(error) = written {
+		eprintln!("could not read the levels of {video_id}: {error}");
+		std::process::exit(1);
+	}
+}
+
 #[tokio::main]
 async fn main() {
 	// The fleet's shared models, for its helpers' sidecars (`pool.rs`): a
@@ -275,6 +294,11 @@ async fn main() {
 	}
 	let cache_dir =
 		std::path::PathBuf::from(option("--cache-dir").unwrap_or_else(|| "cache".to_owned()));
+	// Not a voice process at all: it looks one cached song over and is done.
+	if let Some(video_id) = option("--levels") {
+		let part = option("--part").and_then(|part| part.parse().ok()).unwrap_or(0);
+		return print_levels(&cache_dir, &video_id, part);
+	}
 	let profiles = option("--profiles").map(std::path::PathBuf::from);
 	let mut streamer = Streamer { cache_dir: cache_dir.clone(), profiles, proxies: None, extractors: None };
 	let voice_commands = flag("--voice-commands");

@@ -359,6 +359,11 @@ tick, spread over the track, and on the next track before it starts. A track
 still downloading is only turned up once 30 seconds or a quarter of it is there.
 Songs it changes are re-encoded, as at any volume but 100.
 
+`amhra-sidecar --levels <video id> --part <n>` plays nothing: it writes how strong
+the bass, middle and high sounds of five minutes of a cached song are, three bytes
+every 40ms, and exits. The dashboard's glow moves by them. Five minutes take about
+0.4 s.
+
 Verified live end to end:
 
 ```bash

@@ -1,5 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { logger } from "./log/logger";
+import { findMovingCover, movingCoversOn } from "./movingCover";
+import type { MovingCover } from "./movingCoverPlan";
 import {
 	type NewRelease,
 	namesOf,
@@ -74,6 +76,8 @@ interface Store {
 	releases: Map<string, Kept<NewRelease[]>>;
 	/** Whether an album has a cover, by release group id. */
 	covers: Map<string, Kept<boolean>>;
+	/** Its moving cover on Apple Music, or null, by release group id. */
+	moving: Map<string, Kept<MovingCover | null>>;
 }
 
 let file = `${process.cwd()}/data/songInfo.json`;
@@ -94,7 +98,7 @@ function load(): Store {
 		log.warn("Saved song info unreadable, starting empty", { error });
 	}
 	const map = (name: string) => new Map(Object.entries(saved[name] ?? {}));
-	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers") };
+	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers"), moving: map("moving") };
 	return store;
 }
 
@@ -277,11 +281,35 @@ export function learnMore(info: SongInfo, urgent = false) {
 	}
 }
 
+/** After Apple failed to answer, how long to leave it alone. */
+const APPLE_BACKOFF_MS = 60_000;
+let appleQuietUntil = 0;
+const findingCovers = new Set<string>();
+
+/** Look for the moving cover of a song's album, unless that was done before. Not in MusicBrainz's line: it is another service. */
+async function learnMovingCover(info: SongInfo) {
+	const { albumId } = info;
+	if (!albumId || info.altered || !enabled() || !movingCoversOn() || Date.now() < appleQuietUntil) return;
+	const kept = load().moving.get(albumId);
+	if (fresh(kept, kept?.value ? FOUND_TTL : MISSING_TTL) || findingCovers.has(albumId)) return;
+	findingCovers.add(albumId);
+	try {
+		keep(load().moving, albumId, await findMovingCover(info), MAX_SONGS);
+	} catch (error) {
+		appleQuietUntil = Date.now() + APPLE_BACKOFF_MS;
+		log.warn("Could not look for a moving cover on Apple Music", { error });
+	} finally {
+		findingCovers.delete(albumId);
+	}
+}
+
 /** Look up the song that plays now, and all there is to show of it. */
 export async function learnPlaying(song: SongQuery) {
 	await learnSong(song, true);
 	const info = knownSong(song.id);
-	if (info) learnMore(info, true);
+	if (!info) return;
+	learnMore(info, true);
+	await learnMovingCover(info);
 }
 
 /** The names {@link namesFor} gives, if they are known already; undefined when the song was never looked up. */
@@ -325,6 +353,8 @@ export interface ShownSongInfo {
 	genres: string[];
 	/** Release group id of its cover, when it has one. */
 	coverId: string | null;
+	/** Its album's moving cover, when there is one. */
+	movingCover: MovingCover | null;
 	/** Its page on MusicBrainz. */
 	url: string;
 }
@@ -344,6 +374,7 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 		year: info.year ?? null,
 		genres: knownGenres(info.artistId).slice(0, 3),
 		coverId: info.albumId && load().covers.get(info.albumId)?.value ? info.albumId : null,
+		movingCover: (movingCoversOn() && info.albumId && load().moving.get(info.albumId)?.value) || null,
 		url: `https://musicbrainz.org/recording/${info.recording}`,
 	};
 }
@@ -377,7 +408,7 @@ export function useSongInfoFile(path: string) {
 	file = path;
 	store = null;
 	for (const job of line.splice(0)) job.finish();
-	nextAt = quietUntil = failures = 0;
+	nextAt = quietUntil = appleQuietUntil = failures = 0;
 }
 
 process.once("exit", flushSongInfo);

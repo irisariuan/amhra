@@ -55,7 +55,7 @@ const BOOST_AFTER_FRAMES: usize = 30 * CHUNK_FRAMES;
 
 /// A two-pole filter, in transposed direct form II.
 #[derive(Clone, Copy)]
-struct Biquad {
+pub(crate) struct Biquad {
 	b: [f64; 3],
 	a: [f64; 2],
 	z: [f64; 2],
@@ -72,7 +72,29 @@ impl Biquad {
 	const HIGH_PASS: Self =
 		Self { b: [1.0, -2.0, 1.0], a: [-1.99004745483398, 0.99007225036621], z: [0.0; 2] };
 
-	fn run(&mut self, x: f64) -> f64 {
+	/// What is below `cutoff` Hz, at `rate` samples a second. 12dB an octave.
+	pub(crate) fn low_pass(cutoff: f64, rate: f64) -> Self {
+		Self::butterworth(cutoff, rate, |cos| (1.0 - cos) / 2.0, 2.0)
+	}
+
+	/// What is above `cutoff` Hz.
+	pub(crate) fn high_pass(cutoff: f64, rate: f64) -> Self {
+		Self::butterworth(cutoff, rate, |cos| (1.0 + cos) / 2.0, -2.0)
+	}
+
+	fn butterworth(cutoff: f64, rate: f64, outer: fn(f64) -> f64, middle: f64) -> Self {
+		let (sin, cos) = (std::f64::consts::TAU * cutoff / rate).sin_cos();
+		let alpha = sin * std::f64::consts::FRAC_1_SQRT_2;
+		let scale = 1.0 / (1.0 + alpha);
+		let outer = outer(cos) * scale;
+		Self {
+			b: [outer, middle * outer, outer],
+			a: [-2.0 * cos * scale, (1.0 - alpha) * scale],
+			z: [0.0; 2],
+		}
+	}
+
+	pub(crate) fn run(&mut self, x: f64) -> f64 {
 		let y = self.b[0] * x + self.z[0];
 		self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
 		self.z[1] = self.b[2] * x - self.a[1] * y;

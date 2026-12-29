@@ -14,6 +14,7 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 | --- | --- |
 | `lib/songInfoPlan.ts` | what to ask, reading answers, picking the match (pure) |
 | `lib/songInfo.ts` | the line of requests, and what is kept |
+| `lib/movingCover.ts`, `lib/movingCoverPlan.ts` | the album's moving cover on Apple Music |
 | `lib/songTitle.ts` | reading a song and artist out of a YouTube title |
 | `lib/voice/radioPlan.ts` | what the radio does with it (`SongFacts`) |
 
@@ -34,6 +35,18 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 - **Sent:** song and artist names. Covers come from the Cover Art Archive through the dashboard's
   server, so it does not see who is looking.
 - After a failed request MusicBrainz is left alone for 5 seconds, then a minute, then ten.
+
+## Moving covers
+
+For some albums Apple Music has a cover that moves, a silent video of about 20 seconds. Its public pages
+have the address, without a key: the bot searches by artist and album, takes only an album of the same
+name by the same artist, and keeps the answer like a cover. The dashboard fetches the video through its own server
+and fills the player with it. This reads a web page, not an official interface, so it can stop working
+when Apple changes the page; songs then have their normal cover. `MOVING_COVERS=0` in `.env` turns it off.
+
+Around a normal cover, the dashboard shows a glow that moves with the bass, middle and high sounds of the
+song. `amhra-sidecar --levels` works those out from the cached file (`lib/voice/songLevels.ts`), so a song
+that is still downloading, or streamed without being cached, has a calm glow.
 
 MusicBrainz is free for non-commercial use. `MUSICBRAINZ=0` in `.env` turns it all off, for example if
 you charge for your bot.
