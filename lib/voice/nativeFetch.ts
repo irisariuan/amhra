@@ -41,8 +41,11 @@ const log = logger("download");
 const READY_BYTES = 32 * 1024;
 /** How often the temp file is checked while waiting for those first bytes */
 const POLL_INTERVAL_MS = 20;
-/** Give up waiting for first bytes; the download itself keeps going */
-const READY_TIMEOUT_MS = 15_000;
+/**
+ * Give up waiting for first bytes; the download itself keeps going. The way
+ * through the web page can be held back by YouTube for 45 s before it gives up.
+ */
+const READY_TIMEOUT_MS = 60_000;
 
 export interface NativeFetchResult {
 	videoId: string;

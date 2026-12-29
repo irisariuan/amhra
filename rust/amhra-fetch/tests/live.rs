@@ -213,3 +213,27 @@ fn native_js_profile_downloads_without_ytdlp() {
 	assert!(paths.index.exists() && paths.music.exists());
 	std::fs::remove_dir_all(cache).unwrap();
 }
+
+#[tokio::test]
+#[ignore = "talks to YouTube"]
+async fn the_web_page_alone_gives_a_whole_song() {
+	let cache = scratch_dir("web");
+	tokio::fs::create_dir_all(&cache).await.expect("scratch dir");
+	let none = cache.join("none.json");
+	std::fs::write(&none, r#"{"profiles":[]}"#).expect("written");
+
+	let options = amhra_fetch::FetchOptions {
+		cache_dir: cache.clone(),
+		profiles: Some(none),
+		download: Default::default(),
+		allow_fallback: false,
+		force: true,
+		max_bytes: None,
+		background: None,
+	};
+	let result = amhra_fetch::fetch(VIDEO, &options, |_, _| {}).await.expect("fetch succeeds");
+	assert_eq!(result.profile.as_deref(), Some("web page"));
+	assert!(result.duration_ms > 200_000 && result.frames > 10_000);
+
+	tokio::fs::remove_dir_all(&cache).await.ok();
+}

@@ -84,7 +84,7 @@ impl CachePaths {
 		}
 	}
 
-	async fn discard_temps(&self) {
+	pub(crate) async fn discard_temps(&self) {
 		let _ = tokio::fs::remove_file(&self.temp_music).await;
 		let _ = tokio::fs::remove_file(&self.temp_index).await;
 	}
@@ -146,45 +146,69 @@ async fn run(
 		return Err(DownloadError::TooLarge { bytes: total, limit });
 	}
 
-	if let Some(parent) = paths.temp_music.parent() {
-		tokio::fs::create_dir_all(parent).await?;
-	}
-
-	let mut file = tokio::fs::File::create(&paths.temp_music).await?;
-	let mut indexer = CacheIndexer::create(&paths.temp_index)?;
-	let mut written = 0u64;
-
+	let mut cache = CacheWriter::create(paths).await?;
 	let mut chunks = chunks(client, &format.url, user_agent, 0, total, options);
 	while let Some(chunk) = chunks.next().await {
-		let bytes = chunk?;
-		file.write_all(&bytes).await?;
+		cache.write(&chunk?).await?;
+		on_progress(cache.written, total);
+	}
+	cache.publish(paths, format.duration_ms).await
+}
+
+/// A cache entry being written: the audio, and its index alongside.
+pub(crate) struct CacheWriter {
+	file: tokio::fs::File,
+	indexer: CacheIndexer,
+	pub(crate) written: u64,
+}
+
+impl CacheWriter {
+	pub(crate) async fn create(paths: &CachePaths) -> Result<Self, DownloadError> {
+		if let Some(parent) = paths.temp_music.parent() {
+			tokio::fs::create_dir_all(parent).await?;
+		}
+		Ok(Self {
+			file: tokio::fs::File::create(&paths.temp_music).await?,
+			indexer: CacheIndexer::create(&paths.temp_index)?,
+			written: 0,
+		})
+	}
+
+	pub(crate) async fn write(&mut self, bytes: &[u8]) -> Result<(), DownloadError> {
+		self.file.write_all(bytes).await?;
 		// Indexing runs on the same thread as the write. It costs a few
 		// microseconds per megabyte, far below the network wait it hides behind.
-		indexer.feed(&bytes)?;
-		written += bytes.len() as u64;
-		on_progress(written, total);
+		self.indexer.feed(bytes)?;
+		self.written += bytes.len() as u64;
+		Ok(())
 	}
 
-	if written == 0 {
-		return Err(DownloadError::Empty);
+	/// `duration_ms` is for a file that does not say its own.
+	pub(crate) async fn publish(
+		mut self,
+		paths: &CachePaths,
+		duration_ms: u32,
+	) -> Result<DownloadSummary, DownloadError> {
+		if self.written == 0 {
+			return Err(DownloadError::Empty);
+		}
+		self.file.flush().await?;
+		self.file.sync_data().await?;
+		drop(self.file);
+		let summary = self.indexer.finish()?;
+
+		// Publish both files only once both are whole, and the audio before the
+		// index: a reader that finds an index must find the audio it describes.
+		tokio::fs::rename(&paths.temp_music, &paths.music).await?;
+		tokio::fs::rename(&paths.temp_index, &paths.index).await?;
+
+		Ok(DownloadSummary {
+			bytes: self.written,
+			frames: summary.frames,
+			duration_ms: if summary.duration_ms > 0 { summary.duration_ms } else { duration_ms },
+			elapsed: Duration::ZERO,
+		})
 	}
-
-	file.flush().await?;
-	file.sync_data().await?;
-	drop(file);
-	let summary = indexer.finish()?;
-
-	// Publish both files only once both are whole, and the audio before the
-	// index: a reader that finds an index must find the audio it describes.
-	tokio::fs::rename(&paths.temp_music, &paths.music).await?;
-	tokio::fs::rename(&paths.temp_index, &paths.index).await?;
-
-	Ok(DownloadSummary {
-		bytes: written,
-		frames: summary.frames,
-		duration_ms: if summary.duration_ms > 0 { summary.duration_ms } else { format.duration_ms },
-		elapsed: Duration::ZERO,
-	})
 }
 
 /// Fetch `format` from byte `offset` to the end, handing each chunk to
