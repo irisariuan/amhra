@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { provideSetting, readSetting } from "../lib/setting";
 import {
 	dropCached,
 	markUsed,
@@ -185,6 +186,19 @@ describe("on disk", () => {
 			"old.idx",
 			"old.music",
 		]);
+	});
+
+	test("with no limit set, a review evicts nothing", async () => {
+		const dir = await scratch();
+		await put(dir, "old.music", 60, 3 * HOUR);
+		const before = readSetting();
+		provideSetting({ ...before, MAX_CACHE_IN_GB: undefined });
+		try {
+			await reviewCaches([], dir);
+		} finally {
+			provideSetting(before);
+		}
+		expect(await readdir(dir)).toEqual(["old.music"]);
 	});
 
 	test("dropping a track removes its index too", async () => {

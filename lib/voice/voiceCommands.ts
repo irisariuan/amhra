@@ -321,7 +321,6 @@ async function speaker(client: CustomClient, guildId: string, userId: string) {
 		return null;
 	};
 	if (!guildListens(guildId)) return passOver("voice commands are off here");
-	if (readSetting().BANNED_IDS?.includes(userId)) return passOver("banned");
 	const guild = client.guilds.cache.get(guildId);
 	if (!guild) return passOver("guild not cached");
 	const member = await memberNowOrLast(client, guildId, userId);

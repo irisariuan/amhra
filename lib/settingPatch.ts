@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 /**
  * How a save from the dashboard's administration page changes setting.json.
  *
@@ -31,6 +33,8 @@ export function unsetKeysFrom(body: unknown): string[] | null {
  * put in and the keys in `unset` taken out. Returns an error naming a key
  * that may not be removed rather than quietly keeping it. Keys the API does
  * not describe are left as they are, so legacy values survive an edit.
+ *
+ * An emptied text is a setting taken out: nothing means anything else by it.
  */
 export function applySettingPatch(
 	current: Record<string, unknown>,
@@ -47,10 +51,18 @@ export function applySettingPatch(
 	}
 	const next: Record<string, unknown> = { ...current };
 	for (const [key, value] of Object.entries(patch)) {
-		if (rules.writable.has(key) && !rules.privateKeys.has(key)) {
-			next[key] = value;
-		}
+		if (!rules.writable.has(key) || rules.privateKeys.has(key)) continue;
+		if (value === "" && rules.required.has(key)) return { error: `${key} is required` };
+		if (value === "") delete next[key];
+		else next[key] = value;
 	}
 	for (const key of unset) delete next[key];
 	return { next };
+}
+
+/** The settings a save changed, by name: values stay out of the log. */
+export function changedKeys(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+	return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+		.filter((key) => !isDeepStrictEqual(before[key], after[key]))
+		.sort();
 }

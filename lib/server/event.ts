@@ -46,7 +46,6 @@ export type ExpressEventDetail = {
 };
 
 export enum ActionType {
-	Exit = "exit",
 	ReloadCommands = "reload",
 	ReloadSetting = "reloadSetting",
 	/** Put the staged release in now. */

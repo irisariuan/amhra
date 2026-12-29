@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Setting, upToDate } from "../lib/setting";
-import { applySettingPatch, unsetKeysFrom } from "../lib/settingPatch";
+import { applySettingPatch, changedKeys, unsetKeysFrom } from "../lib/settingPatch";
 
 /**
  * A key missing from setting.json means "use the default", and the dashboard
@@ -9,7 +9,7 @@ import { applySettingPatch, unsetKeysFrom } from "../lib/settingPatch";
  */
 
 const rules = {
-	writable: new Set(["CLIENT_ID", "SEEK", "AUTO_UPGRADE", "TOKEN"]),
+	writable: new Set(["CLIENT_ID", "SEEK", "AUTO_UPGRADE", "NATIVE_FETCH_BIN", "TOKEN"]),
 	privateKeys: new Set(["TOKEN"]),
 	required: new Set(["CLIENT_ID"]),
 };
@@ -41,6 +41,12 @@ describe("applySettingPatch", () => {
 		}
 	});
 
+	test("an emptied text goes back to its default, unless it is required", () => {
+		const result = applySettingPatch({ CLIENT_ID: "1", NATIVE_FETCH_BIN: "/bin/x" }, { NATIVE_FETCH_BIN: "" }, [], rules);
+		expect(result).toEqual({ next: { CLIENT_ID: "1" } });
+		expect("error" in applySettingPatch({ CLIENT_ID: "1" }, { CLIENT_ID: "" }, [], rules)).toBe(true);
+	});
+
 	test("refuses a key that is both set and unset", () => {
 		expect("error" in applySettingPatch({}, { SEEK: true }, ["SEEK"], rules)).toBe(true);
 	});
@@ -62,5 +68,29 @@ describe("upToDate", () => {
 	test("drops settings that were removed, and keeps everything else", () => {
 		const saved = { CLIENT_ID: "1", PREFIX: "!", MESSAGE_LOGGING: true, VOICE_LOGGING: false, PRELOAD: [], LEGACY: 3 };
 		expect(upToDate(saved as Partial<Setting>)).toEqual({ CLIENT_ID: "1", LEGACY: 3 } as Partial<Setting>);
+	});
+});
+
+describe("upToDate, for values that were saved badly", () => {
+	const mended = (saved: object) => upToDate({ ...saved } as Partial<Setting>) as object;
+
+	test("an empty text is unset, but a required one stays to be seen", () => {
+		expect(mended({ CLIENT_ID: "", NATIVE_FETCH_BIN: "", WEBSITE: null })).toEqual({ CLIENT_ID: "", WEBSITE: null });
+	});
+
+	test("a cache limit of 0 is none", () => {
+		expect(mended({ MAX_CACHE_IN_GB: 0 })).toEqual({});
+		expect(mended({ MAX_CACHE_IN_GB: 0.5 })).toEqual({ MAX_CACHE_IN_GB: 0.5 });
+	});
+
+	test("banned IDs stay until they are moved", () => {
+		expect(mended({ BANNED_IDS: ["a"] })).toEqual({ BANNED_IDS: ["a"] });
+	});
+});
+
+describe("changedKeys", () => {
+	test("names what was set, changed or taken out, and nothing else", () => {
+		expect(changedKeys({ A: 1, B: [1], C: "x", D: 2 }, { A: 1, B: [1], D: 3, E: true })).toEqual(["C", "D", "E"]);
+		expect(changedKeys({ A: [1] }, { A: [1] })).toEqual([]);
 	});
 });

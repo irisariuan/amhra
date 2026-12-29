@@ -1373,7 +1373,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 			pausedInMs: this.pauseCounter,
 			pausedTimestamp: this.pauseTimestamp,
 			useYoutubeDl: setting.USE_YOUTUBE_DL,
-			canSeek: setting.SEEK,
+			// Always: only dashboards from before this was no longer a setting ask
+			canSeek: true,
 			crossfadeMs: this.crossfadeMs,
 			skipFadeMs: this.skipFadeMs,
 			canCrossfade: this.native,
