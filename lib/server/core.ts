@@ -95,6 +95,7 @@ import { registerAiReviewRoutes } from "./aiReviewRoutes";
 import { registerPlayLimitRoutes } from "./playLimitRoutes";
 import { registerHelperRoutes } from "./helperRoutes";
 import { registerProxyRoutes } from "./proxyRoutes";
+import { registerCacheRoutes } from "./cacheRoutes";
 import { registerBotProfileRoutes } from "./botProfileRoutes";
 import { registerTicketRoutes } from "./ticketRoutes";
 import { ticketsOf } from "../tickets";
@@ -532,6 +533,7 @@ export function initServer(client: CustomClient) {
 	registerCommandOffRoutes(app, client);
 	registerHelperRoutes(app, client);
 	registerProxyRoutes(app);
+	registerCacheRoutes(app, client);
 	registerBotProfileRoutes(app, client);
 	registerTicketRoutes(app);
 

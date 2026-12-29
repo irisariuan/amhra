@@ -17,10 +17,12 @@ import { getYouTubeVideoId } from "../youtube";
 import { logger } from "../log/logger";
 import {
 	TooLargeToCacheError,
+	clearOversized,
 	directStreamLimit,
 	dropCached,
 	isCached,
 	markOversized,
+	oversizedBytes,
 	streamsDirect,
 	markUsed,
 	migrateLastUsedRecord,
@@ -62,7 +64,7 @@ interface YtDlpStream {
 const streams = new Map<string, YtDlpStream>();
 
 /** Every track with a download behind it, which a cache review must leave alone */
-function activeIds() {
+export function activeIds() {
 	return [...streams.keys(), ...nativeFetchingIds()];
 }
 
@@ -300,7 +302,36 @@ export async function prefetch(url: string, force = false, background = false) {
 	return {
 		rawOutputStream,
 		copiedStream,
+		/** Settles once the file is in the cache, or the download failed */
+		done: promise,
 	};
+}
+
+/**
+ * Download a cached track again, in place of the copy on disk, and wait for it.
+ * The old copy stays until the new one is whole, so a refused download costs
+ * nothing. Only a yt-dlp pipe that breaks midway takes the old copy with it.
+ *
+ * `off` when nothing is cached at the moment, `too-large` when the track is
+ * over the size limit now. Not for a track that is downloading or playing.
+ */
+export async function refetch(id: string): Promise<"done" | "off" | "too-large"> {
+	if (nativeVoiceActive() && nativeNoCache()) return "off";
+	// Whatever it was before, this download finds out
+	clearOversized(id);
+	try {
+		if (useNativeFetch()) {
+			await nativeFetch(id, true, true);
+			await markUsed(id);
+			await reviewCaches(activeIds());
+		} else {
+			const started = await prefetch(`https://www.youtube.com/watch?v=${id}`, true, true);
+			await started?.done;
+		}
+	} catch (error) {
+		if (!(error instanceof TooLargeToCacheError)) throw error;
+	}
+	return oversizedBytes(id) === null ? "done" : "too-large";
 }
 
 /** First element of any Matroska/WebM file */

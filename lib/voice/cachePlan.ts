@@ -141,3 +141,41 @@ export function planCacheReview(
 
 	return { remove, totalBytes, freedBytes };
 }
+
+/** One whole song in the cache, as the dashboard lists it */
+export interface CachedSong {
+	id: string;
+	/** Its audio and its seek index together */
+	bytes: number;
+	/** When it was last played or downloaded */
+	usedAt: number;
+}
+
+/** The songs in the cache, the last used first */
+export function cachedSongs(files: CacheFile[]): CachedSong[] {
+	const indexes = new Map<string, number>();
+	const songs: CachedSong[] = [];
+	for (const file of files) {
+		const parsed = parseCacheName(file.name);
+		if (parsed?.kind === "index") indexes.set(parsed.id, file.size);
+		if (parsed?.kind === "music") songs.push({ id: parsed.id, bytes: file.size, usedAt: file.mtimeMs });
+	}
+	for (const song of songs) song.bytes += indexes.get(song.id) ?? 0;
+	return songs.sort((a, b) => b.usedAt - a.usedAt);
+}
+
+/**
+ * The files that clearing the cache deletes: every song but the ones in `keep`,
+ * and what broken off downloads left behind. Anything that is not a song's
+ * (the browser's profile, the guest cookies) is not the cache's to clear.
+ */
+export function planCacheClear(files: CacheFile[], keep: Iterable<string>, now: number): string[] {
+	const kept = new Set(keep);
+	return files
+		.filter(({ name, mtimeMs }) => {
+			const parsed = parseCacheName(name);
+			if (!parsed || kept.has(parsed.id)) return false;
+			return parsed.kind === "music" || parsed.kind === "index" || now - mtimeMs >= TEMP_GRACE_MS;
+		})
+		.map(({ name }) => name);
+}

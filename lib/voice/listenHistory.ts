@@ -224,6 +224,15 @@ export function recordSkip(guildId: string, now = Date.now(), key = guildId) {
 	return true;
 }
 
+/** The titles of the songs played in any guild, by video id. Says nothing of where, or by whom. */
+export function titlesPlayed(): Map<string, string> {
+	const titles = new Map<string, string>();
+	for (const events of Object.values(load().guilds)) {
+		for (const { id, title } of events) if (title) titles.set(id, title);
+	}
+	return titles;
+}
+
 /**
  * The history the radio learns from, oldest first: what the people listening
  * now have heard anywhere, and what has been played in this guild. A play

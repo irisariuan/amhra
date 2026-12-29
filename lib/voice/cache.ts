@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { logger } from "../log/logger";
 import { readSetting } from "../setting";
-import { type CacheFile, planCacheReview } from "./cachePlan";
+import { type CacheFile, cachedSongs, parseCacheName, planCacheClear, planCacheReview } from "./cachePlan";
 
 const log = logger("download");
 
@@ -130,6 +130,39 @@ export async function getFolderSize(dir = cacheDir()) {
 	let total = 0;
 	for (const file of await listCache(dir)) total += file.size;
 	return total;
+}
+
+/** The songs in the cache, the last used first */
+export async function listSongs(dir = cacheDir()) {
+	return cachedSongs(await listCache(dir));
+}
+
+/**
+ * Delete every song but those in `keep`. Says how many went, and how much room
+ * that made. `keep` is asked once the folder is listed, right before deleting:
+ * listing a big cache takes a while, and a song may start in the meantime.
+ */
+export async function clearCache(keep: () => Iterable<string>, dir = cacheDir()) {
+	const files = await listCache(dir);
+	const sizes = new Map(files.map((file) => [file.name, file.size]));
+	let songs = 0;
+	let freedBytes = 0;
+	let failed = 0;
+	await Promise.all(
+		planCacheClear(files, keep(), Date.now()).map((name) =>
+			unlink(`${dir}/${name}`).then(
+				() => {
+					if (parseCacheName(name)?.kind === "music") songs++;
+					freedBytes += sizes.get(name) ?? 0;
+				},
+				// Gone already is as good as deleted
+				(error: NodeJS.ErrnoException) => {
+					if (error.code !== "ENOENT") failed++;
+				},
+			),
+		),
+	);
+	return { songs, freedBytes, failed };
 }
 
 async function review(activeIds: string[], dir: string, maxBytes: number) {
