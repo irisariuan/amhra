@@ -46,13 +46,11 @@ runTool(async () => {
 		WEBSITE: null,
 		HTTPS: false,
 		REDIRECT_URI: "",
-		SEEK: true,
 		USE_YOUTUBE_DL: false,
 		VOLUME_MODIFIER: 1,
 		AUTO_LEAVE: 15 * 60 * 1000,
 		AUTO_LEAVE_ALONE: 60 * 1000,
 		USE_COOKIES: false,
-		BANNED_IDS: [],
 		MAX_CACHE_IN_GB: 1,
 		MAX_REPLAY_BUFFER_IN_SEC: 30,
 		MAX_STREAM_BUFFER_IN_MB: 34,
@@ -168,10 +166,6 @@ runTool(async () => {
 		message: "Download with yt-dlp?",
 		default: true,
 	});
-	setting.SEEK = await confirm({
-		message: "Allow seeking within a song?",
-		default: true,
-	});
 	setting.VOLUME_MODIFIER = parsePositive(
 		await input({
 			message: "Volume multiplier",
@@ -227,9 +221,8 @@ runTool(async () => {
 		? upToDate(JSON.parse(readFileSync(settingPath, "utf8")))
 		: {};
 	// Defaults for what was not asked go in only where nothing is saved yet:
-	// a rerun must not empty the ban list or forget the development bot.
+	// a rerun must not forget the development bot.
 	const unasked: (keyof Setting)[] = [
-		"BANNED_IDS",
 		"MAX_REPLAY_BUFFER_IN_SEC",
 		"MAX_STREAM_BUFFER_IN_MB",
 	];

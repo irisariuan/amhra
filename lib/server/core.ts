@@ -41,7 +41,7 @@ import { choiceOf, readChoice } from "../lyricsChoice";
 import { logger, recentLog } from "../log/logger";
 import { logCounts, searchLog } from "../log/search";
 import { readSetting, reloadSetting, writeJsonSync } from "../setting";
-import { applySettingPatch, unsetKeysFrom } from "../settingPatch";
+import { applySettingPatch, changedKeys, unsetKeysFrom } from "../settingPatch";
 import { versionLabel } from "../version";
 import {
 	auth,
@@ -603,11 +603,16 @@ export function initServer(client: CustomClient) {
 			const nextResult = GlobalSettingSchema.safeParse(patched.next);
 			if (!nextResult.success) return res.sendStatus(400);
 
+			// Before the reload, which changes the settings in place
+			const changed = changedKeys(readSetting() as unknown as Record<string, unknown>, nextResult.data);
 			try {
 				writeJsonSync(
 					`${process.cwd()}/data/setting.json`,
 					nextResult.data,
 				);
+				if (changed.length) {
+					log.info(`Bot settings changed from the dashboard by account ${getRequestAccount(res)?.id}: ${changed.join(", ")}`);
+				}
 				reloadSetting();
 				// Fades live in the sidecar, so a saved change has to be
 				// pushed or it would only take effect on the next join. Guilds
@@ -635,10 +640,6 @@ export function initServer(client: CustomClient) {
 		async (req, res) => {
 			const who = `by account ${getRequestAccount(res)?.id}`;
 			switch (req.body.action as ActionType) {
-				case ActionType.Exit:
-					log.info(`Exiting, asked from the dashboard ${who}`);
-					res.sendStatus(200);
-					return process.exit(0);
 				case ActionType.ReloadCommands:
 					event.emitReloadCommands();
 					return res.sendStatus(200);

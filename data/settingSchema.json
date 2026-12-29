@@ -107,10 +107,6 @@
    "maximum": 5000,
    "description": "Overlap when a listener skips, in milliseconds; kept short so a skip feels immediate"
   },
-  "SEEK": {
-   "type": "boolean",
-   "description": "Enable time seeking function, should be closed when using youtube-dl"
-  },
   "VOLUME_MODIFIER": {
    "type": "number",
    "default": 1,
@@ -173,13 +169,10 @@
    "default": false,
    "description": "Use cookies while fetching data"
   },
-  "BANNED_IDS": {
-   "type": "array",
-   "description": "Banned IDs"
-  },
   "MAX_CACHE_IN_GB": {
    "type": "number",
-   "description": "Maximum video cache in GB, only be used when USE_YOUTUBE_DL is set to TRUE"
+   "exclusiveMinimum": 0,
+   "description": "Most disk space the song cache may take, in GB; past it, the songs not played for longest are deleted (no limit if empty)"
   },
   "MAX_REPLAY_BUFFER_IN_SEC": {
    "type": "number",

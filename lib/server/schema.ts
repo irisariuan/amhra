@@ -420,7 +420,6 @@ export const GlobalSettingSchema = z
 		WEBSITE: z.string().nullable().optional(),
 		HTTPS: z.boolean().optional(),
 		USE_YOUTUBE_DL: z.boolean().optional(),
-		SEEK: z.boolean().optional(),
 		VOLUME_MODIFIER: z.number().optional(),
 		NORMALIZE_VOLUME: z.boolean().optional(),
 		AUTO_LEAVE: z.number().optional(),
@@ -441,8 +440,7 @@ export const GlobalSettingSchema = z
 		MAINTENANCE_ANNOUNCE_MINUTES: z.number().int().min(0).max(1440).optional(),
 		MAINTENANCE_ONLY_WITH_UPDATE: z.boolean().optional(),
 		USE_COOKIES: z.boolean().optional(),
-		BANNED_IDS: z.array(z.string()).optional(),
-		MAX_CACHE_IN_GB: z.number().optional(),
+		MAX_CACHE_IN_GB: z.number().positive().optional(),
 		MAX_REPLAY_BUFFER_IN_SEC: z.number().min(0).optional(),
 		MAX_STREAM_BUFFER_IN_MB: z.number().positive().optional(),
 		// Bounded rather than merely positive: a fade longer than the shortest

@@ -497,8 +497,7 @@ export async function createResource(
 	skipCache = false,
 ): Promise<Resource | null> {
 	const detail = (await getVideoInfo(url))?.video_details;
-	if (!detail || (detail.id && setting.BANNED_IDS.includes(detail.id)))
-		return null;
+	if (!detail) return null;
 	if (nativeVoiceActive()) return createNativeResource(url, detail, seek, skipCache);
 	// WebM/Opus goes through our own demuxer, which skips ffmpeg entirely: the
 	// packets in the container are already the 20ms Opus frames Discord wants.

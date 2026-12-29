@@ -14,16 +14,28 @@ export function readSetting(
 }
 
 /** Settings nothing reads any more, which an older setting.json may still hold. */
-const REMOVED_KEYS = ["PREFIX", "PRELOAD", "MESSAGE_LOGGING", "VOICE_LOGGING"];
+const REMOVED_KEYS = ["PREFIX", "PRELOAD", "MESSAGE_LOGGING", "VOICE_LOGGING", "SEEK"];
+
+/** Settings the bot cannot do without: an emptied one stays, to be seen and mended. */
+const REQUIRED_KEYS = new Set(["CLIENT_ID", "REDIRECT_URI"]);
 
 /**
  * A saved setting.json as this version means it. Settings since removed are
  * left out, so the next save takes them out of the file too. Values under an
  * old name get the new one: "qwen3" was Qwen3-ASR 0.6B, when that was its
  * only size.
+ *
+ * An emptied text means its default, and a cache limit of 0 no limit, as both
+ * do when unset: taken as they stand, they would name a program "" and leave
+ * no room for any song.
  */
 export function upToDate<T extends Partial<Setting>>(saved: T): T {
-	for (const key of REMOVED_KEYS) delete (saved as Record<string, unknown>)[key];
+	const values = saved as Record<string, unknown>;
+	for (const key of REMOVED_KEYS) delete values[key];
+	for (const key of Object.keys(values)) {
+		if (values[key] === "" && !REQUIRED_KEYS.has(key)) delete values[key];
+	}
+	if (typeof values.MAX_CACHE_IN_GB === "number" && !(values.MAX_CACHE_IN_GB > 0)) delete values.MAX_CACHE_IN_GB;
 	if ((saved.VOICE_RECOGNISER as string | undefined) === "qwen3") {
 		saved.VOICE_RECOGNISER = "qwen3-0.6B";
 	}
@@ -127,7 +139,6 @@ export interface Setting {
 	SKIP_FADE_IN_MS?: number;
 	/** Override the amhra-sidecar binary path; defaults to the cargo build output */
 	NATIVE_VOICE_BIN?: string;
-	SEEK: boolean;
 	/**
 	 * Time in ms the bot may sit idle once no users are left in its voice
 	 * channel (bots don't count). Negative disables it.
@@ -167,14 +178,19 @@ export interface Setting {
 	/** Skip the window when nothing new is staged. On unless false. */
 	MAINTENANCE_ONLY_WITH_UPDATE?: boolean;
 	USE_COOKIES: boolean;
-	MAX_CACHE_IN_GB: number;
+	/** The most the song cache may take on disk; no limit if unset */
+	MAX_CACHE_IN_GB?: number;
 	/** Seconds of already-played audio kept in memory for instant backward seek */
 	MAX_REPLAY_BUFFER_IN_SEC?: number;
 	/** Memory budget for not-yet-played audio; past it the cache file is re-read */
 	MAX_STREAM_BUFFER_IN_MB?: number;
 
 	VOLUME_MODIFIER: number;
-	BANNED_IDS: string[];
+	/**
+	 * Replaced by song bans and blocked members. Read once at start, to move
+	 * what it still holds to them (lib/bannedIds.ts).
+	 */
+	BANNED_IDS?: string[];
 	/**
 	 * Schedule an upcoming premiere to cut in when it starts, instead of
 	 * refusing it, when one is played. Defaults to on.
