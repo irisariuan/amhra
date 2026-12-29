@@ -184,7 +184,8 @@ let reviewing: Promise<unknown> = Promise.resolve();
 
 /**
  * Clear out what downloads left behind and, when the cache is over
- * `MAX_CACHE_IN_GB`, evict the least recently used tracks until it fits.
+ * `MAX_CACHE_IN_GB`, evict the least recently used tracks until it fits. Unset,
+ * the cache has no limit.
  *
  * `activeIds` are the tracks being downloaded right now; they and anything used
  * in the last few minutes are left alone. Reviews run one at a time, so two
@@ -193,7 +194,7 @@ let reviewing: Promise<unknown> = Promise.resolve();
 export function reviewCaches(
 	activeIds: Iterable<string> = [],
 	dir = cacheDir(),
-	maxBytes = readSetting().MAX_CACHE_IN_GB * 1024 * 1024 * 1024,
+	maxBytes = (readSetting().MAX_CACHE_IN_GB || Number.POSITIVE_INFINITY) * 1024 * 1024 * 1024,
 ) {
 	const ids = [...activeIds];
 	const run = reviewing.then(() => review(ids, dir, maxBytes));
