@@ -19,15 +19,27 @@ export const CAPTURE_SCRIPT = `(() => {
 	if (window.top !== window || typeof MediaSource === "undefined") return;
 	const send = window.${AUDIO_BINDING};
 	let streams = 0;
+	// Its own for each page, as the next page counts from one again.
+	const page = Math.random().toString(36).slice(2);
+	const urls = (window.__amhraStreams = new Map());
 	const say = (info, kind, text) => send([info.stream, info.source.duration, kind, text].join("|"));
 	const ids = new WeakMap();
+	const idOf = (source) => {
+		if (!ids.has(source)) ids.set(source, page + "-" + ++streams);
+		return ids.get(source);
+	};
+	const createObjectURL = URL.createObjectURL;
+	URL.createObjectURL = function (object) {
+		const url = createObjectURL.call(this, object);
+		if (object instanceof MediaSource) urls.set(url, idOf(object));
+		return url;
+	};
 	const addSourceBuffer = MediaSource.prototype.addSourceBuffer;
 	const audio = new WeakMap();
 	MediaSource.prototype.addSourceBuffer = function (type) {
 		const buffer = addSourceBuffer.call(this, type);
 		if (/^audio\\/webm/.test(type)) {
-			if (!ids.has(this)) ids.set(this, ++streams);
-			audio.set(buffer, { stream: ids.get(this), source: this });
+			audio.set(buffer, { stream: idOf(this), source: this });
 		}
 		return buffer;
 	};
@@ -64,6 +76,8 @@ export interface PageState {
 	/** The video's own length, in seconds */
 	seconds: number;
 	ad: boolean;
+	/** The stream the player is playing, when it can be told */
+	stream: string | null;
 	/** The player shows the video asked for, and has started it */
 	playing: boolean;
 	ended: boolean;
@@ -92,6 +106,7 @@ export const STEP_SCRIPT = `(() => {
 		title: details.title || null,
 		seconds: Number(details.lengthSeconds) || 0,
 		ad,
+		stream: (video && window.__amhraStreams && window.__amhraStreams.get(video.src)) || null,
 		playing: false,
 		ended: false,
 		error: video && video.error ? video.error.message || "code " + video.error.code : null,

@@ -27,8 +27,9 @@ const cluster = (start: number, end: number) => {
 	}
 	return element("1f43b675", Buffer.concat([element("e7", time), ...blocks]));
 };
+const join1 = (joiner: WebmJoiner, ...pieces: Buffer[]) => pieces.flatMap((piece) => joiner.push(piece));
 const join = (joiner: WebmJoiner, ...pieces: Buffer[]) =>
-	Buffer.concat(pieces.flatMap((piece) => joiner.push(piece)));
+	Buffer.concat(join1(joiner, ...pieces));
 
 const whole = join(new WebmJoiner(), header(), cluster(0, 1000), cluster(1000, 2000));
 
@@ -63,6 +64,18 @@ describe("joining the audio a player was fed", () => {
 		expect(Buffer.concat([start, join(joiner, cluster(1000, 2000))]).equals(whole)).toBe(true);
 	});
 
+	test("qualities cut at different times share no audio in the file", () => {
+		const joiner = new WebmJoiner();
+		join(joiner, header(), cluster(0, 1000));
+		const [added] = join1(joiner, header("b"), cluster(600, 1600));
+		// Rebuilt from the first new block on: its time, then 30 blocks from 0 ms.
+		expect(added.toString("hex")).toStartWith("1f43b675");
+		expect(added.includes(Buffer.from("e784000003e8a3", "hex"))).toBe(true);
+		const times = [...added.toString("hex").matchAll(/a31000000781(....)80010203/g)].map((m) => Number.parseInt(m[1], 16));
+		expect(times).toEqual(Array.from({ length: 30 }, (_, i) => i * 20));
+		expect(joiner.endMs).toBe(1580);
+	});
+
 	test("missing audio is an error, not a silent cut", () => {
 		const joiner = new WebmJoiner();
 		join(joiner, header(), cluster(0, 1000));
@@ -71,19 +84,33 @@ describe("joining the audio a player was fed", () => {
 });
 
 describe("telling the song from the adverts", () => {
-	const message = (id: number, seconds: number, bytes: Buffer) => `${id}|${seconds}|data|${bytes.toString("base64")}`;
+	const message = (id: string, seconds: number, bytes: Buffer) => `${id}|${seconds}|data|${bytes.toString("base64")}`;
+	const listen = () => {
+		const out: Buffer[] = [];
+		return { out, audio: new SongAudio((bytes) => out.push(bytes)) };
+	};
+	const start = (mark?: string) => Buffer.concat([header(mark), cluster(0, 1000)]);
 
 	test("only the stream as long as the video is written", () => {
-		const out: Buffer[] = [];
-		const audio = new SongAudio((bytes) => out.push(bytes));
-		audio.take(message(1, 15, Buffer.concat([header("ad"), cluster(0, 1000)])));
-		audio.take(message(2, 200.4, Buffer.concat([header(), cluster(0, 1000)])));
+		const { out, audio } = listen();
+		audio.take(message("a", 15, start("ad")));
+		audio.take(message("b", 200.4, start()));
 		expect(out).toEqual([]);
-		audio.seconds = 200;
-		audio.flush();
-		audio.take(message(1, 15, cluster(1000, 2000)));
-		audio.take(message(2, 200.4, cluster(1000, 2000)));
+		audio.see({ seconds: 200, ad: false, stream: null });
+		audio.take(message("a", 15, cluster(1000, 2000)));
+		audio.take(message("b", 200.4, cluster(1000, 2000)));
 		expect(Buffer.concat(out).equals(whole)).toBe(true);
 		expect(audio.endMs).toBe(1980);
+	});
+
+	test("an advert as long as the song is not taken for it", () => {
+		const { out, audio } = listen();
+		audio.take(message("a", 30, start("ad")));
+		audio.see({ seconds: 31, ad: true, stream: "a" });
+		expect(out).toEqual([]);
+		audio.take(message("b", 31, start()));
+		audio.see({ seconds: 31, ad: false, stream: "b" });
+		audio.take(message("b", 31, cluster(1000, 2000)));
+		expect(Buffer.concat(out).equals(whole)).toBe(true);
 	});
 });

@@ -65,6 +65,8 @@ interface InFlight {
 	kill(): void;
 	/** A queue-ahead prefetch no player has joined yet */
 	background: boolean;
+	/** Being played in a browser, which takes longer to give its first bytes */
+	browser: boolean;
 	/** Tell a background fetch a player now follows its file */
 	join(): void;
 }
@@ -224,6 +226,7 @@ export function nativeFetch(
 	const promise = fetched.catch((error: Error) => {
 		// Too large is an answer, not a failure: the song is streamed instead.
 		if (stopping || !useBrowserFetch() || error instanceof TooLargeToCacheError) throw error;
+		entry.browser = true;
 		return fetchInBrowser(id, error.message);
 	});
 
@@ -242,6 +245,7 @@ export function nativeFetch(
 		promise,
 		kill: () => child.kill("SIGTERM"),
 		background,
+		browser: false,
 		join() {
 			if (!entry.background) return;
 			entry.background = false;
@@ -321,7 +325,8 @@ export async function nativeFetchReady(
 		if (settled && "error" in settled) throw settled.error;
 		if (settled && "result" in settled) return settled.result;
 
-		if (Date.now() > deadline) {
+		// The browser has limits of its own, and nothing to play before then.
+		if (Date.now() > deadline && !inFlight.get(id)?.browser) {
 			log.warn(`No data for ${id} after ${READY_TIMEOUT_MS / 1000} s; starting anyway`);
 			return null;
 		}

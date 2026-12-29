@@ -1,8 +1,9 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, open, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { logger } from "../log/logger";
 import { readSetting } from "../setting";
 import { AUDIO_BINDING, CAPTURE_SCRIPT, type PageState, STEP_SCRIPT } from "./browserPage";
@@ -35,6 +36,10 @@ const TOTAL_MS = 15 * 60_000;
 const SETTLE_MS = 3_000;
 /** Close the browser when nobody has needed it for this long */
 const IDLE_MS = 5 * 60_000;
+/** Longest wait for one answer from the browser: a frozen page gives none */
+const ANSWER_MS = 30_000;
+/** Songs played at once; more wait their turn, as each is a page playing video */
+const MAX_TABS = 2;
 /** The song's stream is the one as long as the song, give or take this (s) */
 const LENGTH_SLACK = 3;
 
@@ -67,79 +72,94 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 
 type Listener = (method: string, params: Record<string, unknown>) => void;
 
-/** The browser's DevTools connection, one socket for every tab */
+/**
+ * The browser's DevTools connection, over two pipes, one for every tab.
+ *
+ * Pipes rather than a port: nothing else on the machine can connect, and
+ * Chrome closes by itself when the bot is gone, however it went. One left
+ * running would hold the profile and keep every later one from starting.
+ */
 class DevTools {
 	private next = 1;
 	private waiting = new Map<number, { resolve(value: never): void; reject(error: Error): void }>();
 	private listeners = new Map<string, Listener>();
+	private closed: Error | null = null;
 
-	private constructor(private socket: WebSocket) {
-		socket.onmessage = ({ data }) => {
-			const message = JSON.parse(String(data));
-			if (message.id === undefined) {
-				this.listeners.get(message.sessionId)?.(message.method, message.params);
-				return;
+	constructor(private input: Writable, output: Readable) {
+		let parts: Buffer[] = [];
+		output.on("data", (data: Buffer) => {
+			let from = 0;
+			for (let end = data.indexOf(0); end !== -1; end = data.indexOf(0, from)) {
+				parts.push(data.subarray(from, end));
+				this.receive(Buffer.concat(parts).toString());
+				parts = [];
+				from = end + 1;
 			}
-			const call = this.waiting.get(message.id);
-			this.waiting.delete(message.id);
-			if (message.error) call?.reject(new Error(message.error.message));
-			else call?.resolve(message.result as never);
-		};
-		socket.onclose = () => {
-			for (const call of this.waiting.values()) call.reject(new Error("the browser closed"));
-			this.waiting.clear();
-		};
-	}
-
-	static connect(url: string) {
-		return new Promise<DevTools>((resolve, reject) => {
-			const socket = new WebSocket(url);
-			const tools = new DevTools(socket);
-			socket.onopen = () => resolve(tools);
-			socket.onerror = () => reject(new Error("could not connect to the browser"));
+			if (from < data.length) parts.push(data.subarray(from));
 		});
+		output.on("error", () => {});
+		input.on("error", () => {});
 	}
 
-	get open() {
-		return this.socket.readyState === WebSocket.OPEN;
+	private receive(text: string) {
+		const message = JSON.parse(text);
+		if (message.id === undefined) {
+			this.listeners.get(message.sessionId)?.(message.method, message.params);
+			return;
+		}
+		const call = this.waiting.get(message.id);
+		if (message.error) call?.reject(new Error(message.error.message));
+		else call?.resolve(message.result as never);
+	}
+
+	/** The browser is gone: nothing more will be answered */
+	close(reason: Error) {
+		this.closed ??= reason;
+		for (const call of [...this.waiting.values()]) call.reject(this.closed);
 	}
 
 	send<T>(method: string, params: object = {}, sessionId?: string): Promise<T> {
-		if (!this.open) return Promise.reject(new Error("the browser closed"));
+		if (this.closed) return Promise.reject(this.closed);
+		const id = this.next++;
+		let timer: ReturnType<typeof setTimeout>;
 		return new Promise<T>((resolve, reject) => {
-			const id = this.next++;
+			timer = setTimeout(() => reject(new Error(`the browser did not answer (${method})`)), ANSWER_MS);
 			this.waiting.set(id, { resolve, reject });
-			this.socket.send(JSON.stringify({ id, method, params, sessionId }));
+			this.input.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
+		}).finally(() => {
+			clearTimeout(timer);
+			this.waiting.delete(id);
 		});
 	}
 
-	listen(sessionId: string, listener: Listener | null) {
-		if (listener) this.listeners.set(sessionId, listener);
-		else this.listeners.delete(sessionId);
+	listen(sessionId: string, listener: Listener) {
+		this.listeners.set(sessionId, listener);
+	}
+
+	unlisten(sessionId: string) {
+		this.listeners.delete(sessionId);
 	}
 }
 
 interface Browser {
 	process: ChildProcess;
 	tools: DevTools;
+	/** Resolves when it has stopped, and let go of the profile */
+	gone: Promise<void>;
 }
 
-let browser: Promise<Browser> | null = null;
-let users = 0;
+let browser: Browser | null = null;
+/** The last browser on its way out; the next must not start before it is */
+let leaving: Promise<void> = Promise.resolve();
 let idle: ReturnType<typeof setTimeout> | undefined;
 
-async function launch(): Promise<Browser> {
+function start(): Browser {
 	const path = findBrowser();
 	if (!path) throw new Error("no Chrome or Chromium was found; set BROWSER_BIN");
-	const profile = join(cacheDir(), "browser");
-	await mkdir(profile, { recursive: true });
-	// Left by the last run; reading it now would give a port nobody answers on.
-	const portFile = join(profile, "DevToolsActivePort");
-	await rm(portFile, { force: true });
 	const child = spawn(path, [
 		"--headless=new",
-		"--remote-debugging-port=0",
-		`--user-data-dir=${profile}`,
+		"--remote-debugging-pipe",
+		`--user-data-dir=${join(cacheDir(), "browser")}`,
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--autoplay-policy=no-user-gesture-required",
@@ -148,51 +168,61 @@ async function launch(): Promise<Browser> {
 		// Chrome refuses to start as root with its sandbox on.
 		...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
 		"about:blank",
-	], { stdio: "ignore" });
-	let failed: Error | null = null;
-	child.on("error", (error) => { failed = error; });
-	child.on("exit", (code) => {
-		failed ??= new Error(`the browser stopped (exit ${code})`);
-		browser = null;
+	], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+	const tools = new DevTools(child.stdio[3] as Writable, child.stdio[4] as Readable);
+	const gone = new Promise<void>((resolve) => {
+		const stopped = (reason: Error) => {
+			tools.close(reason);
+			// By now `browser` may already be the one after it.
+			if (browser?.process === child) browser = null;
+			resolve();
+		};
+		child.on("error", stopped);
+		child.on("exit", (code) => stopped(new Error(`the browser stopped (exit ${code})`)));
 	});
-	for (let waited = 0; waited < 20_000; waited += 100) {
-		if (failed) throw failed;
-		const [port, route] = (await readFile(portFile, "utf8").catch(() => "")).split("\n");
-		if (port && route) return { process: child, tools: await DevTools.connect(`ws://127.0.0.1:${port}${route}`) };
-		await wait(100);
-	}
-	child.kill();
-	throw new Error("the browser did not start in 20 s");
+	return { process: child, tools, gone };
 }
 
-/** Close the browser now, for shutdown */
+/** Close the browser now, for shutdown and when it has not been needed */
 export function stopBrowser() {
 	clearTimeout(idle);
-	const running = browser;
+	if (!browser) return;
+	leaving = browser.gone;
+	browser.process.kill();
 	browser = null;
-	running?.then(({ process }) => process.kill(), () => {});
 }
+
+async function running(): Promise<Browser> {
+	await mkdir(join(cacheDir(), "browser"), { recursive: true });
+	await leaving;
+	browser ??= start();
+	return browser;
+}
+
+let tabs = 0;
+const queue: (() => void)[] = [];
 
 /** Run `work` in a tab of its own, starting the browser when needed */
 async function withTab<T>(work: (tab: Tab) => Promise<T>): Promise<T> {
+	// A finished one hands its place on, so the count stays as it is.
+	if (tabs >= MAX_TABS) await new Promise<void>((resolve) => queue.push(resolve));
+	else tabs++;
 	clearTimeout(idle);
-	users++;
 	try {
-		browser ??= launch();
-		const starting = browser;
-		const { tools } = await starting.catch((error) => {
-			if (browser === starting) browser = null;
-			throw error;
-		});
+		const { tools } = await running();
 		const { targetId } = await tools.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+		let sessionId = "";
 		try {
-			const { sessionId } = await tools.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+			({ sessionId } = await tools.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true }));
 			return await work(new Tab(tools, sessionId));
 		} finally {
+			tools.unlisten(sessionId);
 			await tools.send("Target.closeTarget", { targetId }).catch(() => {});
 		}
 	} finally {
-		if (--users === 0) {
+		const next = queue.shift();
+		if (next) next();
+		else if (--tabs === 0) {
 			idle = setTimeout(stopBrowser, IDLE_MS);
 			idle.unref?.();
 		}
@@ -235,8 +265,6 @@ class Tab {
 export class SongAudio {
 	private streams = new Map<string, { joiner: WebmJoiner; held: Buffer[]; seconds: number }>();
 	private song: string | null = null;
-	/** The video's length, once the page has said it */
-	seconds = 0;
 	error: Error | null = null;
 
 	constructor(private write: (bytes: Buffer) => void) {}
@@ -263,13 +291,21 @@ export class SongAudio {
 		this.flush();
 	}
 
-	/** Hand on what is known to be the song */
-	flush() {
-		if (this.song === null && this.seconds > 0) {
+	/**
+	 * What the page shows now. The song is the stream as long as the video, and
+	 * the one its player is playing: an advert can be as long as a short song.
+	 */
+	see(state: Pick<PageState, "seconds" | "ad" | "stream">) {
+		if (this.song === null && state.seconds > 0 && !state.ad) {
 			for (const [id, { seconds }] of this.streams) {
-				if (Math.abs(seconds - this.seconds) <= LENGTH_SLACK) this.song = id;
+				if (Math.abs(seconds - state.seconds) > LENGTH_SLACK) continue;
+				if (state.stream === null || state.stream === id) this.song = id;
 			}
 		}
+		this.flush();
+	}
+
+	private flush() {
 		if (this.song === null) return;
 		const held = this.streams.get(this.song)?.held.splice(0) ?? [];
 		for (const bytes of held) this.write(bytes);
@@ -297,8 +333,7 @@ async function listen(tab: Tab, audio: SongAudio, id: string): Promise<PageState
 			last = state;
 			if (state.status && state.status !== "OK") return state;
 			if (state.live) throw new Error("live videos cannot be downloaded");
-			audio.seconds = state.seconds;
-			audio.flush();
+			audio.see(state);
 		}
 		if (audio.error) throw audio.error;
 		if (audio.endMs > reached || state?.ad) {

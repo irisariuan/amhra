@@ -54,29 +54,54 @@ function readElement(data: Buffer, at: number): Element | null {
 	return { id: data.readUIntBE(at, idLength), body, end: unknown ? null : body + size };
 }
 
-/** When a cluster starts and when its last block does, in ms */
-function clusterTimes(cluster: Buffer, body: number) {
+interface Block {
+	/** The SimpleBlock or BlockGroup, whole */
+	bytes: Buffer;
+	/** Where in it its time within the cluster is */
+	timeAt: number;
+	/** When it plays, in ms */
+	ms: number;
+}
+
+/** The blocks of a cluster, and when it says it starts, in ms */
+function readCluster(cluster: Buffer, body: number) {
 	let start = 0;
-	let last = 0;
-	const block = (at: number) => {
-		// The track number is itself variable length; the time follows it.
-		const track = Math.clz32(cluster[at]) - 23;
-		last = Math.max(last, start + cluster.readInt16BE(at + track));
-	};
+	const blocks: Block[] = [];
 	for (let at = body; at < cluster.length; ) {
 		const child = readElement(cluster, at);
 		if (!child || child.end === null) break;
 		if (child.id === TIMECODE) {
-			start = last = cluster.readUIntBE(child.body, Math.min(6, child.end - child.body));
-		} else if (child.id === SIMPLE_BLOCK) {
-			block(child.body);
-		} else if (child.id === BLOCK_GROUP) {
-			const inner = readElement(cluster, child.body);
-			if (inner?.id === BLOCK) block(inner.body);
+			start = cluster.readUIntBE(child.body, Math.min(6, child.end - child.body));
+		}
+		const inner = child.id === BLOCK_GROUP ? readElement(cluster, child.body) : child;
+		if (inner?.id === SIMPLE_BLOCK || inner?.id === BLOCK) {
+			// The track number is itself variable length; the time follows it.
+			const time = inner.body + Math.clz32(cluster[inner.body]) - 23;
+			blocks.push({
+				bytes: cluster.subarray(at, child.end),
+				timeAt: time - at,
+				ms: start + cluster.readInt16BE(time),
+			});
 		}
 		at = child.end;
 	}
-	return { start, last };
+	return { start, blocks };
+}
+
+/** A cluster of these blocks alone, starting with the first */
+function buildCluster(blocks: Block[]): Buffer {
+	const start = blocks[0].ms;
+	const time = Buffer.from("e78400000000", "hex");
+	time.writeUInt32BE(start, 2);
+	const parts = blocks.map(({ bytes, timeAt, ms }) => {
+		const copy = Buffer.from(bytes);
+		copy.writeInt16BE(ms - start, timeAt);
+		return copy;
+	});
+	const body = Buffer.concat([time, ...parts]);
+	const head = Buffer.from("1f43b67500000000", "hex");
+	head.writeUInt32BE(0x10000000 + body.length, 4);
+	return Buffer.concat([head, body]);
 }
 
 export class WebmJoiner {
@@ -133,15 +158,19 @@ export class WebmJoiner {
 	}
 
 	private cluster(bytes: Buffer, body: number): Buffer[] {
-		const { start, last } = clusterTimes(bytes, body);
-		if (last <= this.lastMs) return []; // played again after a jump
+		const { start, blocks } = readCluster(bytes, body);
+		// What is already written: played again after a jump, or the part two
+		// qualities share when they are cut at different times.
+		const fresh = blocks.filter(({ ms }) => ms > this.lastMs);
+		if (!fresh.length) return [];
 		if (start - Math.max(0, this.lastMs) > MAX_GAP_MS) {
 			throw new Error(`audio is missing between ${this.lastMs} and ${start} ms`);
 		}
-		this.lastMs = last;
-		if (this.started) return [bytes];
+		this.lastMs = Math.max(...fresh.map(({ ms }) => ms));
+		const cluster = fresh.length === blocks.length ? bytes : buildCluster(fresh);
+		if (this.started) return [cluster];
 		if (this.header.length < 4) throw new Error("audio came before its header");
 		this.started = true;
-		return [...this.header, bytes];
+		return [...this.header, cluster];
 	}
 }
