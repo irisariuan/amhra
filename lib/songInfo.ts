@@ -57,6 +57,8 @@ const musicBrainz = new ScheduledFetcher(
 		refusal: refusalOf,
 	},
 	(error) => log.warn("Could not ask MusicBrainz for song info", { error }),
+	(response) =>
+		log.warn(`MusicBrainz says we ask too fast (zone "${response.headers.get("x-ratelimit-zone")}"): no bursts for ten minutes`),
 );
 
 /** Every refusal is a 503: "global" is the whole site being busy, any other zone is about us. */

@@ -20,7 +20,7 @@ export interface FetchLimits {
 	gapMs: number;
 	/** How long one answer may take. */
 	timeoutMs: number;
-	/** How often one request is sent in all, while it is turned away. */
+	/** How often one request is sent in all, while it is turned away for being busy. */
 	tries: number;
 	/** After a failed job, how long to leave the service alone: longer each time in a row. */
 	backoffMs: number[];
@@ -39,6 +39,8 @@ export type ScheduledFetch = (url: string, redirect?: RequestRedirect) => Promis
 const RETRY_MS = 1_000;
 /** A service that asks for a longer wait than this is taken at its word only up to here. */
 const MAX_RETRY_MS = 10 * 60_000;
+/** How often a request is sent while we ask too fast; then its job fails, and the service is left alone. */
+const TOO_FAST_TRIES = 3;
 /** After "too fast", how long to go without bursts. */
 const NO_BURST_MS = 10 * 60_000;
 
@@ -88,10 +90,11 @@ export class ScheduledFetcher {
 	private failures = 0;
 	private quietUntil = 0;
 
-	/** `onError` is told of each failed job. */
+	/** `onError` is told of each failed job, `onTooFast` of the first "too fast" in a row. */
 	constructor(
 		private readonly limits: FetchLimits,
 		private readonly onError: (error: unknown) => void = () => {},
+		private readonly onTooFast: (response: Response) => void = () => {},
 	) {
 		this.left = limits.burst;
 	}
@@ -138,12 +141,15 @@ export class ScheduledFetcher {
 			const { backoffMs } = this.limits;
 			this.quietUntil = Date.now() + (backoffMs[Math.min(this.failures, backoffMs.length - 1)] ?? 0);
 			this.failures++;
+			// From here the backoff grows instead
+			this.tooFast = 0;
 			this.dropWaiting();
 		}
 	}
 
 	private async send(job: Job, url: string, redirect: RequestRedirect): Promise<Response> {
 		const { headers, timeoutMs, tries, refusal = usualRefusal } = this.limits;
+		let tooFast = 0;
 		for (let sent = 1; ; sent++) {
 			await this.turn(job);
 			const sentAt = Date.now();
@@ -153,18 +159,24 @@ export class ScheduledFetcher {
 				if (sentAt >= this.tooFastAt) this.tooFast = 0;
 				return response;
 			}
-			this.holdBack(refused, retryAfterMs(response), sentAt);
-			if (sent >= tries) return response;
+			this.holdBack(refused, response, sentAt);
+			if (refused === "too-fast") tooFast++;
+			// Another job failed meanwhile: the service is left alone, by this one too
+			const quiet = Date.now() < this.quietUntil;
+			if (!quiet && (sent >= tries || tooFast >= TOO_FAST_TRIES)) return response;
 			await response.body?.cancel();
+			if (quiet) throw new Dropped();
 		}
 	}
 
 	/** A refusal is for everything in line, not only for the request that got it. */
-	private holdBack(refused: Refusal, waitMs: number, sentAt: number) {
+	private holdBack(refused: Refusal, response: Response, sentAt: number) {
 		const now = Date.now();
+		let waitMs = retryAfterMs(response);
 		if (refused === "too-fast") {
 			// Those sent before the first refusal came back are refused with it: that is one time
 			if (sentAt >= this.tooFastAt) this.tooFast++;
+			if (this.tooFast === 1 && sentAt >= this.tooFastAt) this.onTooFast(response);
 			this.tooFastAt = now;
 			waitMs = Math.min(Math.max(waitMs, RETRY_MS) * 2 ** (this.tooFast - 1), MAX_RETRY_MS);
 			this.noBurstUntil = now + NO_BURST_MS;

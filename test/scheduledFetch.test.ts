@@ -26,7 +26,9 @@ const LIMITS: FetchLimits = {
 	maxWaiting: 50,
 };
 let errors: unknown[] = [];
-const fetcher = (limits: Partial<FetchLimits> = {}) => new ScheduledFetcher({ ...LIMITS, ...limits }, (error) => errors.push(error));
+let tooFast = 0;
+const fetcher = (limits: Partial<FetchLimits> = {}) =>
+	new ScheduledFetcher({ ...LIMITS, ...limits }, (error) => errors.push(error), () => tooFast++);
 
 /** One job that asks for `path`, and throws unless the answer is good. */
 function get(from: ScheduledFetcher, path: string, urgent = false) {
@@ -41,6 +43,7 @@ const refuse = (status: number, headers = {}) => new Response("", { status, head
 beforeEach(() => {
 	asked = [];
 	errors = [];
+	tooFast = 0;
 	reply = () => new Response("ok");
 });
 
@@ -98,6 +101,7 @@ describe("refusals", () => {
 		expect(gaps[0]).toBeLessThan(1_500);
 		expect(gaps[1]).toBeGreaterThanOrEqual(1_990);
 		expect(gaps[3]).toBeGreaterThanOrEqual(290);
+		expect(tooFast).toBe(1);
 	});
 
 	test("requests of one burst refused together count once", async () => {
@@ -120,6 +124,27 @@ describe("refusals", () => {
 });
 
 describe("failures", () => {
+	test("too fast fails the job after three tries, however many busy would get", async () => {
+		reply = () => refuse(429);
+		await get(fetcher({ tries: 10 }), "a");
+		expect(asked).toHaveLength(3);
+		expect(errors).toHaveLength(1);
+	});
+
+	test("a request refused after another failed is not sent again", async () => {
+		reply = async (path) => {
+			if (path === "a") return refuse(500);
+			await Bun.sleep(150);
+			return refuse(503, { "retry-after": "0" });
+		};
+		const from = fetcher({ backoffMs: [5_000] });
+		await Promise.all([get(from, "a"), get(from, "b"), get(from, "c")]);
+		await Bun.sleep(300);
+		expect(asked.length).toBeLessThanOrEqual(3);
+		expect(paths().filter((path) => path === "b").length).toBeLessThanOrEqual(1);
+		expect(errors).toHaveLength(1);
+	});
+
 	test("a failed job leaves the service alone for a while, and drops what waits", async () => {
 		reply = () => refuse(500);
 		const from = fetcher({ burst: 1 });

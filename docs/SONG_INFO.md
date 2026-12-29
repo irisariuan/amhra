@@ -28,11 +28,12 @@ YouTube title + channel + length ──► search ──► pick the sure match 
   to ten go out within a second, then one a second again. Requests wait in one line, the playing song and
   lyrics first. Lyrics wait at most 2.5 s for the names. The radio never waits: what it does not know
   yet is looked up for its next picks.
-- **Refused requests** (503) are sent again, up to ten times in all. MusicBrainz says which kind it is in
+- **Refused requests** (503) are sent again. MusicBrainz says which kind it is in
   `x-ratelimit-zone`:
   - `global`, or nothing: it is busy with everyone. The line waits as long as it asks, usually a second,
-    and goes on at the same pace.
+    and goes on at the same pace. Up to ten tries in all.
   - anything else: we ask too fast. The line waits longer each time in a row, with no bursts for ten minutes.
+    Up to three tries, and the log names the zone.
 - **New songs:** for the two most liked artists, what they first released in the last 180 days. With none
   listed, a YouTube search for the artist's new songs, as before.
 - **Kept:** songs and genres 90 days, "not found" 7 days, new releases a day. By video, with nothing
