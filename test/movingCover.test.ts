@@ -123,10 +123,10 @@ test("a song's levels are worked out once, and only for one that is on disk whol
 	const binary = { path: () => program, enabled: () => true, available: () => true };
 	writeFileSync(join(dir, "loading.temp.music"), "x");
 	writeFileSync(join(dir, "whole.music"), "x");
-	expect(await songLevels("loading", 0, dir, binary)).toBeNull();
-	expect(await songLevels("whole", 0, dir, { ...binary, available: () => false })).toBeNull();
-	await songLevels("whole", 2, dir, binary);
-	expect(String(await songLevels("whole", 2, dir, binary))).toBe(`--cache-dir ${dir} --levels whole --part 2`);
+	expect(await songLevels("loading", 0, 0, dir, binary)).toBeNull();
+	expect(await songLevels("whole", 0, 0, dir, { ...binary, available: () => false })).toBeNull();
+	await songLevels("whole", 2, 0, dir, binary);
+	expect(String(await songLevels("whole", 2, 0, dir, binary))).toBe(`--cache-dir ${dir} --levels whole --part 2`);
 	expect(await Bun.file(join(dir, "runs")).text()).toBe("x\n");
 	rmSync(dir, { recursive: true });
 });
