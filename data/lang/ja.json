@@ -939,7 +939,7 @@
 	"STALLED_SONG": "**[{title}]({url})** はダウンロード待ちです。届きしだい自動で再開します",
 	"SEEK_PROCESSING": "⏳ この部分はまだ処理中です",
 	"SEEK_PROCESSING_UNTIL": "今は `{pos}` より前ならどこへでも移動できます",
-	"SEEK_READY": "`{pos}` に移動できるようになりました",
+	"SEEK_READY": "`{pos}` に移動できるようになりました。`/relocate {posNum}` と入力すると移動します",
 	"STALLED_SHORT": "ダウンロード待ち",
 	"STALL_GAVE_UP": "**[{title}]({url})** の続きをダウンロードできなかったため、スキップしました",
 	"LOAD_FAILED": "**[{title}]({url})** を読み込めませんでした",
