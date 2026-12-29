@@ -188,13 +188,13 @@ describe("asking", () => {
 	});
 	afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-	test("the playing song is asked about once, a second apart, and kept over a restart", async () => {
+	test("the playing song is asked about once, without waiting a second between, and kept over a restart", async () => {
 		answer(usual);
 		await Promise.all([learnPlaying(video), learnSong(video)]);
 		while (!shownSongInfo(url)?.coverId) await Bun.sleep(20);
 		expect(shownSongInfo(url)).toMatchObject({ title: "Lemon", artist: "米津玄師", album: "STRAY SHEEP", year: 2018, genres: ["j-pop"], coverId: "g2" });
 		expect(asked).toHaveLength(3);
-		expect(asked[1]!.at - asked[0]!.at).toBeGreaterThanOrEqual(1_000);
+		expect(asked[2]!.at - asked[0]!.at).toBeLessThan(1_000);
 		expect(asked[0]!.agent).toContain("github.com/irisariuan/amhra");
 
 		flushSongInfo();
@@ -228,6 +228,16 @@ describe("asking", () => {
 		await learnSong(video);
 		expect(knownSong(video.id)?.title).toBe("Lemon");
 		expect(asked).toHaveLength(2);
+	});
+
+	test("a refusal for us, not for everyone, stops the burst and waits longer", async () => {
+		const zone = { "x-ratelimit-zone": "address", "retry-after": "1" };
+		answer((asking) => (asked.length <= 1 ? new Response("", { status: 503, headers: zone }) : usual(asking)));
+		await learnSong(video);
+		await Promise.all(["aaaaaaaaaaa", "bbbbbbbbbbb"].map((id) => learnSong({ ...video, id })));
+		expect(asked).toHaveLength(4);
+		// No burst: a second between each
+		expect(asked[3]!.at - asked[2]!.at).toBeGreaterThanOrEqual(1_000);
 	});
 
 	test("MUSICBRAINZ=0 asks nothing", async () => {
