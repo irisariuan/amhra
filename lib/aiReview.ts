@@ -29,7 +29,8 @@ import {
 } from "./aiReviewPlan";
 import { writeWithModel } from "./voice/intentModel";
 import { defaultIntentModel, modelEndpoint } from "./voice/intentServer";
-import { lyricsForQuery, lyricsForTrack } from "./lyrics";
+import { lyricsForQuery } from "./lyrics";
+import { wordsOfTrack } from "./lyricsSources";
 import { notify, playerLanguage } from "./songBan";
 import { cachedVideoTitle, getYouTubeVideoId, getYouTubeVideoInfo } from "./youtube";
 
@@ -219,7 +220,7 @@ const LYRICS_WAIT_MS = 5000;
 export async function withLyrics(song: ReviewSong): Promise<ReviewSong> {
 	if (song.lyrics !== undefined) return song;
 	const lookup = song.url
-		? lyricsForTrack({
+		? wordsOfTrack({
 				url: song.url,
 				title: song.title,
 				channel: song.channel ?? undefined,

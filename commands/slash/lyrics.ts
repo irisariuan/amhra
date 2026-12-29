@@ -2,23 +2,22 @@ import {
 	ActionRowBuilder,
 	ButtonBuilder,
 	ButtonStyle,
-	ComponentType,
 	EmbedBuilder,
 	SlashCommandBuilder,
+	StringSelectMenuBuilder,
 } from "discord.js";
-import type { Command } from "../../lib/interaction";
-import { languageText } from "../../lib/language";
+import type { Command, Language } from "../../lib/interaction";
+import { languageText, parseLanguageToLocale } from "../../lib/language";
 import {
 	delayLyrics,
 	lineIndexAt,
 	lyricsDelayMs,
-	lyricsForQuery,
-	lyricsForTrack,
 	MAX_LYRICS_DELAY_MS,
 	setLyricsDelayMs,
 	type LyricLine,
 	type Lyrics,
 } from "../../lib/lyrics";
+import { findQueryLyrics, findTrackLyrics, type FoundLyrics, type LyricsSource } from "../../lib/lyricsSources";
 import { getAudioPlayer, timeFormat } from "../../lib/voice/core";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
 
@@ -37,6 +36,32 @@ const BUTTON = {
 	follow: "lyrics:follow",
 	full: "lyrics:full",
 } as const;
+const SOURCE_MENU = "lyrics:source";
+/** Discord takes 25 options in a menu; a longer list keeps the last one to turn the page */
+const MENU_OPTIONS = 25;
+const MORE = "more";
+
+/** The sources on one page of the menu, and whether it needs a way to the others. */
+export function sourcePage(sources: LyricsSource[], page: number) {
+	if (sources.length <= MENU_OPTIONS) return { shown: sources, more: false };
+	const size = MENU_OPTIONS - 1;
+	const start = (page % Math.ceil(sources.length / size)) * size;
+	return { shown: sources.slice(start, start + size), more: true };
+}
+
+function sourceName(source: LyricsSource, language: Language) {
+	if (source.kind === "lrclib") return "LRCLIB";
+	if (source.kind === "youtube-music") return "YouTube Music";
+	const code = source.language ?? "";
+	let name = code;
+	try {
+		name = new Intl.DisplayNames([parseLanguageToLocale(language)], { type: "language" }).of(code) ?? code;
+	} catch {
+		// Not a code Intl knows; shown as it is
+	}
+	const notes = [source.label, source.auto && languageText("lyrics_auto", language)].filter(Boolean).join(", ");
+	return languageText("lyrics_captions", language, { language: notes ? `${name} (${notes})` : name });
+}
 
 function lyricText(lyrics: Lyrics) {
 	return (
@@ -122,68 +147,80 @@ export default {
 
 		await interaction.deferReply();
 
-		const delayMs =
-			newDelay !== null
-				? setLyricsDelayMs(track!.url, newDelay)
-				: lyricsDelayMs(track?.url);
-		const delayNote =
-			newDelay !== null
-				? languageText("lyrics_delay_set", language, { ms: delayMs })
-				: undefined;
+		const lookup = (wanted?: string): Promise<FoundLyrics> =>
+			query
+				? findQueryLyrics(query, track?.details.durationInSec, wanted)
+				: findTrackLyrics(
+						{
+							url: track!.url,
+							title: track!.details.title,
+							channel: track!.channel.name,
+							durationInSec: track!.details.durationInSec,
+						},
+						wanted,
+					);
 
-		let lyrics: Lyrics | null;
+		let found: FoundLyrics;
 		try {
-			lyrics = query
-				? await lyricsForQuery(query, track?.details.durationInSec)
-				: await lyricsForTrack({
-						url: track!.url,
-						title: track!.details.title,
-						channel: track!.channel.name,
-						durationInSec: track!.details.durationInSec,
-					});
+			found = await lookup();
 		} catch {
+			if (newDelay !== null) setLyricsDelayMs(track!.url, newDelay);
 			return interaction.editReply(languageText("lyrics_failed", language));
 		}
+		if (newDelay !== null) setLyricsDelayMs(track!.url, newDelay, undefined, found.source ?? undefined);
 
 		const lookedFor = query ?? track!.details.title;
-		if (!lyrics) {
-			return interaction.editReply(
-				languageText("lyrics_not_found", language, { title: lookedFor }),
-			);
-		}
-		const text = lyricText(lyrics);
-		if (!text) {
+		if (!found.sources.length) {
 			return interaction.editReply(
 				languageText(
-					lyrics.instrumental ? "lyrics_instrumental" : "lyrics_not_found",
+					found.lyrics?.instrumental ? "lyrics_instrumental" : "lyrics_not_found",
 					language,
 					{ title: lookedFor },
 				),
 			);
 		}
 
-		const pages = paginate(text);
-		const synced = delayLyrics(lyrics, delayMs).synced;
-		// Following only means something for the track the bot is playing
-		const canFollow = Boolean(synced && track && player && !query);
 		const playCount = player?.playCounter;
 		const songChanged = () => player?.playCounter !== playCount;
 		const positionMs = () => player?.getCurrentSongPosition() ?? 0;
 
 		const state = {
-			following: canFollow,
+			following: false,
 			page: 0,
 			lineIndex: -2,
+			menuPage: 0,
 			ended: false,
 		};
 
-		const render = (endedNote?: string) => {
+		/** What is shown, which changes with the source */
+		const view = (now: FoundLyrics) => {
+			const { lyrics, source } = now;
+			const delayMs = lyricsDelayMs(track?.url, undefined, source ?? undefined);
+			const synced = lyrics && delayLyrics(lyrics, delayMs).synced;
+			return {
+				lyrics,
+				source: now.sources.find(({ id }) => id === source) ?? null,
+				pages: paginate(
+					(lyrics && lyricText(lyrics)) ||
+						languageText(lyrics?.instrumental ? "lyrics_instrumental" : "lyrics_not_found", language, { title: lookedFor }),
+				),
+				synced,
+				// Following only means something for the track the bot is playing
+				canFollow: Boolean(synced && track && player && !query),
+				delayNote:
+					newDelay !== null ? languageText("lyrics_delay_set", language, { ms: delayMs }) : undefined,
+			};
+		};
+		let shown = view(found);
+		state.following = shown.canFollow;
+
+		const render = (note?: string) => {
+			const { lyrics, source, pages, synced, canFollow, delayNote } = shown;
 			const embed = new EmbedBuilder()
-				.setTitle(lyrics.trackName)
-				.setAuthor({ name: lyrics.artistName })
+				.setTitle((lyrics?.trackName || lookedFor).slice(0, 256))
 				.setFooter({
 					text: [
-						endedNote,
+						note,
 						delayNote,
 						!state.following && pages.length > 1
 							? languageText("lyrics_page", language, {
@@ -191,11 +228,17 @@ export default {
 									total: pages.length,
 								})
 							: null,
-						languageText("lyrics_source", language),
+						source &&
+							languageText("lyrics_source", language, {
+								source: lyrics?.credit
+									? `${sourceName(source, language)} (${lyrics.credit})`
+									: sourceName(source, language),
+							}),
 					]
 						.filter(Boolean)
 						.join(" · "),
 				});
+			if (lyrics?.artistName) embed.setAuthor({ name: lyrics.artistName.slice(0, 256) });
 			const thumbnail = !query ? track?.details.thumbnails.at(-1)?.url : null;
 			if (thumbnail) embed.setThumbnail(thumbnail);
 
@@ -237,15 +280,32 @@ export default {
 								.setStyle(ButtonStyle.Primary),
 				);
 			}
+			const rows: ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>[] = row.components.length ? [row] : [];
+			// Another song's sources can't be looked up from here
+			if ((found.sources.length > 1 || !source) && (query || !songChanged())) {
+				const { shown: listed, more } = sourcePage(found.sources, state.menuPage);
+				const menu = new StringSelectMenuBuilder()
+					.setCustomId(SOURCE_MENU)
+					.setPlaceholder(languageText("lyrics_pick_source", language))
+					.addOptions(
+						listed.map((option) => ({
+							label: sourceName(option, language).slice(0, 100),
+							value: option.id.slice(0, 100),
+							default: option.id === source?.id,
+						})),
+					);
+				if (more) menu.addOptions({ label: languageText("lyrics_more_sources", language), value: MORE });
+				rows.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
+			}
 			return {
 				content: "",
 				embeds: [embed],
-				components: state.ended || !row.components.length ? [] : [row],
+				components: state.ended ? [] : rows,
 			};
 		};
 
 		const message = await interaction.editReply(render());
-		if (!message.components.length && !canFollow) return;
+		if (!message.components.length && !shown.canFollow) return;
 
 		// One edit at a time: a button press and a follow tick can land together
 		let editing = Promise.resolve();
@@ -259,25 +319,56 @@ export default {
 			return editing;
 		};
 
-		const collector = message.createMessageComponentCollector({
-			componentType: ComponentType.Button,
-			time: ACTIVE_MS,
-		});
+		const collector = message.createMessageComponentCollector({ time: ACTIVE_MS });
 
-		const timer = canFollow
-			? setInterval(() => {
-					if (!state.following || state.ended) return;
-					if (songChanged()) {
-						collector.stop("song changed");
-						return;
-					}
-					if (lineIndexAt(synced!, positionMs()) !== state.lineIndex) {
-						edit(render);
-					}
-				}, FOLLOW_TICK_MS)
-			: null;
+		// Another source may have times to follow when this one has none
+		const timer =
+			track && player && !query
+				? setInterval(() => {
+						if (!state.following || state.ended || !shown.synced) return;
+						if (songChanged()) {
+							collector.stop("song changed");
+							return;
+						}
+						if (lineIndexAt(shown.synced, positionMs()) !== state.lineIndex) {
+							edit(render);
+						}
+					}, FOLLOW_TICK_MS)
+				: null;
+
+		/** Which pick is the latest, so a slow answer to an earlier one is dropped */
+		let picks = 0;
+		const pickSource = async (id: string) => {
+			if (id === MORE) {
+				state.menuPage++;
+				return edit(render);
+			}
+			const pick = ++picks;
+			let failed = false;
+			try {
+				const now = await lookup(id);
+				if (pick !== picks || state.ended) return;
+				if (now.source === id && now.lyrics) {
+					found = now;
+					shown = view(now);
+					state.page = 0;
+					state.lineIndex = -2;
+					state.following = shown.canFollow && !songChanged();
+				} else failed = true;
+			} catch {
+				failed = true;
+			}
+			if (pick !== picks || state.ended) return;
+			return edit(() => render(failed ? languageText("lyrics_source_failed", language) : undefined));
+		};
 
 		collector.on("collect", async (button) => {
+			const { pages, synced } = shown;
+			if (button.isStringSelectMenu()) {
+				await button.deferUpdate().catch(() => {});
+				await pickSource(button.values[0]);
+				return;
+			}
 			switch (button.customId) {
 				case BUTTON.previous:
 					state.page = Math.max(0, state.page - 1);

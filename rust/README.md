@@ -231,6 +231,10 @@ line of stdout:
 }
 ```
 
+`amhra-fetch <video id> --captions` downloads nothing and lists the video's
+subtitles instead, for the lyrics (`lib/youtubeLyrics.ts`):
+`{"ok":true,"captions":[{"id":".en","language":"en","name":"English","auto":false,"url":"…"}]}`.
+
 ## Phase 2: voice transport
 
 Built and unit-tested: gateway v8 (identify/resume with `seq_ack`, heartbeat

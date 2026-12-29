@@ -8,7 +8,8 @@ const log = logger("player");
 
 /**
  * Lyrics from LRCLIB (https://lrclib.net), a free, keyless lyrics database
- * with time-synced (LRC) lyrics for most tracks.
+ * with time-synced (LRC) lyrics for most tracks. YouTube's own are in
+ * youtubeLyrics.ts, and lyricsSources.ts brings them together.
  *
  * The hard part is not the API but the input: what the bot knows is a YouTube
  * title and channel, which look like "Artist - Song (Official Video)" or
@@ -50,6 +51,8 @@ export interface Lyrics {
 	instrumental: boolean;
 	plain: string | null;
 	synced: LyricLine[] | null;
+	/** Who YouTube Music has the lyrics from, such as Musixmatch */
+	credit?: string | null;
 }
 
 export interface LyricsQuery {
@@ -132,29 +135,36 @@ export function delayLyrics(lyrics: Lyrics, delayMs: number): Lyrics {
 	};
 }
 
+/** The name of LRCLIB among the sources of lyrics (lyricsSources.ts). */
+export const LRCLIB = "lrclib";
+
 /** How far a delay may move the lyrics either way. */
 export const MAX_LYRICS_DELAY_MS = 10_000;
 
 /**
  * Each song's own lyrics delay, keyed by video. Shared by every guild and
- * account: how far LRCLIB's timing is off is a property of the upload, not of
- * who is listening.
+ * account: how far the timing is off is a property of the upload and of where
+ * the lyrics are from, not of who is listening.
  */
 const delayStore = settingStore<{ delayMs: number }>(
 	`${process.cwd()}/data/lyricsDelay.json`,
 );
 
-/** One key per video, whichever link form or playlist it was played from. */
-function delayKey(url: string) {
-	return parseVideoId(url) ?? url;
+/**
+ * One key per video, whichever link form or playlist it was played from, and
+ * per source. LRCLIB's has no source in it, as it was once the only one.
+ */
+function delayKey(url: string, source: string) {
+	const video = parseVideoId(url) ?? url;
+	return source === LRCLIB ? video : `${video}|${source}`;
 }
 
 /**
  * The lyrics delay for a song: its own when someone has set one, otherwise
  * the bot-wide LYRICS_DELAY_MS. Read fresh each time.
  */
-export function lyricsDelayMs(url?: string, file?: string): number {
-	const own = url ? delayStore.get(delayKey(url), file).delayMs : undefined;
+export function lyricsDelayMs(url?: string, file?: string, source = LRCLIB): number {
+	const own = url ? delayStore.get(delayKey(url, source), file).delayMs : undefined;
 	if (typeof own === "number" && Number.isFinite(own)) return own;
 	const delay = readSetting().LYRICS_DELAY_MS;
 	return typeof delay === "number" && Number.isFinite(delay) ? delay : 0;
@@ -168,13 +178,14 @@ export function setLyricsDelayMs(
 	url: string,
 	delayMs: number | null,
 	file?: string,
+	source = LRCLIB,
 ): number {
 	const value =
 		delayMs === null
 			? undefined
 			: Math.max(-MAX_LYRICS_DELAY_MS, Math.min(MAX_LYRICS_DELAY_MS, Math.round(delayMs)));
-	delayStore.set(delayKey(url), { delayMs: value }, file);
-	return lyricsDelayMs(url, file);
+	delayStore.set(delayKey(url, source), { delayMs: value }, file);
+	return lyricsDelayMs(url, file, source);
 }
 
 // ---- Reading a YouTube title ----
@@ -186,7 +197,7 @@ const BRACKETS = /\(([^)]*)\)|\[([^\]]*)\]|【([^】]*)】|〔([^〕]*)〕/g;
 const QUOTES = /[「『]([^」』]+)[」』]/;
 const SEPARATORS = /\s+[-–—|_]\s+|\s*[｜]\s*/;
 
-function stripNoise(text: string) {
+export function stripNoise(text: string) {
 	return text
 		.replace(BRACKETS, (whole, ...groups: (string | undefined)[]) => {
 			const inner = groups.slice(0, 4).find((g) => g !== undefined) ?? "";
@@ -197,7 +208,7 @@ function stripNoise(text: string) {
 		.trim();
 }
 
-function stripFeat(text: string) {
+export function stripFeat(text: string) {
 	return text
 		.replace(/\s*[([]?\s*\b(feat|ft|featuring)\b\.?.*$/i, "")
 		.trim();
@@ -258,14 +269,14 @@ export function guessTitle(title: string, channel?: string): TitleGuess[] {
 
 // ---- Matching ----
 
-function normalize(text: string) {
+export function normalize(text: string) {
 	return text
 		.normalize("NFKC")
 		.toLowerCase()
 		.replace(/[\s\p{P}\p{S}]+/gu, "");
 }
 
-function loosely(a: string, b: string) {
+export function loosely(a: string, b: string) {
 	const x = normalize(a);
 	const y = normalize(b);
 	if (!x || !y) return 0;
@@ -434,7 +445,7 @@ export async function searchLyrics(
 // ---- Caching ----
 
 interface CacheEntry {
-	value: Lyrics | null;
+	value: unknown;
 	at: number;
 }
 
@@ -443,7 +454,7 @@ const FOUND_TTL = 12 * 60 * 60 * 1000;
 const MISSING_TTL = 30 * 60 * 1000;
 const MAX_ENTRIES = 500;
 const cache = new Map<string, CacheEntry>();
-const pending = new Map<string, Promise<Lyrics | null>>();
+const pending = new Map<string, Promise<unknown>>();
 
 /**
  * Cached lookup keyed by `key` (a video URL, or the typed text).
@@ -452,19 +463,20 @@ const pending = new Map<string, Promise<Lyrics | null>>();
  * time, so concurrent calls share one lookup. A failed request is not cached:
  * it says nothing about whether lyrics exist.
  */
-export async function getLyrics(
+export async function getLyrics<T = Lyrics>(
 	key: string,
-	lookup: () => Promise<Lyrics | null>,
-): Promise<Lyrics | null> {
+	lookup: () => Promise<T | null>,
+	foundTtl = FOUND_TTL,
+): Promise<T | null> {
 	const hit = cache.get(key);
-	if (hit && Date.now() - hit.at < (hit.value ? FOUND_TTL : MISSING_TTL)) {
+	if (hit && Date.now() - hit.at < (hit.value ? foundTtl : MISSING_TTL)) {
 		// Re-insert so the map's order tracks recency for eviction
 		cache.delete(key);
 		cache.set(key, hit);
-		return hit.value;
+		return hit.value as T | null;
 	}
 	const inflight = pending.get(key);
-	if (inflight) return inflight;
+	if (inflight) return inflight as Promise<T | null>;
 
 	const promise = lookup()
 		.then((value) => {
@@ -488,7 +500,7 @@ export function forgetLyrics() {
 	pending.clear();
 }
 
-/** Lyrics for a playing track, by its URL. */
+/** LRCLIB's lyrics for a playing track, by its URL. */
 export function lyricsForTrack(track: {
 	url: string;
 	title: string;
@@ -504,7 +516,7 @@ export function lyricsForTrack(track: {
 	);
 }
 
-/** Lyrics for text the user typed, optionally ranked against a duration. */
+/** LRCLIB's lyrics for text the user typed, optionally ranked against a duration. */
 export function lyricsForQuery(text: string, durationInSec?: number) {
 	const query = text.trim();
 	return getLyrics(`q:${normalize(query)}:${durationInSec ?? ""}`, () =>

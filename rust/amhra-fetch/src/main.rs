@@ -9,7 +9,10 @@
 //!                            [--chunk-size BYTES] [--concurrency N]
 //!                            [--max-bytes BYTES] [--background]
 //!                            [--no-fallback] [--force] [--quiet]
-//!                            [--no-quic]
+//!                            [--no-quic] [--captions]
+//!
+//! With `--captions`, nothing is downloaded: the result is the subtitles the
+//! video has, `{"ok":true,"captions":[{"id","language","name","auto","url"}]}`.
 //!
 //! With `--max-bytes`, a track larger than that is not downloaded: the result
 //! is `{"ok":false,"tooLarge":true,"bytes":N,"limit":N,"error":"..."}`.
@@ -31,7 +34,8 @@ fn usage() -> ! {
 	eprintln!(
 		"usage: amhra-fetch <url|video-id> [--cache-dir DIR] [--profiles FILE]\n\
 		 \x20                  [--chunk-size BYTES] [--concurrency N] [--max-bytes BYTES]\n\
-		 \x20                  [--background] [--no-fallback] [--force] [--quiet] [--no-quic]"
+		 \x20                  [--background] [--no-fallback] [--force] [--quiet] [--no-quic]\n\
+		 \x20                  [--captions]"
 	);
 	std::process::exit(2)
 }
@@ -40,6 +44,8 @@ struct Args {
 	input: String,
 	options: FetchOptions,
 	quiet: bool,
+	/// Only list the subtitles
+	captions: bool,
 }
 
 fn parse_args() -> Args {
@@ -50,6 +56,7 @@ fn parse_args() -> Args {
 	let mut allow_fallback = true;
 	let mut force = false;
 	let mut quiet = false;
+	let mut captions = false;
 	let mut max_bytes: Option<u64> = None;
 	let mut background = false;
 
@@ -78,6 +85,7 @@ fn parse_args() -> Args {
 			"--no-fallback" => allow_fallback = false,
 			"--force" => force = true,
 			"--no-quic" => amhra_fetch::without_quic(),
+			"--captions" => captions = true,
 			"--quiet" | "-q" => quiet = true,
 			"--help" | "-h" => usage(),
 			// A leading dash is valid in an eleven-character YouTube ID.
@@ -128,6 +136,7 @@ fn parse_args() -> Args {
 			background,
 		},
 		quiet,
+		captions,
 	}
 }
 
@@ -175,6 +184,14 @@ async fn main() -> ExitCode {
 	let quiet = args.quiet;
 	if quiet {
 		amhra_fetch::quiet();
+	}
+	if args.captions {
+		let (answer, code) = match amhra_fetch::captions(&args.input, &args.options).await {
+			Ok(tracks) => (serde_json::json!({"ok": true, "captions": tracks}), ExitCode::SUCCESS),
+			Err(error) => (serde_json::json!({"ok": false, "error": error}), ExitCode::FAILURE),
+		};
+		println!("{answer}");
+		return code;
 	}
 	let on_progress = move |done: u64, total: u64| {
 		if quiet || total == 0 {
