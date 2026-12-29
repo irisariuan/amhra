@@ -30,6 +30,15 @@ const HOME = "https://www.youtube.com/";
 const STEP_MS = 250;
 /** Give up when no new audio has come for this long, adverts not counted */
 const STALL_MS = 30_000;
+/**
+ * Sooner when some has come: YouTube was seen to stop giving audio at 60 s, on
+ * two songs, and the page opened again may give the rest.
+ */
+const REOPEN_MS = 10_000;
+/** How often the page is opened again for one song */
+const REOPENS = 20;
+/** How far before the end of what is saved the song is taken up again (s) */
+const OVERLAP = 5;
 /** Longest wait on adverts for one song, all together, when skipping them fails */
 const ADVERT_MS = 3 * 60_000;
 /** A browser asked to stop gets this long before it is made to */
@@ -346,16 +355,27 @@ export interface BrowserFetchResult {
 	durationMs: number;
 }
 
+/** The player gave up partway, so the rest may come from a page opened again */
+class Stalled extends Error {}
+
 /** YouTube's refusal of the visitor, as against of the video */
 const refused = (state: PageState | null) => state?.status === "LOGIN_REQUIRED";
 
 /** Told what the browser is doing, for someone watching */
 export type Watcher = (doing: string, state?: PageState | null, audioMs?: number) => void;
 
+/** Why it may have stopped, from what the page last showed */
+const describe = (state: PageState | null) => !state ? "the page showed no player" : [
+	state.error,
+	state.playing ? `it was at ${state.at.toFixed(0)} s with ${state.loaded.toFixed(0)} s loaded` : "it was not playing",
+	state.sound,
+].filter(Boolean).join(", ");
+
 async function listen(tab: Tab, audio: SongAudio, id: string, watch?: Watcher): Promise<PageState> {
 	const deadline = Date.now() + TOTAL_MS;
 	let last: PageState | null = null;
-	let reached = 0;
+	let reached = audio.endMs;
+	const before = reached;
 	let moved = Date.now();
 	let adverts = 0;
 	while (Date.now() < deadline) {
@@ -363,7 +383,10 @@ async function listen(tab: Tab, audio: SongAudio, id: string, watch?: Watcher): 
 		const state = await tab.evaluate<PageState>(STEP_SCRIPT);
 		if (state) {
 			last = state;
-			if (state.status && state.status !== "OK") return state;
+			if (state.status && state.status !== "OK") {
+				if (audio.endMs <= before) return state;
+				throw new Stalled(`${state.status}: ${state.reason ?? "no reason given"}`);
+			}
 			if (state.live) throw new Error("live videos cannot be downloaded");
 			audio.see(state);
 		}
@@ -376,9 +399,9 @@ async function listen(tab: Tab, audio: SongAudio, id: string, watch?: Watcher): 
 		}
 		// The last block starts a little before the end it plays to.
 		if (last && reached > 0 && reached >= last.seconds * 1000 - 1500 && (state?.ended || Date.now() - moved > 2_000)) return last;
-		if (Date.now() - moved > STALL_MS) {
+		if (Date.now() - moved > (reached > before ? REOPEN_MS : STALL_MS)) {
 			const at = reached ? `stopped at ${Math.round(reached / 1000)} s` : "never started";
-			throw new Error(`the player ${at}${last?.error ? ` (${last.error})` : ""}`);
+			throw new Stalled(`the player ${at} (${describe(last)})`);
 		}
 	}
 	throw new Error(`${id} took too long`);
@@ -409,13 +432,28 @@ export function browserFetch(id: string, dir = cacheDir(), home = HOME, watch?: 
 			const url = new URL(`watch?v=${id}`, home).href;
 			watch?.("opening the song");
 			await tab.goto(url);
-			let state = await listen(tab, audio, id, watch);
-			if (refused(state)) {
-				log.debug(`YouTube refused the browser for ${id}; asking once more as the same visitor`);
-				watch?.("refused once; asking again");
-				await wait(SETTLE_MS);
-				await tab.goto(url);
-				state = await listen(tab, audio, id, watch);
+			let state: PageState | undefined;
+			let again = true;
+			let reopened = 0;
+			let saved = 0;
+			while (!state) {
+				try {
+					state = await listen(tab, audio, id, watch);
+					if (!refused(state) || !again) break;
+					again = false;
+					state = undefined;
+					log.debug(`YouTube refused the browser for ${id}; asking once more as the same visitor`);
+					watch?.("refused once; asking again");
+					await wait(SETTLE_MS);
+				} catch (error) {
+					// Only while it helps: each page has to bring more than the last.
+					if (!(error instanceof Stalled) || audio.endMs <= saved || reopened++ === REOPENS) throw error;
+					saved = audio.endMs;
+					log.debug(`${error.message} for ${id}; opening the page again`);
+					watch?.(`${error.message}; opening the page again`);
+				}
+				const from = Math.max(0, Math.floor(audio.endMs / 1000) - OVERLAP);
+				await tab.goto(from ? `${url}&t=${from}s` : url);
 			}
 			if (state.status !== "OK") throw new Error(`${state.status}: ${state.reason ?? "no reason given"}`);
 			await writing;
