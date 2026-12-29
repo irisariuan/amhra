@@ -136,9 +136,14 @@ pub async fn captions(
 			reasons.push("refused lately; not asked again".to_owned());
 			continue;
 		}
-		match extractor.extract_from(&video_id, 0, &mut reasons).await {
+		let mut refusals = Vec::new();
+		match extractor.extract_from(&video_id, 0, &mut refusals).await {
 			Ok(attempt) => return Ok(attempt.extraction.captions),
-			Err(error) => reasons.push(error.to_string()),
+			Err(error) => {
+				extractor.note_refusal(&refusals);
+				reasons.append(&mut refusals);
+				reasons.push(error.to_string());
+			}
 		}
 	}
 	Err(reasons.join("; "))

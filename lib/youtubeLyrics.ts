@@ -116,7 +116,7 @@ async function searchSongs(query: string): Promise<MusicSong[]> {
 }
 
 /** The words and times of one lyrics page, or null when it says there are none. */
-async function lyricsPage(browseId: string): Promise<Pick<Lyrics, "plain" | "synced" | "credit"> | null> {
+async function lyricsPage(browseId: string): Promise<Pick<Lyrics, "plain" | "synced" | "credit" | "incomplete"> | null> {
 	const [web, android] = await Promise.allSettled([
 		ask("browse", WEB_MUSIC, { browseId }),
 		ask("browse", ANDROID_MUSIC, { browseId }),
@@ -136,6 +136,7 @@ async function lyricsPage(browseId: string): Promise<Pick<Lyrics, "plain" | "syn
 	return {
 		plain,
 		synced: timed ? lines.map((line) => ({ time: Number(line.cueRange.startTimeMilliseconds), text: wordOf(line) })) : null,
+		...(android.status === "rejected" && { incomplete: true }),
 		credit: credit.replace(/^Source:\s*/i, "").trim() || null,
 	};
 }
@@ -188,6 +189,8 @@ export async function musicLyrics(videoId: string): Promise<Lyrics | null> {
 /** YouTube Music's lyrics for text someone typed: the first song it names. */
 export async function searchMusicLyrics(text: string, durationInSec?: number): Promise<Lyrics | null> {
 	const query = normalize(text);
+	// Only signs, such as "!!!": every title would hold it
+	if (!query) return null;
 	const songs = (await searchSongs(text)).slice(0, 5);
 	const named = songs.filter((song) => {
 		const title = normalize(stripFeat(stripNoise(song.title)));

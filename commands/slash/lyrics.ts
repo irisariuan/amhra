@@ -147,7 +147,7 @@ export default {
 
 		await interaction.deferReply();
 
-		const lookup = (wanted?: string): Promise<FoundLyrics> =>
+		const lookup = (wanted?: string, patient = false): Promise<FoundLyrics> =>
 			query
 				? findQueryLyrics(query, track?.details.durationInSec, wanted)
 				: findTrackLyrics(
@@ -158,6 +158,7 @@ export default {
 							durationInSec: track!.details.durationInSec,
 						},
 						wanted,
+						patient,
 					);
 
 		let found: FoundLyrics;
@@ -305,7 +306,7 @@ export default {
 		};
 
 		const message = await interaction.editReply(render());
-		if (!message.components.length && !shown.canFollow) return;
+		if (!message.components.length && !shown.canFollow && !found.more) return;
 
 		// One edit at a time: a button press and a follow tick can land together
 		let editing = Promise.resolve();
@@ -349,7 +350,7 @@ export default {
 				const now = await lookup(id);
 				if (pick !== picks || state.ended) return;
 				if (now.source === id && now.lyrics) {
-					found = now;
+					found = now.sources.length < found.sources.length ? { ...now, sources: found.sources } : now;
 					shown = view(now);
 					state.page = 0;
 					state.lineIndex = -2;
@@ -361,6 +362,17 @@ export default {
 			if (pick !== picks || state.ended) return;
 			return edit(() => render(failed ? languageText("lyrics_source_failed", language) : undefined));
 		};
+
+		// Sources that were slow to answer join the menu; what is shown stays
+		if (found.more && found.source) {
+			lookup(found.source, true)
+				.then(({ sources }) => {
+					if (state.ended || sources.length <= found.sources.length) return;
+					found = { ...found, sources };
+					return edit(render);
+				})
+				.catch(() => {});
+		}
 
 		collector.on("collect", async (button) => {
 			const { pages, synced } = shown;

@@ -1,12 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sourcePage } from "../commands/slash/lyrics";
 import { forgetLyrics, lyricsDelayMs, setLyricsDelayMs } from "../lib/lyrics";
-import { defaultSource, findTrackLyrics, orderCaptions, wordsOfTrack, type LyricsSource } from "../lib/lyricsSources";
+import { defaultSource, findTrackLyrics, isSourceOf, orderCaptions, wordsOfTrack, type LyricsSource } from "../lib/lyricsSources";
 import { provideSetting, readSetting } from "../lib/setting";
-import { captionLabel, captionLines, captionTracks, musicLyrics } from "../lib/youtubeLyrics";
+import { captionLabel, captionLines, captionTracks, musicLyrics, searchMusicLyrics } from "../lib/youtubeLyrics";
 
 /** Lyrics from several sources: what YouTube answers is read right, and one source failing does not hide the others. */
 
@@ -47,10 +47,14 @@ interface Answers {
 	lyrics?: string[];
 	captions?: object[] | null;
 	songLength?: string;
+	/** How long YouTube's player takes to answer */
+	playerMs?: number;
+	/** YouTube Music's Android client fails */
+	timesDown?: boolean;
 }
 
 /** Stands in for LRCLIB (null: down) and YouTube (`captions` null: refused). `lyrics` are the pages that have words. */
-function answer({ lrclib = [], lyrics = [], captions = [], songLength = "3:20" }: Answers) {
+function answer({ lrclib = [], lyrics = [], captions = [], songLength = "3:20", playerMs = 0, timesDown = false }: Answers) {
 	const asked: string[] = [];
 	globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 		const url = new URL(input);
@@ -61,6 +65,7 @@ function answer({ lrclib = [], lyrics = [], captions = [], songLength = "3:20" }
 		if (endpoint === "next") return Response.json(body.videoId === SONG ? next("Song", songLength, "MPLYsong") : next("Song (Official Video)", "3:20", "MPLYvideo"));
 		if (endpoint === "search") return Response.json([result("bbbbbbbbbbb", "Song", "UC2", "3:20"), result(SONG, "Song", "UC1", songLength)]);
 		if (endpoint === "browse") {
+			if (timesDown && body.context.client.clientName !== "WEB_REMIX") return new Response("", { status: 500 });
 			if (!lyrics.includes(body.browseId)) return Response.json(NO_LYRICS);
 			return Response.json(
 				body.context.client.clientName === "WEB_REMIX"
@@ -68,6 +73,7 @@ function answer({ lrclib = [], lyrics = [], captions = [], songLength = "3:20" }
 					: { lyricsData: { timedLyricsData: [["♪", "0"], ["one", "1000"], ["two", "2000"]].map(([lyricLine, startTimeMilliseconds]) => ({ lyricLine, cueRange: { startTimeMilliseconds } })) } },
 			);
 		}
+		if (endpoint === "player") await new Promise((resolve) => setTimeout(resolve, playerMs));
 		if (endpoint === "player")
 			return Response.json(captions
 				? { playabilityStatus: { status: "OK" }, captions: { playerCaptionsTracklistRenderer: { captionTracks: captions } } }
@@ -96,6 +102,24 @@ describe("YouTube Music", () => {
 	test("but not the times, when that is not as long as the video", async () => {
 		answer({ lyrics: ["MPLYsong"], songLength: "3:00" });
 		expect(await musicLyrics(VIDEO)).toMatchObject({ plain: "one\n\ntwo", synced: null });
+	});
+
+	test("words whose times could not be asked for are asked again after a while", async () => {
+		answer({ lyrics: ["MPLYvideo"], timesDown: true });
+		expect((await findTrackLyrics(track)).lyrics).toMatchObject({ synced: null, incomplete: true });
+		answer({ lyrics: ["MPLYvideo"] });
+		const now = Date.now();
+		const clock = spyOn(Date, "now").mockReturnValue(now + 6 * 60 * 1000);
+		try {
+			expect((await findTrackLyrics(track)).lyrics?.synced).toHaveLength(3);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	test("a search for signs alone finds nothing", async () => {
+		answer({ lyrics: ["MPLYsong"] });
+		expect(await searchMusicLyrics("!!!")).toBeNull();
 	});
 
 	test("nothing when neither has any", async () => {
@@ -161,6 +185,29 @@ describe("several sources", () => {
 		expect(asked.filter((a) => a === "player")).toHaveLength(1);
 		// One the song does not have
 		expect((await findTrackLyrics(track, "captions:.xx")).source).toBe("youtube-music");
+	});
+
+	test("words are not held up by slow subtitles, which come later", async () => {
+		answer({ lrclib: [LRCLIB_SONG], captions: [caption(".en", "en")], playerMs: 2500 });
+		const start = Date.now();
+		const found = await findTrackLyrics(track);
+		expect(Date.now() - start).toBeLessThan(2200);
+		expect(found).toMatchObject({ source: "lrclib", more: true });
+		const all = await findTrackLyrics(track, "lrclib", true);
+		expect(all.sources.map((s) => s.id)).toEqual(["lrclib", "captions:.en"]);
+		expect(all.more).toBeUndefined();
+	});
+
+	test("subtitles that were asked for are waited for", async () => {
+		answer({ lrclib: [LRCLIB_SONG], captions: [caption(".en", "en")], playerMs: 1800 });
+		expect((await findTrackLyrics(track, "captions:.en")).source).toBe("captions:.en");
+	});
+
+	test("only sources a song has are known by name", async () => {
+		answer({ captions: [caption(".en", "en")] });
+		expect(await isSourceOf(track.url, "youtube-music")).toBe(true);
+		expect(await isSourceOf(track.url, "captions:.en")).toBe(true);
+		expect(await isSourceOf(track.url, "captions:.made-up")).toBe(false);
 	});
 
 	test("one that is down or refused does not hide the others, nor is it asked again at each switch", async () => {

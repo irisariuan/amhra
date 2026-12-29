@@ -36,7 +36,7 @@ import {
 	lyricsDelayMs,
 	setLyricsDelayMs,
 } from "../lyrics";
-import { findQueryLyrics, findTrackLyrics } from "../lyricsSources";
+import { findQueryLyrics, findTrackLyrics, isSourceOf } from "../lyricsSources";
 import { logger, recentLog } from "../log/logger";
 import { logCounts, searchLog } from "../log/search";
 import { readSetting, reloadSetting, writeJsonSync } from "../setting";
@@ -828,7 +828,7 @@ export function initServer(client: CustomClient) {
 	// when the title was read wrong. Synced times already include the playing
 	// song's lyrics delay, which is echoed as `delayMs` for display. `sources`
 	// are all that have lyrics, `source` the one `content` is from, and
-	// `?source=` asks for another.
+	// `?source=` asks for another. `more` says that some have yet to answer.
 	app.get("/api/lyrics/:playerId", auth(Permission.User), checkPlayerMiddleware(client), async (req, res) => {
 		const player = queueAt(client, keyOf(requestedPlayer(res)));
 		const track = player?.isPlaying ? player.nowPlaying : null;
@@ -836,7 +836,7 @@ export function initServer(client: CustomClient) {
 		if (!track && !query) return res.json({ link: null, content: null });
 		const wanted = typeof req.query.source === "string" ? req.query.source : null;
 		try {
-			const { sources, source, lyrics: content } = query
+			const { sources, source, lyrics: content, more } = query
 				? await findQueryLyrics(query, track?.details.durationInSec, wanted)
 				: await findTrackLyrics(
 						{
@@ -855,6 +855,7 @@ export function initServer(client: CustomClient) {
 				delayMs,
 				sources,
 				source,
+				more: more ?? false,
 			});
 		} catch {
 			return res.sendStatus(502);
@@ -874,7 +875,7 @@ export function initServer(client: CustomClient) {
 		basicCheckBuilder(["link", "delayMs"]),
 		async (req, res) => {
 			const { link, delayMs, source } = req.body;
-			if (source !== undefined && !(typeof source === "string" && /^[\w:.+-]{1,100}$/.test(source))) {
+			if (source !== undefined && typeof source !== "string") {
 				return res.sendStatus(400);
 			}
 			if (
@@ -886,6 +887,7 @@ export function initServer(client: CustomClient) {
 			const player = queueAt(client, keyOf(requestedPlayer(res)));
 			const track = player?.isPlaying ? player.nowPlaying : null;
 			if (!track || track.url !== link) return res.sendStatus(409);
+			if (source !== undefined && !(await isSourceOf(track.url, source))) return res.sendStatus(400);
 			return res.json({
 				link: track.url,
 				delayMs: setLyricsDelayMs(track.url, delayMs, undefined, source),

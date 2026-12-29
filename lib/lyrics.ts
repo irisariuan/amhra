@@ -53,6 +53,8 @@ export interface Lyrics {
 	synced: LyricLine[] | null;
 	/** Who YouTube Music has the lyrics from, such as Musixmatch */
 	credit?: string | null;
+	/** The times could not be asked for, so this is worth asking again soon */
+	incomplete?: boolean;
 }
 
 export interface LyricsQuery {
@@ -449,7 +451,7 @@ interface CacheEntry {
 	at: number;
 }
 
-const FOUND_TTL = 12 * 60 * 60 * 1000;
+export const FOUND_TTL = 12 * 60 * 60 * 1000;
 // A miss may be filled in later (LRCLIB is crowd-sourced), so retry sooner
 const MISSING_TTL = 30 * 60 * 1000;
 const MAX_ENTRIES = 500;
@@ -466,10 +468,11 @@ const pending = new Map<string, Promise<unknown>>();
 export async function getLyrics<T = Lyrics>(
 	key: string,
 	lookup: () => Promise<T | null>,
-	foundTtl = FOUND_TTL,
+	foundTtl: number | ((found: T) => number) = FOUND_TTL,
 ): Promise<T | null> {
 	const hit = cache.get(key);
-	if (hit && Date.now() - hit.at < (hit.value ? foundTtl : MISSING_TTL)) {
+	const ttl = !hit?.value ? MISSING_TTL : typeof foundTtl === "number" ? foundTtl : foundTtl(hit.value as T);
+	if (hit && Date.now() - hit.at < ttl) {
 		// Re-insert so the map's order tracks recency for eviction
 		cache.delete(key);
 		cache.set(key, hit);
