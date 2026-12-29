@@ -59,6 +59,11 @@ export function serverStatuses(client: CustomClient): ServerStatus[] {
 let cacheSize: { bytes: number; at: number } | null = null;
 const CACHE_SIZE_TTL_MS = 60_000;
 
+/** The cache was changed by hand: the next status counts it again. */
+export function forgetCacheSize() {
+	cacheSize = null;
+}
+
 /** Listing the cache folder is slow on a big cache, so it is read once a minute at most. */
 async function cachedFolderSize(now: number): Promise<number | null> {
 	if (cacheSize && now - cacheSize.at < CACHE_SIZE_TTL_MS) return cacheSize.bytes;
