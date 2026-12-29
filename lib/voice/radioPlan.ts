@@ -15,7 +15,22 @@
  *     before, even long ago, ranks lower, so the radio keeps finding songs the
  *     room has not heard. Anything heard lately, too long or too short to be
  *     a song, or the same song uploaded again, is dropped.
+ *
+ * Where MusicBrainz knows a video, the artist is the real one rather than the
+ * channel, the same song under another title is still the same song, and
+ * genres the listeners like count. Where it does not, the title and channel
+ * have to do.
  */
+
+import { looksLikeCover, type NewRelease, type SongInfo, workKey } from "../songInfoPlan";
+import { normalize } from "../songTitle";
+
+/** What MusicBrainz knows of a video (lib/songInfo.ts), once it was looked up. */
+export interface SongFacts {
+	info: SongInfo;
+	/** The artist's genres. */
+	genres: string[];
+}
 
 /** One track heard in a guild, or by a member. */
 export interface ListenEvent {
@@ -30,6 +45,8 @@ export interface ListenEvent {
 	skipped?: boolean;
 	/** Picked by the radio rather than by a person. */
 	radio?: boolean;
+	/** Looked up as the radio reads the history; not saved with it. */
+	facts?: SongFacts;
 }
 
 /** A track to search from, and why. */
@@ -38,6 +55,9 @@ export interface Seed {
 	title: string;
 	channel: string;
 	score: number;
+	facts?: SongFacts;
+	/** A new song this seed is to find, and nothing else. */
+	release?: NewRelease;
 }
 
 /** A search result the radio may pick. */
@@ -49,15 +69,15 @@ export interface Candidate {
 	durationInSec: number;
 	/** Days since it was uploaded, when the search said. */
 	ageDays?: number;
+	facts?: SongFacts;
 }
 
 export interface RankedCandidate extends Candidate {
 	score: number;
 	/** Why, in words: "Because you played …" or "New from …". */
 	because: string;
-	/** The seed the reason names: its video id ("new:…" for a new-release search) and channel. */
+	/** The seed the reason names: its video id, or "new:" and an `artistKey` for a new-release search. */
 	seedId: string;
-	seedChannel: string;
 }
 
 /** Said instead of a reason that would name a song or artist from another server. */
@@ -67,14 +87,14 @@ export const PRIVATE_REASON = "Based on your listening";
  * The reason to show in a guild. A seed can come from a listener's plays in
  * another server, so a reason only names its song or artist when this guild
  * played it too (or it is playing now); otherwise it says PRIVATE_REASON.
- * `ids` are video ids and `channels` are channelKey()s known in this guild.
+ * `ids` are video ids and `artists` are artistKey()s known in this guild.
  */
 export function localReason(
-	track: Pick<RankedCandidate, "because" | "seedId" | "seedChannel">,
-	local: { ids: Set<string>; channels: Set<string> },
+	track: Pick<RankedCandidate, "because" | "seedId">,
+	local: { ids: Set<string>; artists: Set<string> },
 ): string {
 	const known = track.seedId.startsWith("new:")
-		? local.channels.has(channelKey(track.seedChannel))
+		? local.artists.has(track.seedId.slice("new:".length))
 		: local.ids.has(track.seedId);
 	return known ? track.because : PRIVATE_REASON;
 }
@@ -110,6 +130,7 @@ export function scoreTracks(events: ListenEvent[], now: number): Seed[] {
 			title: event.title,
 			channel: event.channel,
 			score: 0,
+			...(event.facts ? { facts: event.facts } : {}),
 		};
 		seed.score += listenWeight(event, now);
 		byId.set(event.id, seed);
@@ -117,18 +138,66 @@ export function scoreTracks(events: ListenEvent[], now: number): Seed[] {
 	return [...byId.values()].sort((a, b) => b.score - a.score);
 }
 
-/** How much the listeners like each artist: positive likes, negative skips. */
+/**
+ * Who a track is by: the artist MusicBrainz names, or else the channel. A
+ * cover's singer is not the artist it names, so there it is the channel too.
+ */
+export function artistKey(track: { channel: string; facts?: SongFacts }): string {
+	const info = track.facts?.info;
+	return info && !info.altered ? `mb:${info.artistId}` : channelKey(track.channel);
+}
+
+/**
+ * How much the listeners like each artist: positive likes, negative skips. By
+ * {@link artistKey}, and by channel under "channel:" for candidates whose
+ * artist is not known yet.
+ */
 export function channelAffinity(
 	events: ListenEvent[],
 	now: number,
 ): Map<string, number> {
 	const affinity = new Map<string, number>();
 	for (const event of events) {
-		const key = channelKey(event.channel);
-		if (!key) continue;
-		affinity.set(key, (affinity.get(key) ?? 0) + listenWeight(event, now));
+		const weight = listenWeight(event, now);
+		const channel = channelKey(event.channel);
+		for (const key of [artistKey(event), channel && `channel:${channel}`]) {
+			if (key) affinity.set(key, (affinity.get(key) ?? 0) + weight);
+		}
 	}
 	return affinity;
+}
+
+/** How much the listeners like whoever a candidate is by. */
+function likedArtist(affinity: Map<string, number>, video: Candidate): number {
+	const key = artistKey(video);
+	const channel = channelKey(video.channel);
+	if (!key.startsWith("mb:")) return affinity.get(`channel:${channel}`) ?? affinity.get(key) ?? 0;
+	// And listens on that channel whose artist is not known yet
+	return (affinity.get(key) ?? 0) + (affinity.get(channel) ?? 0);
+}
+
+/** How much of what the listeners like is each genre, 0 to 1; mostly skipped ones are below 0. */
+export function genreTaste(events: ListenEvent[], now: number): Map<string, number> {
+	const taste = new Map<string, number>();
+	let total = 0;
+	for (const event of events) {
+		if (!event.facts?.genres.length) continue;
+		const weight = listenWeight(event, now);
+		total += Math.abs(weight);
+		for (const genre of event.facts.genres) taste.set(genre, (taste.get(genre) ?? 0) + weight);
+	}
+	for (const [genre, weight] of taste) taste.set(genre, weight / total);
+	return taste;
+}
+
+/** A bonus for genres the listeners like: the average of the two they like most in it. */
+export function genreBonus(taste: Map<string, number> | undefined, genres: string[] | undefined): number {
+	if (!taste?.size || !genres?.length) return 0;
+	const best = genres
+		.map((genre) => taste.get(genre) ?? 0)
+		.sort((a, b) => b - a)
+		.slice(0, 2);
+	return 0.6 * (best.reduce((sum, share) => sum + share, 0) / best.length);
 }
 
 /**
@@ -139,19 +208,19 @@ export function pickSeeds(
 	events: ListenEvent[],
 	now: number,
 	count: number,
-	current?: { id: string; title: string; channel: string },
+	current?: { id: string; title: string; channel: string; facts?: SongFacts },
 ): Seed[] {
 	const seeds: Seed[] = [];
 	const channels = new Set<string>();
 	if (current) {
 		seeds.push({ ...current, score: Number.POSITIVE_INFINITY });
-		channels.add(channelKey(current.channel));
+		channels.add(artistKey(current));
 	}
 	for (const track of scoreTracks(events, now)) {
 		if (seeds.length >= count) break;
 		if (track.score <= 0) break;
 		if (seeds.some((seed) => seed.id === track.id)) continue;
-		const key = channelKey(track.channel);
+		const key = artistKey(track);
 		if (key && channels.has(key)) continue;
 		channels.add(key);
 		seeds.push(track);
@@ -185,10 +254,19 @@ export function rankCandidates(
 		affinity: Map<string, number>;
 		/** Every track in the history, however old: heard before ranks lower. */
 		heardIds?: Set<string>;
+		/** The songs heard lately, by `workKey`: so a cover or a retitled upload of one is caught. */
+		recentWorks?: Set<string>;
+		/** From {@link genreTaste}. */
+		genres?: Map<string, number>;
+		/** Do not rank covers lower: these listeners play them. */
+		coversWelcome?: boolean;
 	},
 ): RankedCandidate[] {
 	const ranked = new Map<string, RankedCandidate>();
-	const seedTitles = new Set(seeds.map((seed) => songKey(seed.title)));
+	// A new release is searched for by its own name, to be found
+	const played = seeds.filter((seed) => !seed.release);
+	const seedTitles = new Set(played.map((seed) => songKey(seed.title)));
+	const seedWorks = new Set(played.flatMap((seed) => (seed.facts ? [workKey(seed.facts.info)] : [])));
 	results.forEach((list, seedIndex) => {
 		const seed = seeds[seedIndex];
 		if (!seed) return;
@@ -203,6 +281,9 @@ export function rankCandidates(
 			// The seed itself again, or something heard lately, re-uploaded
 			if (seedTitles.has(key) || options.recentTitles.has(key)) return;
 			if (looksLikeCompilation(video.title)) return;
+			const work = video.facts && workKey(video.facts.info);
+			if (work && (seedWorks.has(work) || options.recentWorks?.has(work))) return;
+			if (seed.release && !isRelease(video, seed.release)) return;
 			// Higher in a search, higher here; the first seed counts most
 			const found = (1 / (1 + position * 0.3)) * (1 / (1 + seedIndex * 0.15));
 			const existing = ranked.get(video.id);
@@ -210,18 +291,24 @@ export function rankCandidates(
 				existing.score += found;
 				return;
 			}
-			const liked = options.affinity.get(channelKey(video.channel)) ?? 0;
+			const liked = likedArtist(options.affinity, video);
 			// Liked artists rise; ones mostly skipped sink
 			const artist = Math.max(-1, Math.min(1.5, liked * 0.5));
 			const heard = options.heardIds?.has(video.id) ? -0.6 : 0;
+			const cover = !options.coversWelcome && looksLikeCover(video.title) ? -0.8 : 0;
 			ranked.set(video.id, {
 				...video,
-				score: found + artist + heard + freshness(video.ageDays),
+				score:
+					found +
+					artist +
+					heard +
+					cover +
+					freshness(video.ageDays) +
+					genreBonus(options.genres, video.facts?.genres),
 				because: seed.id.startsWith("new:")
 					? `New from ${seed.channel}`
 					: `Because you played ${songTitle(seed.title)}`,
 				seedId: seed.id,
-				seedChannel: seed.channel,
 			});
 		});
 	});
@@ -232,7 +319,40 @@ export function rankCandidates(
 		const kept = byTitle.get(key);
 		if (!kept || kept.score < candidate.score) byTitle.set(key, candidate);
 	}
-	return [...byTitle.values()].sort((a, b) => b.score - a.score);
+	// And one per song where it is known under several titles
+	const works = new Set<string>();
+	return [...byTitle.values()]
+		.sort((a, b) => b.score - a.score)
+		.filter(({ facts }) => {
+			if (!facts) return true;
+			const work = workKey(facts.info);
+			if (works.has(work)) return false;
+			works.add(work);
+			return true;
+		});
+}
+
+/** Whether a search result is the new song it was searched for: its name in the title, and its artist's. */
+function isRelease(video: Candidate, release: NewRelease): boolean {
+	const title = normalize(video.title);
+	const artist = normalize(release.artist);
+	return (
+		title.includes(normalize(release.title)) &&
+		(title.includes(artist) || normalize(video.channel).includes(artist))
+	);
+}
+
+/** Whether covers are a good part of what these listeners play, a third or more. */
+export function likesCovers(events: ListenEvent[], now: number): boolean {
+	let all = 0;
+	let covers = 0;
+	for (const event of events) {
+		const weight = listenWeight(event, now);
+		if (event.skipped || event.radio) continue;
+		all += weight;
+		if (looksLikeCover(event.title)) covers += weight;
+	}
+	return all > 0 && covers / all >= 1 / 3;
 }
 
 /** A bonus for a recent upload: most for this week, none past half a year. */
@@ -241,30 +361,55 @@ export function freshness(ageDays: number | undefined): number {
 	return 0.8 * (1 - ageDays / NEW_SONG_DAYS);
 }
 
+/** The most liked artists, best first, by {@link artistKey}. */
+export function likedArtists(affinity: Map<string, number>, count = DISCOVERY_ARTISTS): string[] {
+	return [...affinity.entries()]
+		.filter(([key, score]) => score > 0.5 && !key.startsWith("channel:"))
+		.sort((a, b) => b[1] - a[1])
+		.slice(0, count)
+		.map(([key]) => key);
+}
+
+/** How many of one artist's new songs are searched for at a time. */
+const RELEASES_PER_ARTIST = 2;
+
 /**
- * Seeds that look for new releases: the most liked artists, each searched for
- * their latest songs this year. `taken` are artists already seeded, which are
- * skipped so the searches cover more ground.
+ * Seeds that look for the liked artists' new songs. `releases` gives what an
+ * artist brought out lately, newest first, or undefined when that is not
+ * known: then a search for "new song" has to do. Songs in `heard` (by
+ * `releaseKey`) are left out.
  */
 export function discoverySeeds(
 	affinity: Map<string, number>,
 	names: Map<string, string>,
-	year: number,
-	count = DISCOVERY_ARTISTS,
+	now: number,
+	releases: (key: string) => NewRelease[] | undefined = () => undefined,
+	heard: Set<string> = new Set(),
 ): Seed[] {
-	return [...affinity.entries()]
-		.filter(([, score]) => score > 0.5)
-		.sort((a, b) => b[1] - a[1])
-		.slice(0, count)
-		.map(([key, score]) => {
-			const artist = cleanChannel(names.get(key) ?? key);
-			return {
+	return likedArtists(affinity).flatMap((key): Seed[] => {
+		const artist = cleanChannel(names.get(key) ?? key);
+		const score = affinity.get(key) ?? 0;
+		const known = releases(key);
+		if (!known) {
+			const year = new Date(now).getFullYear();
+			return [{ id: `new:${key}`, title: `${artist} new song ${year}`, channel: artist, score }];
+		}
+		return known
+			.filter((release) => !heard.has(releaseKey(key, release.title)))
+			.slice(0, RELEASES_PER_ARTIST)
+			.map((release) => ({
 				id: `new:${key}`,
-				title: `${artist} new song ${year}`,
-				channel: artist,
+				title: release.title,
+				channel: release.artist,
 				score,
-			};
-		});
+				release,
+			}));
+	});
+}
+
+/** One artist's song, to tell whether a release was heard. The same as `workKey` for a known artist. */
+export function releaseKey(key: string, title: string) {
+	return `${normalize(title)}|${key.replace(/^mb:/, "")}`;
 }
 
 /** "3 weeks ago" as days; undefined for anything else. */
@@ -315,6 +460,7 @@ export function recentlyHeard(events: ListenEvent[], extraIds: string[] = []) {
 	return {
 		recentIds: new Set([...recent.map((event) => event.id), ...extraIds]),
 		recentTitles: new Set(recent.map((event) => songKey(event.title))),
+		recentWorks: new Set(recent.flatMap((event) => (event.facts ? [workKey(event.facts.info)] : []))),
 	};
 }
 

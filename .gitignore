@@ -48,6 +48,8 @@ data/botPresence.json
 data/botPresence.json.tmp
 data/lyricsDelay.json
 data/lyricsDelay.json.tmp
+data/songInfo.json
+data/songInfo.json.tmp
 data/recordings/*
 data/lastUsed.record
 data/sessionReset.done

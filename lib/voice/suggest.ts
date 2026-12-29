@@ -4,20 +4,26 @@ import type { CustomAudioPlayer } from "../custom";
 import { reviewAhead } from "../aiReview";
 import { tooLongHere } from "../moderation";
 import { songBanFor, songFacts } from "../songBan";
+import { knownGenres, knownSong, learnMore, learnSong, newReleases } from "../songInfo";
+import { workKey } from "../songInfoPlan";
 import { guildHistory, historyFor, listenersOf } from "./listenHistory";
 import {
 	agoToDays,
+	artistKey,
 	channelAffinity,
-	channelKey,
 	chooseSeveral,
 	discoverySeeds,
+	genreTaste,
+	likesCovers,
 	localReason,
 	pickSeeds,
 	rankCandidates,
 	recentlyHeard,
+	scoreTracks,
 	seedQuery,
 	type Candidate,
 	type RankedCandidate,
+	type SongFacts,
 } from "./radioPlan";
 
 const log = logger("player");
@@ -37,8 +43,32 @@ export interface Suggestion {
 /** Tracks searched from history, plus the newest songs of liked artists. */
 const HISTORY_SEEDS = 4;
 
+/** Songs looked up for each round of picks: the best liked and best ranked ones not known yet. */
+const LEARN_LIKED = 5;
+const LEARN_RANKED = 10;
+
+/** What is known of a video by now. Never waits: what is not known is looked up for the next time. */
+function factsOf(id: string): { facts?: SongFacts } {
+	const info = knownSong(id);
+	return info ? { facts: { info, genres: knownGenres(info.artistId) } } : {};
+}
+
+/** Look up, in the background, the first `count` of these that are not known yet. */
+function learn(
+	songs: { id: string; title: string; channel: string; durationInSec?: number }[],
+	count: number,
+) {
+	const unknown = songs.filter(({ id }) => knownSong(id) === undefined).slice(0, count);
+	for (const song of unknown) void learnSong(song);
+	for (const { id } of songs.slice(0, count)) {
+		const info = knownSong(id);
+		if (info) learnMore(info);
+	}
+}
+
 function toCandidate(video: YouTubeVideo): Candidate {
 	return {
+		...factsOf(video.id),
 		id: video.id,
 		url: video.url,
 		title: video.title,
@@ -63,18 +93,31 @@ export async function recommend(
 	} = {},
 ): Promise<RankedCandidate[]> {
 	const now = options.now ?? Date.now();
-	const events = historyFor(guildId, listeners);
+	const events = historyFor(guildId, listeners).map((event) => ({ ...event, ...factsOf(event.id) }));
 	const currentId = options.current && getYouTubeVideoId(options.current.url);
 	const current =
 		options.current && currentId
-			? { id: currentId, title: options.current.title, channel: options.current.channel }
+			? {
+					id: currentId,
+					title: options.current.title,
+					channel: options.current.channel,
+					...factsOf(currentId),
+				}
 			: undefined;
 	const affinity = channelAffinity(events, now);
-	const names = new Map(events.map((e) => [channelKey(e.channel), e.channel]));
+	const names = new Map(events.map((e) => [artistKey(e), e.facts?.info.artist ?? e.channel]));
+	const works = new Set(events.flatMap((e) => (e.facts ? [workKey(e.facts.info)] : [])));
 	const seeds = [
 		...pickSeeds(events, now, HISTORY_SEEDS, current),
-		...discoverySeeds(affinity, names, new Date(now).getFullYear()),
+		...discoverySeeds(
+			affinity,
+			names,
+			now,
+			(key) => (key.startsWith("mb:") ? newReleases(key.slice("mb:".length), now) : undefined),
+			works,
+		),
 	];
+	learn(scoreTracks(events, now).filter((track) => track.score > 0), LEARN_LIKED);
 	if (!seeds.length) return [];
 	const results = await Promise.all(
 		seeds.map((seed) =>
@@ -86,11 +129,15 @@ export async function recommend(
 	const excludeIds = (options.exclude ?? [])
 		.map((item) => getYouTubeVideoId(item) ?? item)
 		.concat(currentId ? [currentId] : []);
-	return rankCandidates(seeds, results, {
+	const ranked = rankCandidates(seeds, results, {
 		...recentlyHeard(events, excludeIds),
 		affinity,
 		heardIds: new Set(events.map((e) => e.id)),
+		genres: genreTaste(events, now),
+		coversWelcome: likesCovers(events, now),
 	});
+	learn(ranked, LEARN_RANKED);
+	return ranked;
 }
 
 /** What the player is on now, as the radio wants it. */
@@ -123,11 +170,10 @@ function playedHere(guildId: string, current: ReturnType<typeof currentOf>) {
 	const currentId = current && getYouTubeVideoId(current.url);
 	return {
 		ids: new Set(played.map((e) => e.id).concat(currentId ? [currentId] : [])),
-		channels: new Set(
-			played
-				.map((e) => channelKey(e.channel))
-				.concat(current?.channel ? [channelKey(current.channel)] : []),
-		),
+		artists: new Set([
+			...played.map((e) => artistKey({ ...e, ...factsOf(e.id) })),
+			...(current && currentId ? [artistKey({ ...current, ...factsOf(currentId) })] : []),
+		]),
 	};
 }
 
