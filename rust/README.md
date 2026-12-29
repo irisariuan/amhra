@@ -349,6 +349,16 @@ it. `stop` silences one queue's track, or every queue's when `queueId` is left
 out. `removeQueue` fades a queue out over one frame and then drops it, with
 what it was playing and had armed.
 
+`Loudness` levels songs, when `setNormalize` turns it on (the `normalizeVolume`
+server setting, `NORMALIZE_VOLUME` for every server; off by default). It
+measures each track the way YouTube does (BS.1770 integrated loudness) and gives
+it one gain for the whole song, towards -14 LUFS: at most +12dB, never so much
+that the loudest sample clips, and none under 0.5dB. The measuring is done on the
+guild's audio thread in the time left after a frame is sent, a second of audio a
+tick, spread over the track, and on the next track before it starts. A track
+still downloading is only turned up once 30 seconds or a quarter of it is there.
+Songs it changes are re-encoded, as at any volume but 100.
+
 Verified live end to end:
 
 ```bash

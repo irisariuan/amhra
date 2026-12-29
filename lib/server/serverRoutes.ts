@@ -53,6 +53,7 @@ import { readSetting } from "../setting";
 import { alwaysOnLimit } from "../voice/alwaysOnSetting";
 import { applyGuildListening } from "../voice/voiceCommands";
 import { guildListens } from "../voice/voiceSetting";
+import { nativeVoiceActive, syncNormalize } from "../voice/native";
 import { auth, getRequestAccount } from "./auth";
 import { byPlace, categoryOf } from "./channelPlace";
 
@@ -208,6 +209,9 @@ function settingNote(
 		}
 		return null;
 	}
+	if (key === "normalizeVolume" && value === true && !nativeVoiceActive()) {
+		return { code: "needsRust", text: "Not working: it needs the bot's Rust voice engine (USE_RUST_VOICE), which is off." };
+	}
 	if (key !== "mentionByName") return null;
 	if (settingJson().MENTION_COMMANDS === false) {
 		return { code: "mentionsOff", text: "Not working: mention commands are off for the whole bot (MENTION_COMMANDS)." };
@@ -229,6 +233,7 @@ function applyLive(client: CustomClient, id: string, before: Map<string, boolean
 		// An untouched player follows the new fades; an adjusted one keeps its own
 		client.player.get(guildId)?.syncFadesWithSetting();
 	}
+	syncNormalize(id === "global" ? undefined : id);
 }
 
 /** Who the signed-in account is to a server, or to "global"; null when signed out. */

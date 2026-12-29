@@ -379,6 +379,11 @@ export function fadeSettings(guildId: string) {
 	});
 }
 
+/** Whether a guild's songs are all played at about the same loudness. */
+export function normalizesVolume(guildId: string) {
+	return serverValue(guildId, "normalizeVolume") === true;
+}
+
 let shared: SidecarPool | null = null;
 
 /**
@@ -634,6 +639,7 @@ export function joinVoiceViaSidecar(
 			// event: the sidecar queues commands per guild, so this is applied
 			// before the first frame either way.
 			client.send({ type: "setFades", guildId: guild.id, queueId: null, ...fadeSettings(guild.id) });
+			client.send({ type: "setNormalize", guildId: guild.id, normalize: normalizesVolume(guild.id) });
 			hooks.onReconnect?.();
 		}
 

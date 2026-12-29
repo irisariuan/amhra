@@ -422,6 +422,7 @@ export const GlobalSettingSchema = z
 		USE_YOUTUBE_DL: z.boolean().optional(),
 		SEEK: z.boolean().optional(),
 		VOLUME_MODIFIER: z.number().optional(),
+		NORMALIZE_VOLUME: z.boolean().optional(),
 		AUTO_LEAVE: z.number().optional(),
 		AUTO_LEAVE_ALONE: z.number().optional(),
 		AUTO_UPGRADE: z.boolean().optional(),

@@ -111,6 +111,11 @@ export interface Setting {
 	 */
 	DIRECT_STREAM_OVER_MB?: number;
 	/**
+	 * Bring every song to about the same loudness. Off unless set. Only the
+	 * Rust voice path can; the legacy path ignores it.
+	 */
+	NORMALIZE_VOLUME?: boolean;
+	/**
 	 * Overlap between one track and the next, in milliseconds. Zero is a hard
 	 * cut. Only the Rust voice path can blend; the legacy path ignores it.
 	 */

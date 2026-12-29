@@ -68,6 +68,9 @@ pub enum WorkerCommand {
 	RemoveQueue(String),
 	/// One queue's seams, or every queue's and the default for new ones.
 	SetFades { queue: Option<String>, fades: FadeSettings },
+	/// Whether every queue, and any made later, brings its tracks to one
+	/// loudness.
+	SetNormalize(bool),
 	/// Someone said the bot's name: chime, if `chime`, and lower the music to
 	/// `duck` until a matching `Heard`.
 	Woke { chime: bool, duck: f32 },
@@ -167,6 +170,8 @@ struct Queues {
 	list: Vec<Queue>,
 	/// The seams a new queue starts with.
 	fades: FadeSettings,
+	/// Whether tracks are brought to one loudness.
+	normalize: bool,
 }
 
 impl Queues {
@@ -187,9 +192,11 @@ impl Queues {
 		if self.list.iter().filter(|queue| !queue.leaving).count() >= MAX_QUEUES {
 			return Err(format!("already playing {MAX_QUEUES} queues"));
 		}
+		let mut player = Player::with_fades(self.fades);
+		player.set_normalize(self.normalize);
 		self.list.push(Queue {
 			id: id.to_owned(),
-			player: Player::with_fades(self.fades),
+			player,
 			paused: false,
 			leaving: false,
 		});
@@ -326,7 +333,7 @@ fn run(
 					continue;
 				}
 				match player.tick() {
-					Tick::Frame { bytes, samples } => frames.push((id.as_str(), Frame { bytes, samples })),
+					Tick::Frame { bytes, samples, level } => frames.push((id.as_str(), Frame { bytes, samples, level })),
 					Tick::Starving => {
 						stalled = true;
 						mixer.stall(id);
@@ -427,6 +434,15 @@ fn run(
 			mixer.remove(&queue.id);
 		}
 		queues.list.retain(|queue| !queue.leaving);
+
+		// The frame is out, so what is left of the tick can go to measuring how
+		// loud the tracks are: one chunk a tick for the whole guild, whichever
+		// queue has one, so the next frame is not held up.
+		for queue in &mut queues.list {
+			if queue.player.measure() {
+				break;
+			}
+		}
 	}
 }
 
@@ -696,6 +712,12 @@ fn apply(
 			Ok(queue) => queue.player.set_fades(fades),
 			Err(message) => report(events, guild_id, message),
 		},
+		WorkerCommand::SetNormalize(normalize) => {
+			queues.normalize = normalize;
+			for queue in &mut queues.list {
+				queue.player.set_normalize(normalize);
+			}
+		}
 		WorkerCommand::Shutdown => {}
 	}
 }
@@ -886,6 +908,26 @@ mod tests {
 		// Any other queue still takes its level.
 		send(WorkerCommand::SetQueueVolume { queue: "3".to_owned(), gain: 0.8 }, &mut queues, &mut mixer);
 		assert_eq!(mixer.gain("3"), 0.8);
+	}
+
+	#[test]
+	fn levelling_reaches_every_queue_and_those_made_later() {
+		let (mut queues, mut mixer) = (Queues::default(), Mixer::new());
+		queues.get_or_make("1").unwrap();
+		let mut output = Output::default();
+		let (events, _received) = std::sync::mpsc::channel();
+		apply(
+			WorkerCommand::SetNormalize(true),
+			&mut queues,
+			&mut mixer,
+			&mut output,
+			&mut None,
+			&mut false,
+			"1",
+			&events,
+		);
+		assert!(queues.get("1").unwrap().player.normalizes());
+		assert!(queues.get_or_make("2").unwrap().player.normalizes());
 	}
 
 	#[test]

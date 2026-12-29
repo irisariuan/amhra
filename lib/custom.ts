@@ -26,6 +26,7 @@ import {
 	nativeSetVolume,
 	nativeSkip,
 	nativeStop,
+	nativePushNormalize,
 	nativeSetFades,
 	nativeSetSpeed,
 	nativeVoiceActive,
@@ -1131,6 +1132,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		// restart, or a player created after the connection came up all end up
 		// with this guild's fades rather than the sidecar's defaults.
 		this.pushFades();
+		nativePushNormalize(this.voiceKey);
 		nativeSetSpeed(this.voiceKey, this.sidecarQueue, this.speed);
 		const promoted = playback.takePromotion();
 		if (shouldSendPlay(promoted, trackId, startMs, Date.now())) {

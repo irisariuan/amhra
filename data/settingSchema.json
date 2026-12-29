@@ -88,6 +88,11 @@
    "type": "string",
    "description": "Path to the amhra-sidecar binary; defaults to rust/target/release/amhra-sidecar"
   },
+  "NORMALIZE_VOLUME": {
+   "type": "boolean",
+   "default": false,
+   "description": "Play every song at about the same loudness: loud ones are turned down, quiet ones up (Rust voice path only)"
+  },
   "CROSSFADE_IN_MS": {
    "type": "integer",
    "default": 0,

@@ -97,7 +97,7 @@ What a server can set for itself comes in five chunks (`lib/serverSettingPlan.ts
 | --- | --- |
 | `voice` | voice commands, auto-join, leave when idle, leave when alone |
 | `chat` | @mention commands, language |
-| `playback` | volume modifier, crossfade, skip fade, schedule premieres |
+| `playback` | volume modifier, normalize volume, crossfade, skip fade, schedule premieres |
 | `starting` | loop, auto-skip non-music, radio: what a session starts with |
 | `moderation` | queue limit, longest song, DJ only, vote-skip share, wait between songs, music channels, volume cap, log channel, age-restricted filter (see [MODERATION.md](MODERATION.md)) |
 

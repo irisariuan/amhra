@@ -227,6 +227,12 @@ impl CacheReader {
 		self.bytes_of(*self.frames.get(self.cursor.checked_sub(back)?)?)
 	}
 
+	/// The packet at `index` from the start of the track, wherever playback is.
+	/// For looking a track over, as measuring its loudness does.
+	pub fn frame_at(&self, index: usize) -> Option<&[u8]> {
+		self.bytes_of(*self.frames.get(index)?)
+	}
+
 	fn bytes_of(&self, frame: Frame) -> Option<&[u8]> {
 		let source: &[u8] = match &self.backing {
 			Backing::File { map, .. } => map,
