@@ -43,7 +43,6 @@
     "bench": "bun bench/run.ts"
   },
   "trustedDependencies": [
-    "@discordjs/opus",
     "@prisma/client",
     "@prisma/engines",
     "es5-ext",
