@@ -104,9 +104,22 @@ On ariuan's machine Chrome, hidden and in a window alike, got `ZtypD4FM61Y` up t
 up to 120 s, the next up to 180 s, and the last the rest. So each page gives about
 60 s from where its player starts.
 
-The light version had opened the page again too, and got nothing: its requests
-said that the pieces before that point were held, which a player moved there on
-a new page does not say. It now asks as that player does, and once a page stops,
-gets the rest in parts of 40 s, up to 4 pages at the same time. Tried from the
-cloud by cutting every page off at 60 s: the same file, byte for byte. Whether
-YouTube minds 4 pages at once is not known.
+What Chrome sent and got on that machine, for the same song:
+
+| Page | Sound it gave |
+| --- | --- |
+| opened from the start | 0 to 60 s |
+| opened with `&t=55s` | 50 to 120 s |
+| opened with `&t=55s`, field 19.2 (a proof of 98 bytes) taken out | 50 to 120 s |
+| opened from the start, player moved to 100 s | nothing at 100 s |
+
+So the minute counts from where the **page** is opened, not from where the player
+goes, and the proof makes no difference. `standing` was 2 on all of them, also
+where sound came, so 2 is no refusal. Past its minute a page gets answers with
+nothing in them.
+
+The light version opened its extra pages without `&t=` and then asked for 60 s
+and later, like the last row, and got nothing. Once a page stops it now gets the
+rest in parts of 50 s, each from a page opened with `&t=` at its start, up to 4
+at the same time. After 8 parts there is one each 15 s, so that a long song does
+not open dozens of pages in a few minutes.

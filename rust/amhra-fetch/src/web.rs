@@ -39,9 +39,14 @@ const ATTEMPTS: u32 = 3;
 
 /// How much of a song one page is asked for, once a page did not give it all.
 /// Less than the 60 s it was seen to give, as pieces of 10 s stick out.
-const PART_MS: u64 = 40_000;
+const PART_MS: u64 = 50_000;
 /// Pages opened at the same time for that.
 const AT_ONCE: usize = 4;
+/// Parts asked for as fast as they come: about 7 minutes of a song.
+const AT_FULL_SPEED: usize = 8;
+/// Time between the parts after those. Three times as fast as the song plays,
+/// so that a song of an hour does not open 70 pages in a few minutes.
+const BETWEEN_PARTS: Duration = Duration::from_secs(15);
 
 /// Say nothing about the steps, for `--quiet`.
 pub(crate) static QUIET: AtomicBool = AtomicBool::new(false);
@@ -155,14 +160,17 @@ fn same_request(request: &reqwest::Request) -> Option<http::Request<bytes::Bytes
 
 /// Open the video's page and get its audio address ready.
 ///
-/// `scripts` is where the player's script is kept between songs.
+/// The page is opened at `start_ms`, to the second. That decides which 60 s of
+/// the song its audio address gives on some machines, not where the player goes
+/// later. `scripts` is where the player's script is kept between songs.
 pub(crate) async fn open(
 	browser: Browser<'_>,
 	video_id: &str,
+	start_ms: u64,
 	scripts: Option<&Path>,
 ) -> Result<Song, WebError> {
 	say("opening the video's page");
-	let page = browser.text(&format!("https://www.youtube.com/watch?v={video_id}")).await?;
+	let page = browser.text(&page_url(video_id, start_ms)).await?;
 	let mut song = song_in(&page)?;
 	let (version, path) =
 		page_script::player_in(&page).ok_or(WebError::Page("the page names no player script"))?;
@@ -205,6 +213,14 @@ pub(crate) async fn open(
 		.append_pair("cpn", &playback_id())
 		.append_pair("cver", &song.client_version);
 	Ok(song)
+}
+
+fn page_url(video_id: &str, start_ms: u64) -> String {
+	let start = match start_ms / 1000 {
+		0 => String::new(),
+		seconds => format!("&t={seconds}s"),
+	};
+	format!("https://www.youtube.com/watch?v={video_id}{start}")
 }
 
 fn query(url: &reqwest::Url, wanted: &str) -> Option<String> {
@@ -373,7 +389,7 @@ impl Playback {
 		Self { piece: Some(0), ..Self::default() }
 	}
 
-	/// A player that was moved to `start_ms` right away, and holds nothing.
+	/// A player on a page opened at `start_ms`, which holds nothing yet.
 	fn starting_at(start_ms: u64) -> Self {
 		Self { end_ms: start_ms, started: true, ..Self::default() }
 	}
@@ -541,21 +557,27 @@ impl<'a> Stream<'a> {
 			}
 			if answer.reopen {
 				return Err(WebError::Refused(format!(
-					"the audio host stopped after {} of {} bytes and asked for a new page (standing: {:?})",
+					"the audio host stopped after {} bytes on this page (the song has {}) and asked for a new page (standing: {:?})",
 					self.done, song.bytes, answer.standing
 				)));
 			}
 			if answer.wait.is_zero() {
-				empty += 1;
+				// Being sent to another host is no sign that the audio stopped.
+				empty += u32::from(!moved);
 			} else {
 				say(&format!("YouTube asks to wait {:.1} s", answer.wait.as_secs_f32()));
 			}
 			let wait = if moved { answer.wait } else { answer.wait.max(Duration::from_secs(1)) };
 			// After some audio another page may have the rest at once.
-			let enough = if self.done > 0 { 2 } else { EMPTY_ANSWERS };
-			if empty == enough || started.elapsed() + wait > PATIENCE {
+			// An answer with nothing in it at all is how a page's 60 s end.
+			let enough = match self.done {
+				0 => EMPTY_ANSWERS,
+				_ if body.is_empty() => 1,
+				_ => 2,
+			};
+			if empty >= enough || started.elapsed() + wait > PATIENCE {
 				return Err(WebError::Refused(format!(
-					"no audio in {} s, after {} of {} bytes (last wait asked for: {:.1} s, standing: {:?}, unknown parts: {:?})",
+					"no audio in {} s, after {} bytes on this page, the song has {} (last wait asked for: {:.1} s, standing: {:?}, unknown parts: {:?})",
 					started.elapsed().as_secs(),
 					self.done,
 					song.bytes,
@@ -569,8 +591,8 @@ impl<'a> Stream<'a> {
 	}
 }
 
-/// The part of the song from `start_ms` to `end_ms`, from a page of its own.
-/// It can begin a piece early, and stop short.
+/// The part of the song from `start_ms` to `end_ms`, from a page of its own,
+/// or more when one stops short. It can begin a piece early.
 async fn part(
 	extractor: &Extractor,
 	video_id: &str,
@@ -578,21 +600,54 @@ async fn part(
 	start_ms: u64,
 	end_ms: u64,
 ) -> Result<Vec<Piece>, WebError> {
-	let again = extractor.open_page(video_id).await?;
+	let mut pieces: Vec<Piece> = Vec::new();
+	let mut failed = false;
+	loop {
+		let from = pieces.last().map_or(start_ms, |last| last.end_ms);
+		let held = pieces.len();
+		let Err(error) = page_from(extractor, video_id, song, from, end_ms, &mut pieces).await
+		else {
+			return Ok(pieces);
+		};
+		// One page that brings nothing can be bad luck, two in a row are not.
+		if pieces.len() == held && failed {
+			say(&format!("nothing after {} s: {error}", from / 1000));
+			// What came is kept: the song can end before the page says it does.
+			return if pieces.is_empty() { Err(error) } else { Ok(pieces) };
+		}
+		failed = pieces.len() == held;
+		say(&format!(
+			"the page opened at {} s stopped at {} s, trying another: {error}",
+			from / 1000,
+			pieces.last().map_or(from, |last| last.end_ms) / 1000
+		));
+	}
+}
+
+/// Add what one page gives from `start_ms` on, until `end_ms` is reached.
+async fn page_from(
+	extractor: &Extractor,
+	video_id: &str,
+	song: &Song,
+	start_ms: u64,
+	end_ms: u64,
+	pieces: &mut Vec<Piece>,
+) -> Result<(), WebError> {
+	// To the second, as the page's own player starts.
+	let start_ms = start_ms / 1000 * 1000;
+	let again = extractor.open_page(video_id, start_ms).await?;
 	if again.format != song.format || again.bytes != song.bytes {
 		return Err(WebError::Page("the page opened again has another file"));
 	}
 	let playback = Playback::starting_at(start_ms);
 	let mut stream = Stream::new(extractor.browser(""), again, playback);
-	let mut pieces = Vec::new();
-	while pieces.is_empty() || stream.playback.end_ms < end_ms {
-		match stream.next().await {
-			Ok(more) => pieces.extend(more),
-			Err(_) if !pieces.is_empty() => break,
-			Err(error) => return Err(error),
+	loop {
+		let last = pieces.last().map_or(0, |last| last.number);
+		pieces.extend(stream.next().await?.into_iter().filter(|piece| piece.number > last));
+		if stream.playback.end_ms >= end_ms {
+			return Ok(());
 		}
 	}
-	Ok(pieces)
 }
 
 type Parts<'a> = BoxStream<'a, Result<Vec<Piece>, WebError>>;
@@ -613,8 +668,6 @@ pub(crate) struct Download<'a> {
 	piece: Option<u64>,
 	end_ms: u64,
 	done: u64,
-	/// What had come when parts were last asked for.
-	tried_at: u64,
 }
 
 impl<'a> Download<'a> {
@@ -629,7 +682,6 @@ impl<'a> Download<'a> {
 			piece: None,
 			end_ms: 0,
 			done: 0,
-			tried_at: 0,
 		}
 	}
 
@@ -657,11 +709,11 @@ impl<'a> Download<'a> {
 				}
 				Err(error) => error,
 			};
-			// Only while it helps: each time has to bring more than the last.
-			if self.done == self.tried_at {
+			// Parts see to their own new pages.
+			if self.parts.is_some() || self.done == 0 {
 				return Err(error);
 			}
-			self.tried_at = self.done;
+			say(&format!("the first page stopped: {error}"));
 			self.ask_for_parts();
 		}
 		Ok(None)
@@ -692,6 +744,7 @@ impl<'a> Download<'a> {
 		let (extractor, video_id) = (self.extractor, self.video_id);
 		let song = Arc::new(self.song.clone());
 		let parts = parts_from(self.end_ms, u64::from(song.duration_ms));
+		let asked = tokio::time::Instant::now();
 		say(&format!(
 			"the audio stopped at {} s of {}; getting the rest from {} more page(s), up to {AT_ONCE} at once",
 			self.end_ms / 1000,
@@ -699,15 +752,23 @@ impl<'a> Download<'a> {
 			parts.len()
 		));
 		self.parts = Some(
-			futures_util::stream::iter(parts)
-				.map(move |(start, end)| {
+			futures_util::stream::iter(parts.into_iter().enumerate())
+				.map(move |(at, (start, end))| {
 					let song = Arc::clone(&song);
-					async move { part(extractor, video_id, &song, start, end).await }
+					async move {
+						tokio::time::sleep_until(asked + time_of(at)).await;
+						part(extractor, video_id, &song, start, end).await
+					}
 				})
 				.buffered(AT_ONCE)
 				.boxed(),
 		);
 	}
+}
+
+/// How long after the first one a part may be asked for.
+fn time_of(part: usize) -> Duration {
+	BETWEEN_PARTS * part.saturating_sub(AT_FULL_SPEED - 1) as u32
 }
 
 /// Where each part of the rest of a song starts and ends.
@@ -898,9 +959,21 @@ mod tests {
 
 	#[test]
 	fn the_rest_of_a_song_is_cut_into_parts() {
-		let minute = [(60_000, 100_000), (100_000, 140_000), (140_000, 180_000), (180_000, 212_981)];
+		let minute = [(60_000, 110_000), (110_000, 160_000), (160_000, 210_000), (210_000, 212_981)];
 		assert_eq!(parts_from(60_000, 213_481), minute);
 		assert_eq!(parts_from(100_001, 100_000), [(100_001, 99_500)]);
+	}
+
+	#[test]
+	fn a_page_is_opened_where_its_part_starts() {
+		assert_eq!(page_url("abc", 0), "https://www.youtube.com/watch?v=abc");
+		assert_eq!(page_url("abc", 60_001), "https://www.youtube.com/watch?v=abc&t=60s");
+	}
+
+	#[test]
+	fn a_long_song_opens_its_later_pages_slowly() {
+		let times: Vec<u64> = [0, 7, 8, 9, 70].map(|part| time_of(part).as_secs()).to_vec();
+		assert_eq!(times, [0, 0, 15, 30, 945]);
 	}
 
 	#[test]

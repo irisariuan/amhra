@@ -334,7 +334,7 @@ async fn web_fetch(
 	on_progress: &mut impl FnMut(u64, u64),
 ) -> Result<FetchResult, NativeFailure> {
 	let failed = |error: &dyn std::fmt::Display| NativeFailure::Failed(error.to_string());
-	let song = extractor.open_page(video_id).await.map_err(|error| failed(&error))?;
+	let song = extractor.open_page(video_id, 0).await.map_err(|error| failed(&error))?;
 	if let Some(limit) = max_bytes
 		&& song.bytes > limit
 	{
@@ -553,7 +553,7 @@ async fn web_stream(
 	committed: &mut Option<(u32, u64)>,
 ) -> Result<Streamed, StreamError> {
 	let song = extractor
-		.open_page(video_id)
+		.open_page(video_id, 0)
 		.await
 		.map_err(|error| StreamError::Failed(error.to_string()))?;
 	writer.expect(song.bytes);
