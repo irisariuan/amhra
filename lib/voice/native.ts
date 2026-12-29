@@ -657,6 +657,7 @@ export function bindNativeVoice(client: CustomClient) {
 
 	bus.on("starved", (payload: { guildId: string; queueId: string; trackId: string }) => {
 		log.warn(`Playback stalled: ${payload.trackId} is still downloading`, { guild: payload.guildId });
+		onStarved(playerFor(payload.guildId, payload.queueId), payload.trackId);
 	});
 
 	bus.on("disconnected", (payload: { guildId: string; reason: string }) => {
@@ -694,20 +695,28 @@ export function bindNativeVoice(client: CustomClient) {
 /** A queue reported where it is: re-anchor its clock and arm what follows. */
 function onPosition(player: CustomAudioPlayer | null, positionMs: number) {
 	if (!player) return;
-	player.nativePlayback?.anchorAt(positionMs, Date.now());
+	player.reportPosition(positionMs);
 	armNext(player);
+}
+
+/** A queue ran out of audio before its song's end. */
+function onStarved(player: CustomAudioPlayer | null, trackId: string) {
+	if (player?.nowPlaying?.videoId === trackId) player.starved();
 }
 
 /** A queue's track ended. The same for the main bot and every helper. */
 function onFinished(player: CustomAudioPlayer | null, trackId: string) {
 	const playback = player?.nativePlayback;
 	if (!player || !playback) return;
+	// The queue is moving on already
+	if (player.loading) return;
 	// A report for a track that is no longer the current one is stale — a
 	// direct `play` replaces the active slot without finishing it — and
 	// advancing on it would skip whatever just started.
 	if (player.nowPlaying?.videoId && player.nowPlaying.videoId !== trackId) {
 		return;
 	}
+	if (player.cutOff()) return player.playAgainFromHere();
 	// An armed track is playing already: the sidecar promoted it on the
 	// same tick the last one ended (or, with a crossfade, as the blend into it
 	// began), which is what makes the seam seamless.
@@ -756,6 +765,7 @@ export function bindHelperVoice(
 				break;
 			case "starved":
 				log.warn(`Playback stalled on helper ${botId}: ${event.trackId} is still downloading`, { guild: event.guildId });
+				onStarved(playerFor(key, event.queueId), event.trackId);
 				break;
 			default:
 				break;
@@ -771,7 +781,7 @@ export function bindHelperVoice(
 		// Asked first: dropping the player clears it
 		const had = helperPlayers.get(key);
 		const hadMusic = [...(had ? [had] : []), ...extraQueues(key)].some(
-			(queue) => queue.isPlaying || queue.isPaused || queue.wait !== null || queue.queue.length > 0,
+			(queue) => queue.busy || queue.isPaused || queue.wait !== null || queue.queue.length > 0,
 		);
 		const player = dropHelperPlayer(key);
 		if (player) log.info(`Helper ${botId} left voice: ${reason}`, { guild: guildId });

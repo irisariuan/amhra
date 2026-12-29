@@ -926,5 +926,17 @@
 	"MODLOG_VOLUME_CAPPED": "볼륨을 상한으로 제한",
 	"MODLOG_BY_ACCOUNT": "실행: 대시보드 계정 {id}",
 	"MODLOG_SCOPE_SERVER": "이 서버의 재생 금지",
-	"MODLOG_SCOPE_GLOBAL": "모든 서버의 재생 금지"
+	"MODLOG_SCOPE_GLOBAL": "모든 서버의 재생 금지",
+	"LOADING_SONG": "**[{title}]({url})** 불러오는 중",
+	"LOADING_ASKING": "YouTube에 노래를 요청하고 있습니다",
+	"LOADING_HELD": "YouTube의 요청으로 몇 초 기다리고 있습니다",
+	"LOADING_OTHERWAY": "YouTube가 거부하여 다른 방법을 시도하고 있습니다",
+	"LOADING_BROWSER": "브라우저로 시도하고 있습니다. 1분 정도 걸릴 수 있습니다",
+	"LOADING_DOWNLOADING": "다운로드 중",
+	"LOADING_DROPPED": "**[{title}]({url})** 은(는) 불러오기 전에 건너뛰거나 정지되었습니다",
+	"STALLED_SONG": "**[{title}]({url})** 의 다운로드를 기다리고 있습니다. 도착하면 자동으로 이어집니다",
+	"STALLED_SHORT": "다운로드를 기다리는 중",
+	"STALL_GAVE_UP": "**[{title}]({url})** 의 나머지를 다운로드하지 못해 건너뛰었습니다",
+	"LOAD_FAILED": "**[{title}]({url})** 을(를) 불러오지 못했습니다",
+	"LOAD_FAILED_STOPPED": "**[{title}]({url})** 을(를) 불러오지 못해 재생을 멈췄습니다. 남은 대기열은 그대로 있으며, 다음에 곡을 추가하면 이어서 재생됩니다"
 }

@@ -157,6 +157,9 @@ pub async fn fetch(
 		}
 		_ => None,
 	};
+	if !web::QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+		eprintln!("yt-dlp: trying it instead");
+	}
 	match ytdlp::download(&url, &paths, limit.as_ref()).await {
 		Ok(summary) => Ok(FetchResult {
 			video_id,

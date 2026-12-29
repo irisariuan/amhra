@@ -5,7 +5,7 @@ import {
 	type CreateAudioPlayerOptions,
 } from "@discordjs/voice";
 import { Channel, Client, Message, type ClientOptions } from "discord.js";
-import { getYouTubeVideoId, type YouTubeChannel, type YouTubeVideo } from "./youtube";
+import { cachedVideoDetails, getYouTubeVideoId, type YouTubeChannel, type YouTubeVideo } from "./youtube";
 import { SearchCache } from "./cache";
 import { logger } from "./log/logger";
 import { readSetting } from "./setting";
@@ -35,6 +35,9 @@ import { serverLocked, serverValue } from "./serverSetting";
 import { personalStart } from "./personalSettings";
 import { userSetting } from "./userSetting";
 import { nextFades, syncedFades, type Fades } from "./voice/fades";
+import { LoadDropped, type Loading, type LoadingData, type ToLoad } from "./voice/loading";
+import { nativeFetchStage } from "./voice/nativeFetch";
+import { MAX_TRIES, SHOW_LOADING_MS, StallWatch } from "./voice/stallPlan";
 import { NativePlayback, clampSpeed, shouldSendPlay, wallDelay } from "./voice/nativePlan";
 import {
 	dueIn,
@@ -56,6 +59,14 @@ import { announceModerated } from "./moderationNotice";
 import { modLog } from "./modLog";
 
 const log = logger("player");
+
+/** A song that ends with more than this left did not end by itself. */
+const CUT_OFF_MS = 5_000;
+
+/** After this many songs in a row could not be loaded, the queue stops and keeps the rest. */
+const MAX_FAILURES = 3;
+/** Failures longer ago than this say nothing about the next song. */
+const FAILURES_FORGOTTEN_MS = 30_000;
 
 const setting = readSetting();
 
@@ -96,6 +107,13 @@ export interface SongDataPacket {
 		startFrom: number;
 		startTime: number;
 	} | null;
+	/** The song being fetched to play, while nothing plays yet. */
+	loading: LoadingData | null;
+	/**
+	 * Set while the song stands still because its audio does not come: since
+	 * when. `song.startFrom` is where it stands then.
+	 */
+	stalled: { since: number } | null;
 	queue: QueueItem[];
 	/**
 	 * What the radio plays once `queue` is empty, next first. Empty while the
@@ -170,6 +188,8 @@ export interface QueueLane {
 	gapMs: number;
 	loop: boolean;
 	paused: boolean;
+	/** Standing still because its audio does not come. */
+	stalled: boolean;
 	playing: (MixSongData & { positionMs: number }) | null;
 	/** Being fetched to play next. */
 	loading: MixSongData | null;
@@ -255,6 +275,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * lib/voice/core.ts once the song is due.
 	 */
 	wait: QueueWait | null;
+	/** The song being got ready to play, if one is: see {@link load}. */
+	loading: Loading | null = null;
+	/** Whether the playing song's audio comes, or it stands still. */
+	readonly stall = new StallWatch();
 	/** The track ending now was skipped, which cuts the gap after it short. */
 	skipping: boolean;
 	/** Set once the queue has been dropped, so a fetch still running for it plays nothing. */
@@ -520,8 +544,11 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * skip and wrong for a stop.
 	 */
 	private hardStop({ keepMix = false } = {}) {
-		if (!this.nativePlayback) return this.stop();
-		const wasPlaying = this.isPlaying;
+		const wasLoading = this.loading !== null;
+		this.dropLoading();
+		this.stall.reset();
+		if (!this.nativePlayback) return this.stop() || wasLoading;
+		const wasPlaying = this.isPlaying || wasLoading;
 		this.nativePlayback.armed = null;
 		this.nativePlayback.promoted = null;
 		this.wait = null;
@@ -545,6 +572,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.isPlaying = false;
 		this.isPaused = false;
 		this.nowPlaying = null;
+		this.dropLoading();
+		this.stall.reset();
 
 		this.customSetting = this.startingChoices();
 
@@ -710,6 +739,118 @@ export class CustomAudioPlayer extends AudioPlayer {
 		}
 	}
 
+	/** Whether a song plays or is being got ready to: one added now has to wait its turn. */
+	get busy() {
+		return this.isPlaying || this.loading !== null;
+	}
+
+	/**
+	 * Get a song ready to play next, known as loading until it is. A song
+	 * added meanwhile waits in the queue rather than starting beside it.
+	 *
+	 * Throws `LoadDropped` when the song is no longer wanted by the time it is
+	 * ready. When it could not be had (null, or the error thrown) and nothing
+	 * plays, the queue moves on by itself to a song added meanwhile.
+	 */
+	async load(item: ToLoad, { force = false, told = false } = {}): Promise<Resource | null> {
+		this.putBackLoading();
+		// Not a streak of failures any more once somebody comes back to it later
+		if (Date.now() - this.failedAt > FAILURES_FORGOTTEN_MS) this.failures = 0;
+		const { url, seek } = item;
+		const { promise: dropped, reject } = Promise.withResolvers<never>();
+		const mine: Loading = {
+			item,
+			url,
+			since: Date.now(),
+			title: item.title ?? cachedVideoDetails(url)?.title ?? null,
+			told,
+			dropped: null,
+			drop: (queued) => {
+				mine.dropped = new LoadDropped(queued);
+				reject(mine.dropped);
+			},
+		};
+		this.loading = mine;
+		const getting = createResource(url, seek, force);
+		let resource: Resource | null = null;
+		try {
+			resource = await Promise.race([getting, dropped]);
+			// Dropped in the very moment it was ready
+			if (mine.dropped) throw mine.dropped;
+			if (resource && item.resumed) resource.resumed = true;
+			return resource;
+		} catch (error) {
+			if (!mine.dropped) throw error;
+			// Opened for nothing, once it is
+			void getting.then((late) => late?.stream?.stream.destroy(), () => {});
+			throw mine.dropped;
+		} finally {
+			if (this.loading === mine) {
+				this.loading = null;
+				if (!resource) {
+					this.failures++;
+					this.failedAt = Date.now();
+					if (!this.isPlaying) this.goOnAfterFailure(url);
+				}
+			}
+		}
+	}
+
+	/** Songs in a row that could not be loaded, and when the last one was. */
+	private failures = 0;
+	private failedAt = 0;
+
+	/**
+	 * A song could not be loaded: the next one is due, unless several in a row
+	 * failed or it is the same one again. Then YouTube or the network is most
+	 * likely down, and going on would only use up the queue.
+	 */
+	goOnAfterFailure(url: string) {
+		const next = this.upNext;
+		const goOn = next && next.url !== url && this.failures < MAX_FAILURES;
+		this.wait = goOn ? { from: Date.now(), after: "skip" } : null;
+	}
+
+	/** The song being loaded is not wanted any more; `queued` when it is back in the queue. */
+	private dropLoading(queued = false) {
+		const { loading } = this;
+		this.loading = null;
+		loading?.drop(queued);
+	}
+
+	/** Another song goes first: the one loading waits at the head of the queue it came from. */
+	private putBackLoading() {
+		const { loading } = this;
+		if (!loading) return;
+		const { item } = loading;
+		if (item.fromRadio) this.radioQueue.unshift(item.fromRadio);
+		// On repeat, its next turn is at the back of the queue already
+		else this.queue.unshift({ ...item, repeating: false });
+		this.dropLoading(true);
+	}
+
+	/** The song that is heard now. While the next one loads, the last one only still looks like it. */
+	get heardNow() {
+		return this.isPlaying && !this.loading ? this.nowPlaying : null;
+	}
+
+	/**
+	 * The song being loaded, once it has taken long enough to show. Not one
+	 * the sidecar plays already, which only its details are looked up for.
+	 */
+	shownLoading(now = Date.now()): LoadingData | null {
+		const { loading } = this;
+		if (!loading || now - loading.since < SHOW_LOADING_MS) return null;
+		const id = getYouTubeVideoId(loading.url);
+		if (id && this.nativePlayback?.promoted?.trackId === id) return null;
+		return {
+			url: loading.url,
+			title: loading.title ?? cachedVideoDetails(loading.url)?.title ?? null,
+			since: loading.since,
+			stage: id ? nativeFetchStage(id) : null,
+		};
+	}
+
 	/** Whether the radio is on here. Only queue 1 has one. */
 	get radioOn() {
 		return this.queueId === 1 && this.customSetting.autoSuggest === true;
@@ -759,13 +900,13 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * Take the song that plays next: the head of the queue, re-appending it if
 	 * it repeats, or the radio's when the queue is empty.
 	 */
-	shiftQueue(): QueueItem | null {
+	shiftQueue(): ToLoad & QueueItem | null {
 		if (!this.queue.length) {
-			const pick = this.upNext;
+			const pick = this.upNext && this.radioQueue[0];
 			if (!pick) return null;
 			this.radioQueue.shift();
 			markRadioPick(this.voiceKey, pick.url);
-			return pick;
+			return { ...pick, fromRadio: pick };
 		}
 		const item = this.queue.shift();
 		if (!item) return null;
@@ -794,7 +935,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * active slot, so neither path advances the queue for the track cut off.
 	 */
 	interruptWith(resource: Resource) {
-		const current = this.isPlaying ? this.nowPlaying : null;
+		const current = this.heardNow;
 		const position = this.getCurrentSongPosition();
 		const resumed = !!(
 			current &&
@@ -828,6 +969,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * `announce` is false. Returns whether it started.
 	 */
 	playResource(resource: Resource, replay = false, announce = true): boolean {
+		// Another song was on its way: this one was faster, or cut in
+		this.putBackLoading();
 		const song = reviewSongOf(resource);
 		const place = { guildId: this.guildId, channelId: voiceChannelOf(this) };
 		const banned = songBanFor(this.guildId, songFacts(resource.url, resource.title, song.videoId));
@@ -894,6 +1037,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		)
 			this.playCounter++;
 		this.radioRefusalNoted.clear();
+		this.failures = 0;
 		resource.radio ||= radioPick;
 		this.nowPlaying = resource;
 		this.isPlaying = true;
@@ -941,7 +1085,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (!again) {
 			countPlay(place, song, (hit) => {
 				// A topic judged late: this play is one too many
-				if (this.nowPlaying !== resource || !this.isPlaying) return;
+				if (this.heardNow !== resource) return;
 				modLog(this.guildId, "play_limited", { title: resource.title, url: resource.url });
 				announceLimited(this, resource.title, hit);
 				this.stop();
@@ -963,6 +1107,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		const trackId = resource.videoId;
 		const startMs = Math.max(0, Math.round(resource.startFrom ?? 0));
 		playback.anchorAt(startMs, Date.now());
+		this.stall.reset();
 		if (!trackId) {
 			log.error(`Cannot play ${resource.url}: it has no video id`, { guild: this.guildId });
 			return;
@@ -1004,12 +1149,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		// one starts counting, for the clock here and the dashboard's alike.
 		const position = this.getCurrentSongPosition();
 		if (position !== null) {
-			const now = Date.now();
-			this.nativePlayback.anchorAt(position, now);
-			this.startFrom = position;
-			this.pauseCounter = 0;
-			this.startTime = now;
-			if (this.isPaused) this.pauseTimestamp = now;
+			this.nativePlayback.anchorAt(position, Date.now());
+			this.pinClock(position);
 		}
 		this.speed = next;
 		this.nativePlayback.speed = next;
@@ -1018,6 +1159,66 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.clearSongTimeouts();
 		this.updateSongTimeouts();
 		return true;
+	}
+
+	/** Count the song's clock, here and on the dashboard, from `position` as of now. */
+	private pinClock(position: number) {
+		this.startFrom = position;
+		this.pauseCounter = 0;
+		this.startTime = Date.now();
+		if (this.isPaused) this.pauseTimestamp = this.startTime;
+	}
+
+	/** The playing song ran out of audio before its end: its clock stands still until more comes. */
+	starved() {
+		if (!this.isPlaying || this.isPaused || this.loading) return;
+		const position = this.getCurrentSongPosition();
+		if (!this.stall.starved(Date.now())) return;
+		if (position === null) return;
+		this.nativePlayback?.anchorAt(position, Date.now());
+		this.pinClock(position);
+		this.clearSongTimeouts();
+	}
+
+	/** Where the playing song really is, heard about once a second. */
+	reportPosition(positionMs: number) {
+		const now = Date.now();
+		this.nativePlayback?.anchorAt(positionMs, now);
+		// Between songs the reports are about one or the other
+		if (!this.isPlaying || this.loading) return;
+		const change = this.stall.report(positionMs, now, this.isPaused || this.speed <= 0);
+		if (!change) return;
+		this.pinClock(positionMs);
+		// Segments come later on the clock now, by as long as this took
+		this.clearSongTimeouts();
+		if (change === "moving") this.updateSongTimeouts();
+	}
+
+	/**
+	 * Whether a song said to be over was cut off: it was waiting for its
+	 * download, well before its end. The sidecar reads one file, and a
+	 * download that starts over another way writes a new one.
+	 */
+	cutOff() {
+		const { stall, nowPlaying } = this;
+		if (stall.since === null || stall.recovering || stall.tries >= MAX_TRIES || this.skipping) return false;
+		const left = (nowPlaying?.details.durationInSec ?? 0) * 1000 - (this.getCurrentSongPosition() ?? 0);
+		return left > CUT_OFF_MS;
+	}
+
+	/**
+	 * Start the playing song again where it stands, for one whose download
+	 * died under it. Only with the sidecar.
+	 */
+	playAgainFromHere() {
+		const { nativePlayback: playback, nowPlaying } = this;
+		if (!playback || !this.isPlaying || this.isPaused || !nowPlaying?.videoId) return;
+		const position = Math.max(0, Math.round(this.getCurrentSongPosition() ?? 0));
+		this.stall.retried(position, Date.now());
+		// A play empties the slot after it as well
+		playback.armed = null;
+		nativePlay(this.voiceKey, this.sidecarQueue, nowPlaying.videoId, position);
+		armNext(this);
 	}
 
 	/**
@@ -1074,6 +1275,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			// The sidecar plays from an indexed cache file, or from a stream it
 			// keeps whole while the track is loaded, so every track it can play
 			// at all, it can seek in — ahead of the download too, by waiting.
+			this.stall.moved();
 			nativeSeek(this.voiceKey, this.sidecarQueue, seconds * 1000, this.nowPlaying.videoId ?? null);
 			this.nativePlayback.anchorAt(seconds * 1000, Date.now());
 		} else {
@@ -1103,9 +1305,13 @@ export class CustomAudioPlayer extends AudioPlayer {
 	}
 
 	getData(): SongDataPacket {
+		const loading = this.shownLoading();
+		const stalledSince = this.isPlaying ? this.stall.shown(Date.now()) : null;
 		return {
+			loading,
+			stalled: !loading && stalledSince !== null ? { since: stalledSince } : null,
 			song:
-				this.isPlaying && this.nowPlaying
+				!loading && this.isPlaying && this.nowPlaying
 					? {
 							link: this.nowPlaying.url,
 							channel: this.nowPlaying.channel.url,
@@ -1157,6 +1363,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 	/** This queue as one lane of the mix. */
 	private laneData(): QueueLane {
 		const now = this.nowPlaying;
+		const loading = this.shownLoading();
+		const lengthOf = (url: string) => (cachedVideoDetails(url)?.durationInSec ?? 0) * 1000 || null;
 		const song = (item: QueueItem): MixSongData => ({
 			title: item.title ?? null,
 			url: item.url,
@@ -1171,8 +1379,9 @@ export class CustomAudioPlayer extends AudioPlayer {
 			paused: this.isPaused,
 			gapMs: this.gapMs,
 			loop: this.customSetting.looping ?? false,
+			stalled: !loading && this.isPlaying && this.stall.shown(Date.now()) !== null,
 			playing:
-				this.isPlaying && now
+				!loading && this.isPlaying && now
 					? {
 							title: now.title,
 							url: now.url,
@@ -1181,7 +1390,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 							positionMs: this.getCurrentSongPosition() ?? 0,
 						}
 					: null,
-			loading: null,
+			loading: loading && { title: loading.title, url: loading.url, durationMs: lengthOf(loading.url), gapBeforeMs: null },
 			// A looping queue keeps its playing song at the back as well; the
 			// lane shows it once, where it is playing.
 			queue: this.queue.map(song),
@@ -1205,7 +1414,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * its gap has run out.
 	 */
 	isDue(now: number) {
-		if (this.isPaused || this.isPlaying || this.closed) return false;
+		if (this.isPaused || this.busy || this.closed) return false;
 		const left = dueIn(this.wait, this.gapMs, this.upNext, now, null);
 		return left !== null && left <= 0;
 	}
@@ -1215,7 +1424,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * now, which is where the dashboard measures its lead-in from.
 	 */
 	placed(index: number) {
-		if (this.isPlaying) return;
+		if (this.busy) return;
 		if (index === 0 || !this.wait) {
 			this.wait = { from: this.isPaused ? this.pauseTimestamp : Date.now(), after: "silence" };
 		}
@@ -1270,9 +1479,23 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * handler for that plays the next song.
 	 */
 	stop(force?: boolean) {
+		if (this.loading) {
+			// Nothing plays yet: the song on its way is dropped, and the next one is due
+			this.endPlayback();
+			if (this.upNext) this.wait = { from: Date.now(), after: "skip" };
+			return true;
+		}
 		if (!this.nativePlayback) return super.stop(force);
 		if (!this.isPlaying) return false;
 		this.skipping = true;
+		nativeSkip(this.voiceKey, this.sidecarQueue);
+		return true;
+	}
+
+	/** Leave a song that no longer comes for the next one. Unlike a skip, that says nothing about the song. */
+	leaveSong() {
+		if (!this.nativePlayback) return super.stop();
+		if (!this.isPlaying) return false;
 		nativeSkip(this.voiceKey, this.sidecarQueue);
 		return true;
 	}
@@ -1297,7 +1520,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		for (const link of links) this.dropRadioPick(link);
 		if (
 			setting.USE_YOUTUBE_DL &&
-			(this.queue.length > 0 || this.isPlaying)
+			(this.queue.length > 0 || this.busy)
 		) {
 			for (const link of maxPrefetch >= 0
 				? links.slice(0, maxPrefetch)
@@ -1332,7 +1555,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.dropRadioPick(link);
 		if (
 			setting.USE_YOUTUBE_DL &&
-			(this.queue.length > 0 || this.isPlaying) &&
+			(this.queue.length > 0 || this.busy) &&
 			allowPrefetch
 		) {
 			prefetch(link, false, true);
@@ -1377,9 +1600,10 @@ export class CustomAudioPlayer extends AudioPlayer {
 	}
 
 	currentSegment() {
-		if (!this.nowPlaying || !this.isPlaying) return null;
+		const { heardNow } = this;
+		if (!heardNow) return null;
 		return segmentAt(
-			this.nowPlaying.segments,
+			heardNow.segments,
 			this.getCurrentSongPosition(),
 		);
 	}
@@ -1419,7 +1643,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (!this.isPlaying) return null;
 		if (this.nativePlayback) {
 			return (
-				this.nativePlayback.positionAt(this.isPaused, Date.now()) ??
+				this.nativePlayback.positionAt(this.isPaused || this.stall.since !== null, Date.now()) ??
 				this.startFrom
 			);
 		}

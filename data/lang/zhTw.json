@@ -943,5 +943,17 @@
 	"MODLOG_VOLUME_CAPPED": "音量已限制在上限",
 	"MODLOG_BY_ACCOUNT": "執行者：儀表板帳號 {id}",
 	"MODLOG_SCOPE_SERVER": "本伺服器的禁播",
-	"MODLOG_SCOPE_GLOBAL": "所有伺服器的禁播"
+	"MODLOG_SCOPE_GLOBAL": "所有伺服器的禁播",
+	"LOADING_SONG": "正在載入 **[{title}]({url})**",
+	"LOADING_ASKING": "正在向 YouTube 取得歌曲",
+	"LOADING_HELD": "YouTube 要求等待幾秒",
+	"LOADING_OTHERWAY": "YouTube 拒絕了，正在嘗試其他方法",
+	"LOADING_BROWSER": "正在用瀏覽器嘗試，可能需要一分鐘",
+	"LOADING_DOWNLOADING": "正在下載",
+	"LOADING_DROPPED": "**[{title}]({url})** 在載入完成前已被跳過或停止",
+	"STALLED_SONG": "**[{title}]({url})** 正在等待下載，之後會自動繼續播放",
+	"STALLED_SHORT": "正在等待下載",
+	"STALL_GAVE_UP": "無法下載 **[{title}]({url})** 的其餘部分，已跳過",
+	"LOAD_FAILED": "無法載入 **[{title}]({url})**",
+	"LOAD_FAILED_STOPPED": "無法載入 **[{title}]({url})**，已停止播放。其餘的佇列會保留，下次加入歌曲時會繼續播放"
 }

@@ -106,6 +106,12 @@ function normalizeVideo(video: {
 	};
 }
 
+/** Whether two links are of the same video. False when either is missing. */
+export function sameVideo(a: string | undefined, b: string | undefined) {
+	if (!a || !b) return false;
+	return a === b || (getYouTubeVideoId(a) ?? a) === (getYouTubeVideoId(b) ?? b);
+}
+
 export function getYouTubeVideoId(url: string): string | null {
 	return parseVideoId(url) ?? null;
 }

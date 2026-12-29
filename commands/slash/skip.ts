@@ -19,6 +19,7 @@ import { commandRefusal, guildMemberOf, mayPress, memberIsDj } from "../../lib/m
 import { planSkip } from "../../lib/moderationPlan";
 import { modLog } from "../../lib/modLog";
 import { serverValue } from "../../lib/serverSetting";
+import { sameVideo } from "../../lib/youtube";
 
 const log = logger("commands");
 
@@ -78,7 +79,7 @@ export default {
 			language,
 			{ createPlayer: false, queue: queueOf(interaction) },
 		);
-		if (!player || !player.isPlaying)
+		if (!player || !player.busy)
 			return await interaction.reply(
 				languageText("not_playing", language),
 			);
@@ -100,12 +101,12 @@ export default {
 		if (plan.kind === "refuse") {
 			return await interaction.reply({ content: languageText("dj_only_skip", language) });
 		}
-		const skipping = player.nowPlaying;
+		const upNow = () => player.loading ?? player.nowPlaying;
+		const skipping = upNow();
 		const message = await interaction.deferReply({ withResponse: true });
 		if (botVoiceChannel?.members && plan.kind === "vote") {
 			const requiredAmount = plan.needed;
 			const skipAmount = Math.min(player.queue.length + 1, amount);
-			const playCount = player.playCounter;
 			const voteRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
 				new ButtonBuilder()
 					.setCustomId(VOTE_BUTTON_ID)
@@ -173,7 +174,8 @@ export default {
 						if (reason !== "passed") reject();
 					});
 				});
-				if (playCount !== player.playCounter) {
+				// The same song may have gone from loading to playing meanwhile
+				if (!sameVideo(skipping?.url, upNow()?.url)) {
 					log.info("Skip vote dropped: the song changed", { guild: player.guildId });
 					return await interaction.editReply({
 						content: languageText(
@@ -187,7 +189,7 @@ export default {
 					languageText("skip_vote_success", language),
 				);
 				modLog(guildId, "vote_skipped", {
-					title: skipping?.title,
+					title: skipping?.title ?? undefined,
 					url: skipping?.url,
 					detail: `${voters.size}/${listeners}`,
 				});
@@ -201,7 +203,7 @@ export default {
 			modLog(guildId, "skipped", {
 				userId: interaction.user.id,
 				by: interaction.user.username,
-				title: skipping?.title,
+				title: skipping?.title ?? undefined,
 				url: skipping?.url,
 			});
 		}

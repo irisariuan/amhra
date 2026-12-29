@@ -34,6 +34,8 @@ export function topicName(topic: Topic) {
 interface Lane {
 	speed?: number;
 	paused?: boolean;
+	/** Standing still until its audio comes */
+	stalled?: boolean;
 	playing?: { positionMs: number } | null;
 	dueInMs?: number | null;
 }
@@ -60,6 +62,7 @@ export function lookAt(data: Watched | null, at: number): PlayerLook {
 		lanes: [...(data?.queues ?? []), ...(data?.mix?.tracks ?? [])].map((lane) => ({
 			speed: lane.speed,
 			paused: lane.paused,
+			stalled: lane.stalled,
 			playing: lane.playing ? { positionMs: lane.playing.positionMs } : null,
 			dueInMs: lane.dueInMs,
 		})),
@@ -81,7 +84,7 @@ export function playerChanged(before: PlayerLook, now: PlayerLook): boolean {
 		const then = before.lanes[index];
 		const held = lane.paused === true;
 		if (lane.playing && then?.playing) {
-			const expected = then.playing.positionMs + (held ? 0 : passed * (lane.speed ?? 1));
+			const expected = then.playing.positionMs + (held || lane.stalled ? 0 : passed * (lane.speed ?? 1));
 			if (Math.abs(lane.playing.positionMs - expected) > CLOCK_SLACK_MS) return true;
 		}
 		const due = typeof lane.dueInMs === "number";

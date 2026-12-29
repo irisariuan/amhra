@@ -18,6 +18,7 @@ import {
 import { jsRuntimes } from "./jsRuntime";
 import { nativeBinary } from "./nativeBinary";
 import { proxyList } from "./proxyStore";
+import { stageOf, type FetchStage } from "./stallPlan";
 
 const log = logger("download");
 
@@ -70,6 +71,8 @@ interface InFlight {
 	background: boolean;
 	/** Being played in a browser, which takes longer to give its first bytes */
 	browser: boolean;
+	/** What it is busy with, by the last line it printed */
+	stage: FetchStage;
 	/** Tell a background fetch a player now follows its file */
 	join(): void;
 }
@@ -87,6 +90,13 @@ export const nativeFetchBin = nativeBinary(
 /** The tracks being downloaded right now */
 export function nativeFetchingIds() {
 	return [...inFlight.keys()];
+}
+
+/** What the download of a track is busy with, or null when there is none */
+export function nativeFetchStage(id: string): FetchStage | null {
+	const entry = inFlight.get(id);
+	if (!entry) return null;
+	return entry.browser ? "browser" : entry.stage;
 }
 
 /** Cancel every running download, for shutdown */
@@ -176,6 +186,7 @@ export function nativeFetch(
 		for (const line of lines) {
 			if (!line.trim()) continue;
 			log.debug(`amhra-fetch ${id}: ${line.trim()}`);
+			entry.stage = stageOf(line.trim()) ?? entry.stage;
 			last = [...last, line.trim()].slice(-20);
 		}
 	});
@@ -249,6 +260,7 @@ export function nativeFetch(
 		kill: () => child.kill("SIGTERM"),
 		background,
 		browser: false,
+		stage: "asking",
 		join() {
 			if (!entry.background) return;
 			entry.background = false;

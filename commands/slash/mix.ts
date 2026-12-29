@@ -279,7 +279,7 @@ export default {
 			}
 			const trackNumber = result.track.queueId;
 			const queuedAt = result.track.queue.indexOf(result.song);
-			const playsNow = !result.track.isPlaying && queuedAt === 0;
+			const playsNow = !result.track.busy && queuedAt === 0;
 			log.info(`Queued ${result.song.url} on queue ${result.track.queueId}`, { guild: guildId });
 			const reply = await interaction.editReply({
 				content: languageText(
@@ -373,7 +373,7 @@ export default {
 				});
 			}
 			case "skip": {
-				if (!track.isPlaying && !track.queue.length)
+				if (!track.busy && !track.queue.length)
 					return interaction.reply(languageText("mix_skip_nothing", language, { track: index }));
 				skipTrack(track);
 				return interaction.reply(languageText("mix_skipped", language, { track: index }));

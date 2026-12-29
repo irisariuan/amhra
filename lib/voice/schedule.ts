@@ -376,11 +376,11 @@ async function queueInstead(entry: ScheduledPlay) {
 	if (!client) return;
 	const player = queueOf(client, entry) ?? playerFor(client, entry);
 	if (!player) return;
-	if (player.isPlaying) {
+	if (player.busy) {
 		player.addToQueue(entry.url, false, 0);
 		return;
 	}
-	const resource = await createResource(entry.url).catch(() => null);
+	const resource = await player.load({ url: entry.url }).catch(() => null);
 	if (resource) player.playResource(resource);
 }
 

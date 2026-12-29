@@ -1,6 +1,6 @@
 import { reviewAhead } from "../aiReview";
 import { serverLocked, serverValue } from "../serverSetting";
-import { CustomClient, type CustomAudioPlayer } from "../custom";
+import { CustomClient, type CustomAudioPlayer, type QueueItem } from "../custom";
 import { languageText } from "../language";
 import { logger } from "../log/logger";
 import {
@@ -13,6 +13,8 @@ import {
 	timeFormat,
 	unpauseAll,
 } from "../voice/core";
+import { LoadDropped } from "../voice/loading";
+import { tellLoadFailed } from "../voice/stallWatch";
 import { sentAway } from "../voice/seatLoss";
 import { deleteSkipMessage, sendSkipMessage } from "../voice/segment";
 import { getYouTubePlaylist } from "../youtube";
@@ -41,6 +43,38 @@ import { carryOwners } from "../moderationPlan";
 import { keyOf } from "../voice/native";
 
 const log = logger("player");
+
+/** The dashboard is answered after this long, though the song still loads: its player shows how that goes. */
+const LOAD_ANSWER_MS = 8_000;
+
+/** Load a song and play it on a queue nothing plays on. */
+async function startSong(player: CustomAudioPlayer, next: QueueItem, force?: boolean) {
+	const { generation } = player;
+	let answered = false;
+	const start = async () => {
+		try {
+			const resource = await player.load(next, { force });
+			if (resource) {
+				return player.playResource(resource) ? "started" : "refused";
+			}
+			log.error(`Could not load ${next.url}`, { guild: player.guildId });
+		} catch (error) {
+			// Skipped, stopped, or put behind another song: nothing went wrong
+			if (error instanceof LoadDropped) return player.generation === generation ? "started" : "stopped";
+			log.error(`Could not load ${next.url}`, { guild: player.guildId, error });
+		}
+		if (answered) tellLoadFailed(player, next.url, next.title);
+		return "failed";
+	};
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<"loading">((resolve) => {
+		timer = setTimeout(() => {
+			answered = true;
+			resolve("loading");
+		}, LOAD_ANSWER_MS);
+	});
+	return Promise.race([start(), late]).finally(() => clearTimeout(timer));
+}
 
 /**
  * Who is using the dashboard's player, as the server's moderation sees them
@@ -314,21 +348,11 @@ async function editSong(
 			}
 			player.addToQueue(data.detail.url, false, undefined, true, by);
 			if (by) noteAdded(guildId, by);
-			if (!player.isPlaying) {
+			if (!player.busy) {
 				const next = player.shiftQueue();
 				if (!next) return 400;
-				const res = await createResource(
-					next.url,
-					next.seek ?? data.detail.seek,
-					data.detail.force,
-				);
-				if (!res) {
-					log.error(`Could not load ${next.url}`, { guild: guildId });
-					return 500;
-				}
-				if (next.resumed) res.resumed = true;
-
-				player.playResource(res);
+				const started = await startSong(player, { ...next, seek: next.seek ?? data.detail.seek }, data.detail.force);
+				if (started === "failed") return 500;
 			}
 			break;
 		}
@@ -352,18 +376,16 @@ async function editSong(
 				if (!first) return 404;
 				player.addToQueue(first.video.url, false, data.detail.next ? 0 : undefined, true, by);
 				if (by) noteAdded(guildId, by);
-				if (!player.isPlaying) {
+				if (!player.busy) {
 					const next = player.shiftQueue();
 					if (!next) return 400;
-					const res = await createResource(next.url, next.seek, data.detail.force);
-					if (!res) {
-						log.error(`Could not load ${next.url}`, { guild: guildId });
-						return 500;
-					}
-					if (next.resumed) res.resumed = true;
+					const started = await startSong(player, next, data.detail.force);
+					if (started === "failed") return 500;
 					// Turned down (a ban, its length): the rest is not queued
 					// behind a song that never started
-					if (!player.playResource(res)) return 400;
+					if (started === "refused") return 400;
+					// The other songs were stopped along with it
+					if (started === "stopped") break;
 				}
 				void queueRestOfLink({
 					player,
@@ -398,20 +420,11 @@ async function editSong(
 				by,
 			);
 			if (by) noteAdded(guildId, by);
-			if (!player.isPlaying) {
+			if (!player.busy) {
 				const next = player.shiftQueue();
 				if (!next) return 400;
-				const res = await createResource(
-					next.url,
-					next.seek,
-					data.detail.force,
-				);
-				if (!res) {
-					log.error(`Could not load ${next.url}`, { guild: guildId });
-					return 500;
-				}
-				if (next.resumed) res.resumed = true;
-				player.playResource(res);
+				const started = await startSong(player, next, data.detail.force);
+				if (started === "failed") return 500;
 			}
 			break;
 		}
@@ -421,11 +434,12 @@ async function editSong(
 			break;
 		}
 		case SongEditType.Skip: {
+			const skipping = player.loading ?? player.nowPlaying;
 			modLog(guildId, "skipped", {
 				...(by ? { userId: by } : {}),
 				...who.author,
-				title: player.nowPlaying?.title,
-				url: player.nowPlaying?.url,
+				title: skipping?.title ?? undefined,
+				url: skipping?.url,
 			});
 			player.stop();
 			break;

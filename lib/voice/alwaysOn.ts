@@ -354,7 +354,7 @@ function takeBack(
 /** Whether members still have something on, waiting or scheduled with the main bot. */
 function neededHere(main: CustomAudioPlayer, now: number) {
 	if (hasSchedule(main.guildId)) return true;
-	if (extraQueues(main.guildId).some((queue) => queue.isPlaying || queue.wait !== null || queue.queue.length)) return true;
+	if (extraQueues(main.guildId).some((queue) => queue.busy || queue.wait !== null || queue.queue.length)) return true;
 	if (active(main)) return !onlyRadio(main) || !main.nowPlaying?.radio;
 	return main.queue.length > 0 || now - (main.idleSince ?? now) < TAKE_BACK_IDLE_MS;
 }
@@ -428,7 +428,7 @@ export function seatHelper(client: CustomClient, seat: NativeConnection): Custom
 /** Whether any queue this bot plays plays, waits out a gap or is paused. */
 function active(player: CustomAudioPlayer) {
 	return [player, ...extraQueues(player.voiceKey)].some(
-		(queue) => queue.isPaused || queue.isPlaying || queue.wait !== null,
+		(queue) => queue.isPaused || queue.busy || queue.wait !== null,
 	);
 }
 
@@ -460,7 +460,7 @@ export function helperResting(client: CustomClient, guildId: string, channelId: 
 	if (!player || (!active(player) && !player.queue.length)) return true;
 	return (
 		overdue.has(seat) &&
-		[player, ...extraQueues(seat.key)].every((queue) => queue.wait === null && (queue.isPaused || !queue.isPlaying))
+		[player, ...extraQueues(seat.key)].every((queue) => queue.wait === null && (queue.isPaused || !queue.busy))
 	);
 }
 

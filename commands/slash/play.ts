@@ -12,7 +12,6 @@ import { languageText } from "../../lib/language";
 import { misc } from "../../lib/misc";
 import { logger } from "../../lib/log/logger";
 import {
-	createResource,
 	ensureVoiceConnection,
 	getAudioPlayer,
 	getVideoInfo,
@@ -22,6 +21,8 @@ import {
 } from "../../lib/voice/core";
 import { botForCaller } from "../../lib/voice/callerBot";
 import { sendInteractionSkipMessage } from "../../lib/voice/segment";
+import { LoadDropped } from "../../lib/voice/loading";
+import { followLoading } from "../../lib/voice/stallWatch";
 import { offerQueueAlternatives } from "../../lib/voice/searchPick";
 import {
 	discordTime,
@@ -420,39 +421,53 @@ export default {
 
 			added = true;
 			if (resultTitle) {
-				reportFound(interaction, { title: resultTitle, queued: player.isPlaying, next });
+				reportFound(interaction, { title: resultTitle, queued: player.busy, next });
 			}
 
 			// start playing if the player is not playing
-			if (!player.isPlaying) {
+			if (!player.busy) {
+				const { generation } = player;
+				let answered = async () => {};
 				try {
-					const videoUrl = player.getNextQueueItem();
+					const item = player.shiftQueue();
+					const videoUrl = item?.url;
 					if (!videoUrl) {
 						player.startFailed(interaction.user.id);
 						return interaction.editReply(
 							misc.errorMessageObj(language),
 						);
 					}
-					const data = await createResource(videoUrl, undefined, force);
+					const loading = player.load(
+						{ ...item, title: item.title ?? (videoUrl === resultUrl ? resultTitle : undefined) },
+						{ force, told: true },
+					);
+					answered = followLoading(player, language, (content) =>
+						interaction.editReply({ content, flags: ["SuppressEmbeds"], allowedMentions: { parse: [] } }),
+					);
+					const data = await loading;
+					// Not announced in the channel: the reply below says why.
+					// Before anything else is waited for: a stop in between would miss it
+					const started = data && player.playResource(data, false, false);
+					const refusal = player.lastRefusal;
+					await answered();
 					if (!data) {
 						player.startFailed(interaction.user.id);
 						return interaction.editReply(
 							misc.errorMessageObj(language),
 						);
 					}
-					// Not announced in the channel: the reply below says why
-					if (!player.playResource(data, false, false)) {
+					if (!started) {
 						const found = bannedFor(videoUrl, data.title);
 						if (found) return refuseBanned(found, data.title);
 						player.startFailed(interaction.user.id);
-						if (!player.lastRefusal) return interaction.editReply(misc.errorMessageObj(language));
+						if (!refusal) return interaction.editReply(misc.errorMessageObj(language));
 						// The playlist's other songs stay queued and play on from here
 						const rest =
 							isPlaylist(input) && player.queue.length
 								? `\n${languageText("song_refused_playlist_rest", language)}`
 								: "";
 						return interaction.editReply({
-							content: player.lastRefusal + rest + banNote,
+							content: refusal + rest + banNote,
 							flags: ["SuppressEmbeds"],
 							allowedMentions: { parse: [] },
 						});
@@ -489,6 +504,22 @@ export default {
 					// to queue" and offer the search alternatives a second time.
 					return;
 				} catch (e) {
+					await answered();
+					if (e instanceof LoadDropped) {
+						// Skipped or stopped on the way, or another song went first
+						const stopped = player.generation !== generation;
+						await interaction.editReply({
+							content:
+								languageText(e.queued ? "add_to_queue_next" : "loading_dropped", language, {
+									title: resultTitle ?? resultUrl,
+									url: resultUrl,
+								}) + (stopped ? "" : banNote + musicNote),
+							flags: ["SuppressEmbeds"],
+						});
+						// The link's other songs still come, unless the queue was stopped
+						if (!stopped) laterSongs?.();
+						return;
+					}
 					log.error("/play could not start the song", { guild: interaction.guildId, error: e });
 					// Nothing started (a no-op once the track is playing)
 					player.startFailed(interaction.user.id);
