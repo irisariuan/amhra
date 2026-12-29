@@ -38,12 +38,28 @@ pub(crate) struct Reply {
 
 type Sender = SendRequest<OpenStreams, Bytes>;
 
-/// Open connections by host. One that could not be made is `None`, and is not
-/// tried again: each try would cost [`CONNECT_TIME`].
 pub(crate) struct Quic {
 	config: quinn::ClientConfig,
-	hosts: Mutex<HashMap<String, Option<Sender>>>,
+	known: Mutex<Known>,
 }
+
+/// What earlier connections taught.
+#[derive(Default)]
+struct Known {
+	/// Open connections by host. One that could not be made is `None`, and is
+	/// not tried again: each try would cost [`CONNECT_TIME`].
+	hosts: HashMap<String, Option<Sender>>,
+	/// Whether the first connection that worked was over IPv6. The others try
+	/// that first, as YouTube may tie the audio to the address the page went to.
+	ipv6: Option<bool>,
+	/// The network drops QUIC, so no host is worth the wait.
+	dropped: bool,
+}
+
+/// No host answered at all, rather than one that said no.
+#[derive(Debug, thiserror::Error)]
+#[error("no answer")]
+struct Silence;
 
 impl Quic {
 	/// Trusts whom the system trusts.
@@ -59,7 +75,7 @@ impl Quic {
 	fn trusting(mut tls: rustls::ClientConfig) -> Result<Self, Error> {
 		tls.alpn_protocols = vec![b"h3".to_vec()];
 		let config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
-		Ok(Self { config, hosts: Mutex::default() })
+		Ok(Self { config, known: Mutex::default() })
 	}
 
 	/// The answer, or `None` when this host cannot be asked over QUIC and has to
@@ -82,19 +98,28 @@ impl Quic {
 	/// A way to send to this host, and whether it is one from before.
 	async fn sender(&self, uri: &http::Uri) -> Option<(Sender, bool)> {
 		let host = uri.host()?;
-		let mut hosts = self.hosts.lock().await;
-		if let Some(held) = hosts.get(host) {
+		let mut known = self.known.lock().await;
+		if known.dropped {
+			return None;
+		}
+		if let Some(held) = known.hosts.get(host) {
 			return held.clone().map(|sender| (sender, true));
 		}
-		let made = self.connect(host, uri.port_u16().unwrap_or(443)).await;
+		let made = self.connect(host, uri.port_u16().unwrap_or(443), known.ipv6).await;
 		say(&match &made {
 			Ok((_, address)) => {
 				format!("talking to {host} over QUIC (IPv{})", if address.is_ipv6() { 6 } else { 4 })
 			}
 			Err(error) => format!("no QUIC to {host} ({error}); using HTTP/2"),
 		});
+		match &made {
+			Ok((_, address)) => {
+				known.ipv6.get_or_insert(address.is_ipv6());
+			}
+			Err(error) => known.dropped = known.ipv6.is_none() && error.is::<Silence>(),
+		}
 		let sender = made.ok().map(|(sender, _)| sender);
-		hosts.insert(host.to_owned(), sender.clone());
+		known.hosts.insert(host.to_owned(), sender.clone());
 		sender.map(|sender| (sender, false))
 	}
 
@@ -102,28 +127,38 @@ impl Quic {
 	/// once is not worth another.
 	async fn drop_host(&self, uri: &http::Uri, kept: bool) {
 		let Some(host) = uri.host() else { return };
-		let mut hosts = self.hosts.lock().await;
+		let mut known = self.known.lock().await;
 		if kept {
-			hosts.remove(host);
+			known.hosts.remove(host);
 		} else {
-			hosts.insert(host.to_owned(), None);
+			known.hosts.insert(host.to_owned(), None);
 		}
 	}
 
-	async fn connect(&self, host: &str, port: u16) -> Result<(Sender, SocketAddr), Error> {
-		let found: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await?.collect();
+	async fn connect(
+		&self,
+		host: &str,
+		port: u16,
+		ipv6: Option<bool>,
+	) -> Result<(Sender, SocketAddr), Error> {
+		let mut found: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await?.collect();
+		if let Some(ipv6) = ipv6 {
+			// Keeps the order within each kind.
+			found.sort_by_key(|address| address.is_ipv6() != ipv6);
+		}
 		// The first of each kind, in the system's order: one kind may not work.
 		let first = found.first().copied().ok_or("no address")?;
 		let other = found.iter().copied().find(|address| address.is_ipv6() != first.is_ipv6());
-		let mut last: Error = "no address".into();
+		// Kept over a silence: a host that said no shows that QUIC gets through.
+		let mut refusal: Option<Error> = None;
 		for address in std::iter::once(first).chain(other) {
 			match tokio::time::timeout(CONNECT_TIME, self.open(host, address)).await {
 				Ok(Ok(sender)) => return Ok((sender, address)),
-				Ok(Err(error)) => last = error,
-				Err(_) => last = "no answer".into(),
+				Ok(Err(error)) => refusal = Some(error),
+				Err(_) => {}
 			}
 		}
-		Err(last)
+		Err(refusal.unwrap_or_else(|| Silence.into()))
 	}
 
 	async fn open(&self, host: &str, address: SocketAddr) -> Result<Sender, Error> {
@@ -280,12 +315,28 @@ mod tests {
 		// Takes packets and never answers, as a firewall that drops them.
 		let silent = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
 		let (_, quic) = server();
-		let page =
-			request(silent.local_addr().unwrap().port(), "/").body(Bytes::new()).unwrap();
+		let port = silent.local_addr().unwrap().port();
+		let page = request(port, "/").body(Bytes::new()).unwrap();
 		assert!(quic.send(&page).await.is_none());
 		let started = std::time::Instant::now();
 		assert!(quic.send(&page).await.is_none());
+		// Nor is the wait spent on another host, such as the one for the audio.
+		let audio = http::Request::builder().uri(format!("https://127.0.0.1:{port}/"));
+		assert!(quic.send(&audio.body(Bytes::new()).unwrap()).await.is_none());
 		assert!(started.elapsed() < Duration::from_millis(100));
+	}
+
+	#[tokio::test]
+	async fn one_silent_host_does_not_turn_off_a_network_that_works() {
+		let silent = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+		let (port, quic) = server();
+		let page = request(port, "/").body(Bytes::new()).unwrap();
+		assert!(quic.send(&page).await.is_some());
+		assert_eq!(quic.known.lock().await.ipv6, Some(false));
+		let other = format!("https://127.0.0.1:{}/", silent.local_addr().unwrap().port());
+		let other = http::Request::builder().uri(other).body(Bytes::new()).unwrap();
+		assert!(quic.send(&other).await.is_none());
+		assert!(quic.send(&page).await.is_some());
 	}
 
 	#[test]

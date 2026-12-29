@@ -569,8 +569,11 @@ async fn ask(
 		let error = match browser.send(request).await {
 			Ok(reply) if reply.status.is_success() => return Ok(reply.body),
 			// Asking again helps only when the host itself is in trouble.
-			Ok(reply) if attempt == ATTEMPTS || !reply.status.is_server_error() => {
+			Ok(reply) if !reply.status.is_server_error() => {
 				return Err(DownloadError::Forbidden { offset, status: reply.status.as_u16() });
+			}
+			Ok(reply) if attempt == ATTEMPTS => {
+				return Err(DownloadError::HostTrouble { offset, status: reply.status.as_u16() });
 			}
 			Ok(_) => None,
 			Err(error) => Some(error),
