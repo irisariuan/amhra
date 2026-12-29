@@ -91,6 +91,8 @@ const event = z.discriminatedUnion("type", [
 		queueId: z.string(),
 		trackId: z.string(),
 		positionMs: z.number(),
+		// Left out by a sidecar from before it told how much is fetched
+		fetchedMs: z.number().nullable().default(null),
 	}),
 	z.object({ type: z.literal("idle"), guildId: z.string() }),
 	z.object({ type: z.literal("reconnecting"), guildId: z.string(), reason: z.string() }),

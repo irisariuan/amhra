@@ -341,6 +341,23 @@ impl Player {
 		self.active.as_ref().map_or(0, |slot| slot.reader.position_ms())
 	}
 
+	/// How far the playing track has been fetched, in milliseconds: a seek
+	/// before that lands at once. `None` once the whole track is there.
+	pub fn fetched_ms(&self) -> Option<u32> {
+		let reader = &self.active.as_ref()?.reader;
+		(!reader.is_complete()).then(|| reader.buffered_ms())
+	}
+
+	/// Pick up what has been downloaded of the playing track. [`Self::tick`]
+	/// does so by itself; this is for a paused one, which is not ticked.
+	pub fn refresh_active(&mut self) {
+		if let Some(active) = self.active.as_mut()
+			&& !active.reader.is_complete()
+		{
+			let _ = active.reader.refresh();
+		}
+	}
+
 	pub fn current_id(&self) -> Option<&str> {
 		self.active.as_ref().map(|slot| slot.id.as_str())
 	}
@@ -366,11 +383,7 @@ impl Player {
 			// And notice the playing track's download finishing before its
 			// end, not at it: a crossfade has to know where the end is while
 			// there is still time to start one.
-			if let Some(active) = self.active.as_mut()
-				&& !active.reader.is_complete()
-			{
-				let _ = active.reader.refresh();
-			}
+			self.refresh_active();
 		}
 
 		if self.active.is_none() {
@@ -754,6 +767,27 @@ mod tests {
 		assert!(events.contains(&Event::Started("b".to_owned())));
 		std::fs::remove_file(&first_path).ok();
 		std::fs::remove_file(&second_path).ok();
+	}
+
+	#[test]
+	fn a_track_says_how_far_it_is_fetched_until_all_of_it_is() {
+		let whole = webm(100, 0x33);
+		let (mut writer, feed) = amhra_audio::stream::channel();
+		let mut player = Player::new();
+		assert_eq!(player.fetched_ms(), None, "nothing is playing");
+		player.play("a", CacheReader::streaming(feed));
+		assert_eq!(player.fetched_ms(), Some(0));
+
+		// Without a tick, as while the queue is paused.
+		writer.push(&whole[..whole.len() / 2]);
+		player.refresh_active();
+		let half = player.fetched_ms().expect("only part of it is there");
+		assert!((800..1_200).contains(&half), "{half}");
+
+		writer.push(&whole[whole.len() / 2..]);
+		drop(writer);
+		player.refresh_active();
+		assert_eq!(player.fetched_ms(), None);
 	}
 
 	#[test]
