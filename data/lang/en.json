@@ -74,7 +74,6 @@
 	"INVALID_POSITION_FORMAT": "Invalid position format. Use seconds or (HH:)MM:SS format",
 	"POSITION_OVERFLOW": "The specified position exceeds the song duration",
 	"QUEUE_INDEX_OVERFLOW": "The specified index exceeds the queue length",
-	"FAIL_RESOURCE": "Failed to create resource",
 	"FAIL_SKIP_SEGMENT": "Failed to skip the current non-music part",
 	"COMMAND_NOT_IMPLEMENTED": "This command is not implemented yet",
 	"DASHBOARD_LABEL": "Dashboard",

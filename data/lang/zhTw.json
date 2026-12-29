@@ -74,7 +74,6 @@
 	"INVALID_POSITION_FORMAT": "無效的位置格式。請使用秒數或 (HH:)MM:SS 格式",
 	"POSITION_OVERFLOW": "指定的位置超過歌曲長度",
 	"QUEUE_INDEX_OVERFLOW": "指定的索引超過播放清單長度",
-	"FAIL_RESOURCE": "建立資源失敗",
 	"FAIL_SKIP_SEGMENT": "跳過目前的非音樂部分失敗",
 	"COMMAND_NOT_IMPLEMENTED": "此指令尚未實裝",
 	"DASHBOARD_LABEL": "儀表板",

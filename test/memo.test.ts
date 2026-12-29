@@ -24,6 +24,13 @@ describe("Memo", () => {
 		expect(await memo.get("a", load, 1000)).toBe(2);
 	});
 
+	test("how long can depend on the entry", async () => {
+		const memo = new Memo<string, string>((value) => (value === "live" ? 10 : 1000), 10);
+		memo.set("a", "live", 0);
+		memo.set("b", "song", 0);
+		expect([memo.peek("a", 9), memo.peek("a", 10), memo.peek("b", 999)]).toEqual(["live", undefined, "song"]);
+	});
+
 	test("the oldest entry goes first past the size limit", async () => {
 		const memo = new Memo<string, string>(1000, 2);
 		await memo.get("a", async () => "a");

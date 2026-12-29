@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +27,10 @@ const there = program("there", "exit 0");
 afterEach(() => provideSetting(saved));
 
 describe("what is wrong with the voice", () => {
+	// Another test file may have left a pool behind
+	const running = spyOn(sidecarModule, "runningSidecar").mockReturnValue(null);
+	afterAll(() => running.mockRestore());
+
 	test("a missing program is named; the fetcher is not needed with the cache off", () => {
 		provideSetting({ ...saved, NATIVE_VOICE_BIN: there, NATIVE_FETCH_BIN: nowhere, NATIVE_NO_CACHE: false });
 		expect(voiceProblem()).toBe("missing");
@@ -39,12 +43,8 @@ describe("what is wrong with the voice", () => {
 
 	test("one that is there but does not stay up is failing", () => {
 		provideSetting({ ...saved, NATIVE_VOICE_BIN: there, NATIVE_FETCH_BIN: there });
-		const running = spyOn(sidecarModule, "runningSidecar").mockReturnValue({ failing: true } as never);
-		try {
-			expect(voiceProblem()).toBe("failing");
-		} finally {
-			running.mockRestore();
-		}
+		running.mockReturnValueOnce({ failing: true } as never);
+		expect(voiceProblem()).toBe("failing");
 	});
 });
 
@@ -79,8 +79,15 @@ describe("a sidecar that dies", () => {
 		sidecar.stop();
 	});
 
-	test("cannot even be run", async () => {
-		const sidecar = new Sidecar([], () => nowhere);
+	test.each([
+		["is not there", () => nowhere],
+		["is no program", () => {
+			const path = join(dir, "garbage");
+			writeFileSync(path, Buffer.alloc(64, 1), { mode: 0o755 });
+			return path;
+		}],
+	])("one that %s", async (_name, binary) => {
+		const sidecar = new Sidecar([], binary);
 		sidecar.start();
 		await exited(sidecar);
 		expect(sidecar.failing).toBe(true);

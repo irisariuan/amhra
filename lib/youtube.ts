@@ -32,6 +32,8 @@ export interface YouTubeVideo {
 	ageRestricted?: boolean;
 	/** It is on air now, with no end yet; only known from a video's own details, as above. */
 	live?: boolean;
+	/** A livestream or premiere that has not begun; known as above. */
+	upcoming?: boolean;
 }
 
 export interface YouTubePlaylist {
@@ -152,11 +154,12 @@ const searches = new Memo<string, YouTubeVideo[]>(
 );
 
 /**
- * Recent video details, by video ID. Titles and lengths do not change. An
+ * Recent video details, by video ID. Titles and lengths do not change, but
+ * a livestream begins and ends, so one is asked about again soon. An
  * answer without a title is not kept, so the next one to ask tries again.
  */
 const videoInfos = new Memo<string, YouTubeVideoInfo>(
-	6 * 60 * 60 * 1000,
+	({ video_details: { live, upcoming } }) => (live || upcoming ? 5 * 60 * 1000 : 6 * 60 * 60 * 1000),
 	2000,
 	(info) => !info.video_details.title,
 );
@@ -279,6 +282,7 @@ async function fetchVideoInfo(url: string): Promise<YouTubeVideoInfo> {
 			durationInSec: details.lengthSeconds,
 			ageRestricted: details.isAgeRestricted === true,
 			live: details.isLive === true,
+			upcoming: details.isUpcoming === true,
 			channel: {
 				name: details.author.name || names?.channel.name || "",
 				url:

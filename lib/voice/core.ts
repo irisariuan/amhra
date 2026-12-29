@@ -36,6 +36,7 @@ import {
 	helperOfKey,
 	joinVoiceNative,
 	nativeNoCache,
+	voiceProblem,
 	voiceReady,
 	type NativeConnection,
 } from "./native";
@@ -332,9 +333,11 @@ export function scopedHelper(guildId: string | null) {
 
 /**
  * Whether the caller of the running command needs a helper: the main bot is in
- * another channel of this server, and no helper is in theirs yet.
+ * another channel of this server or cannot play now, and no helper is in
+ * theirs yet.
  */
 export function needsHelper(guild: Guild, channelId: string): boolean {
+	if (voiceProblem() === "failing") return !helperConnectionIn(guild.id, channelId);
 	const mainChannel = guild.members.me?.voice.channelId;
 	if (!mainChannel || mainChannel === channelId) return false;
 	if (!getNativeConnection(guild.id)) return false;

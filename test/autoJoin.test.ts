@@ -16,7 +16,9 @@ import {
 	helperIdle,
 	helperSeatLost,
 } from "../lib/voice/alwaysOn";
+import { Language } from "../lib/interaction";
 import { bindAutoJoin } from "../lib/voice/autoJoin";
+import { botForCaller } from "../lib/voice/callerBot";
 import { sweepLeave } from "../lib/voice/leave";
 import * as native from "../lib/voice/native";
 import { bindHelperVoice, helperConnections } from "../lib/voice/native";
@@ -52,7 +54,7 @@ const channelOf = (id: string) => ({
 		return new Collection((people[id] ?? []).map((person) => [person, { user: { bot: false } }]));
 	},
 });
-const channels = new Map([MAIN, B, C].map((id) => [id, channelOf(id)]));
+const channels = new Collection([MAIN, B, C].map((id) => [id, channelOf(id)]));
 const guild = {
 	id: G,
 	preferredLocale: "en-US",
@@ -209,6 +211,26 @@ describe("auto-join with helpers", () => {
 		expect(fleet.joins).toEqual([B]);
 		expect(fleet.seatedChannels()).toEqual([B]);
 		expect(helperAvailable(client, G, C)).toBe(false);
+	});
+
+	test("while the main bot's voice program keeps stopping, helpers still come", async () => {
+		const problem = spyOn(native, "voiceProblem").mockReturnValue("failing");
+		voice.mockReturnValue(false);
+		try {
+			const bot = botForCaller(client, guild as never, channel(B), Language.English);
+			if ("refusal" in bot) throw new Error(bot.refusal);
+			expect(bot.wantsHelper).toBe(true);
+			expect(await bot.bring()).toBe(true);
+			expect(fleet.seatedChannels()).toEqual([B]);
+			// The one helper is there now: that channel is served, no other
+			expect(botForCaller(client, guild as never, channel(B), Language.English)).toMatchObject({ wantsHelper: false });
+			expect(botForCaller(client, guild as never, channel(C), Language.English)).toHaveProperty("refusal");
+			problem.mockReturnValue("missing");
+			expect(botForCaller(client, guild as never, channel(B), Language.English)).toHaveProperty("refusal");
+		} finally {
+			problem.mockRestore();
+			voice.mockReturnValue(true);
+		}
 	});
 
 	test("it leaves at once when everyone has gone, and can follow to the next channel", async () => {

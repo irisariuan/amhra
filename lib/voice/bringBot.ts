@@ -2,9 +2,9 @@ import { type Channel, ChannelType, type GuildBasedChannel, type VoiceBasedChann
 import type { CustomClient } from "../custom";
 import { withoutVoiceScope, withVoiceScope } from "../fleet/scope";
 import type { Language } from "../interaction";
-import { callHelper, claimHelper, helperAvailable } from "./alwaysOn";
+import { callHelper, claimHelper, helperAvailable, voiceReachable } from "./alwaysOn";
 import { getAudioPlayer, getConnection, joinVoice, needsHelper, type VoiceHandle } from "./core";
-import { helperConnectionIn, voiceReady } from "./native";
+import { helperConnectionIn } from "./native";
 import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
 
@@ -44,8 +44,8 @@ async function bring(
 	channel: VoiceBasedChannel,
 	{ language, textChannel, beforeWait, sparing }: BringOptions,
 ): Promise<Brought> {
-	if (!voiceReady()) return { refused: "no-voice" };
 	const { guild } = channel;
+	if (!voiceReachable(client, guild.id, channel.id)) return { refused: "no-voice" };
 	// The main bot is busy in another channel: send a helper bot here.
 	const taken = !!sparing && mainInUse(client, channel);
 	if ((taken || needsHelper(guild, channel.id)) && helperAvailable(client, guild.id, channel.id)) {

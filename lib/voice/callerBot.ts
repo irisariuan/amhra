@@ -4,8 +4,7 @@ import { runningFleet } from "../fleet/fleet";
 import type { Language } from "../interaction";
 import { languageText } from "../language";
 import { logger } from "../log/logger";
-import { callHelper, claimHelper, helperAvailable } from "./alwaysOn";
-import { voiceReady } from "./native";
+import { callHelper, claimHelper, helperAvailable, voiceReachable } from "./alwaysOn";
 import { getBotVoiceChannel, getConnection, needsHelper } from "./core";
 
 const log = logger("commands");
@@ -33,7 +32,7 @@ export function botForCaller(
 	channel: VoiceBasedChannel,
 	language: Language,
 ): CallerBot {
-	if (!voiceReady()) return { refusal: languageText("voice_unavailable", language) };
+	if (!voiceReachable(client, guild.id, channel.id)) return { refusal: languageText("voice_unavailable", language) };
 	const botChannel = getBotVoiceChannel(guild, client);
 	const wantsHelper = needsHelper(guild, channel.id);
 	if (

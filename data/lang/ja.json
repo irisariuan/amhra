@@ -74,7 +74,6 @@
 	"INVALID_POSITION_FORMAT": "無効な位置形式です。秒数または(HH:)MM:SS形式を使用してください",
 	"POSITION_OVERFLOW": "指定された位置が曲の長さを超えています",
 	"QUEUE_INDEX_OVERFLOW": "指定されたインデックスがキューの長さを超えています",
-	"FAIL_RESOURCE": "リソースの作成に失敗しました",
 	"FAIL_SKIP_SEGMENT": "現在の音楽以外の部分をスキップできませんでした",
 	"COMMAND_NOT_IMPLEMENTED": "このコマンドはまだ実装されていません",
 	"DASHBOARD_LABEL": "ダッシュボード",

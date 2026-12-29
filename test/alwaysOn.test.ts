@@ -331,6 +331,20 @@ describe("auto reconnect", () => {
 		}
 	});
 
+	test("with no channel picked, it waits for a voice program that stopped, then comes back", async () => {
+		const ready = spyOn(native, "voiceReady");
+		set([]);
+		seatMain(LOFI);
+		await sweep();
+		ready.mockReturnValue(false);
+		loseMain("connection");
+		await sweep(5);
+		expect(mainIn).toBeNull();
+		ready.mockReturnValue(true);
+		await sweep(HOUR);
+		expect(mainIn).toBe(LOFI);
+	});
+
 	test("the main bot comes back after what the server chose", async () => {
 		for (const cause of ["connection", "disconnect", "leave"] as const) {
 			replaceGuildSetting(G, {});

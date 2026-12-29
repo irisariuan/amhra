@@ -364,6 +364,8 @@ export function joinVoiceNative(channel: VoiceBasedChannel) {
 	const guildId = channel.guild.id;
 	const existing = connections.get(guildId);
 	if (existing && existing.channelId === channel.id) return existing;
+	// The programs were built a moment ago, and the start-up check has not looked again yet
+	if (!boundClient && channel.client) bindNativeVoice(channel.client as CustomClient);
 
 	const owns = () => connections.get(guildId) === connection;
 	const join = joinVoiceViaSidecar(

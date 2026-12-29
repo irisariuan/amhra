@@ -9,12 +9,13 @@
 
 use std::ffi::OsStr;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use amhra_audio::CacheIndexer;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 
@@ -314,7 +315,16 @@ fn launch(
 		args.extend(["--ignore-config", "--proxy", ""]);
 	}
 
-	let child = match Command::new(program)
+	// Where the bot's PATH does not have it: yt-dlp needs it for broadcasts.
+	let ffmpeg = find_program("ffmpeg");
+	if Path::new(&ffmpeg).is_absolute() {
+		args.extend(["--ffmpeg-location", &ffmpeg]);
+	}
+
+	let mut command = Command::new(program);
+	#[cfg(unix)]
+	command.process_group(0);
+	let child = match command
 		.args(args)
 		.args(guest.iter().flat_map(|guest| [OsStr::new("--cookies"), guest.copy().as_os_str()]))
 		.envs(route.ytdlp_env())
@@ -334,46 +344,148 @@ fn launch(
 	Ok(child)
 }
 
+/// What yt-dlp is asked to say of a stream before it starts.
+const ON_AIR: &str = "amhra: on air";
+const SAY_ON_AIR: [&str; 2] = ["--print", "before_dl:%(is_live&amhra: on air|)s"];
+
 // Drain warnings while reading audio so a full stderr pipe cannot stall playback.
 fn drain_errors(child: &mut Child) -> JoinHandle<String> {
-	let mut pipe = child.stderr.take().expect("stderr is piped");
+	drain_watching(child, Arc::default())
+}
+
+/// [`drain_errors`], setting `on_air` once yt-dlp says so.
+fn drain_watching(child: &mut Child, on_air: Arc<AtomicBool>) -> JoinHandle<String> {
+	let mut pipe = BufReader::new(child.stderr.take().expect("stderr is piped"));
 	tokio::spawn(async move {
 		let mut errors = String::new();
-		let _ = pipe.read_to_string(&mut errors).await;
+		let mut line = Vec::new();
+		while matches!(pipe.read_until(b'\n', &mut line).await, Ok(1..)) {
+			let text = String::from_utf8_lossy(&line);
+			if text.trim() == ON_AIR {
+				on_air.store(true, Ordering::SeqCst);
+			} else {
+				errors.push_str(&text);
+			}
+			line.clear();
+		}
 		errors
 	})
 }
 
+/// Once all audio is read: how yt-dlp ended and what it said, or why the
+/// conversion failed. ffmpeg stopping early breaks yt-dlp's pipe, so yt-dlp
+/// is only blamed when it has a reason of its own.
+async fn ended(
+	mut child: Child,
+	errors: JoinHandle<String>,
+	audio: Audio,
+) -> Result<(ExitStatus, String), FallbackError> {
+	let Err(error) = audio.finish().await else {
+		let status = child.wait().await?;
+		return Ok((status, errors.await.unwrap_or_default()));
+	};
+	// One waiting for more of a broadcast does not notice the broken pipe.
+	let Ok(status) = tokio::time::timeout(Duration::from_secs(2), child.wait()).await else {
+		return Err(error);
+	};
+	let (status, stderr) = (status?, errors.await.unwrap_or_default());
+	if status.success() || stderr.trim().is_empty() || stderr.contains("roken pipe") {
+		return Err(error);
+	}
+	Ok((status, stderr))
+}
+
+/// Stops a yt-dlp and what it started: it fetches a broadcast through an ffmpeg
+/// of its own, which would outlive it.
+struct Group(Option<u32>);
+
+impl Drop for Group {
+	fn drop(&mut self) {
+		#[cfg(unix)]
+		if let Some(id) = self.0.and_then(|id| i32::try_from(id).ok()) {
+			// SAFETY: only sends a signal, to the group made for this child.
+			unsafe { libc::kill(-id, libc::SIGKILL) };
+		}
+	}
+}
+
+/// Why nothing (more) came of a stream.
+#[derive(Debug)]
+pub(crate) enum NoStream {
+	/// The reader went away.
+	Abandoned,
+	/// Another way out may do better.
+	Failed(String),
+	/// Any way out would end the same.
+	Hopeless(String),
+}
+
+impl From<FallbackError> for NoStream {
+	fn from(error: FallbackError) -> Self {
+		match error {
+			FallbackError::NoFfmpeg | FallbackError::NotInstalled | FallbackError::NotConverted(_) => {
+				Self::Hopeless(error.to_string())
+			}
+			_ => Self::Failed(error.to_string()),
+		}
+	}
+}
+
+/// Stream through yt-dlp until it ends or nobody listens any more. That is
+/// looked for on its own, as a broadcast that stalled sends nothing to notice
+/// it by.
 pub(crate) async fn stream(
 	route: &Route,
 	program: &str,
 	url: &str,
 	writer: &mut amhra_audio::StreamWriter,
-) -> Result<crate::Streamed, crate::StreamError> {
-	use crate::StreamError::{Abandoned, Failed};
-	let session = account(route).map_err(|error| Failed(error.to_string()))?;
-	let mut child = launch(route, program, url, &[], session.as_ref())
-		.map_err(|error| Failed(error.to_string()))?;
-	let errors = drain_errors(&mut child);
+) -> Result<crate::Streamed, NoStream> {
+	let listening = writer.listening();
+	let gone = async {
+		while !listening.ended() {
+			tokio::time::sleep(Duration::from_millis(500)).await;
+		}
+	};
+	tokio::select! {
+		done = stream_all(route, program, url, writer) => done,
+		() = gone => Err(NoStream::Abandoned),
+	}
+}
+
+async fn stream_all(
+	route: &Route,
+	program: &str,
+	url: &str,
+	writer: &mut amhra_audio::StreamWriter,
+) -> Result<crate::Streamed, NoStream> {
+	use NoStream::{Abandoned, Failed};
+	let session = account(route)?;
+	let mut child = launch(route, program, url, &SAY_ON_AIR, session.as_ref())?;
+	let mut group = Group(child.id());
+	let on_air = Arc::new(AtomicBool::new(false));
+	let errors = drain_watching(&mut child, Arc::clone(&on_air));
 	let stdout = child.stdout.take().expect("stdout is piped");
-	let mut audio = Audio::from(stdout).await.map_err(|error| Failed(error.to_string()))?;
+	let mut audio = Audio::from(stdout).await?;
 	let mut buffer = vec![0; 64 * 1024];
 	loop {
 		let n = audio.reader.read(&mut buffer).await.map_err(|e| Failed(e.to_string()))?;
 		if n == 0 {
 			break;
 		}
+		if on_air.swap(false, Ordering::SeqCst) {
+			writer.live();
+		}
 		if !writer.push(&buffer[..n]) {
 			return Err(Abandoned);
 		}
 	}
-	let status = child.wait().await.map_err(|e| Failed(e.to_string()))?;
-	let stderr = errors.await.unwrap_or_default();
+	let (status, stderr) = ended(child, errors, audio).await?;
+	// It has been waited for, so its number may be another's by now.
+	group.0 = None;
 	if !status.success() || writer.sent() == 0 {
 		let reason = failure_reason(&route.hide_login(&stderr));
 		return Err(Failed(format!("yt-dlp {status}, {} bytes: {reason}", writer.sent())));
 	}
-	audio.finish().await.map_err(|error| Failed(error.to_string()))?;
 	Ok(crate::Streamed {
 		title: None,
 		bytes: writer.sent(),
@@ -447,8 +559,14 @@ async fn download_with(
 		}
 	}
 
-	let status = child.wait().await?;
-	let stderr = errors.await.unwrap_or_default();
+	let (status, stderr) = match ended(child, errors, audio).await {
+		Ok(ended) => ended,
+		Err(error) => {
+			let _ = tokio::fs::remove_file(&paths.temp_music).await;
+			let _ = tokio::fs::remove_file(&paths.temp_index).await;
+			return Err(error);
+		}
+	};
 	if !status.success() || written == 0 {
 		let _ = tokio::fs::remove_file(&paths.temp_music).await;
 		let _ = tokio::fs::remove_file(&paths.temp_index).await;
@@ -469,11 +587,6 @@ async fn download_with(
 
 	if let Some(guest) = &guest {
 		guest.keep();
-	}
-	if let Err(error) = audio.finish().await {
-		let _ = tokio::fs::remove_file(&paths.temp_music).await;
-		let _ = tokio::fs::remove_file(&paths.temp_index).await;
-		return Err(error);
 	}
 
 	use tokio::io::AsyncWriteExt;
@@ -653,9 +766,75 @@ mod tests {
 		drop(feed);
 		assert!(matches!(
 			stream(&route, &audio, "url", &mut writer).await,
-			Err(crate::StreamError::Abandoned)
+			Err(NoStream::Abandoned)
 		));
 		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	/// A stalled broadcast sends nothing, so a skip has to be noticed without it,
+	/// and what yt-dlp started for it has to go as well.
+	#[tokio::test]
+	async fn a_stalled_stream_nobody_hears_is_stopped() {
+		use std::os::unix::fs::PermissionsExt;
+		let _turn = FAKE_YTDLP.lock().await;
+		let dir = scratch("stalled");
+		let (pid, script) = (dir.join("pid"), dir.join("stalled-yt-dlp"));
+		std::fs::write(
+			&script,
+			format!("#!/bin/sh\necho '{ON_AIR}' >&2\nprintf '{OPUS_HEAD}'\nsleep 60 &\necho $! > {}\nwait\n", pid.display()),
+		)
+		.unwrap();
+		std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+		let (mut writer, feed) = amhra_audio::stream::channel();
+		let listener = async {
+			tokio::time::sleep(Duration::from_secs(1)).await;
+			drop(feed);
+		};
+		let (route, script) = (Route::direct(), script.display().to_string());
+		let both = async { tokio::join!(stream(&route, &script, "url", &mut writer), listener).0 };
+		let ended = tokio::time::timeout(Duration::from_secs(10), both).await.expect("it stops");
+		assert!(matches!(ended, Err(NoStream::Abandoned)), "{ended:?}");
+		tokio::time::sleep(Duration::from_millis(300)).await;
+		let pid: i32 = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+		// SAFETY: signal 0 only asks whether it is there.
+		let there = unsafe { libc::kill(pid, 0) } == 0;
+		let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+		assert!(!there || state.contains(") Z "), "still running: {state}");
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	/// ffmpeg giving up breaks yt-dlp's pipe; the reason is ffmpeg's all the same,
+	/// and another proxy would not change it.
+	#[tokio::test]
+	async fn audio_that_cannot_be_converted_is_not_blamed_on_ytdlp() {
+		use std::os::unix::fs::PermissionsExt;
+		if !available_program("ffmpeg") {
+			return eprintln!("skipped: no ffmpeg here");
+		}
+		let _turn = FAKE_YTDLP.lock().await;
+		let dir = scratch("noise");
+		let script = dir.join("noise-yt-dlp");
+		// Then one that waits, as for more of a broadcast
+		for after in ["head -c 5000000 /dev/zero || { echo 'ERROR: [Errno 32] Broken pipe' >&2; exit 1; }", "exec sleep 30"] {
+			std::fs::write(&script, format!("#!/bin/sh\nhead -c 3000000 /dev/zero | tr '\\0' '\\021'\n{after}\n")).unwrap();
+			std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+			let program = script.display().to_string();
+			let (mut writer, _feed) = amhra_audio::stream::channel();
+			let streamed = stream(&Route::direct(), &program, "url", &mut writer).await;
+			assert!(matches!(streamed, Err(NoStream::Hopeless(_))), "{streamed:?}");
+			let paths = CachePaths::new(&dir, "noiseTrack1");
+			let error = download_with(&Route::direct(), &program, "url", &paths, None).await.unwrap_err();
+			assert!(matches!(error, FallbackError::NotConverted(_)), "{error}");
+			assert!(!paths.temp_music.exists());
+		}
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	fn available_program(name: &str) -> bool {
+		let path = find_program(name);
+		Path::new(&path).is_absolute()
+			|| std::env::var_os("PATH")
+				.is_some_and(|dirs| std::env::split_paths(&dirs).any(|dir| dir.join(name).is_file()))
 	}
 
 	/// The stand-in works only over the third proxy, and otherwise fails

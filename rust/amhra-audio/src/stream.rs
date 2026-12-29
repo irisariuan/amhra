@@ -13,6 +13,7 @@
 //! next `push` fails, and the download stops paying for audio nobody will hear.
 
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Weak};
 
 /// One message from the downloader.
 #[derive(Debug)]
@@ -21,6 +22,8 @@ enum Piece {
 	/// rather than regrown — and recopied — as the track arrives.
 	Expect(u64),
 	Bytes(Vec<u8>),
+	/// It is a broadcast on air: it has no end, and arrives as it is played.
+	Live,
 }
 
 /// The downloader's half. Dropping it ends the stream, finished or not: a
@@ -30,12 +33,25 @@ enum Piece {
 pub struct StreamWriter {
 	sender: Sender<Piece>,
 	sent: u64,
+	reader: Weak<()>,
+}
+
+/// Tells whether the reader is gone, for a download that has nothing to push.
+#[derive(Debug, Clone)]
+pub struct Listening(Weak<()>);
+
+impl Listening {
+	pub fn ended(&self) -> bool {
+		self.0.strong_count() == 0
+	}
 }
 
 /// The reader's half, consumed by [`crate::CacheReader::streaming`].
 #[derive(Debug)]
 pub struct StreamFeed {
 	receiver: Receiver<Piece>,
+	/// Goes with the feed, which is how the writer sees that it is gone.
+	_alive: Arc<()>,
 }
 
 /// What a feed has for the reader right now.
@@ -43,6 +59,7 @@ pub struct StreamFeed {
 pub(crate) enum Arrival {
 	Expect(u64),
 	Bytes(Vec<u8>),
+	Live,
 	/// Nothing yet; more may come.
 	Waiting,
 	/// No more bytes will ever come.
@@ -52,13 +69,24 @@ pub(crate) enum Arrival {
 /// A connected writer and feed.
 pub fn channel() -> (StreamWriter, StreamFeed) {
 	let (sender, receiver) = std::sync::mpsc::channel();
-	(StreamWriter { sender, sent: 0 }, StreamFeed { receiver })
+	let alive = Arc::new(());
+	let reader = Arc::downgrade(&alive);
+	(StreamWriter { sender, sent: 0, reader }, StreamFeed { receiver, _alive: alive })
 }
 
 impl StreamWriter {
 	/// Say how large the track is. Only a sizing hint.
 	pub fn expect(&self, total: u64) {
 		let _ = self.sender.send(Piece::Expect(total));
+	}
+
+	/// Say that it is a broadcast on air, so not all of it can be kept.
+	pub fn live(&self) {
+		let _ = self.sender.send(Piece::Live);
+	}
+
+	pub fn listening(&self) -> Listening {
+		Listening(self.reader.clone())
 	}
 
 	/// Hand over the next contiguous bytes. False once the reader is gone,
@@ -82,6 +110,7 @@ impl StreamFeed {
 		match self.receiver.try_recv() {
 			Ok(Piece::Expect(total)) => Arrival::Expect(total),
 			Ok(Piece::Bytes(bytes)) => Arrival::Bytes(bytes),
+			Ok(Piece::Live) => Arrival::Live,
 			Err(TryRecvError::Empty) => Arrival::Waiting,
 			Err(TryRecvError::Disconnected) => Arrival::Ended,
 		}
@@ -112,7 +141,10 @@ mod tests {
 	#[test]
 	fn dropping_the_feed_tells_the_writer_to_stop() {
 		let (mut writer, feed) = channel();
+		let listening = writer.listening();
+		assert!(!listening.ended());
 		drop(feed);
+		assert!(listening.ended());
 		assert!(!writer.push(&[0; 16]));
 		assert_eq!(writer.sent(), 0, "bytes nobody received were not sent");
 	}

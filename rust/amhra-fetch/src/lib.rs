@@ -507,8 +507,13 @@ pub async fn stream(
 			break;
 		}
 		match ytdlp::stream(route, &program, &url, writer).await {
-			Err(StreamError::Failed(reason)) => reasons.push(route.explain(&reason)),
-			settled => return settled,
+			Ok(done) => return Ok(done),
+			Err(ytdlp::NoStream::Abandoned) => return Err(StreamError::Abandoned),
+			Err(ytdlp::NoStream::Failed(reason)) => reasons.push(route.explain(&reason)),
+			Err(ytdlp::NoStream::Hopeless(reason)) => {
+				reasons.push(reason);
+				break;
+			}
 		}
 	}
 	Err(StreamError::Failed(reasons.join("; ")))

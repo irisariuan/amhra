@@ -31,6 +31,7 @@ import {
 	joinHelperVoice,
 	pendingHelperChannels,
 	type NativeConnection,
+	voiceProblem,
 	voiceReady,
 } from "./native";
 import { extraQueues } from "./queues";
@@ -295,7 +296,8 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 		if (plan.join) {
 			if (!join(client, guildId, plan.join) && channels.includes(plan.join)) want(guildId, plan.join);
 		} else if (state.back && !channels.length && mayTry(state.back)) {
-			if (!join(client, guildId, state.back)) state.back = null;
+			// While the voice program is down, it only waits
+			if (!join(client, guildId, state.back) && voiceReady()) state.back = null;
 		} else if (main && connection) {
 			startRadio(client, main, seatOf(client, guildId), now);
 		}
@@ -504,6 +506,16 @@ export function helperAvailable(client: CustomClient, guildId: string, channelId
 		helperJoinPending(guildId, channelId) ||
 		!!spareHelper(client, guildId, channelId)
 	);
+}
+
+/**
+ * Whether a bot can play in this channel. Helpers have a voice program of
+ * their own, so they still can while the main bot's keeps stopping.
+ */
+export function voiceReachable(client: CustomClient, guildId: string, channelId: string) {
+	if (voiceReady()) return true;
+	if (voiceProblem() === "missing") return false;
+	return !!helperConnectionIn(guildId, channelId) || helperAvailable(client, guildId, channelId);
 }
 
 /**
