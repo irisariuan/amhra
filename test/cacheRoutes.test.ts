@@ -40,10 +40,21 @@ describe("what is in the cache", () => {
 		mkdirSync(join(dir, "guests"));
 		writeFileSync(join(dir, "guests", "cookies.txt"), "x");
 		for (const name of ["a.music", "a.idx", "b.music"]) writeFileSync(join(dir, name), "12345");
-		expect(await clearCache(["b"], dir)).toEqual({ songs: 1, freedBytes: 10, failed: 0 });
+		expect(await clearCache(() => ["b"], dir)).toEqual({ songs: 1, freedBytes: 10, failed: 0 });
 		expect(readdirSync(dir).sort()).toEqual(["b.music", "guests"]);
 		expect(existsSync(join(dir, "guests", "cookies.txt"))).toBe(true);
 		expect((await listSongs(dir)).map((song) => song.id)).toEqual(["b"]);
+		rmSync(dir, { recursive: true });
+	});
+
+	test("a song that starts while the folder is listed is kept", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "cache-clear-"));
+		for (const name of ["a.music", "b.music"]) writeFileSync(join(dir, name), "12345");
+		const playing: string[] = [];
+		const cleared = clearCache(() => playing, dir);
+		playing.push("b");
+		expect((await cleared).songs).toBe(1);
+		expect(readdirSync(dir)).toEqual(["b.music"]);
 		rmSync(dir, { recursive: true });
 	});
 });
@@ -79,7 +90,7 @@ const spies = [
 		songs = songs.filter((song) => song !== id);
 	}),
 	spyOn(cache, "clearCache").mockImplementation(async (keep) => {
-		clearedKeeping = [...keep];
+		clearedKeeping = [...keep()];
 		songs = songs.filter((song) => clearedKeeping.includes(song));
 		return { songs: 1, freedBytes: 5, failed: 0 };
 	}),

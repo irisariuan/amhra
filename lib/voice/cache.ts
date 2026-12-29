@@ -137,15 +137,19 @@ export async function listSongs(dir = cacheDir()) {
 	return cachedSongs(await listCache(dir));
 }
 
-/** Delete every song but those in `keep`. Says how many went, and how much room that made. */
-export async function clearCache(keep: Iterable<string>, dir = cacheDir()) {
+/**
+ * Delete every song but those in `keep`. Says how many went, and how much room
+ * that made. `keep` is asked once the folder is listed, right before deleting:
+ * listing a big cache takes a while, and a song may start in the meantime.
+ */
+export async function clearCache(keep: () => Iterable<string>, dir = cacheDir()) {
 	const files = await listCache(dir);
 	const sizes = new Map(files.map((file) => [file.name, file.size]));
 	let songs = 0;
 	let freedBytes = 0;
 	let failed = 0;
 	await Promise.all(
-		planCacheClear(files, keep, Date.now()).map((name) =>
+		planCacheClear(files, keep(), Date.now()).map((name) =>
 			unlink(`${dir}/${name}`).then(
 				() => {
 					if (parseCacheName(name)?.kind === "music") songs++;

@@ -95,7 +95,7 @@ export function registerCacheRoutes(app: Express, client: CustomClient) {
 
 	app.delete("/api/admin/cache", operate, async (_req, res) => {
 		try {
-			const cleared = await clearCache([...songsInUse(client), ...activeIds()]);
+			const cleared = await clearCache(() => [...songsInUse(client), ...activeIds()]);
 			forgetCacheSize();
 			log.info(`Song cache cleared from the dashboard by account ${getRequestAccount(res)?.id}: ${cleared.songs} songs, ${Math.round(cleared.freedBytes / 1024 / 1024)} MB${cleared.failed ? `; ${cleared.failed} files could not be deleted` : ""}`);
 			return res.json({ ...cleared, kept: (await listSongs()).length });
