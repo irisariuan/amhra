@@ -56,7 +56,8 @@ kept (`lib/voice/browserFetch.ts`). `BROWSER_BIN` names the browser when it is
 not found by itself. Try it on its own with
 `bun tools/browserFetch.ts <video id>`. See `docs/YOUTUBE_BROWSER_CHECK.md` for
 what was measured. It uses its own profile in `cache/browser`, never signs in,
-lets adverts play, and does not apply `DIRECT_STREAM_OVER_MB` or
+takes the adverts out of the page before the player sees them (one that plays
+all the same is skipped), and does not apply `DIRECT_STREAM_OVER_MB` or
 `YOUTUBE_PROXIES`.
 
 ### Why it is faster

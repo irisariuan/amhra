@@ -113,4 +113,18 @@ describe("telling the song from the adverts", () => {
 		audio.take(message("b", 31, cluster(1000, 2000)));
 		expect(Buffer.concat(out).equals(whole)).toBe(true);
 	});
+
+	test("the song goes on in a new stream when the player starts over", () => {
+		const { out, audio } = listen();
+		audio.take(message("a", 200, start()));
+		audio.see({ seconds: 200, ad: false, stream: "a" });
+		audio.take(message("b", 200, start("b")));
+		audio.see({ seconds: 200, ad: false, stream: "a" });
+		expect(audio.endMs).toBe(980);
+		audio.see({ seconds: 200, ad: false, stream: "b" });
+		audio.take(message("b", 200, cluster(1000, 2000)));
+		audio.take(message("a", 200, cluster(1000, 2000)));
+		expect(Buffer.concat(out).equals(whole)).toBe(true);
+		expect(audio.error).toBeNull();
+	});
 });

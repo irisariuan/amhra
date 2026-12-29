@@ -8,9 +8,16 @@
 /** Name of the function the page calls with each piece of audio */
 export const AUDIO_BINDING = "amhraAudio";
 
+/** Where YouTube's answer about a video says which adverts to play */
+const ADVERT_FIELDS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams"];
+
 /**
  * Runs before YouTube's own code. Every time the player adds Opus audio to its
- * buffer, a copy is handed out. Nothing the player does is changed.
+ * buffer, a copy is handed out.
+ *
+ * The adverts are taken out of YouTube's answer before the player reads it, so
+ * it goes straight to the song. The answer is written into the page, and later
+ * ones are fetched as JSON; both ways are covered.
  *
  * Messages are `stream|seconds|kind|base64`. Each MediaSource is its own stream
  * with its own length, which is what tells an advert's sound from the song's.
@@ -18,6 +25,27 @@ export const AUDIO_BINDING = "amhraAudio";
 export const CAPTURE_SCRIPT = `(() => {
 	if (window.top !== window || typeof MediaSource === "undefined") return;
 	const send = window.${AUDIO_BINDING};
+	const withoutAdverts = (answer) => {
+		if (answer && typeof answer === "object") {
+			if (answer.playerResponse) withoutAdverts(answer.playerResponse);
+			if (answer.playabilityStatus) for (const name of ${JSON.stringify(ADVERT_FIELDS)}) delete answer[name];
+		}
+		return answer;
+	};
+	let first;
+	Object.defineProperty(window, "ytInitialPlayerResponse", {
+		configurable: true,
+		get: () => first,
+		set: (answer) => { first = withoutAdverts(answer); },
+	});
+	const parse = JSON.parse;
+	JSON.parse = function (...args) {
+		return withoutAdverts(parse.apply(this, args));
+	};
+	const json = Response.prototype.json;
+	Response.prototype.json = function () {
+		return json.call(this).then(withoutAdverts);
+	};
 	let streams = 0;
 	// Its own for each page, as the next page counts from one again.
 	const page = Math.random().toString(36).slice(2);
@@ -81,13 +109,17 @@ export interface PageState {
 	/** The player shows the video asked for, and has started it */
 	playing: boolean;
 	ended: boolean;
+	/** Where playback is, and up to where the player has loaded, in seconds */
+	at: number;
+	loaded: number;
 	error: string | null;
 }
 
 /**
  * Look at the player, and move the watching along.
  *
- * An advert is left to play. In the video itself, playback jumps to near the
+ * An advert that plays all the same is skipped with its button when it has one,
+ * and jumped to its end when not. In the video itself, playback jumps to near the
  * end of what is already loaded, as dragging the time bar there would, so the
  * player asks for the next part sooner than it would by itself.
  */
@@ -109,14 +141,27 @@ export const STEP_SCRIPT = `(() => {
 		stream: (video && window.__amhraStreams && window.__amhraStreams.get(video.src)) || null,
 		playing: false,
 		ended: false,
+		at: 0,
+		loaded: 0,
 		error: video && video.error ? video.error.message || "code " + video.error.code : null,
 	};
 	if (!video) return state;
 	video.muted = true;
 	if (video.paused && !video.ended) video.play().catch(() => {});
-	if (ad || video.readyState < 2) return state;
+	if (ad) {
+		const skip = [...player.querySelectorAll('button[class*="skip"]')].find((button) => button.offsetParent);
+		if (skip) skip.click();
+		// Never the song, which can be in the player before the advert's sign is gone.
+		const isSong = Math.abs(video.duration - state.seconds) <= 3;
+		if (state.seconds > 0 && !isSong && Number.isFinite(video.duration) && video.duration - video.currentTime > 1) {
+			video.currentTime = video.duration - 0.1;
+		}
+		return state;
+	}
+	if (video.readyState < 2) return state;
 	state.playing = true;
 	state.ended = video.ended;
+	state.at = video.currentTime;
 	if (player.setPlaybackQualityRange && !window.__amhraSmall) {
 		window.__amhraSmall = true;
 		player.setPlaybackQualityRange("tiny", "tiny");
@@ -124,6 +169,7 @@ export const STEP_SCRIPT = `(() => {
 	for (let i = 0; i < video.buffered.length; i++) {
 		if (video.buffered.start(i) > video.currentTime + 0.1) continue;
 		const end = video.buffered.end(i);
+		state.loaded = end;
 		if (end - video.currentTime > 4) video.currentTime = end - 1;
 	}
 	return state;

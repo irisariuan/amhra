@@ -30,6 +30,10 @@ const HOME = "https://www.youtube.com/";
 const STEP_MS = 250;
 /** Give up when no new audio has come for this long, adverts not counted */
 const STALL_MS = 30_000;
+/** Longest wait on adverts for one song, all together, when skipping them fails */
+const ADVERT_MS = 3 * 60_000;
+/** A browser asked to stop gets this long before it is made to */
+const KILL_MS = 5_000;
 /** Give up on the whole song after this, whatever is happening */
 const TOTAL_MS = 15 * 60_000;
 /** How long the home page gets to settle before the video is asked for */
@@ -169,16 +173,18 @@ function start(): Browser {
 		...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
 		"about:blank",
 	], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
-	const tools = new DevTools(child.stdio[3] as Writable, child.stdio[4] as Readable);
-	const gone = new Promise<void>((resolve) => {
-		const stopped = (reason: Error) => {
-			tools.close(reason);
-			// By now `browser` may already be the one after it.
-			if (browser?.process === child) browser = null;
-			resolve();
-		};
-		child.on("error", stopped);
-		child.on("exit", (code) => stopped(new Error(`the browser stopped (exit ${code})`)));
+	// Heard first of all: a program that cannot be run has no pipes either.
+	const stop = new Promise<Error>((resolve) => {
+		child.on("error", resolve);
+		child.on("exit", (code) => resolve(new Error(`the browser stopped (exit ${code})`)));
+	});
+	const [, , , input, output] = child.stdio;
+	if (!input || !output) throw new Error(`could not run ${path}`);
+	const tools = new DevTools(input as Writable, output as Readable);
+	const gone = stop.then((reason) => {
+		tools.close(reason);
+		// By now `browser` may already be the one after it.
+		if (browser?.process === child) browser = null;
 	});
 	return { process: child, tools, gone };
 }
@@ -187,8 +193,12 @@ function start(): Browser {
 export function stopBrowser() {
 	clearTimeout(idle);
 	if (!browser) return;
-	leaving = browser.gone;
-	browser.process.kill();
+	const { process: child, gone } = browser;
+	leaving = gone;
+	child.kill();
+	const force = setTimeout(() => child.kill("SIGKILL"), KILL_MS);
+	force.unref?.();
+	gone.then(() => clearTimeout(force));
 	browser = null;
 }
 
@@ -210,7 +220,12 @@ async function withTab<T>(work: (tab: Tab) => Promise<T>): Promise<T> {
 	clearTimeout(idle);
 	try {
 		const { tools } = await running();
-		const { targetId } = await tools.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+		// A window of its own: a tab opened over another hides it, and Chrome does
+		// not start a video in a hidden tab.
+		const { targetId } = await tools.send<{ targetId: string }>("Target.createTarget", {
+			url: "about:blank",
+			newWindow: true,
+		});
 		let sessionId = "";
 		try {
 			({ sessionId } = await tools.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true }));
@@ -261,34 +276,39 @@ class Tab {
 	}
 }
 
-/** The song's audio, picked out of everything the page's players loaded */
+/** What one of the page's players has loaded; null is a piece it gave up on */
+interface Stream {
+	seconds: number;
+	pieces: (Buffer | null)[];
+}
+
+/**
+ * The song's audio, picked out of everything the page's players loaded.
+ *
+ * The player may start over with a new stream in the middle of the song, for
+ * example when the quality changes. It carries on from about where the last
+ * one was, so the song moves to it, and what both have is written once.
+ */
 export class SongAudio {
-	private streams = new Map<string, { joiner: WebmJoiner; held: Buffer[]; seconds: number }>();
+	private streams = new Map<string, Stream>();
 	private song: string | null = null;
+	private joiner = new WebmJoiner();
 	error: Error | null = null;
 
 	constructor(private write: (bytes: Buffer) => void) {}
 
 	get endMs() {
-		return this.song === null ? 0 : (this.streams.get(this.song)?.joiner.endMs ?? 0);
+		return this.joiner.endMs;
 	}
 
 	/** One message from {@link CAPTURE_SCRIPT} */
 	take(message: string) {
-		if (this.error) return;
 		const [id, seconds, kind, data = ""] = message.split("|");
 		let stream = this.streams.get(id);
-		if (!stream) this.streams.set(id, (stream = { joiner: new WebmJoiner(), held: [], seconds: 0 }));
+		if (!stream) this.streams.set(id, (stream = { seconds: 0, pieces: [] }));
 		stream.seconds = Number(seconds) || stream.seconds;
-		if (kind === "abort") return stream.joiner.reset();
-		try {
-			stream.held.push(...stream.joiner.push(Buffer.from(data, "base64")));
-		} catch (error) {
-			// An advert that cannot be read does not matter.
-			if (id === this.song) this.error = error as Error;
-			return;
-		}
-		this.flush();
+		stream.pieces.push(kind === "abort" ? null : Buffer.from(data, "base64"));
+		if (id === this.song) this.join(stream);
 	}
 
 	/**
@@ -296,19 +316,27 @@ export class SongAudio {
 	 * the one its player is playing: an advert can be as long as a short song.
 	 */
 	see(state: Pick<PageState, "seconds" | "ad" | "stream">) {
-		if (this.song === null && state.seconds > 0 && !state.ad) {
-			for (const [id, { seconds }] of this.streams) {
-				if (Math.abs(seconds - state.seconds) > LENGTH_SLACK) continue;
-				if (state.stream === null || state.stream === id) this.song = id;
-			}
+		if (state.ad || !(state.seconds > 0)) return;
+		for (const [id, stream] of this.streams) {
+			if (id === this.song || Math.abs(stream.seconds - state.seconds) > LENGTH_SLACK) continue;
+			if (state.stream === null ? this.song !== null : state.stream !== id) continue;
+			if (this.song !== null) this.streams.delete(this.song);
+			this.song = id;
+			this.joiner.reset();
+			this.join(stream);
+			return;
 		}
-		this.flush();
 	}
 
-	private flush() {
-		if (this.song === null) return;
-		const held = this.streams.get(this.song)?.held.splice(0) ?? [];
-		for (const bytes of held) this.write(bytes);
+	private join(stream: Stream) {
+		try {
+			for (const piece of stream.pieces.splice(0)) {
+				if (piece === null) this.joiner.reset();
+				else for (const bytes of this.joiner.push(piece)) this.write(bytes);
+			}
+		} catch (error) {
+			this.error ??= error as Error;
+		}
 	}
 }
 
@@ -321,11 +349,15 @@ export interface BrowserFetchResult {
 /** YouTube's refusal of the visitor, as against of the video */
 const refused = (state: PageState | null) => state?.status === "LOGIN_REQUIRED";
 
-async function listen(tab: Tab, audio: SongAudio, id: string): Promise<PageState> {
+/** Told what the browser is doing, for someone watching */
+export type Watcher = (doing: string, state?: PageState | null, audioMs?: number) => void;
+
+async function listen(tab: Tab, audio: SongAudio, id: string, watch?: Watcher): Promise<PageState> {
 	const deadline = Date.now() + TOTAL_MS;
 	let last: PageState | null = null;
 	let reached = 0;
 	let moved = Date.now();
+	let adverts = 0;
 	while (Date.now() < deadline) {
 		await wait(STEP_MS);
 		const state = await tab.evaluate<PageState>(STEP_SCRIPT);
@@ -336,7 +368,9 @@ async function listen(tab: Tab, audio: SongAudio, id: string): Promise<PageState
 			audio.see(state);
 		}
 		if (audio.error) throw audio.error;
-		if (audio.endMs > reached || state?.ad) {
+		watch?.("playing", state, audio.endMs);
+		if (state?.ad) adverts += STEP_MS;
+		if (audio.endMs > reached || (state?.ad && adverts < ADVERT_MS)) {
 			reached = audio.endMs;
 			moved = Date.now();
 		}
@@ -354,7 +388,8 @@ async function listen(tab: Tab, audio: SongAudio, id: string): Promise<PageState
  * Play `id` in the browser and write its audio to the cache: `.temp.music`
  * while it comes in, which playback can already follow, then `.music`.
  */
-export function browserFetch(id: string, dir = cacheDir(), home = HOME): Promise<BrowserFetchResult> {
+export function browserFetch(id: string, dir = cacheDir(), home = HOME, watch?: Watcher): Promise<BrowserFetchResult> {
+	watch?.("starting the browser");
 	return withTab(async (tab) => {
 		const temp = tempMusicPath(id, dir);
 		const file = await open(temp, "w");
@@ -368,16 +403,19 @@ export function browserFetch(id: string, dir = cacheDir(), home = HOME): Promise
 		});
 		try {
 			await tab.prepare((message) => audio.take(message));
+			watch?.("opening the home page");
 			await tab.goto(home);
 			await wait(SETTLE_MS);
 			const url = new URL(`watch?v=${id}`, home).href;
+			watch?.("opening the song");
 			await tab.goto(url);
-			let state = await listen(tab, audio, id);
+			let state = await listen(tab, audio, id, watch);
 			if (refused(state)) {
 				log.debug(`YouTube refused the browser for ${id}; asking once more as the same visitor`);
+				watch?.("refused once; asking again");
 				await wait(SETTLE_MS);
 				await tab.goto(url);
-				state = await listen(tab, audio, id);
+				state = await listen(tab, audio, id, watch);
 			}
 			if (state.status !== "OK") throw new Error(`${state.status}: ${state.reason ?? "no reason given"}`);
 			await writing;
