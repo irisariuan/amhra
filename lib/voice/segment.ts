@@ -3,6 +3,7 @@ import { CustomAudioPlayer } from "../custom";
 import { misc } from "../misc";
 import { logger } from "../log/logger";
 import { timeFormat } from "./core";
+import { answerProcessing } from "./processing";
 import { languageText } from "../language";
 import { mayPress } from "../moderation";
 import {
@@ -206,7 +207,17 @@ async function promptInteractionSkip(
 			return true;
 		}
 		if (confirmation.customId === SKIP_BUTTON_ID) {
-			const result = await player.skipCurrentSegment();
+			const result = await player.skipCurrentSegment({ asked: true });
+			if (result.processing) {
+				await answerProcessing(
+					player,
+					result.skipTo.segment[1],
+					player.currentLanguage,
+					(content) => confirmation.update({ content, components: [] }),
+					(content) => confirmation.editReply({ content }),
+				);
+				return true;
+			}
 			if (!result.success) {
 				await confirmation.update({
 					...misc.errorMessageObj(player.currentLanguage),
@@ -371,7 +382,17 @@ async function promptSkip(
 			});
 			return true;
 		}
-		const result = await player.skipCurrentSegment();
+		const result = await player.skipCurrentSegment({ asked: true });
+		if (result.processing) {
+			await answerProcessing(
+				player,
+				result.skipTo.segment[1],
+				player.currentLanguage,
+				(content) => confirmation.update({ content, components: [] }),
+				(content) => confirmation.editReply({ content }),
+			);
+			return true;
+		}
 		if (!result.success) {
 			await confirmation.update({
 				...misc.errorMessageObj(player.currentLanguage),

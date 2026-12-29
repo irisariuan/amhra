@@ -6,6 +6,7 @@ import {
 	timeFormat,
 } from "../../lib/voice/core";
 import { type Command } from "../../lib/interaction";
+import { answerProcessing } from "../../lib/voice/processing";
 import { languageText } from "../../lib/language";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
 
@@ -58,8 +59,16 @@ export default {
 				content: languageText("not_playing_non_music", language),
 			});
 		}
-		const result = await player.skipCurrentSegment();
-		if (result.success) {
+		const result = await player.skipCurrentSegment({ asked: true });
+		if (result.processing) {
+			await answerProcessing(
+				player,
+				currentSegment.segment[1],
+				language,
+				(content) => interaction.reply({ content }),
+				(content) => interaction.editReply({ content }),
+			);
+		} else if (result.success) {
 			await interaction.reply({
 				content: languageText(
 					result.skipped ? "segment_skip_next" : "segment_skip",

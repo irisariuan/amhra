@@ -293,6 +293,13 @@ fn run(
 		// said to ask for it back.
 		if paused && overlay.is_none() {
 			speaking.store(false, Ordering::Relaxed);
+			// The download goes on meanwhile, and people may seek in it.
+			if ticks.is_multiple_of(POSITION_EVERY) {
+				for queue in queues.list.iter_mut().filter(|queue| !queue.leaving) {
+					queue.player.refresh_active();
+					report_position(queue, &guild_id, &events);
+				}
+			}
 			continue;
 		}
 
@@ -389,13 +396,14 @@ fn run(
 			}
 		}
 
-		let report_position = ticks.is_multiple_of(POSITION_EVERY);
+		let report_due = ticks.is_multiple_of(POSITION_EVERY);
 		for queue in &mut queues.list {
 			let player_events = queue.player.drain_events();
 			// The bot removed it and expects nothing more from it.
 			if queue.leaving {
 				continue;
 			}
+			let started = player_events.iter().any(|event| matches!(event, PlayerEvent::Started(_)));
 			for event in player_events {
 				let guild_id = guild_id.clone();
 				let queue_id = queue.id.clone();
@@ -406,13 +414,11 @@ fn run(
 				};
 				let _ = events.send(event);
 			}
-			if report_position && let Some(track_id) = queue.player.current_id() {
-				let _ = events.send(Event::Position {
-					guild_id: guild_id.clone(),
-					queue_id: queue.id.clone(),
-					track_id: track_id.to_owned(),
-					position_ms: queue.player.position_ms(),
-				});
+			if report_due && (paused || queue.paused) {
+				queue.player.refresh_active();
+			}
+			if report_due || started {
+				report_position(queue, &guild_id, &events);
 			}
 		}
 
@@ -611,6 +617,7 @@ fn apply(
 						queue_id: queue.id.clone(),
 						track_id,
 						position_ms,
+						fetched_ms: queue.player.fetched_ms(),
 					});
 				}
 				sought
@@ -718,6 +725,18 @@ fn dropped_seek(player: &Player, track_id: Option<&str>) -> Option<(String, u32)
 	(track_id? != current).then(|| (current.to_owned(), player.position_ms()))
 }
 
+/// Say where a queue's track is, if it has one, and how much of it is there.
+fn report_position(queue: &Queue, guild_id: &str, events: &Sender<Event>) {
+	let Some(track_id) = queue.player.current_id() else { return };
+	let _ = events.send(Event::Position {
+		guild_id: guild_id.to_owned(),
+		queue_id: queue.id.clone(),
+		track_id: track_id.to_owned(),
+		position_ms: queue.player.position_ms(),
+		fetched_ms: queue.player.fetched_ms(),
+	});
+}
+
 fn report(events: &Sender<Event>, guild_id: &str, message: String) {
 	let _ = events.send(Event::Error {
 		guild_id: Some(guild_id.to_owned()),
@@ -759,6 +778,32 @@ mod tests {
 			errors.iter().any(|event| matches!(event, Event::Error { .. })),
 			"expected a seek complaint, got {errors:?}"
 		);
+		worker.shutdown();
+	}
+
+	#[test]
+	fn a_paused_guild_still_hears_how_far_its_track_is_fetched() {
+		let (events, received) = std::sync::mpsc::channel();
+		let worker = Worker::spawn("1".to_owned(), events).unwrap();
+		let (writer, feed) = amhra_audio::stream::channel();
+		worker.send(WorkerCommand::Play {
+			queue: "1".to_owned(),
+			track_id: "a".to_owned(),
+			reader: Box::new(CacheReader::streaming(feed)),
+			start_ms: 0,
+		});
+		worker.send(WorkerCommand::Pause(None));
+		let fetched = || loop {
+			let event = received.recv_timeout(Duration::from_secs(5)).expect("a report about once a second");
+			if let Event::Position { track_id, fetched_ms, .. } = event {
+				assert_eq!(track_id, "a");
+				return fetched_ms;
+			}
+		};
+		assert_eq!(fetched(), Some(0));
+		// The download ends while nothing plays.
+		drop(writer);
+		assert_eq!(fetched(), None);
 		worker.shutdown();
 	}
 
