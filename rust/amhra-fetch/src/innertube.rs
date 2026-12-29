@@ -26,6 +26,8 @@ const DEFAULT_PROFILES: &str = include_str!("profiles.json");
 /// Where a visitor id is minted. The home page embeds one in its `ytcfg` blob,
 /// and asking for it costs one request per process.
 const HOME_PAGE: &str = "https://www.youtube.com/";
+/// How long the profiles are asked last, after all of them were refused.
+const REFUSAL_LASTS: Duration = Duration::from_secs(6 * 60 * 60);
 /// Browser user agent for the home and watch pages.
 const MINT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
@@ -106,11 +108,27 @@ pub struct Extractor {
 	profiles: Vec<Profile>,
 	/// Cookie-capable prefix, set only on a direct client with redirects disabled.
 	cookie_profiles: usize,
-	/// Where the guest cookies for this route are kept; `None` keeps none.
-	guest: Option<PathBuf>,
-	/// Asked for on the first player call that needs it, and again when
-	/// YouTube refuses the one there is.
+	/// Who the client profiles ask as.
+	guest: Guest,
+	/// Who the video's page is opened as. Not the same visitor: one who says to
+	/// be a television and then a browser is not one YouTube would believe.
+	web_guest: Guest,
+}
+
+/// A visitor without an account, and where their cookies are kept.
+#[derive(Default)]
+struct Guest {
+	/// `None` keeps none.
+	file: Option<PathBuf>,
+	/// Asked for on the first call that needs it, and again when YouTube
+	/// refuses the one there is.
 	visitor: tokio::sync::Mutex<Option<Arc<Visitor>>>,
+}
+
+impl Guest {
+	fn kept_in(file: Option<PathBuf>) -> Self {
+		Self { file, ..Self::default() }
+	}
 }
 
 enum Session<'a> {
@@ -207,9 +225,11 @@ impl Extractor {
 			builder
 		};
 		let client = route.apply(builder)?.build()?;
+		let web_guest = guest.as_ref().map(|file| file.with_extension("web.txt"));
 		Ok(Self {
-			route, client, profiles, cookie_profiles, guest,
-			visitor: tokio::sync::Mutex::new(None),
+			route, client, profiles, cookie_profiles,
+			guest: Guest::kept_in(guest),
+			web_guest: Guest::kept_in(web_guest),
 		})
 	}
 
@@ -257,7 +277,7 @@ impl Extractor {
 			}
 			start = end;
 		}
-		let visitor = self.visitor().await;
+		let visitor = self.visitor(&self.guest).await;
 		let range = start..self.profiles.len();
 		let result = self.walk(Session::Guest(&visitor), video_id, range.clone(), skipped).await;
 		let refused = matches!(&result, Err(ExtractError::Unplayable(reason)) if guest::is_refusal(reason));
@@ -265,8 +285,8 @@ impl Extractor {
 			return result;
 		}
 		skipped.push("the kept guest cookies were refused; trying new ones".to_owned());
-		self.forget(&visitor).await;
-		self.walk(Session::Guest(&*self.visitor().await), video_id, range, skipped).await
+		self.forget(&self.guest, &visitor).await;
+		self.walk(Session::Guest(&*self.visitor(&self.guest).await), video_id, range, skipped).await
 	}
 
 	async fn walk(
@@ -314,7 +334,10 @@ impl Extractor {
 			}
 
 			if let Session::Guest(visitor) = session {
-				self.answered(visitor);
+				if let Some(file) = self.refusal_file() {
+					let _ = std::fs::remove_file(file);
+				}
+				self.answered(&self.guest, visitor);
 			}
 			let resolved = match player.as_ref() {
 				Some(player) => crate::format::resolved_opus(&response, player).await,
@@ -367,23 +390,46 @@ impl Extractor {
 		}
 	}
 
+	/// Whether every profile was refused as a bot not long ago. Asking them all
+	/// again for each song only gives YouTube more to refuse.
+	pub(crate) fn refused_lately(&self) -> bool {
+		self.refusal_file()
+			.and_then(|file| std::fs::metadata(file).ok()?.modified().ok()?.elapsed().ok())
+			.is_some_and(|ago| ago < REFUSAL_LASTS)
+	}
+
+	/// Remember how the profiles fared, from the reasons they gave.
+	pub(crate) fn note_refusal(&self, reasons: &[String]) {
+		if self.profile_count() > 0
+			&& let Some(file) = self.refusal_file()
+			&& reasons.last().is_some_and(|reason| guest::is_refusal(reason))
+		{
+			let _ = guest::write(&file, b"");
+		}
+	}
+
+	fn refusal_file(&self) -> Option<PathBuf> {
+		self.guest.file.as_deref().map(|file| file.with_extension("refused"))
+	}
+
 	/// Open the video's page like a signed-out browser, for when every profile
-	/// was refused. A kept guest that is refused is replaced once by a new one.
+	/// was refused. A guest that is refused is replaced once by a new one.
 	pub(crate) async fn open_page(&self, video_id: &str) -> Result<Song, WebError> {
 		// Next to the guests, which are in the cache too.
-		let scripts = self.guest.as_deref().and_then(Path::parent).map(|dir| dir.with_file_name("player"));
-		let mut visitor = self.visitor().await;
+		let scripts = self.guest.file.as_deref().and_then(Path::parent).map(|dir| dir.with_file_name("player"));
+		let mut visitor = self.visitor(&self.web_guest).await;
+		let mut again = true;
 		loop {
-			let known = visitor.known.load(Ordering::Relaxed);
 			let opened = web::open(self.browser(&visitor.cookies), video_id, scripts.as_deref()).await;
 			match &opened {
-				Err(WebError::Refused(reason)) if known && guest::is_refusal(reason) => {
-					self.forget(&visitor).await;
-					visitor = self.visitor().await;
+				Err(WebError::Refused(reason)) if again && guest::is_refusal(reason) => {
+					again = false;
+					self.forget(&self.web_guest, &visitor).await;
+					visitor = self.visitor(&self.web_guest).await;
 				}
 				Err(_) => return opened,
 				Ok(_) => {
-					self.answered(&visitor);
+					self.answered(&self.web_guest, &visitor);
 					return opened;
 				}
 			}
@@ -416,12 +462,12 @@ impl Extractor {
 	/// A failed mint is held on to rather than retried: if the home page is
 	/// unreachable the player endpoint will not be reachable either, and the
 	/// ladder should spend its time on profiles, not on retries.
-	async fn visitor(&self) -> Arc<Visitor> {
-		let mut held = self.visitor.lock().await;
+	async fn visitor(&self, guest: &Guest) -> Arc<Visitor> {
+		let mut held = guest.visitor.lock().await;
 		if let Some(visitor) = &*held {
 			return Arc::clone(visitor);
 		}
-		let kept = self.guest.as_deref().and_then(guest::load);
+		let kept = guest.file.as_deref().and_then(guest::load);
 		let visitor = Arc::new(self.mint(kept).await);
 		*held = Some(Arc::clone(&visitor));
 		visitor
@@ -449,23 +495,23 @@ impl Extractor {
 	}
 
 	/// YouTube answered this visitor, so it is worth keeping.
-	fn answered(&self, visitor: &Visitor) {
+	fn answered(&self, guest: &Guest, visitor: &Visitor) {
 		if visitor.known.swap(true, Ordering::Relaxed) {
 			return;
 		}
-		if let Some(file) = &self.guest
+		if let Some(file) = &guest.file
 			&& !visitor.new.is_empty()
 		{
 			guest::save(file, &visitor.new);
 		}
 	}
 
-	async fn forget(&self, visitor: &Arc<Visitor>) {
-		let mut held = self.visitor.lock().await;
+	async fn forget(&self, guest: &Guest, visitor: &Arc<Visitor>) {
+		let mut held = guest.visitor.lock().await;
 		// Another download may have replaced it already.
 		if held.as_ref().is_some_and(|now| Arc::ptr_eq(now, visitor)) {
 			*held = None;
-			if let Some(file) = &self.guest {
+			if let Some(file) = &guest.file {
 				guest::drop_guest(file);
 			}
 		}
@@ -632,6 +678,20 @@ mod tests {
 		// value that would be sent and rejected.
 		assert_eq!(scrape_visitor_data("<html>no config here</html>"), None);
 		assert_eq!(scrape_visitor_data(r#"{"visitorData":"short"}"#), None);
+	}
+
+	#[test]
+	fn a_refusal_of_every_profile_is_remembered() {
+		let dir = std::env::temp_dir().join(format!("amhra-refused-{}", std::process::id()));
+		let extractor =
+			Extractor::via(load_profiles(None).unwrap(), Route::direct(), Some(dir.join("guests/a.txt")))
+				.unwrap();
+		assert_eq!(extractor.web_guest.file, Some(dir.join("guests/a.web.txt")));
+		extractor.note_refusal(&["ios: 403".to_owned()]);
+		assert!(!extractor.refused_lately());
+		extractor.note_refusal(&["ios: LOGIN_REQUIRED (Sign in to confirm you’re not a bot)".to_owned()]);
+		assert!(extractor.refused_lately());
+		std::fs::remove_dir_all(dir).unwrap();
 	}
 
 	#[test]

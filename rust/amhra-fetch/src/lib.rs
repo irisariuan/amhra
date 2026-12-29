@@ -229,6 +229,16 @@ async fn native_fetch_via(
 	let mut reasons: Vec<String> = Vec::new();
 	let mut next = 0usize;
 
+	// Not the profiles again right after they were all refused as a bot: each
+	// refusal is one more reason for YouTube to refuse the page as well.
+	let page_first = extractor.refused_lately();
+	if page_first {
+		match web_fetch(extractor, video_id, paths, options.max_bytes, on_progress).await {
+			Err(NativeFailure::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			settled => return settled,
+		}
+	}
+
 	while next < extractor.profile_count() {
 		let attempt = match extractor.extract_from(video_id, next, &mut reasons).await {
 			Ok(found) => found,
@@ -287,9 +297,13 @@ async fn native_fetch_via(
 		}
 	}
 
-	match web_fetch(extractor, video_id, paths, options.max_bytes, on_progress).await {
-		Err(NativeFailure::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
-		settled => return settled,
+	extractor.note_refusal(&reasons);
+
+	if !page_first {
+		match web_fetch(extractor, video_id, paths, options.max_bytes, on_progress).await {
+			Err(NativeFailure::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			settled => return settled,
+		}
 	}
 
 	Err(NativeFailure::Failed(if reasons.is_empty() {
@@ -301,6 +315,25 @@ async fn native_fetch_via(
 
 /// What [`web`] goes by in results and logs, where a client profile's name is.
 const WEB_PROFILE: &str = "web page";
+
+/// The next stretch of a song. When the audio host stops partway, the page is
+/// opened again for the rest.
+async fn web_audio(
+	extractor: &Extractor,
+	video_id: &str,
+	stream: &mut web::Stream<'_>,
+) -> Result<Option<Vec<u8>>, web::WebError> {
+	match stream.next().await {
+		Err(web::WebError::Refused(reason)) if stream.may_resume() => {
+			let song = extractor.open_page(video_id).await?;
+			if !stream.resume(song) {
+				return Err(web::WebError::Refused(reason));
+			}
+			stream.next().await
+		}
+		other => other,
+	}
+}
 
 /// The light copy of a browser, once no profile is left.
 async fn web_fetch(
@@ -320,8 +353,8 @@ async fn web_fetch(
 
 	let saved = async {
 		let mut cache = download::CacheWriter::create(paths).await?;
-		let mut stream = web::Stream::new(extractor.browser(""), &song);
-		while let Some(audio) = stream.next().await? {
+		let mut stream = web::Stream::new(extractor.browser(""), song.clone());
+		while let Some(audio) = web_audio(extractor, video_id, &mut stream).await? {
 			cache.write(&audio).await?;
 			on_progress(cache.written, song.bytes);
 		}
@@ -432,6 +465,16 @@ async fn stream_via(
 	let mut reasons: Vec<String> = Vec::new();
 	let mut next = 0usize;
 
+	// Not the profiles again right after they were all refused as a bot: each
+	// refusal is one more reason for YouTube to refuse the page as well.
+	let page_first = writer.sent() == 0 && extractor.refused_lately();
+	if page_first {
+		match web_stream(extractor, video_id, writer, committed).await {
+			Err(StreamError::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			settled => return settled,
+		}
+	}
+
 	while next < extractor.profile_count() {
 		let attempt = match extractor.extract_from(video_id, next, &mut reasons).await {
 			Ok(found) => found,
@@ -495,8 +538,10 @@ async fn stream_via(
 		}
 	}
 
+	extractor.note_refusal(&reasons);
+
 	// It starts at the beginning, so not once the listener has heard any of it.
-	if writer.sent() == 0 {
+	if writer.sent() == 0 && !page_first {
 		match web_stream(extractor, video_id, writer, committed).await {
 			Err(StreamError::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
 			settled => return settled,
@@ -522,9 +567,10 @@ async fn web_stream(
 		.await
 		.map_err(|error| StreamError::Failed(error.to_string()))?;
 	writer.expect(song.bytes);
-	let mut stream = web::Stream::new(extractor.browser(""), &song);
-	while let Some(audio) =
-		stream.next().await.map_err(|error| StreamError::Failed(error.to_string()))?
+	let mut stream = web::Stream::new(extractor.browser(""), song.clone());
+	while let Some(audio) = web_audio(extractor, video_id, &mut stream)
+		.await
+		.map_err(|error| StreamError::Failed(error.to_string()))?
 	{
 		if !writer.push(&audio) {
 			return Err(StreamError::Abandoned);
