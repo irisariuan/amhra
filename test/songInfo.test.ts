@@ -65,6 +65,7 @@ describe("matching", () => {
 			recording: "r1",
 			title: "Lemon",
 			artist: "米津玄師",
+			mainArtist: "米津玄師",
 			artistId: YONEZU,
 			artistNames: ["Kenshi Yonezu"],
 			album: "STRAY SHEEP",
@@ -242,6 +243,16 @@ describe("asking", () => {
 		await learnSong({ ...video, title: "Lemon cover", channel: "米津玄師" });
 		expect(asked[0]!.url).toContain('query=(recording:("Lemon") AND artist:(米津玄師))');
 		expect(shownSongInfo(url)).toBeNull();
+	});
+
+	test("a quick lyrics search does not wait for the names, nor stand in for one that does", async () => {
+		const lyric = { id: 7, trackName: "Lemon", artistName: "米津玄師", duration: 275, plainLyrics: "夢ならば" };
+		answer((asking) => (asking.includes("lrclib") ? Response.json([lyric]) : usual(asking)));
+		const track = { ...video, url };
+		await lyricsForTrack(track, true);
+		expect(asked.every((request) => request.url.includes("lrclib"))).toBe(true);
+		await lyricsForTrack(track);
+		expect(asked.some((request) => request.url.includes("musicbrainz"))).toBe(true);
 	});
 
 	test("lyrics are searched by the real names first", async () => {

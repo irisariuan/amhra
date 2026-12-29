@@ -10,6 +10,7 @@ import { guildHistory, historyFor, listenersOf } from "./listenHistory";
 import {
 	agoToDays,
 	artistKey,
+	artistName,
 	channelAffinity,
 	chooseSeveral,
 	discoverySeeds,
@@ -105,7 +106,7 @@ export async function recommend(
 				}
 			: undefined;
 	const affinity = channelAffinity(events, now);
-	const names = new Map(events.map((e) => [artistKey(e), e.facts?.info.artist ?? e.channel]));
+	const names = new Map(events.map((e) => [artistKey(e), artistName(e)]));
 	const works = new Set(events.flatMap((e) => (e.facts ? [workKey(e.facts.info)] : [])));
 	const seeds = [
 		...pickSeeds(events, now, HISTORY_SEEDS, current),

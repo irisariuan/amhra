@@ -284,6 +284,13 @@ export async function learnPlaying(song: SongQuery) {
 	if (info) learnMore(info, true);
 }
 
+/** The names {@link namesFor} gives, if they are known already; undefined when the song was never looked up. */
+export function knownNames(url: string): TitleGuess[] | undefined {
+	const id = getYouTubeVideoId(url);
+	const info = id ? knownSong(id) : null;
+	return info === undefined ? undefined : info ? namesOf(info) : [];
+}
+
 /**
  * The real song and artist names of a track, best first, for looking it up
  * elsewhere. Empty when it has no match or the answer takes too long; never
@@ -306,8 +313,7 @@ export async function namesFor(track: {
 		await Promise.race([learnSong({ id, title, channel, durationInSec }, true), late]);
 		clearTimeout(timer);
 	}
-	const info = knownSong(id);
-	return info ? namesOf(info) : [];
+	return knownNames(track.url) ?? [];
 }
 
 /** What the dashboard shows of the playing song (its SongInfo type). */

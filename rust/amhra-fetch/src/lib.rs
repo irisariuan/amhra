@@ -26,6 +26,11 @@ pub fn without_quic() {
 	web::WITHOUT_QUIC.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Leave the video's page out, to try the embedded player alone.
+pub fn embed_only() {
+	web::EMBED_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Leave out the lines on stderr that say what is being done.
 pub fn quiet() {
 	web::QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -109,6 +114,39 @@ pub enum FetchError {
 	/// fallback, `bytes` is how much arrived before it was stopped.
 	#[error("track is {bytes} bytes, over the {limit} byte cache limit")]
 	TooLarge { bytes: u64, limit: u64 },
+}
+
+/// The subtitles a video has, from the first client profile that is let in.
+///
+/// Nothing is downloaded. The video's page is not tried when all profiles are
+/// refused: the subtitles it lists are only given to a player that passed
+/// YouTube's check.
+pub async fn captions(
+	input: &str,
+	options: &FetchOptions,
+) -> Result<Vec<innertube::CaptionTrack>, String> {
+	let video_id = innertube::video_id(input).ok_or_else(|| format!("not a YouTube video: {input}"))?;
+	let extractors = innertube::load_profiles(options.profiles.as_deref())
+		.and_then(|profiles| Extractor::for_routes(&profiles, &options.cache_dir))
+		.map_err(|error| error.to_string())?;
+	let mut reasons = Vec::new();
+	for extractor in &extractors {
+		// Asking again after a refusal only gives YouTube more to refuse.
+		if extractor.refused_lately() {
+			reasons.push("refused lately; not asked again".to_owned());
+			continue;
+		}
+		let mut refusals = Vec::new();
+		match extractor.extract_from(&video_id, 0, &mut refusals).await {
+			Ok(attempt) => return Ok(attempt.extraction.captions),
+			Err(error) => {
+				extractor.note_refusal(&refusals);
+				reasons.append(&mut refusals);
+				reasons.push(error.to_string());
+			}
+		}
+	}
+	Err(reasons.join("; "))
 }
 
 /// Fetch a track into the cache, returning where it landed.
@@ -243,7 +281,7 @@ async fn native_fetch_via(
 	let page_first = extractor.refused_lately();
 	if page_first {
 		match web_fetch(extractor, video_id, paths, options.max_bytes, on_progress).await {
-			Err(NativeFailure::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			Err(NativeFailure::Failed(reason)) => reasons.push(reason),
 			settled => return settled,
 		}
 	}
@@ -310,7 +348,7 @@ async fn native_fetch_via(
 
 	if !page_first {
 		match web_fetch(extractor, video_id, paths, options.max_bytes, on_progress).await {
-			Err(NativeFailure::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			Err(NativeFailure::Failed(reason)) => reasons.push(reason),
 			settled => return settled,
 		}
 	}
@@ -322,10 +360,8 @@ async fn native_fetch_via(
 	}))
 }
 
-/// What [`web`] goes by in results and logs, where a client profile's name is.
-const WEB_PROFILE: &str = "web page";
-
-/// The light copy of a browser, once no profile is left.
+/// The light copy of a browser, once no profile is left: the video's page, and
+/// the embedded player when that gives nothing.
 async fn web_fetch(
 	extractor: &Extractor,
 	video_id: &str,
@@ -333,8 +369,35 @@ async fn web_fetch(
 	max_bytes: Option<u64>,
 	on_progress: &mut impl FnMut(u64, u64),
 ) -> Result<FetchResult, NativeFailure> {
+	let mut reasons = Vec::new();
+	for &door in doors() {
+		match web_fetch_at(door, extractor, video_id, paths, max_bytes, on_progress).await {
+			Err(NativeFailure::Failed(reason)) => {
+				reasons.push(format!("{}: {reason}", door.name()));
+			}
+			settled => return settled,
+		}
+	}
+	Err(NativeFailure::Failed(reasons.join("; ")))
+}
+
+fn doors() -> &'static [web::Door] {
+	if web::EMBED_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+		return &[web::Door::Embed];
+	}
+	&[web::Door::Page, web::Door::Embed]
+}
+
+async fn web_fetch_at(
+	door: web::Door,
+	extractor: &Extractor,
+	video_id: &str,
+	paths: &CachePaths,
+	max_bytes: Option<u64>,
+	on_progress: &mut impl FnMut(u64, u64),
+) -> Result<FetchResult, NativeFailure> {
 	let failed = |error: &dyn std::fmt::Display| NativeFailure::Failed(error.to_string());
-	let song = extractor.open_page(video_id, 0).await.map_err(|error| failed(&error))?;
+	let song = extractor.open_page(door, video_id, 0).await.map_err(|error| failed(&error))?;
 	if let Some(limit) = max_bytes
 		&& song.bytes > limit
 	{
@@ -367,7 +430,7 @@ async fn web_fetch(
 		duration_ms: summary.duration_ms,
 		itag: Some(song.itag),
 		source: Source::InnerTube,
-		profile: Some(WEB_PROFILE.to_owned()),
+		profile: Some(door.name().to_owned()),
 		elapsed_ms: 0,
 		fallback_reason: None,
 	})
@@ -460,7 +523,7 @@ async fn stream_via(
 	let page_first = writer.sent() == 0 && extractor.refused_lately();
 	if page_first {
 		match web_stream(extractor, video_id, writer, committed).await {
-			Err(StreamError::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			Err(StreamError::Failed(reason)) => reasons.push(reason),
 			settled => return settled,
 		}
 	}
@@ -534,7 +597,7 @@ async fn stream_via(
 	// It starts at the beginning, so not once the listener has heard any of it.
 	if writer.sent() == 0 && !page_first {
 		match web_stream(extractor, video_id, writer, committed).await {
-			Err(StreamError::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			Err(StreamError::Failed(reason)) => reasons.push(reason),
 			settled => return settled,
 		}
 	}
@@ -553,8 +616,31 @@ async fn web_stream(
 	writer: &mut amhra_audio::StreamWriter,
 	committed: &mut Option<(u32, u64)>,
 ) -> Result<Streamed, StreamError> {
+	let mut reasons = Vec::new();
+	for &door in doors() {
+		match web_stream_at(door, extractor, video_id, writer, committed).await {
+			Err(StreamError::Failed(reason)) => {
+				reasons.push(format!("{}: {reason}", door.name()));
+			}
+			settled => return settled,
+		}
+		// It starts at the beginning, so not once the listener has heard any.
+		if writer.sent() > 0 {
+			break;
+		}
+	}
+	Err(StreamError::Failed(reasons.join("; ")))
+}
+
+async fn web_stream_at(
+	door: web::Door,
+	extractor: &Extractor,
+	video_id: &str,
+	writer: &mut amhra_audio::StreamWriter,
+	committed: &mut Option<(u32, u64)>,
+) -> Result<Streamed, StreamError> {
 	let song = extractor
-		.open_page(video_id, 0)
+		.open_page(door, video_id, 0)
 		.await
 		.map_err(|error| StreamError::Failed(error.to_string()))?;
 	writer.expect(song.bytes);
@@ -572,7 +658,7 @@ async fn web_stream(
 		title: song.title,
 		bytes: song.bytes,
 		itag: Some(song.itag),
-		profile: WEB_PROFILE.to_owned(),
+		profile: door.name().to_owned(),
 	})
 }
 

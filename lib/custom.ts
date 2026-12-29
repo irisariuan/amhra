@@ -115,6 +115,12 @@ export interface SongDataPacket {
 	 * when. `song.startFrom` is where it stands then.
 	 */
 	stalled: { since: number } | null;
+	/**
+	 * How far the playing song is fetched, in its own milliseconds: nothing
+	 * from there on can be jumped to yet. Null once all of it is there, or
+	 * when that is not known.
+	 */
+	fetchedMs: number | null;
 	queue: QueueItem[];
 	/**
 	 * What the radio plays once `queue` is empty, next first. Empty while the
@@ -1304,6 +1310,24 @@ export class CustomAudioPlayer extends AudioPlayer {
 		return true;
 	}
 
+	/** How far the playing song is fetched: see `SongDataPacket.fetchedMs`. */
+	get fetchedMs(): number | null {
+		const { heardNow: song, nativePlayback } = this;
+		// A livestream has no places to jump to
+		if (!song?.details.durationInSec) return null;
+		if (nativePlayback) {
+			const { fetched } = nativePlayback;
+			return fetched && fetched.trackId === song.videoId ? fetched.ms : null;
+		}
+		return isSeekable(song.volume) ? song.volume.fetchedMs : null;
+	}
+
+	/** Whether the playing song is fetched as far as this, so that it can be jumped to. */
+	canReach(seconds: number) {
+		const { fetchedMs } = this;
+		return fetchedMs === null || seconds * 1000 < fetchedMs;
+	}
+
 	updateStartTime() {
 		this.startTime = Date.now();
 	}
@@ -1319,6 +1343,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		return {
 			loading,
 			stalled: !loading && stalledSince !== null ? { since: stalledSince } : null,
+			fetchedMs: this.fetchedMs,
 			song:
 				!loading && this.isPlaying && this.nowPlaying
 					? {
@@ -1617,7 +1642,12 @@ export class CustomAudioPlayer extends AudioPlayer {
 		);
 	}
 
-	async skipCurrentSegment(skipThreshold = 1) {
+	/**
+	 * Skip the non-music part playing now. `asked` when a person did: it is
+	 * then turned down while what follows is not fetched yet, as any jump is.
+	 * By itself it goes there and waits for the audio.
+	 */
+	async skipCurrentSegment({ asked = false, skipThreshold = 1 } = {}) {
 		const skipTo = this.currentSegment();
 		if (!skipTo || !this.nowPlaying) return { success: false };
 		if (
@@ -1628,6 +1658,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			this.stop();
 			return { success: true, skipped: true, skipTo };
 		}
+		if (asked && !this.canReach(skipTo.segment[1])) return { success: false, processing: true, skipTo };
 		// An in-place jump keeps the same resource, so playback never restarts
 		if (this.seekTo(skipTo.segment[1])) {
 			return { success: true, skipped: false, skipTo };

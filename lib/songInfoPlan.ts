@@ -27,7 +27,9 @@ export interface SongInfo {
 	title: string;
 	/** Everyone credited, as printed on the release: "A feat. B". */
 	artist: string;
-	/** The first credited artist's MusicBrainz id: who the song is by. */
+	/** The first one credited: who the song is by. */
+	mainArtist: string;
+	/** Their MusicBrainz id. */
 	artistId: string;
 	/** Other names of that artist, such as in another script. */
 	artistNames: string[];
@@ -46,6 +48,8 @@ export interface SongInfo {
 export interface NewRelease {
 	title: string;
 	artist: string;
+	/** Other names of the artist, such as in another script. */
+	artistNames?: string[];
 	/** "2026-12-01"; only songs whose day is known. */
 	date: string;
 }
@@ -317,6 +321,20 @@ function homeRelease(recordings: Recording[]) {
 /** Most other names of an artist that are kept. */
 const MAX_NAMES = 4;
 
+/** The other names the first credited artist goes by, one per language before nicknames. `shown` is left out. */
+function otherNames(recording: Recording, shown: string): string[] {
+	const { artist } = recording["artist-credit"][0]!;
+	const seen = new Set([normalize(shown)]);
+	return [artist.name, ...(artist.aliases ?? []).filter((alias) => alias.primary).map((alias) => alias.name)]
+		.filter((name) => {
+			const key = normalize(name);
+			if (!key || seen.has(key)) return false;
+			seen.add(key);
+			return true;
+		})
+		.slice(0, MAX_NAMES);
+}
+
 /** The song's recordings among those found: a remaster is one of its own, with its own date and releases. */
 function sameSong(recording: Recording, found: Recording[]) {
 	const key = (one: Recording) => `${normalize(plainTitle(one.title))}|${one["artist-credit"][0]!.artist.id}`;
@@ -336,23 +354,13 @@ export function toSongInfo(recording: Recording, song: SongQuery, found: Recordi
 	const recordings = sameSong(recording, found);
 	const release = homeRelease(recordings);
 	const year = firstYear(recordings);
-	const seen = new Set([normalize(artist)]);
-	const others = [
-		first!.artist.name,
-		// The names an artist goes by in each language, before nicknames
-		...(first!.artist.aliases ?? []).filter((alias) => alias.primary).map((alias) => alias.name),
-	].filter((name) => {
-		const key = normalize(name);
-		if (!key || seen.has(key)) return false;
-		seen.add(key);
-		return true;
-	});
 	return {
 		recording: recording.id,
 		title: recording.title,
 		artist,
+		mainArtist: first!.name || first!.artist.name,
 		artistId: first!.artist.id,
-		artistNames: others.slice(0, MAX_NAMES),
+		artistNames: otherNames(recording, artist),
 		...(release ? { album: release.title, albumId: release.id } : {}),
 		...(year ? { year } : {}),
 		...(looksAltered(song.title) ? { altered: true } : {}),
@@ -388,6 +396,7 @@ export function toNewReleases(recordings: Recording[], artistId: string): NewRel
 			const key = normalize(title);
 			if (!key || seen.has(key)) return [];
 			seen.add(key);
-			return [{ title, artist: recording["artist-credit"][0]!.artist.name, date: recording["first-release-date"]! }];
+			const artist = recording["artist-credit"][0]!.artist.name;
+			return [{ title, artist, artistNames: otherNames(recording, artist), date: recording["first-release-date"]! }];
 		});
 }

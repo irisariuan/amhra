@@ -134,3 +134,31 @@ client has no such stop
 ladder tries it first. It was refused on ariuan's machine, but over HTTP/2 only,
 like the page was. Once refused, the ladder now
 asks again over QUIC, and starts with it for 6 h when that works.
+
+## The embedded player (2026-12-29)
+
+yt-dlp goes to the player that other sites put in theirs (`web_embedded`) for
+videos made for kids, with an age limit, or that ask to sign in. The light version
+now goes there when the video's page gives nothing. `/embed/<id>` has the visitor,
+the version and `encryptedHostFlags`; its player then asks `/youtubei/v1/player`,
+with the date in the player script and the site it is shown on. The request fails
+without the flags or that site. The audio is asked for as from the page, as
+player 56 instead of 1. Tried from the cloud, each asked for as a new guest:
+
+| Video | Vision Pro | iPhone 20.03 | iPhone 21.26 | Embedded |
+| --- | --- | --- | --- | --- |
+| `dQw4w9WgXcQ` | whole | whole | no plain link | whole |
+| `ZtypD4FM61Y` | link refused | sign in | no plain link | whole |
+| `9HDEHj2yzew` | sign in | sign in | sign in | let in, no audio |
+| `XqZsoesa55w` (for kids) | not available | sign in | no plain link | whole |
+| `HtVdAasjOgU` (age limit) | sign in | sign in | sign in | whole |
+| `Tq92D6wQ1mg` (age limit) | sign in | sign in | sign in | not available |
+
+The embedded player gave 60 s from each page here too, and the next minute from
+one opened with `?start=`: the real limit, passed. "No audio" is probably this
+cloud's fault: its address changes from one request to the next, and the audio is
+only for the address that asked.
+
+The iPhone step stays as it is. The newer version gives only the stream the light
+version reads, and with a kept guest the old one was let in for kids' videos, which
+Vision Pro never is.

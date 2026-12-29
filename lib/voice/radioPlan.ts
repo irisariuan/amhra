@@ -147,6 +147,12 @@ export function artistKey(track: { channel: string; facts?: SongFacts }): string
 	return info && !info.altered ? `mb:${info.artistId}` : channelKey(track.channel);
 }
 
+/** What to call whoever {@link artistKey} names. */
+export function artistName(track: { channel: string; facts?: SongFacts }): string {
+	const info = track.facts?.info;
+	return info && !info.altered ? info.mainArtist : track.channel;
+}
+
 /**
  * How much the listeners like each artist: positive likes, negative skips. By
  * {@link artistKey}, and by channel under "channel:" for candidates whose
@@ -335,11 +341,11 @@ export function rankCandidates(
 /** Whether a search result is the new song it was searched for: its name in the title, and its artist's. */
 function isRelease(video: Candidate, release: NewRelease): boolean {
 	const title = normalize(video.title);
-	const artist = normalize(release.artist);
-	return (
-		title.includes(normalize(release.title)) &&
-		(title.includes(artist) || normalize(video.channel).includes(artist))
-	);
+	if (!title.includes(normalize(release.title))) return false;
+	const channel = normalize(video.channel);
+	return [release.artist, ...(release.artistNames ?? [])]
+		.map(normalize)
+		.some((artist) => artist && (title.includes(artist) || channel.includes(artist)));
 }
 
 /** Whether covers are a good part of what these listeners play, a third or more. */
@@ -375,9 +381,9 @@ const RELEASES_PER_ARTIST = 2;
 
 /**
  * Seeds that look for the liked artists' new songs. `releases` gives what an
- * artist brought out lately, newest first, or undefined when that is not
- * known: then a search for "new song" has to do. Songs in `heard` (by
- * `releaseKey`) are left out.
+ * artist brought out lately, newest first, as far as MusicBrainz knows. Songs
+ * in `heard` (by `releaseKey`) are left out. People fill MusicBrainz in by
+ * hand, so with none left a search for "new song" has to do.
  */
 export function discoverySeeds(
 	affinity: Map<string, number>,
@@ -389,21 +395,18 @@ export function discoverySeeds(
 	return likedArtists(affinity).flatMap((key): Seed[] => {
 		const artist = cleanChannel(names.get(key) ?? key);
 		const score = affinity.get(key) ?? 0;
-		const known = releases(key);
-		if (!known) {
+		const fresh = (releases(key) ?? []).filter((release) => !heard.has(releaseKey(key, release.title)));
+		if (!fresh.length) {
 			const year = new Date(now).getFullYear();
 			return [{ id: `new:${key}`, title: `${artist} new song ${year}`, channel: artist, score }];
 		}
-		return known
-			.filter((release) => !heard.has(releaseKey(key, release.title)))
-			.slice(0, RELEASES_PER_ARTIST)
-			.map((release) => ({
-				id: `new:${key}`,
-				title: release.title,
-				channel: release.artist,
-				score,
-				release,
-			}));
+		return fresh.slice(0, RELEASES_PER_ARTIST).map((release) => ({
+			id: `new:${key}`,
+			title: release.title,
+			channel: release.artist,
+			score,
+			release,
+		}));
 	});
 }
 

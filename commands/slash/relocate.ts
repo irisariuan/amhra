@@ -19,6 +19,7 @@ import {
 	SegmentCategory,
 } from "../../lib/voice/segment";
 import { languageText } from "../../lib/language";
+import { answerProcessing } from "../../lib/voice/processing";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
 
 export default {
@@ -104,6 +105,14 @@ export default {
 			return await interaction.reply({
 				content: languageText("position_overflow", language),
 			});
+		if (!player.canReach(position))
+			return await answerProcessing(
+				player,
+				position,
+				language,
+				(content) => interaction.reply({ content }),
+				(content) => interaction.editReply({ content }),
+			);
 		// Moving the anchor of the live stream avoids rebuilding the resource,
 		// so playback jumps rather than stopping and starting again
 		let resource = player.nowPlaying;

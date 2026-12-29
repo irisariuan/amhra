@@ -152,12 +152,18 @@ export class NativePlayback {
 	promoted: Promotion | null = null;
 	/** How fast the track plays, which is how fast the position moves. */
 	speed = 1;
+	/**
+	 * How far the track last reported on is fetched; `ms` is null once all of
+	 * it is there. By track, as a report can be about the one before or after.
+	 */
+	fetched: { trackId: string; ms: number | null } | null = null;
 
 	/** Nothing playing, nothing armed, nothing promoted. */
 	clear() {
 		this.armed = null;
 		this.anchor = null;
 		this.promoted = null;
+		this.fetched = null;
 	}
 
 	/** Pin the position to `ms` as of `now`: a report, a seek, a track start. */

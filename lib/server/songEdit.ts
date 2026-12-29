@@ -92,7 +92,7 @@ export interface DashboardMember {
 }
 
 /** Why a dashboard action was turned down, by the server's moderation or a web admin's lock; the dashboard says it in its own words. */
-export type ModerationError = "blocked" | "dj-only" | "queue-limit" | "cooldown" | "unknown-member" | "locked" | "command-off";
+export type ModerationError = "blocked" | "dj-only" | "queue-limit" | "cooldown" | "unknown-member" | "locked" | "command-off" | "processing";
 export type SongEditRefusal = { status: number; error: ModerationError };
 const refused = (status: number, error: ModerationError): SongEditRefusal => ({ status, error });
 
@@ -304,6 +304,8 @@ async function editSong(
 				log.debug(`Dashboard seek past the song: ${data.detail.sec} s`, { guild: guildId });
 				return 400;
 			}
+
+			if (!player.canReach(data.detail.sec)) return refused(409, "processing");
 
 			// Prefer moving the live stream's anchor over rebuilding it
 			if (!player.seekTo(data.detail.sec)) {
@@ -534,7 +536,8 @@ async function editSong(
 			break;
 		}
 		case SongEditType.SkipSegment: {
-			const result = await player.skipCurrentSegment();
+			const result = await player.skipCurrentSegment({ asked: true });
+			if (result.processing) return refused(409, "processing");
 			if (result.success) {
 				if (player.activeSkipMessage && result.skipTo) {
 					await player.activeSkipMessage.edit({

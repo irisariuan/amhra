@@ -3,14 +3,15 @@ import z from "zod";
 import { logger } from "./log/logger";
 import { readSetting } from "./setting";
 import { settingStore } from "./settingStore";
-import { namesFor } from "./songInfo";
+import { knownNames, namesFor } from "./songInfo";
 import { guessTitle, loosely, normalize, stripNoise, type TitleGuess } from "./songTitle";
 
 const log = logger("player");
 
 /**
  * Lyrics from LRCLIB (https://lrclib.net), a free, keyless lyrics database
- * with time-synced (LRC) lyrics for most tracks.
+ * with time-synced (LRC) lyrics for most tracks. YouTube's own are in
+ * youtubeLyrics.ts, and lyricsSources.ts brings them together.
  *
  * The hard part is not the API but the input: what the bot knows is a YouTube
  * title and channel, which look like "Artist - Song (Official Video)" or
@@ -52,6 +53,10 @@ export interface Lyrics {
 	instrumental: boolean;
 	plain: string | null;
 	synced: LyricLine[] | null;
+	/** Who YouTube Music has the lyrics from, such as Musixmatch */
+	credit?: string | null;
+	/** The times could not be asked for, so this is worth asking again soon */
+	incomplete?: boolean;
 }
 
 export interface LyricsQuery {
@@ -136,29 +141,36 @@ export function delayLyrics(lyrics: Lyrics, delayMs: number): Lyrics {
 	};
 }
 
+/** The name of LRCLIB among the sources of lyrics (lyricsSources.ts). */
+export const LRCLIB = "lrclib";
+
 /** How far a delay may move the lyrics either way. */
 export const MAX_LYRICS_DELAY_MS = 10_000;
 
 /**
  * Each song's own lyrics delay, keyed by video. Shared by every guild and
- * account: how far LRCLIB's timing is off is a property of the upload, not of
- * who is listening.
+ * account: how far the timing is off is a property of the upload and of where
+ * the lyrics are from, not of who is listening.
  */
 const delayStore = settingStore<{ delayMs: number }>(
 	`${process.cwd()}/data/lyricsDelay.json`,
 );
 
-/** One key per video, whichever link form or playlist it was played from. */
-function delayKey(url: string) {
-	return parseVideoId(url) ?? url;
+/**
+ * One key per video, whichever link form or playlist it was played from, and
+ * per source. LRCLIB's has no source in it, as it was once the only one.
+ */
+function delayKey(url: string, source: string) {
+	const video = parseVideoId(url) ?? url;
+	return source === LRCLIB ? video : `${video}|${source}`;
 }
 
 /**
  * The lyrics delay for a song: its own when someone has set one, otherwise
  * the bot-wide LYRICS_DELAY_MS. Read fresh each time.
  */
-export function lyricsDelayMs(url?: string, file?: string): number {
-	const own = url ? delayStore.get(delayKey(url), file).delayMs : undefined;
+export function lyricsDelayMs(url?: string, file?: string, source = LRCLIB): number {
+	const own = url ? delayStore.get(delayKey(url, source), file).delayMs : undefined;
 	if (typeof own === "number" && Number.isFinite(own)) return own;
 	const delay = readSetting().LYRICS_DELAY_MS;
 	return typeof delay === "number" && Number.isFinite(delay) ? delay : 0;
@@ -172,13 +184,14 @@ export function setLyricsDelayMs(
 	url: string,
 	delayMs: number | null,
 	file?: string,
+	source = LRCLIB,
 ): number {
 	const value =
 		delayMs === null
 			? undefined
 			: Math.max(-MAX_LYRICS_DELAY_MS, Math.min(MAX_LYRICS_DELAY_MS, Math.round(delayMs)));
-	delayStore.set(delayKey(url), { delayMs: value }, file);
-	return lyricsDelayMs(url, file);
+	delayStore.set(delayKey(url, source), { delayMs: value }, file);
+	return lyricsDelayMs(url, file, source);
 }
 
 // ---- Matching ----
@@ -344,16 +357,16 @@ export async function searchLyrics(
 // ---- Caching ----
 
 interface CacheEntry {
-	value: Lyrics | null;
+	value: unknown;
 	at: number;
 }
 
-const FOUND_TTL = 12 * 60 * 60 * 1000;
+export const FOUND_TTL = 12 * 60 * 60 * 1000;
 // A miss may be filled in later (LRCLIB is crowd-sourced), so retry sooner
 const MISSING_TTL = 30 * 60 * 1000;
 const MAX_ENTRIES = 500;
 const cache = new Map<string, CacheEntry>();
-const pending = new Map<string, Promise<Lyrics | null>>();
+const pending = new Map<string, Promise<unknown>>();
 
 /**
  * Cached lookup keyed by `key` (a video URL, or the typed text).
@@ -362,19 +375,21 @@ const pending = new Map<string, Promise<Lyrics | null>>();
  * time, so concurrent calls share one lookup. A failed request is not cached:
  * it says nothing about whether lyrics exist.
  */
-export async function getLyrics(
+export async function getLyrics<T = Lyrics>(
 	key: string,
-	lookup: () => Promise<Lyrics | null>,
-): Promise<Lyrics | null> {
+	lookup: () => Promise<T | null>,
+	foundTtl: number | ((found: T) => number) = FOUND_TTL,
+): Promise<T | null> {
 	const hit = cache.get(key);
-	if (hit && Date.now() - hit.at < (hit.value ? FOUND_TTL : MISSING_TTL)) {
+	const ttl = !hit?.value ? MISSING_TTL : typeof foundTtl === "number" ? foundTtl : foundTtl(hit.value as T);
+	if (hit && Date.now() - hit.at < ttl) {
 		// Re-insert so the map's order tracks recency for eviction
 		cache.delete(key);
 		cache.set(key, hit);
-		return hit.value;
+		return hit.value as T | null;
 	}
 	const inflight = pending.get(key);
-	if (inflight) return inflight;
+	if (inflight) return inflight as Promise<T | null>;
 
 	const promise = lookup()
 		.then((value) => {
@@ -398,24 +413,29 @@ export function forgetLyrics() {
 	pending.clear();
 }
 
-/** Lyrics for a playing track, by its URL. */
-export function lyricsForTrack(track: {
-	url: string;
-	title: string;
-	channel?: string;
-	durationInSec?: number;
-}) {
-	return getLyrics(track.url, async () =>
-		findLyrics({
-			title: track.title,
-			channel: track.channel,
-			durationInSec: track.durationInSec,
-			names: await namesFor(track),
-		}),
+/**
+ * LRCLIB's lyrics for a playing track, by its URL. The song's real names are
+ * waited for a moment; with `quick` they are only used if known already.
+ */
+export function lyricsForTrack(
+	track: {
+		url: string;
+		title: string;
+		channel?: string;
+		durationInSec?: number;
+	},
+	quick = false,
+) {
+	const { url, title, channel, durationInSec } = track;
+	const known = knownNames(url);
+	// Kept apart: a search without the names must not stand in for one with them
+	const key = quick && !known ? `quick:${url}` : url;
+	return getLyrics(key, async () =>
+		findLyrics({ title, channel, durationInSec, names: known ?? (quick ? [] : await namesFor(track)) }),
 	);
 }
 
-/** Lyrics for text the user typed, optionally ranked against a duration. */
+/** LRCLIB's lyrics for text the user typed, optionally ranked against a duration. */
 export function lyricsForQuery(text: string, durationInSec?: number) {
 	const query = text.trim();
 	return getLyrics(`q:${normalize(query)}:${durationInSec ?? ""}`, () =>

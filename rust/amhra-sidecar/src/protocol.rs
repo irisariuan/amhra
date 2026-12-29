@@ -283,9 +283,17 @@ pub enum Event {
 	/// the track resumes when bytes arrive, and the other queues play on.
 	#[serde(rename_all = "camelCase")]
 	Starved { guild_id: String, queue_id: String, track_id: String },
-	/// Where a queue's playback is, emitted about once a second.
+	/// Where a queue's playback is, emitted about once a second, and as a
+	/// track starts.
 	#[serde(rename_all = "camelCase")]
-	Position { guild_id: String, queue_id: String, track_id: String, position_ms: u32 },
+	Position {
+		guild_id: String,
+		queue_id: String,
+		track_id: String,
+		position_ms: u32,
+		/// How far the track has been fetched; null once all of it is there.
+		fetched_ms: Option<u32>,
+	},
 	/// None of the guild's queues has anything left to play.
 	#[serde(rename_all = "camelCase")]
 	Idle { guild_id: String },

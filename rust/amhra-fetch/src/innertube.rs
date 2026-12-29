@@ -21,7 +21,7 @@ use crate::account::{self, BrowserSession};
 use crate::player_js::Player;
 use crate::quic::Quic;
 use crate::proxy::Route;
-use crate::web::{self, Browser, Song, WebError};
+use crate::web::{self, Browser, Door, Song, WebError};
 
 const PLAYER_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/player";
 const DEFAULT_PROFILES: &str = include_str!("profiles.json");
@@ -96,6 +96,50 @@ pub struct Extraction {
 	/// The media request has to look like it came from the same client that
 	/// asked for the URL, or the CDN can refuse it.
 	pub user_agent: String,
+	/// The subtitles the video has.
+	pub captions: Vec<CaptionTrack>,
+}
+
+/// One set of subtitles: where its text is, and what it is.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CaptionTrack {
+	/// YouTube's name for the track, such as `.en`; `a.en` when made by speech
+	/// recognition.
+	pub id: String,
+	pub language: String,
+	/// As YouTube shows it: the language, then what the uploader called it.
+	pub name: String,
+	pub auto: bool,
+	pub url: String,
+}
+
+/// The subtitles listed in a player answer.
+fn caption_tracks(response: &Value) -> Vec<CaptionTrack> {
+	let Some(tracks) = response
+		.pointer("/captions/playerCaptionsTracklistRenderer/captionTracks")
+		.and_then(Value::as_array)
+	else {
+		return Vec::new();
+	};
+	tracks
+		.iter()
+		.filter_map(|track| {
+			let text = |key: &str| track.get(key).and_then(Value::as_str);
+			let name = track.get("name").map(|name| {
+				match name.get("runs").and_then(Value::as_array) {
+					Some(runs) => runs.iter().filter_map(|run| run.get("text")?.as_str()).collect(),
+					None => name.get("simpleText").and_then(Value::as_str).unwrap_or_default().to_owned(),
+				}
+			});
+			Some(CaptionTrack {
+				id: text("vssId")?.to_owned(),
+				language: text("languageCode")?.to_owned(),
+				name: name.unwrap_or_default(),
+				auto: text("kind") == Some("asr"),
+				url: text("baseUrl")?.to_owned(),
+			})
+		})
+		.collect()
 }
 
 /// One walk of the ladder: what it found and where to resume.
@@ -406,6 +450,7 @@ impl Extractor {
 					format,
 					profile: profile.name.clone(),
 					user_agent: profile.user_agent.clone(),
+					captions: caption_tracks(&response),
 				},
 				next: index + 1,
 			});
@@ -447,13 +492,18 @@ impl Extractor {
 
 	/// Open the video's page like a signed-out browser, for when every profile
 	/// was refused. A guest that is refused is replaced once by a new one.
-	pub(crate) async fn open_page(&self, video_id: &str, start_ms: u64) -> Result<Song, WebError> {
+	pub(crate) async fn open_page(
+		&self,
+		door: Door,
+		video_id: &str,
+		start_ms: u64,
+	) -> Result<Song, WebError> {
 		// Next to the guests, which are in the cache too.
 		let scripts = self.guest.file.as_deref().and_then(Path::parent).map(|dir| dir.with_file_name("player"));
 		let mut visitor = self.visitor(&self.web_guest).await;
 		let mut again = true;
 		loop {
-			let opened = web::open(self.browser(&visitor.cookies), video_id, start_ms, scripts.as_deref()).await;
+			let opened = web::open(self.browser(&visitor.cookies), door, video_id, start_ms, scripts.as_deref()).await;
 			match &opened {
 				Err(WebError::Refused(reason)) if again && guest::is_refusal(reason) => {
 					again = false;
@@ -718,6 +768,20 @@ pub fn video_id(input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn captions_are_read_from_a_player_answer() {
+		let answer = json!({"captions": {"playerCaptionsTracklistRenderer": {"captionTracks": [
+			{"vssId": ".ko", "languageCode": "ko", "name": {"runs": [{"text": "Korean"}]}, "baseUrl": "https://a"},
+			{"vssId": "a.en", "languageCode": "en", "kind": "asr", "name": {"simpleText": "English"}, "baseUrl": "https://b"},
+			{"vssId": ".xx", "languageCode": "xx"},
+		]}}});
+		let tracks = caption_tracks(&answer);
+		assert_eq!(tracks.len(), 2);
+		assert_eq!((tracks[0].name.as_str(), tracks[0].auto), ("Korean", false));
+		assert_eq!((tracks[1].id.as_str(), tracks[1].auto), ("a.en", true));
+		assert!(caption_tracks(&json!({})).is_empty());
+	}
 
 	#[test]
 	fn default_profiles_parse() {

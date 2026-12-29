@@ -54,6 +54,9 @@ pub(crate) static QUIET: AtomicBool = AtomicBool::new(false);
 /// Ask over HTTP/2 only, to compare the two.
 pub(crate) static WITHOUT_QUIC: AtomicBool = AtomicBool::new(false);
 
+/// Go to the embedded player and not to the video's page, to try it alone.
+pub(crate) static EMBED_ONLY: AtomicBool = AtomicBool::new(false);
+
 /// Tell what is being done, so that a long wait can be told from a hang.
 pub(crate) fn say(step: &str) {
 	if !QUIET.load(Ordering::Relaxed) {
@@ -91,7 +94,41 @@ pub(crate) struct Song {
 	config: Vec<u8>,
 	client_version: String,
 	url: reqwest::Url,
+	/// Where it was opened, so that the rest of it is asked for there too.
+	pub door: Door,
 }
+
+/// Where a browser can meet a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Door {
+	/// Its own page.
+	Page,
+	/// The player that other sites put in theirs. Seen to be let in where the
+	/// page was refused, and for videos made for kids and some with an age
+	/// limit, but not every video allows it.
+	Embed,
+}
+
+impl Door {
+	/// How YouTube numbers the player there.
+	fn client(self) -> u64 {
+		match self {
+			Self::Page => 1,
+			Self::Embed => 56,
+		}
+	}
+
+	/// In the profile's place in results and logs.
+	pub(crate) fn name(self) -> &'static str {
+		match self {
+			Self::Page => "web page",
+			Self::Embed => "embedded player",
+		}
+	}
+}
+
+/// The site that shows the embedded player; YouTube wants to hear of one.
+const SHOWN_ON: &str = "https://discord.com/";
 
 /// What a request looks like when a browser made it.
 #[derive(Clone, Copy)]
@@ -106,6 +143,11 @@ pub(crate) struct Browser<'a> {
 
 impl Browser<'_> {
 	pub(crate) async fn page(&self, url: &str) -> Result<Reply, WebError> {
+		self.page_after(url, None).await
+	}
+
+	/// `before` is the site that led there.
+	async fn page_after(&self, url: &str, before: Option<&str>) -> Result<Reply, WebError> {
 		let mut request = self
 			.client
 			.get(url)
@@ -115,11 +157,14 @@ impl Browser<'_> {
 		if !self.cookies.is_empty() {
 			request = request.header("Cookie", self.cookies);
 		}
+		if let Some(before) = before {
+			request = request.header("Referer", before);
+		}
 		Ok(self.send(request).await?)
 	}
 
-	async fn text(&self, url: &str) -> Result<String, WebError> {
-		let reply = self.page(url).await?;
+	async fn text(&self, url: &str, before: Option<&str>) -> Result<String, WebError> {
+		let reply = self.page_after(url, before).await?;
 		if !reply.status.is_success() {
 			return Err(WebError::Refused(format!("{} for a page", reply.status)));
 		}
@@ -165,37 +210,60 @@ fn same_request(request: &reqwest::Request) -> Option<http::Request<bytes::Bytes
 /// later. `scripts` is where the player's script is kept between songs.
 pub(crate) async fn open(
 	browser: Browser<'_>,
+	door: Door,
 	video_id: &str,
 	start_ms: u64,
 	scripts: Option<&Path>,
 ) -> Result<Song, WebError> {
-	say("opening the video's page");
-	let page = browser.text(&page_url(video_id, start_ms)).await?;
-	let mut song = song_in(&page)?;
+	let page = match door {
+		Door::Page => {
+			say("opening the video's page");
+			browser.text(&page_url(video_id, start_ms), None).await?
+		}
+		Door::Embed => {
+			say("opening the embedded player");
+			browser.text(&embed_url(video_id, start_ms), Some(SHOWN_ON)).await?
+		}
+	};
+	let mut song = match door {
+		Door::Page => Some(song_in(&page)?),
+		Door::Embed => None,
+	};
 	let (version, path) =
 		page_script::player_in(&page).ok_or(WebError::Page("the page names no player script"))?;
-	let n = query(&song.url, "n").ok_or(WebError::Page("the audio address has no n"))?;
 
 	let mut answer = None;
-	if let Some(script) = scripts.and_then(|dir| page_script::kept(dir, version)) {
-		answer = page_script::rewrite(script, n.clone()).await;
-	}
-	for path in [format!("/s/player/{version}/{BUILD}"), path.to_owned()] {
+	let kept = scripts.and_then(|dir| page_script::kept(dir, version));
+	let builds = [format!("/s/player/{version}/{BUILD}"), path.to_owned()];
+	for build in kept.is_some().then_some(None).into_iter().chain(builds.iter().map(Some)) {
+		let script = match (build, &kept) {
+			(None, Some(kept)) => kept.clone(),
+			(Some(path), _) => {
+				say("getting the player's script");
+				let address = format!("https://www.youtube.com{path}");
+				let Ok(script) = browser.text(&address, None).await else { continue };
+				script
+			}
+			_ => continue,
+		};
+		if song.is_none() {
+			song = Some(embedded_song(browser, video_id, start_ms, &page, &script).await?);
+		}
+		let n = song.as_ref().and_then(|song| query(&song.url, "n"));
+		let n = n.ok_or(WebError::Page("the audio address has no n"))?;
+		answer = page_script::rewrite(script.clone(), n).await;
 		if answer.is_some() {
+			if build.is_some()
+				&& let Some(dir) = scripts
+			{
+				page_script::keep(dir, version, &script);
+			}
 			break;
 		}
-		say("getting the player's script");
-		let Ok(script) = browser.text(&format!("https://www.youtube.com{path}")).await else {
-			continue;
-		};
-		answer = page_script::rewrite(script.clone(), n.clone()).await;
-		if answer.is_some()
-			&& let Some(dir) = scripts
-		{
-			page_script::keep(dir, version, &script);
-		}
 	}
-	let answer = answer.ok_or(WebError::Page("the player script gave no answer for n"))?;
+	let (Some(mut song), Some(answer)) = (song, answer) else {
+		return Err(WebError::Page("the player script gave no answer for n"));
+	};
 
 	let query: Vec<(String, String)> = song
 		.url
@@ -223,6 +291,77 @@ fn page_url(video_id: &str, start_ms: u64) -> String {
 	format!("https://www.youtube.com/watch?v={video_id}{start}")
 }
 
+fn embed_url(video_id: &str, start_ms: u64) -> String {
+	let start = match start_ms / 1000 {
+		0 => String::new(),
+		seconds => format!("?start={seconds}"),
+	};
+	format!("https://www.youtube.com/embed/{video_id}{start}")
+}
+
+/// The embedded player's page says nothing about the video: its player asks.
+async fn embedded_song(
+	browser: Browser<'_>,
+	video_id: &str,
+	start_ms: u64,
+	page: &str,
+	script: &str,
+) -> Result<Song, WebError> {
+	let said = |name: &str| {
+		let (_, rest) = page.split_once(&format!("\"{name}\":"))?;
+		serde_json::Deserializer::from_str(rest).into_iter::<String>().next()?.ok()
+	};
+	let version = said("clientVersion").ok_or(WebError::Page("the page has no player version"))?;
+	let visitor = said("visitorData").ok_or(WebError::Page("the page names no visitor"))?;
+	let flags = said("encryptedHostFlags").ok_or(WebError::Page("the page has no host flags"))?;
+	let stamp =
+		page_script::timestamp(script).ok_or(WebError::Page("the player script has no date"))?;
+	let mut ask = serde_json::json!({
+		"videoId": video_id,
+		"context": {
+			"client": {
+				"clientName": "WEB_EMBEDDED_PLAYER",
+				"clientVersion": version,
+				"userAgent": browser.user_agent,
+				"visitorData": visitor,
+				"hl": "en",
+				"gl": "US",
+			},
+			"thirdParty": {"embedUrl": SHOWN_ON},
+		},
+		"playbackContext": {"contentPlaybackContext": {
+			"html5Preference": "HTML5_PREF_WANTS",
+			"signatureTimestamp": stamp,
+			"encryptedHostFlags": flags,
+		}},
+		"contentCheckOk": true,
+		"racyCheckOk": true,
+	});
+	if start_ms >= 1000 {
+		ask["startTimeSecs"] = (start_ms / 1000).into();
+	}
+	let mut request = browser
+		.client
+		.post("https://www.youtube.com/youtubei/v1/player")
+		.header("User-Agent", browser.user_agent)
+		.header("Accept-Language", "en-US,en;q=0.9")
+		.header("Origin", "https://www.youtube.com")
+		.header("Referer", embed_url(video_id, start_ms))
+		.header("X-Youtube-Client-Name", Door::Embed.client())
+		.header("X-Youtube-Client-Version", &version)
+		.header("X-Goog-Visitor-Id", &visitor);
+	if !browser.cookies.is_empty() {
+		request = request.header("Cookie", browser.cookies);
+	}
+	let reply = browser.send(request.json(&ask)).await?;
+	if !reply.status.is_success() {
+		return Err(WebError::Refused(format!("{} for the player", reply.status)));
+	}
+	let answer = serde_json::from_slice(&reply.body)
+		.map_err(|_| WebError::Page("the player's answer makes no sense"))?;
+	song_from(&answer, version, Door::Embed)
+}
+
 fn query(url: &reqwest::Url, wanted: &str) -> Option<String> {
 	url.query_pairs().find(|(name, _)| name == wanted).map(|(_, value)| value.into_owned())
 }
@@ -247,7 +386,16 @@ fn song_in(page: &str) -> Result<Song, WebError> {
 		})
 		.filter(Value::is_object)
 		.ok_or(WebError::Page("the page has no answer about the video"))?;
+	let client_version = page
+		.split_once("\"clientVersion\":\"")
+		.and_then(|(_, rest)| rest.split_once('"'))
+		.map(|(version, _)| version.to_owned())
+		.ok_or(WebError::Page("the page has no player version"))?;
+	song_from(&answer, client_version, Door::Page)
+}
 
+/// Read the song out of what YouTube answered its player.
+fn song_from(answer: &Value, client_version: String, door: Door) -> Result<Song, WebError> {
 	let verdict = &answer["playabilityStatus"];
 	let status = verdict["status"].as_str().unwrap_or("UNKNOWN");
 	if status != "OK" {
@@ -258,7 +406,7 @@ fn song_in(page: &str) -> Result<Song, WebError> {
 		return Err(WebError::Page("a live video has no file"));
 	}
 
-	let format = best_audio(&answer).ok_or(WebError::Page("no Opus format"))?;
+	let format = best_audio(answer).ok_or(WebError::Page("no Opus format"))?;
 	let number = |name: &str| format[name].as_str()?.parse::<u64>().ok();
 	let itag = format["itag"].as_u64().unwrap_or(0);
 	let modified = number("lastModified").ok_or(WebError::Page("the format has no version"))?;
@@ -276,11 +424,6 @@ fn song_in(page: &str) -> Result<Song, WebError> {
 		.and_then(Value::as_str)
 		.and_then(from_base64)
 		.ok_or(WebError::Page("the page has no playback config"))?;
-	let client_version = page
-		.split_once("\"clientVersion\":\"")
-		.and_then(|(_, rest)| rest.split_once('"'))
-		.map(|(version, _)| version.to_owned())
-		.ok_or(WebError::Page("the page has no player version"))?;
 
 	Ok(Song {
 		title: answer["videoDetails"]["title"].as_str().map(str::to_owned),
@@ -291,6 +434,7 @@ fn song_in(page: &str) -> Result<Song, WebError> {
 		config,
 		client_version,
 		url,
+		door,
 	})
 }
 
@@ -408,7 +552,7 @@ impl Playback {
 			request = request.bytes(2, &song.format).bytes(3, held.done());
 		}
 		let player =
-			Message::default().number(16, 1).bytes(17, &song.client_version).bytes(18, "X11");
+			Message::default().number(16, song.door.client()).bytes(17, &song.client_version).bytes(18, "X11");
 		let mut about = Message::default().bytes(1, player.done());
 		if !self.note.is_empty() {
 			about = about.bytes(3, &self.note);
@@ -635,7 +779,7 @@ async fn page_from(
 ) -> Result<(), WebError> {
 	// To the second, as the page's own player starts.
 	let start_ms = start_ms / 1000 * 1000;
-	let again = extractor.open_page(video_id, start_ms).await?;
+	let again = extractor.open_page(song.door, video_id, start_ms).await?;
 	if again.format != song.format || again.bytes != song.bytes {
 		return Err(WebError::Page("the page opened again has another file"));
 	}
@@ -973,6 +1117,23 @@ mod tests {
 	fn a_page_is_opened_where_its_part_starts() {
 		assert_eq!(page_url("abc", 0), "https://www.youtube.com/watch?v=abc");
 		assert_eq!(page_url("abc", 60_001), "https://www.youtube.com/watch?v=abc&t=60s");
+	}
+
+	#[test]
+	fn the_embedded_player_starts_and_asks_as_itself() {
+		assert_eq!(embed_url("abc", 0), "https://www.youtube.com/embed/abc");
+		assert_eq!(embed_url("abc", 60_001), "https://www.youtube.com/embed/abc?start=60");
+		let mut song = song_in(&page("OK", false)).unwrap();
+		let kind = |song: &Song| {
+			let request = Playback::new().request(song);
+			let request = wire::fields(&request).unwrap();
+			let about = wire::fields(wire::bytes(&request, 19).unwrap()).unwrap();
+			let player = wire::fields(wire::bytes(&about, 1).unwrap()).unwrap();
+			wire::number(&player, 16)
+		};
+		assert_eq!(kind(&song), Some(1));
+		song.door = Door::Embed;
+		assert_eq!(kind(&song), Some(56));
 	}
 
 	#[test]

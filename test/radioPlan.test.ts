@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
 	agoToDays,
+	artistKey,
+	artistName,
 	channelAffinity,
 	choose,
 	discoverySeeds,
@@ -235,7 +237,7 @@ describe("reasons in a server", () => {
 
 describe("with MusicBrainz info", () => {
 	const facts = (title: string, artistId: string, genres: string[] = []): { facts: SongFacts } => ({
-		facts: { info: { recording: title, title, artist: artistId, artistId, artistNames: [] }, genres },
+		facts: { info: { recording: title, title, artist: `${artistId} feat. B`, mainArtist: artistId, artistId, artistNames: [] }, genres },
 	});
 	const seed = { id: "s", title: "Seed", channel: "A", score: 1 };
 
@@ -287,5 +289,28 @@ describe("with MusicBrainz info", () => {
 		expect(seeds.map((s) => s.title)).toEqual(["Fresh"]);
 		const ranked = rankCandidates(seeds, [[video("x", "Band", { title: "Band - Other" }), video("y", "Band", { title: "Fresh (Official Video)" })]], none);
 		expect(ranked.map((r) => [r.id, r.because])).toEqual([["y", "New from Band"]]);
+	});
+
+	test("with nothing new listed, the old search still runs", () => {
+		const affinity = channelAffinity([listen("a", "Band", 0, facts("One", "band"))], NOW);
+		const names = new Map([["mb:band", "Band"]]);
+		const year = new Date(NOW).getFullYear();
+		for (const list of [undefined, [], [{ title: "One", artist: "Band", date: "2026-12-01" }]]) {
+			expect(discoverySeeds(affinity, names, NOW, () => list, new Set(["one|band"])).map((s) => s.title)).toEqual([`Band new song ${year}`]);
+		}
+	});
+
+	test("a cover counts for its singer by name, and a guest is not part of the artist's", () => {
+		const own = facts("Lemon", "Yonezu");
+		const cover = { channel: "Kobasolo", facts: { ...own.facts, info: { ...own.facts.info, altered: true } } };
+		expect([artistKey(cover), artistName(cover)]).toEqual(["kobasolo", "Kobasolo"]);
+		expect(artistName({ channel: "Label", ...own })).toBe("Yonezu");
+	});
+
+	test("a new song is known by any of its artist's names", () => {
+		const release = { title: "IRIS OUT", artist: "米津玄師", artistNames: ["Kenshi Yonezu"], date: "2026-12-01" };
+		const seed = { id: "new:mb:y", title: "IRIS OUT", channel: "米津玄師", score: 1, release };
+		const found = [video("a", "Kenshi Yonezu", { title: "IRIS OUT" }), video("b", "Someone", { title: "IRIS OUT" })];
+		expect(rankCandidates([seed], [found], none).map((r) => r.id)).toEqual(["a"]);
 	});
 });

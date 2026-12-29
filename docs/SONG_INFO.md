@@ -27,7 +27,8 @@ YouTube title + channel + length ──► search ──► pick the sure match 
   yet is looked up for its next picks.
 - **Busy answers:** MusicBrainz often answers 503 for being busy with everyone. The same request is sent up
   to six times, a little further apart each time.
-- **New songs:** for the two most liked artists, what they first released in the last 180 days.
+- **New songs:** for the two most liked artists, what they first released in the last 180 days. With none
+  listed, a YouTube search for the artist's new songs, as before.
 - **Kept:** songs and genres 90 days, "not found" 7 days, new releases a day. By video, with nothing
   about who played it. Deleting `data/songInfo.json` while the bot is off only means asking again.
 - **Sent:** song and artist names. Covers come from the Cover Art Archive through the dashboard's
