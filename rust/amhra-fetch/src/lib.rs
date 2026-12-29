@@ -26,6 +26,11 @@ pub fn without_quic() {
 	web::WITHOUT_QUIC.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Leave the video's page out, to try the embedded player alone.
+pub fn embed_only() {
+	web::EMBED_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Leave out the lines on stderr that say what is being done.
 pub fn quiet() {
 	web::QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -243,7 +248,7 @@ async fn native_fetch_via(
 	let page_first = extractor.refused_lately();
 	if page_first {
 		match web_fetch(extractor, video_id, paths, options.max_bytes, on_progress).await {
-			Err(NativeFailure::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			Err(NativeFailure::Failed(reason)) => reasons.push(reason),
 			settled => return settled,
 		}
 	}
@@ -310,7 +315,7 @@ async fn native_fetch_via(
 
 	if !page_first {
 		match web_fetch(extractor, video_id, paths, options.max_bytes, on_progress).await {
-			Err(NativeFailure::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			Err(NativeFailure::Failed(reason)) => reasons.push(reason),
 			settled => return settled,
 		}
 	}
@@ -322,10 +327,8 @@ async fn native_fetch_via(
 	}))
 }
 
-/// What [`web`] goes by in results and logs, where a client profile's name is.
-const WEB_PROFILE: &str = "web page";
-
-/// The light copy of a browser, once no profile is left.
+/// The light copy of a browser, once no profile is left: the video's page, and
+/// the embedded player when that gives nothing.
 async fn web_fetch(
 	extractor: &Extractor,
 	video_id: &str,
@@ -333,8 +336,35 @@ async fn web_fetch(
 	max_bytes: Option<u64>,
 	on_progress: &mut impl FnMut(u64, u64),
 ) -> Result<FetchResult, NativeFailure> {
+	let mut reasons = Vec::new();
+	for &door in doors() {
+		match web_fetch_at(door, extractor, video_id, paths, max_bytes, on_progress).await {
+			Err(NativeFailure::Failed(reason)) => {
+				reasons.push(format!("{}: {reason}", door.name()));
+			}
+			settled => return settled,
+		}
+	}
+	Err(NativeFailure::Failed(reasons.join("; ")))
+}
+
+fn doors() -> &'static [web::Door] {
+	if web::EMBED_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+		return &[web::Door::Embed];
+	}
+	&[web::Door::Page, web::Door::Embed]
+}
+
+async fn web_fetch_at(
+	door: web::Door,
+	extractor: &Extractor,
+	video_id: &str,
+	paths: &CachePaths,
+	max_bytes: Option<u64>,
+	on_progress: &mut impl FnMut(u64, u64),
+) -> Result<FetchResult, NativeFailure> {
 	let failed = |error: &dyn std::fmt::Display| NativeFailure::Failed(error.to_string());
-	let song = extractor.open_page(video_id, 0).await.map_err(|error| failed(&error))?;
+	let song = extractor.open_page(door, video_id, 0).await.map_err(|error| failed(&error))?;
 	if let Some(limit) = max_bytes
 		&& song.bytes > limit
 	{
@@ -367,7 +397,7 @@ async fn web_fetch(
 		duration_ms: summary.duration_ms,
 		itag: Some(song.itag),
 		source: Source::InnerTube,
-		profile: Some(WEB_PROFILE.to_owned()),
+		profile: Some(door.name().to_owned()),
 		elapsed_ms: 0,
 		fallback_reason: None,
 	})
@@ -460,7 +490,7 @@ async fn stream_via(
 	let page_first = writer.sent() == 0 && extractor.refused_lately();
 	if page_first {
 		match web_stream(extractor, video_id, writer, committed).await {
-			Err(StreamError::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			Err(StreamError::Failed(reason)) => reasons.push(reason),
 			settled => return settled,
 		}
 	}
@@ -534,7 +564,7 @@ async fn stream_via(
 	// It starts at the beginning, so not once the listener has heard any of it.
 	if writer.sent() == 0 && !page_first {
 		match web_stream(extractor, video_id, writer, committed).await {
-			Err(StreamError::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			Err(StreamError::Failed(reason)) => reasons.push(reason),
 			settled => return settled,
 		}
 	}
@@ -553,8 +583,31 @@ async fn web_stream(
 	writer: &mut amhra_audio::StreamWriter,
 	committed: &mut Option<(u32, u64)>,
 ) -> Result<Streamed, StreamError> {
+	let mut reasons = Vec::new();
+	for &door in doors() {
+		match web_stream_at(door, extractor, video_id, writer, committed).await {
+			Err(StreamError::Failed(reason)) => {
+				reasons.push(format!("{}: {reason}", door.name()));
+			}
+			settled => return settled,
+		}
+		// It starts at the beginning, so not once the listener has heard any.
+		if writer.sent() > 0 {
+			break;
+		}
+	}
+	Err(StreamError::Failed(reasons.join("; ")))
+}
+
+async fn web_stream_at(
+	door: web::Door,
+	extractor: &Extractor,
+	video_id: &str,
+	writer: &mut amhra_audio::StreamWriter,
+	committed: &mut Option<(u32, u64)>,
+) -> Result<Streamed, StreamError> {
 	let song = extractor
-		.open_page(video_id, 0)
+		.open_page(door, video_id, 0)
 		.await
 		.map_err(|error| StreamError::Failed(error.to_string()))?;
 	writer.expect(song.bytes);
@@ -572,7 +625,7 @@ async fn web_stream(
 		title: song.title,
 		bytes: song.bytes,
 		itag: Some(song.itag),
-		profile: WEB_PROFILE.to_owned(),
+		profile: door.name().to_owned(),
 	})
 }
 

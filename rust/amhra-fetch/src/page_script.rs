@@ -96,13 +96,22 @@ fn run(script: &str, n: &str) -> Option<String> {
 
 /// Which player a page uses: the version, and the path of its script.
 pub(crate) fn player_in(page: &str) -> Option<(&str, &str)> {
-	let start = page.find("\"/s/player/")? + 1;
-	let path = &page[start..start + page[start..].find('"')?];
-	let version = path.split('/').nth(3)?;
-	(path.ends_with("/base.js")
-		&& !version.is_empty()
-		&& version.bytes().all(|byte| byte.is_ascii_alphanumeric()))
-	.then_some((version, path))
+	// Its style sheets are named in the same way.
+	page.match_indices("\"/s/player/").find_map(|(at, _)| {
+		let path = page[at + 1..].split('"').next()?;
+		let version = path.split('/').nth(3)?;
+		(path.ends_with("/base.js")
+			&& !version.is_empty()
+			&& version.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+		.then_some((version, path))
+	})
+}
+
+/// The date a player script gives its version, which YouTube asks its player for.
+pub(crate) fn timestamp(script: &str) -> Option<u64> {
+	let (_, rest) = script.split_once("signatureTimestamp:")?;
+	let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+	digits.parse().ok()
 }
 
 /// The kept script of `version`, if there is one.
@@ -152,8 +161,14 @@ mod tests {
 	}
 
 	#[test]
+	fn the_date_is_read_from_the_script() {
+		assert_eq!(timestamp("a={signatureTimestamp:20802001,b:1}"), Some(20_802_001));
+		assert_eq!(timestamp("a={}"), None);
+	}
+
+	#[test]
 	fn the_player_is_read_from_the_page() {
-		let page = r#"{"jsUrl":"/s/player/e03ac44d/player_es6.vflset/en_US/base.js","x":1}"#;
+		let page = r#""/s/player/e03ac44d/www-player.css",{"jsUrl":"/s/player/e03ac44d/player_es6.vflset/en_US/base.js","x":1}"#;
 		assert_eq!(
 			player_in(page),
 			Some(("e03ac44d", "/s/player/e03ac44d/player_es6.vflset/en_US/base.js"))
