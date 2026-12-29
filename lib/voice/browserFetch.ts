@@ -30,7 +30,7 @@ const HOME = "https://www.youtube.com/";
 const STEP_MS = 250;
 /** Give up when no new audio has come for this long, adverts not counted */
 const STALL_MS = 30_000;
-/** Longest wait on adverts for one song, all together */
+/** Longest wait on adverts for one song, all together, when skipping them fails */
 const ADVERT_MS = 3 * 60_000;
 /** A browser asked to stop gets this long before it is made to */
 const KILL_MS = 5_000;
