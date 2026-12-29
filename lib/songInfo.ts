@@ -303,9 +303,9 @@ async function learnMovingCover(info: SongInfo) {
 	}
 }
 
-/** Look up the song that plays now, and all there is to show of it. */
-export async function learnPlaying(song: SongQuery) {
-	await learnSong(song, true);
+/** Look up a song that is shown, and all there is to show of it: the one that plays now, or with `urgent` off the one after it. */
+export async function learnPlaying(song: SongQuery, urgent = true) {
+	await learnSong(song, urgent);
 	const info = knownSong(song.id);
 	if (!info) return;
 	learnMore(info, true);
