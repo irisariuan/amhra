@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { sourcePage } from "../commands/slash/lyrics";
 import { forgetLyrics, lyricsDelayMs, setLyricsDelayMs } from "../lib/lyrics";
 import { defaultSource, findTrackLyrics, isSourceOf, orderCaptions, wordsOfTrack, type LyricsSource } from "../lib/lyricsSources";
+import { choiceOf, languageFit, preferredSources, readChoice } from "../lib/lyricsChoice";
 import { provideSetting, readSetting } from "../lib/setting";
 import { captionLabel, captionLines, captionTracks, musicLyrics, searchMusicLyrics } from "../lib/youtubeLyrics";
 
@@ -51,10 +52,12 @@ interface Answers {
 	playerMs?: number;
 	/** YouTube Music's Android client fails */
 	timesDown?: boolean;
+	/** Subtitles are listed but cannot be read */
+	textDown?: boolean;
 }
 
 /** Stands in for LRCLIB (null: down) and YouTube (`captions` null: refused). `lyrics` are the pages that have words. */
-function answer({ lrclib = [], lyrics = [], captions = [], songLength = "3:20", playerMs = 0, timesDown = false }: Answers) {
+function answer({ lrclib = [], lyrics = [], captions = [], songLength = "3:20", playerMs = 0, timesDown = false, textDown = false }: Answers) {
 	const asked: string[] = [];
 	globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 		const url = new URL(input);
@@ -78,6 +81,7 @@ function answer({ lrclib = [], lyrics = [], captions = [], songLength = "3:20", 
 			return Response.json(captions
 				? { playabilityStatus: { status: "OK" }, captions: { playerCaptionsTracklistRenderer: { captionTracks: captions } } }
 				: { playabilityStatus: { status: "LOGIN_REQUIRED" } });
+		if (textDown) return new Response("", { status: 429 });
 		return Response.json({ events: [{ tStartMs: 500, dDurationMs: 900, segs: [{ utf8: url.searchParams.get("lang") }] }] });
 	}) as unknown as typeof fetch;
 	return asked;
@@ -255,9 +259,56 @@ describe("several sources", () => {
 
 	test("a menu with more than Discord takes is turned page by page, and round again", () => {
 		const many = Array.from({ length: 30 }, (_, i) => source(`captions:.${i}`, true, "captions"));
-		expect(sourcePage(many.slice(0, 25), 3)).toEqual({ shown: many.slice(0, 25), more: false });
-		expect(sourcePage(many, 0)).toEqual({ shown: many.slice(0, 24), more: true });
-		expect(sourcePage(many, 1).shown).toEqual(many.slice(24));
-		expect(sourcePage(many, 2).shown).toEqual(many.slice(0, 24));
+		expect(sourcePage(many.slice(0, 24), 3)).toEqual({ shown: many.slice(0, 24), more: false });
+		expect(sourcePage(many, 0)).toEqual({ shown: many.slice(0, 23), more: true });
+		expect(sourcePage(many, 1).shown).toEqual(many.slice(23));
+		expect(sourcePage(many, 2).shown).toEqual(many.slice(0, 23));
+	});
+});
+
+describe("whose lyrics come first for someone", () => {
+	const captions = [caption(".en", "en"), caption(".zh-Hans", "zh-Hans"), caption(".zh-TW", "zh-TW"), caption("a.ja", "ja", "asr")];
+	const all = { lrclib: [LRCLIB_SONG], lyrics: ["MPLYvideo"], captions };
+	const first = async (prefs: Parameters<typeof findTrackLyrics>[3]) => (await findTrackLyrics(track, null, false, prefs)).source;
+
+	test("subtitles a person made in their language, and not automatic ones", async () => {
+		answer(all);
+		expect(await first({ language: "zh-TW" })).toBe("captions:.zh-TW");
+		expect(await first({ language: "zh-CN" })).toBe("captions:.zh-Hans");
+		expect(await first({ language: "en-GB" })).toBe("captions:.en");
+		expect(await first({ language: "ja" })).toBe("youtube-music");
+		expect(await first({ language: "nonsense!" })).toBe("youtube-music");
+	});
+
+	test("what they picked before their language, when the song has it", async () => {
+		answer(all);
+		expect(await first({ language: "zh-TW", choice: { kind: "lrclib" } })).toBe("lrclib");
+		expect(await first({ language: "zh-TW", choice: { kind: "captions", language: "ja", auto: true } })).toBe("captions:a.ja");
+		expect(await first({ language: "zh-TW", choice: { kind: "captions", language: "ko" } })).toBe("captions:.zh-TW");
+		// A person's Japanese is not a machine's
+		expect(await first({ choice: { kind: "captions", language: "ja" } })).toBe("youtube-music");
+	});
+
+	test("subtitles YouTube won't give are passed over, unless asked for by name", async () => {
+		answer({ ...all, textDown: true });
+		expect(await first({ language: "zh-TW" })).toBe("youtube-music");
+		await expect(findTrackLyrics(track, "captions:.zh-TW")).rejects.toThrow();
+	});
+
+	test("picked subtitles are waited for longer", async () => {
+		answer({ ...all, playerMs: 2000 });
+		expect(await first({ choice: { kind: "captions", language: "en" } })).toBe("captions:.en");
+	});
+
+	test("a pick is told apart by its name, and read back only when it is one", () => {
+		const of = (id: string, label: string | null): LyricsSource => ({ id, kind: "captions", synced: true, language: "ja", label });
+		const sources = [of("plain", null), of("romaji", "Romaji")];
+		expect(preferredSources(sources, { choice: choiceOf(sources[1]) })).toEqual(["romaji"]);
+		expect(preferredSources(sources, { choice: choiceOf(sources[0]) })).toEqual(["plain"]);
+		expect(readChoice(choiceOf(sources[1]))).toEqual({ kind: "captions", language: "ja", label: "Romaji" });
+		expect(readChoice({ kind: "captions" })).toBeNull();
+		expect(readChoice("lrclib")).toBeNull();
+		expect(languageFit("pt-BR", "pt-BR")).toBeGreaterThan(languageFit("pt-BR", "pt-PT"));
+		expect(languageFit("en", "ja")).toBe(0);
 	});
 });

@@ -18,6 +18,9 @@ import {
 	type Lyrics,
 } from "../../lib/lyrics";
 import { findQueryLyrics, findTrackLyrics, type FoundLyrics, type LyricsSource } from "../../lib/lyricsSources";
+import { choiceOf, readChoice, type LyricsPrefs } from "../../lib/lyricsChoice";
+import { isAmhraUser } from "../../lib/agreement";
+import { rememberLyrics, userSetting } from "../../lib/userSetting";
 import { getAudioPlayer, timeFormat } from "../../lib/voice/core";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
 
@@ -37,9 +40,13 @@ const BUTTON = {
 	full: "lyrics:full",
 } as const;
 const SOURCE_MENU = "lyrics:source";
-/** Discord takes 25 options in a menu; a longer list keeps the last one to turn the page */
-const MENU_OPTIONS = 25;
+/**
+ * Discord takes 25 options in a menu. One is kept for going back to automatic;
+ * a longer list keeps the last one to turn the page
+ */
+const MENU_OPTIONS = 24;
 const MORE = "more";
+const AUTOMATIC = "automatic";
 
 /** The sources on one page of the menu, and whether it needs a way to the others. */
 export function sourcePage(sources: LyricsSource[], page: number) {
@@ -147,9 +154,15 @@ export default {
 
 		await interaction.deferReply();
 
+		// Discord's language says more than the bot's four, such as French
+		const own = userSetting(interaction.user.id);
+		const prefs: LyricsPrefs = {
+			choice: readChoice(own.lyricsChoice),
+			language: own.language ? parseLanguageToLocale(own.language) : interaction.locale,
+		};
 		const lookup = (wanted?: string, patient = false): Promise<FoundLyrics> =>
 			query
-				? findQueryLyrics(query, track?.details.durationInSec, wanted)
+				? findQueryLyrics(query, track?.details.durationInSec, wanted, prefs)
 				: findTrackLyrics(
 						{
 							url: track!.url,
@@ -159,6 +172,7 @@ export default {
 						},
 						wanted,
 						patient,
+						prefs,
 					);
 
 		let found: FoundLyrics;
@@ -283,18 +297,19 @@ export default {
 			}
 			const rows: ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>[] = row.components.length ? [row] : [];
 			// Another song's sources can't be looked up from here
-			if ((found.sources.length > 1 || !source) && (query || !songChanged())) {
+			if ((found.sources.length > 1 || !source || prefs.choice) && (query || !songChanged())) {
 				const { shown: listed, more } = sourcePage(found.sources, state.menuPage);
 				const menu = new StringSelectMenuBuilder()
 					.setCustomId(SOURCE_MENU)
 					.setPlaceholder(languageText("lyrics_pick_source", language))
-					.addOptions(
-						listed.map((option) => ({
+					.addOptions([
+						...(prefs.choice ? [{ label: languageText("lyrics_automatic", language), value: AUTOMATIC }] : []),
+						...listed.map((option) => ({
 							label: sourceName(option, language).slice(0, 100),
 							value: option.id.slice(0, 100),
 							default: option.id === source?.id,
 						})),
-					);
+					]);
 				if (more) menu.addOptions({ label: languageText("lyrics_more_sources", language), value: MORE });
 				rows.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
 			}
@@ -339,17 +354,29 @@ export default {
 
 		/** Which pick is the latest, so a slow answer to an earlier one is dropped */
 		let picks = 0;
-		const pickSource = async (id: string) => {
+		const pickSource = async (id: string, userId: string) => {
 			if (id === MORE) {
 				state.menuPage++;
 				return edit(render);
 			}
 			const pick = ++picks;
+			const automatic = id === AUTOMATIC;
 			let failed = false;
+			if (automatic) {
+				prefs.choice = null;
+				rememberLyrics(userId, null);
+			}
 			try {
-				const now = await lookup(id);
+				const now = await lookup(automatic ? undefined : id);
 				if (pick !== picks || state.ended) return;
-				if (now.source === id && now.lyrics) {
+				if ((automatic || now.source === id) && now.lyrics) {
+					const source = now.sources.find((source) => source.id === id);
+					if (source) {
+						prefs.choice = choiceOf(source);
+						// Anyone may use the menu, and the pick is theirs. Nothing is
+						// kept about someone who has not agreed to it
+						if (isAmhraUser(userId)) rememberLyrics(userId, prefs.choice);
+					}
 					found = now.sources.length < found.sources.length ? { ...now, sources: found.sources } : now;
 					shown = view(now);
 					state.page = 0;
@@ -363,12 +390,21 @@ export default {
 			return edit(() => render(failed ? languageText("lyrics_source_failed", language) : undefined));
 		};
 
-		// Sources that were slow to answer join the menu; what is shown stays
-		if (found.more && found.source) {
-			lookup(found.source, true)
-				.then(({ sources }) => {
-					if (state.ended || sources.length <= found.sources.length) return;
-					found = { ...found, sources };
+		// Sources that were slow to answer join the menu. One that comes before
+		// what is shown takes its place, unless someone has used the message
+		let touched = newDelay !== null;
+		if (found.more) {
+			lookup(undefined, true)
+				.then((now) => {
+					if (state.ended || now.sources.length <= found.sources.length) return;
+					if (touched || !now.lyrics || songChanged()) found = { ...found, sources: now.sources };
+					else {
+						found = now;
+						shown = view(now);
+						state.page = 0;
+						state.lineIndex = -2;
+						state.following = shown.canFollow;
+					}
 					return edit(render);
 				})
 				.catch(() => {});
@@ -376,9 +412,10 @@ export default {
 
 		collector.on("collect", async (button) => {
 			const { pages, synced } = shown;
+			touched = true;
 			if (button.isStringSelectMenu()) {
 				await button.deferUpdate().catch(() => {});
-				await pickSource(button.values[0]);
+				await pickSource(button.values[0], button.user.id);
 				return;
 			}
 			switch (button.customId) {

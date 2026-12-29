@@ -95,6 +95,7 @@
 	"LYRICS_CAPTIONS": "YouTube 자막: {language}",
 	"LYRICS_AUTO": "자동 생성",
 	"LYRICS_PICK_SOURCE": "이 곡의 다른 가사",
+	"LYRICS_AUTOMATIC": "자동으로 선택",
 	"LYRICS_MORE_SOURCES": "더 보기…",
 	"LYRICS_SOURCE_FAILED": "이 가사를 불러오지 못했습니다. 다른 제공처를 선택해 보세요",
 	"LYRICS_PAGE": "{page}/{total} 페이지",
