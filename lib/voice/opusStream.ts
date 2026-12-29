@@ -66,6 +66,8 @@ export function streamWindowPackets(megabytes: number | undefined) {
 export interface SeekableStream extends VolumeControl {
 	relocate(ms: number): void;
 	readonly positionMs: number;
+	/** How far the track has been read; null once its end has. */
+	readonly fetchedMs: number | null;
 }
 
 export function isSeekable(
@@ -133,6 +135,9 @@ export class OpusStream extends ReadableStream implements VolumeControl {
 	/** Packets still to be decoded and discarded to warm the decoder */
 	private preroll = 0;
 
+	/** Packets that have come so far, also ones since dropped; Infinity once all have */
+	private came = 0;
+
 	/** Set once the ahead cap forced packets to be discarded */
 	private droppedAhead = false;
 
@@ -173,6 +178,10 @@ export class OpusStream extends ReadableStream implements VolumeControl {
 	/** Milliseconds of audio demuxed so far */
 	get bufferedMs() {
 		return (this.base + this.packets.length) * PACKET_MS;
+	}
+
+	get fetchedMs() {
+		return Number.isFinite(this.came) ? this.came * PACKET_MS : null;
 	}
 
 	/**
@@ -280,8 +289,11 @@ export class OpusStream extends ReadableStream implements VolumeControl {
 	 * it no longer owns.
 	 */
 	private attach(source: Readable, generation: number) {
+		let seen = 0;
 		source.on("data", (packet: Buffer) => {
 			if (generation !== this.generation) return;
+			seen++;
+			this.came = Math.max(this.came, seen);
 			this.append(packet);
 			if (this.waiting) {
 				this.waiting = false;
@@ -291,6 +303,7 @@ export class OpusStream extends ReadableStream implements VolumeControl {
 		source.on("end", () => {
 			if (generation !== this.generation) return;
 			this.sourceEnded = true;
+			this.came = Infinity;
 			if (this.waiting) {
 				this.waiting = false;
 				this._read();
@@ -337,7 +350,9 @@ export class OpusStream extends ReadableStream implements VolumeControl {
 		demuxer.on("data", (packet: Buffer) => {
 			if (generation !== this.generation) return;
 			// Skip forward to the region we actually want to hold
-			if (index++ < keepFrom) return;
+			index++;
+			this.came = Math.max(this.came, index);
+			if (index <= keepFrom) return;
 			this.append(packet);
 			if (this.refilling && this.appended > this.anchor) {
 				this.refilling = false;
@@ -351,6 +366,7 @@ export class OpusStream extends ReadableStream implements VolumeControl {
 		demuxer.on("end", () => {
 			if (generation !== this.generation) return;
 			this.sourceEnded = true;
+			this.came = Infinity;
 			if (this.refilling) {
 				this.refilling = false;
 				this._read();

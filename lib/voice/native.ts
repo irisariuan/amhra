@@ -647,8 +647,8 @@ export function bindNativeVoice(client: CustomClient) {
 		log.debug(`Sidecar started ${payload.trackId} on queue ${payload.queueId}`, { guild: payload.guildId });
 	});
 
-	bus.on("position", (payload: { guildId: string; queueId: string; positionMs: number }) => {
-		onPosition(playerFor(payload.guildId, payload.queueId), payload.positionMs);
+	bus.on("position", (payload: PositionReport & { guildId: string; queueId: string }) => {
+		onPosition(playerFor(payload.guildId, payload.queueId), payload);
 	});
 
 	bus.on("finished", (payload: { guildId: string; queueId: string; trackId: string }) => {
@@ -692,9 +692,17 @@ export function bindNativeVoice(client: CustomClient) {
 	});
 }
 
+interface PositionReport {
+	trackId: string;
+	positionMs: number;
+	/** How far the track is fetched; null once all of it is there. */
+	fetchedMs: number | null;
+}
+
 /** A queue reported where it is: re-anchor its clock and arm what follows. */
-function onPosition(player: CustomAudioPlayer | null, positionMs: number) {
+function onPosition(player: CustomAudioPlayer | null, { trackId, positionMs, fetchedMs }: PositionReport) {
 	if (!player) return;
+	if (player.nativePlayback) player.nativePlayback.fetched = { trackId, ms: fetchedMs };
 	player.reportPosition(positionMs);
 	armNext(player);
 }
@@ -758,7 +766,7 @@ export function bindHelperVoice(
 		const key = helperKey(event.guildId, botId);
 		switch (event.type) {
 			case "position":
-				onPosition(playerFor(key, event.queueId), event.positionMs);
+				onPosition(playerFor(key, event.queueId), event);
 				break;
 			case "finished":
 				onFinished(playerFor(key, event.queueId), event.trackId);
