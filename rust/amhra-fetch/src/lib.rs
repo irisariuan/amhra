@@ -266,7 +266,7 @@ async fn native_fetch_via(
 		let extraction = attempt.extraction;
 
 		match download::download(
-			extractor.client(),
+			&extractor.client_for(&extraction.format.url),
 			&extraction.format,
 			&extraction.user_agent,
 			paths,
@@ -492,8 +492,9 @@ async fn stream_via(
 		}
 
 		let offset = writer.sent();
+		let client = extractor.client_for(&format.url);
 		match download::stream(
-			extractor.client(),
+			&client,
 			format,
 			&extraction.user_agent,
 			offset,
@@ -516,7 +517,7 @@ async fn stream_via(
 				if writer.sent() > 0 && committed.is_none() {
 					// What the listener has heard fixes the format from here on.
 					let total = download::content_length(
-						extractor.client(),
+						&client,
 						format,
 						&extraction.user_agent,
 					)

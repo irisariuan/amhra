@@ -668,6 +668,8 @@ pub(crate) struct Download<'a> {
 	piece: Option<u64>,
 	end_ms: u64,
 	done: u64,
+	/// What had come when parts were last asked for.
+	tried_at: u64,
 }
 
 impl<'a> Download<'a> {
@@ -682,6 +684,7 @@ impl<'a> Download<'a> {
 			piece: None,
 			end_ms: 0,
 			done: 0,
+			tried_at: 0,
 		}
 	}
 
@@ -709,11 +712,13 @@ impl<'a> Download<'a> {
 				}
 				Err(error) => error,
 			};
-			// Parts see to their own new pages.
-			if self.parts.is_some() || self.done == 0 {
+			// Parts see to their own new pages, but the last one can end before
+			// a very short last piece. Only while each time brings more.
+			if self.done == self.tried_at {
 				return Err(error);
 			}
-			say(&format!("the first page stopped: {error}"));
+			self.tried_at = self.done;
+			say(&format!("not all came: {error}"));
 			self.ask_for_parts();
 		}
 		Ok(None)

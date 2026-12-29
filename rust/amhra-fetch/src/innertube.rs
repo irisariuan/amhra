@@ -6,6 +6,7 @@
 //! live in JSON and are tried in order until one returns a playable Opus
 //! format. Adding a client is a config edit.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +28,8 @@ const DEFAULT_PROFILES: &str = include_str!("profiles.json");
 /// Where a visitor id is minted. The home page embeds one in its `ytcfg` blob,
 /// and asking for it costs one request per process.
 const HOME_PAGE: &str = "https://www.youtube.com/";
-/// How long the profiles are asked last, after all of them were refused.
+/// How long the profiles are asked last, after all of them were refused, and
+/// how long over QUIC, after that let them in.
 const REFUSAL_LASTS: Duration = Duration::from_secs(6 * 60 * 60);
 /// Browser user agent for the home and watch pages.
 const MINT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
@@ -110,8 +112,12 @@ pub struct Attempt {
 pub struct Extractor {
 	route: Route,
 	client: reqwest::Client,
-	/// For the page and its audio only. `None` with a proxy, as few carry it.
+	/// For the page and its audio, and for the profiles once they were refused
+	/// without it. `None` with a proxy, as few carry it.
 	quic: Option<Quic>,
+	/// The profiles are asked over QUIC. Not from the start: a network that
+	/// drops it would make every song wait to find that out.
+	profiles_over_quic: AtomicBool,
 	profiles: Vec<Profile>,
 	/// Cookie-capable prefix, set only on a direct client with redirects disabled.
 	cookie_profiles: usize,
@@ -216,12 +222,7 @@ impl Extractor {
 		// reqwest panics on build without a process-wide provider. Installing
 		// over an existing one is a no-op, so a caller's choice wins.
 		let _ = rustls::crypto::ring::default_provider().install_default();
-		let builder = reqwest::Client::builder()
-			// The player call is small and latency-bound; the download that
-			// follows reuses this pool, so keep connections warm.
-			.pool_idle_timeout(Duration::from_secs(90))
-			.connect_timeout(Duration::from_secs(10))
-			.timeout(Duration::from_secs(30));
+		let builder = client_builder();
 		let mut profiles = profiles;
 		let mut cookie_profiles = 0;
 		let builder = if account::configured(&route) {
@@ -234,8 +235,11 @@ impl Extractor {
 		let client = route.apply(builder)?.build()?;
 		let web_guest = guest.as_ref().map(|file| file.with_extension("web.txt"));
 		let quic = route.is_direct().then(Quic::new).and_then(Result::ok);
+		let over_quic = quic.is_some()
+			&& guest.as_ref().is_some_and(|file| lately(&file.with_extension("quic")));
 		Ok(Self {
 			route, client, quic, profiles, cookie_profiles,
+			profiles_over_quic: AtomicBool::new(over_quic),
 			guest: Guest::kept_in(guest),
 			web_guest: Guest::kept_in(web_guest),
 		})
@@ -258,8 +262,10 @@ impl Extractor {
 	/// should still be able to say what the profiles before it complained
 	/// about, or a stale ladder looks like a dead video in the logs.
 	///
-	/// When a guest that worked before is refused as a bot, the walk is made
-	/// once more as a new one: what is kept must never be worse than nothing.
+	/// When a guest is refused as a bot, the walk is made once more as a new one
+	/// and over QUIC: a browser uses it, and one machine was let in only so.
+	/// Without QUIC, only for a guest that worked before: what is kept must
+	/// never be worse than nothing.
 	pub async fn extract_from(
 		&self,
 		video_id: &str,
@@ -289,12 +295,33 @@ impl Extractor {
 		let range = start..self.profiles.len();
 		let result = self.walk(Session::Guest(&visitor), video_id, range.clone(), skipped).await;
 		let refused = matches!(&result, Err(ExtractError::Unplayable(reason)) if guest::is_refusal(reason));
-		if !refused || !visitor.known.load(Ordering::Relaxed) {
+		let to_quic = self.quic.is_some()
+			&& !web::WITHOUT_QUIC.load(Ordering::Relaxed)
+			&& !self.profiles_over_quic.load(Ordering::Relaxed);
+		if !refused || !(to_quic || visitor.known.load(Ordering::Relaxed)) {
 			return result;
 		}
-		skipped.push("the kept guest cookies were refused; trying new ones".to_owned());
+		skipped.push(if to_quic {
+			"refused; trying over QUIC as a new guest".to_owned()
+		} else {
+			"the kept guest cookies were refused; trying new ones".to_owned()
+		});
 		self.forget(&self.guest, &visitor).await;
-		self.walk(Session::Guest(&*self.visitor(&self.guest).await), video_id, range, skipped).await
+		if to_quic {
+			self.profiles_over_quic.store(true, Ordering::Relaxed);
+		}
+		let result = self
+			.walk(Session::Guest(&*self.visitor(&self.guest).await), video_id, range, skipped)
+			.await;
+		if to_quic
+			&& result.is_ok()
+			&& let (Some(file), Some(quic)) = (&self.guest.file, &self.quic)
+			// Not when the new guest was let in over HTTP/2 after all.
+			&& quic.works().await
+		{
+			let _ = guest::write(&file.with_extension("quic"), b"");
+		}
+		result
 	}
 
 	async fn walk(
@@ -401,9 +428,7 @@ impl Extractor {
 	/// Whether every profile was refused as a bot not long ago. Asking them all
 	/// again for each song only gives YouTube more to refuse.
 	pub(crate) fn refused_lately(&self) -> bool {
-		self.refusal_file()
-			.and_then(|file| std::fs::metadata(file).ok()?.modified().ok()?.elapsed().ok())
-			.is_some_and(|ago| ago < REFUSAL_LASTS)
+		self.refusal_file().is_some_and(|file| lately(&file))
 	}
 
 	/// Remember how the profiles fared, from the reasons they gave.
@@ -477,15 +502,20 @@ impl Extractor {
 			return Arc::clone(visitor);
 		}
 		let kept = guest.file.as_deref().and_then(guest::load);
-		let visitor = Arc::new(self.mint(kept).await);
+		let over_quic = std::ptr::eq(guest, &self.web_guest)
+			|| self.profiles_over_quic.load(Ordering::Relaxed);
+		let visitor = Arc::new(self.mint(kept, over_quic).await);
 		*held = Some(Arc::clone(&visitor));
 		visitor
 	}
 
 	/// Ask the home page who we are: the `kept` guest again, or a new one
 	/// without it or when YouTube no longer knows it.
-	async fn mint(&self, mut kept: Option<String>) -> Visitor {
-		let browser = self.browser(kept.as_deref().unwrap_or_default());
+	async fn mint(&self, mut kept: Option<String>, over_quic: bool) -> Visitor {
+		let mut browser = self.browser(kept.as_deref().unwrap_or_default());
+		if !over_quic {
+			browser.quic = None;
+		}
 		let mut new = Vec::new();
 		let mut id = None;
 		if let Ok(reply) = browser.page(HOME_PAGE).await {
@@ -593,8 +623,11 @@ impl Extractor {
 			request = request.header(name.as_str(), value.as_str());
 		}
 
-		// Over QUIC like a browser: some addresses are asked to sign in without it.
-		let reply = self.browser("").send(request.json(&body)).await?;
+		let mut browser = self.browser("");
+		if !self.profiles_over_quic.load(Ordering::Relaxed) {
+			browser.quic = None;
+		}
+		let reply = browser.send(request.json(&body)).await?;
 		if !reply.status.is_success() {
 			return Err(ExtractError::Status(reply.status));
 		}
@@ -606,9 +639,40 @@ impl Extractor {
 		&self.route
 	}
 
-	pub fn client(&self) -> &reqwest::Client {
-		&self.client
+	/// The client to download `url` with. One handed out over QUIC may be for
+	/// another kind of address (IPv4 or IPv6) than the usual client would pick.
+	pub(crate) fn client_for(&self, url: &str) -> reqwest::Client {
+		if !self.profiles_over_quic.load(Ordering::Relaxed) {
+			return self.client.clone();
+		}
+		let any: Option<IpAddr> = handed_to(url).map(|to| match to {
+			IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+			IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+		});
+		client_builder().local_address(any).build().unwrap_or_else(|_| self.client.clone())
 	}
+}
+
+fn client_builder() -> reqwest::ClientBuilder {
+	reqwest::Client::builder()
+		// The player call is small and latency-bound; the download that
+		// follows reuses this pool, so keep connections warm.
+		.pool_idle_timeout(Duration::from_secs(90))
+		.connect_timeout(Duration::from_secs(10))
+		.timeout(Duration::from_secs(30))
+}
+
+/// Whether `file` was written less than [`REFUSAL_LASTS`] ago.
+fn lately(file: &Path) -> bool {
+	std::fs::metadata(file)
+		.and_then(|about| about.modified())
+		.is_ok_and(|then| then.elapsed().is_ok_and(|ago| ago < REFUSAL_LASTS))
+}
+
+/// The address a media URL was handed out to.
+fn handed_to(url: &str) -> Option<IpAddr> {
+	let url = reqwest::Url::parse(url).ok()?;
+	url.query_pairs().find(|(name, _)| name == "ip")?.1.parse().ok()
 }
 
 /// Pull the visitor id out of the home page's inline config.
@@ -703,6 +767,29 @@ mod tests {
 		extractor.note_refusal(&["ios: LOGIN_REQUIRED (Sign in to confirm you’re not a bot)".to_owned()]);
 		assert!(extractor.refused_lately());
 		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[test]
+	fn profiles_start_over_quic_only_after_it_let_them_in() {
+		let dir = std::env::temp_dir().join(format!("amhra-quic-{}", std::process::id()));
+		let made = |route: Route| {
+			let guest = Some(dir.join("guests/a.txt"));
+			let made = Extractor::via(load_profiles(None).unwrap(), route, guest).unwrap();
+			made.profiles_over_quic.into_inner()
+		};
+		assert!(!made(Route::direct()));
+		guest::write(&dir.join("guests/a.quic"), b"").unwrap();
+		assert_eq!(made(Route::direct()), Route::direct().is_direct());
+		assert!(!made(crate::proxy::parse("http://127.0.0.1:1").unwrap().remove(0)));
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[test]
+	fn a_media_url_says_which_address_it_is_for() {
+		let to = |url: &str| handed_to(url).map(|to| to.is_ipv6());
+		assert_eq!(to("https://a.googlevideo.com/videoplayback?ip=192.0.2.1&n=1"), Some(false));
+		assert_eq!(to("https://a.googlevideo.com/videoplayback?ip=2001%3Adb8%3A%3A1"), Some(true));
+		assert_eq!(to("https://a.googlevideo.com/videoplayback"), None);
 	}
 
 	#[test]

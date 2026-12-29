@@ -132,4 +132,5 @@ while one project says that a proof its page's script fully trusts lifts it
 client has no such stop
 ([playlet #937](https://github.com/iBicha/playlet/discussions/937)), and the client
 ladder tries it first. It was refused on ariuan's machine, but over HTTP/2 only,
-like the page was. The ladder now asks over QUIC as well.
+like the page was. Once refused, the ladder now
+asks again over QUIC, and starts with it for 6 h when that works.
