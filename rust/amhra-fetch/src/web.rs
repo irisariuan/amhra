@@ -444,7 +444,9 @@ impl Playback {
 						self.held_notes.push((kind, note.to_vec()));
 					}
 				}
-				58 => answer.standing = wire::number(&wire::fields(part)?, 1),
+				58 => {
+					answer.standing = wire::fields(part).and_then(|part| wire::number(&part, 1));
+				}
 				42 | 47 | 52 | 53 | 67 => {}
 				other => answer.unknown.push(other),
 			}
@@ -526,8 +528,8 @@ impl<'a> Stream<'a> {
 			}
 			if answer.reopen {
 				return Err(WebError::Refused(format!(
-					"the audio host stopped after {} of {} bytes and asked for a new page",
-					self.done, song.bytes
+					"the audio host stopped after {} of {} bytes and asked for a new page (standing: {:?})",
+					self.done, song.bytes, answer.standing
 				)));
 			}
 			if answer.wait.is_zero() {
