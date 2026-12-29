@@ -31,6 +31,7 @@ import {
 	joinHelperVoice,
 	pendingHelperChannels,
 	type NativeConnection,
+	voiceReady,
 } from "./native";
 import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
@@ -260,11 +261,7 @@ export function sweepAlwaysOn(client: CustomClient, now = Date.now()) {
 		}
 		const state = stateOf(guildId);
 		const connection = getConnection(guildId);
-		const connectedTo = !connection
-			? null
-			: "channelId" in connection
-				? connection.channelId
-				: connection.joinConfig.channelId;
+		const connectedTo = connection?.channelId ?? null;
 		if (connection) state.back = null;
 		if (connectedTo && channels.includes(connectedTo)) state.home = connectedTo;
 		if (connectedTo && keepsSeat(on, channels, connectedTo)) triesOf(state, connectedTo).seatedAt ??= now;
@@ -374,13 +371,10 @@ function playable(client: CustomClient, guildId: string, channelId: string): Voi
 function join(client: CustomClient, guildId: string, channelId: string) {
 	const guild = client.guilds.cache.get(guildId);
 	const channel = playable(client, guildId, channelId);
-	if (!guild || !channel?.joinable) return false;
+	if (!guild || !channel?.joinable || !voiceReady()) return false;
 	log.info(`24/7 mode: joining channel ${channelId}`, { guild: guildId });
-	const connection = joinVoice(channel, guild);
-	const player = getAudioPlayer(client, guildId, channel, guildLanguage(guild));
-	if (!player) return false;
-	connection.subscribe(player);
-	return true;
+	joinVoice(channel);
+	return !!getAudioPlayer(client, guildId, channel, guildLanguage(guild));
 }
 
 /** Send a free helper to a channel, if there is one; the channel stays wanted until it is seated. */

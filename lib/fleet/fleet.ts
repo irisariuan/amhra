@@ -141,8 +141,6 @@ export function parseFleetEvent(payload: unknown): FleetEvent {
 }
 
 export const fleetBin = nativeBinary(
-	// Used whenever helpers are configured; the voice path decides the rest.
-	() => true,
 	() => undefined,
 	"amhra-fleet",
 );

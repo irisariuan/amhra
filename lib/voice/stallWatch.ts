@@ -11,7 +11,6 @@ import { isRadioPick, listenersOf } from "./listenHistory";
 import type { LoadingData } from "./loading";
 import { streamTrack } from "./native";
 import { nativeFetchingIds, nativeFetchReady } from "./nativeFetch";
-import { isSeekable } from "./opusStream";
 import { planStall } from "./stallPlan";
 
 /**
@@ -42,8 +41,7 @@ export function sweepPlayback(players: Iterable<CustomAudioPlayer>, now = Date.n
 	for (const player of players) {
 		seen.add(player);
 		try {
-			if (!player.native) listenIn(player);
-			else recover(player, now);
+			recover(player, now);
 			tellChannel(player, now);
 		} catch (error) {
 			log.error("Could not look after a player", { guild: player.guildId, error });
@@ -53,17 +51,11 @@ export function sweepPlayback(players: Iterable<CustomAudioPlayer>, now = Date.n
 	for (const player of notices.keys()) if (!seen.has(player)) takeBack(player);
 }
 
-/** Without the sidecar nobody reports where a song is, so it is read off its stream. */
-function listenIn(player: CustomAudioPlayer) {
-	const stream = player.nowPlaying?.volume;
-	if (player.isPlaying && isSeekable(stream)) player.reportPosition(stream.positionMs);
-}
-
 function recover(player: CustomAudioPlayer, now: number) {
 	const { stall, nowPlaying } = player;
 	const id = nowPlaying?.videoId;
 	if (stall.since === null || stall.recovering || !id || !player.isPlaying || player.isPaused || player.loading) return;
-	const streams = streamTrack(id);
+	const streams = streamTrack(id, nowPlaying.details.live);
 	const plan = planStall(
 		{ since: stall.since, triedAt: stall.triedAt, tries: stall.tries },
 		streams ? null : nativeFetchingIds().includes(id),

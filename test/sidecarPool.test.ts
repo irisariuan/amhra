@@ -12,6 +12,7 @@ class Fake extends EventEmitter implements SidecarProcess {
 	sent: SidecarCommand[] = [];
 	started = false;
 	stopped = false;
+	failing = false;
 	constructor(readonly binary: string) {
 		super();
 	}

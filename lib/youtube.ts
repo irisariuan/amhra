@@ -30,6 +30,8 @@ export interface YouTubeVideo {
 	ago?: string;
 	/** YouTube marks it as for adults; only known from a video's own details, not from search. */
 	ageRestricted?: boolean;
+	/** It is on air now, with no end yet; only known from a video's own details, as above. */
+	live?: boolean;
 }
 
 export interface YouTubePlaylist {
@@ -276,6 +278,7 @@ async function fetchVideoInfo(url: string): Promise<YouTubeVideoInfo> {
 			title: details.title || names?.title || "",
 			durationInSec: details.lengthSeconds,
 			ageRestricted: details.isAgeRestricted === true,
+			live: details.isLive === true,
 			channel: {
 				name: details.author.name || names?.channel.name || "",
 				url:

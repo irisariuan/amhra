@@ -1,4 +1,3 @@
-import { entersState, VoiceConnectionStatus } from "@discordjs/voice";
 import type { Account } from "@prisma/client";
 import bodyParser from "body-parser";
 import { type Guild, PermissionFlagsBits, type VoiceChannel } from "discord.js";
@@ -111,7 +110,7 @@ function channelsIn(guild: Guild, access: PlayerAccess, mayEnter: (channel: Voic
 
 const JoinSchema = z.object({ guildId: z.string().regex(/^\d{15,21}$/), channelId: z.string().regex(/^\d{15,21}$/) });
 
-export type JoinError = "other-channel" | "blocked" | "command-off" | "no-channel" | "no-access" | "busy" | "failed";
+export type JoinError = "other-channel" | "blocked" | "command-off" | "no-channel" | "no-access" | "busy" | "no-voice" | "failed";
 type JoinResult = { id: string } | { status: number; error: JoinError };
 
 /** Send a bot to a channel for an account; the id of its player once it is in. */
@@ -143,6 +142,7 @@ export async function joinFor(
 		? { connection: there }
 		: await bringBot(client, channel, { language: guildLanguage(channel.guild), textChannel: channel, sparing: true });
 	if ("refused" in brought) {
+		if (brought.refused === "no-voice") return { status: 503, error: "no-voice" };
 		const noneFree = brought.refused === "busy" || (brought.error instanceof JoinRefused && brought.error.reason === "noFreeBot");
 		return noneFree ? { status: 409, error: "busy" } : { status: 502, error: "failed" };
 	}
@@ -153,7 +153,7 @@ export async function joinFor(
 	}
 	const name = who.author.by ?? `account ${who.author.account ?? account.id}`;
 	if (!there) log.info(`${name} sent a bot to channel ${channelId} from the dashboard`, { guild: guildId });
-	const helperId = "helper" in connection ? connection.helper?.botId : undefined;
+	const helperId = connection.helper?.botId;
 	return { id: playerId({ guildId, helperId }) };
 }
 
@@ -167,9 +167,8 @@ function undoJoin(client: CustomClient, guildId: string, connection: VoiceHandle
 
 /** Whether the bot got into its channel, waiting while it is on its way. */
 async function seated(connection: VoiceHandle): Promise<boolean> {
-	const joined = "connected" in connection ? connection.connected : entersState(connection, VoiceConnectionStatus.Ready, JOIN_WAIT_MS);
 	return !!(await withTimeout(
-		joined.then(
+		connection.connected.then(
 			() => true,
 			() => false,
 		),

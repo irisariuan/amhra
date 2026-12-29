@@ -53,7 +53,7 @@ describe("JavaScript runtimes for yt-dlp", () => {
 			join(dir, "fake-fetch"),
 			`#!/bin/sh\necho "{\\"ok\\":false,\\"error\\":\\"$(echo "$YTDLP_JS_RUNTIMES" | tr '\\n' ' ')\\"}"\nexit 1\n`,
 		);
-		provideSetting({ ...saved, USE_NATIVE_FETCH: true, NATIVE_FETCH_BIN: fake });
+		provideSetting({ ...saved, NATIVE_FETCH_BIN: fake });
 		const error = await nativeFetch("jsRuntime01").catch((e: Error) => e);
 		expect(jsRuntimes().length).toBeGreaterThan(0);
 		expect(String(error)).toContain(jsRuntimes().join(" "));

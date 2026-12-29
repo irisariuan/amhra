@@ -125,11 +125,7 @@ export function wallDelay(trackMs: number, speed: number) {
 /**
  * Everything a player knows about the sidecar playing for it.
  *
- * These three travelled together as separate fields on the player: set
- * together, cleared together in three different places, and meaningless on a
- * player driving @discordjs/voice instead. Held as one object, a player either
- * has one — and is native — or has none, so there is no longer a way to write a
- * sidecar-only field on the path with no sidecar behind it.
+ * Held as one object, because its parts are set together and cleared together.
  */
 export class NativePlayback {
 	/**

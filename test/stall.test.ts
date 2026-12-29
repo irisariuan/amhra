@@ -245,13 +245,11 @@ describe("a song being loaded", () => {
 });
 
 describe("a stalled song with the sidecar", () => {
-	const active = spyOn(native, "nativeVoiceActive");
 	const play = spyOn(native, "nativePlay");
 	const skip = spyOn(native, "nativeSkip");
 	const ready = spyOn(nativeFetch, "nativeFetchReady");
-	const spies = [active, play, skip, ready];
+	const spies = [play, skip, ready];
 	beforeEach(() => {
-		active.mockReturnValue(true);
 		play.mockImplementation(() => {});
 		skip.mockImplementation(() => {});
 		ready.mockResolvedValue(null);
@@ -285,13 +283,26 @@ describe("a stalled song with the sidecar", () => {
 		player.stall.since = Date.now() - DEAD_DOWNLOAD_MS;
 		sweepPlayback([player]);
 		await new Promise((resolve) => setTimeout(resolve, 5));
-		expect(play).toHaveBeenCalledWith("stall-2", "1", "ccccccccccc", 42_000);
+		expect(play).toHaveBeenCalledWith("stall-2", "1", "ccccccccccc", 42_000, false);
 		expect(player.stall).toMatchObject({ tries: 1, recovering: false });
 		player.stall.tries = MAX_TRIES;
 		sweepPlayback([player], Date.now() + DEAD_DOWNLOAD_MS);
 		sweepPlayback([player], Date.now() + DEAD_DOWNLOAD_MS + 1000);
 		expect(skip).toHaveBeenCalledTimes(1);
 		expect(player.skipping).toBe(false);
+	});
+
+	test("a livestream goes on from what is on air, streamed rather than fetched", async () => {
+		const player = new CustomAudioPlayer("stall-live");
+		const live = song("ddddddddddd");
+		live.details = { ...live.details, durationInSec: 0, live: true };
+		player.playResource(live);
+		expect(play).toHaveBeenLastCalledWith("stall-live", "1", "ddddddddddd", 0, true);
+		player.reportPosition(42_000);
+		player.reportPosition(42_000);
+		player.playAgainFromHere();
+		expect(play).toHaveBeenLastCalledWith("stall-live", "1", "ddddddddddd", 0, true);
+		expect(native.streamTrack("ddddddddddd", true)).toBe(true);
 	});
 
 	test("ended while it waited for its download, it was cut off, unless near its end or skipped", () => {

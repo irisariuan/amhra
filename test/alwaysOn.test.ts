@@ -11,6 +11,7 @@ import { replaceGuildSetting, useGuildSettingFile } from "../lib/guildSetting";
 import { callHelper, helperAvailable, helperResting, helperSeatLost } from "../lib/voice/alwaysOn";
 import * as core from "../lib/voice/core";
 import { sweepLeave } from "../lib/voice/leave";
+import * as native from "../lib/voice/native";
 import { bindHelperVoice, helperConnections } from "../lib/voice/native";
 import { seatLost, type SeatLoss, sentAway } from "../lib/voice/seatLoss";
 
@@ -120,13 +121,14 @@ function seatMain(channelId: string): MainSeat {
 		mainSeat = null;
 		mainIn = null;
 	};
-	const seat = { guildId: G, channelId, helper: null, subscribe() {}, disconnect: end, destroy() {} };
+	const seat = { guildId: G, channelId, helper: null, disconnect: end, destroy() {} };
 	mainSeat = seat as unknown as MainSeat;
 	mainIn = channelId;
 	return mainSeat;
 }
 const spies = [
 	running,
+	spyOn(native, "voiceReady").mockReturnValue(true),
 	spyOn(core, "getConnection").mockImplementation(() => mainSeat ?? undefined),
 	spyOn(core, "joinVoice").mockImplementation((to) => {
 		mainJoined.push(to.id);

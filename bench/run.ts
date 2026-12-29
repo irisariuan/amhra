@@ -1,19 +1,17 @@
 /**
- * Compare the Rust audio path against the one it replaces.
+ * Measure the Rust audio path, and its downloader against yt-dlp.
  *
  * ```text
  * bun bench/run.ts                      # audio benchmarks, no network
- * bun bench/run.ts --fetch              # also compare downloaders (network)
+ * bun bench/run.ts --fetch              # also the downloaders (network)
  * bun bench/run.ts --file cache/x.music # use a specific track
  * ```
  *
- * Both stacks run on the same file, in the same process invocation, on whatever
- * machine you are reading this on. The numbers are not portable and are not
- * meant to be: what is being compared is two implementations, not two machines.
+ * The numbers are not portable: they say something about one machine, before
+ * and after a change.
  */
 
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { benchCrypto, benchDemux, benchVolume, loadFrames } from "./audio";
 import { benchFetch } from "./fetch";
 import { report, run, type Measurement } from "./lib";
 
@@ -69,25 +67,11 @@ async function main() {
 	console.log("building the rust benches…");
 	await run([...CARGO.slice(0, 2).concat(["--release", "--quiet"]), "--help"], { quiet: true });
 
-	const { frames } = await loadFrames(file);
-
-	const tsDemux = await benchDemux(file);
-	const tsCrypto = await benchCrypto(frames);
-	const tsVolume = await benchVolume(frames);
-
 	const rustAudio = await rustBench("amhra-audio", "bench_audio", file);
 	const rustVoice = await rustBench("amhra-voice", "bench_voice", file);
 
-	report("Container parsing", tsDemux, rustAudio);
-	report("Voice packet path", [...tsCrypto, ...tsVolume], rustVoice);
-
-	// Seeking and opening have no TypeScript counterpart worth timing: the current
-	// player seeks by re-reading and re-demuxing from the start, which is the
-	// difference the index exists to remove.
-	const rustOnly = rustAudio.filter((result) => ["open_track", "seek"].includes(result.name));
-	if (rustOnly.length) {
-		report("Rust only (no equivalent in the current pipeline)", [], rustOnly);
-	}
+	report("Reading a track", [], rustAudio);
+	report("Voice packet path", [], rustVoice);
 
 	if (withFetch) {
 		const fetchResults = await benchFetch();
@@ -99,8 +83,7 @@ async function main() {
 	console.log(
 		"\nnotes:\n" +
 			"  · µs/frame is per 20ms audio frame, so one stream at 50fps pays it 50 times a second\n" +
-			"  · percent-of-tick in the rust output is the share of a 20ms budget one stream uses\n" +
-			"  · DAVE framing has no TypeScript column: @snazzah/davey is itself Rust\n",
+			"  · percent-of-tick in the rust output is the share of a 20ms budget one stream uses\n",
 	);
 
 }

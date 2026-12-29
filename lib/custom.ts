@@ -1,17 +1,8 @@
-import type { AudioResource } from "@discordjs/voice";
-import {
-	AudioPlayer,
-	AudioPlayerStatus,
-	type CreateAudioPlayerOptions,
-} from "@discordjs/voice";
 import { Channel, Client, Message, type ClientOptions } from "discord.js";
 import { cachedVideoDetails, getYouTubeVideoId, type YouTubeChannel, type YouTubeVideo } from "./youtube";
 import { SearchCache } from "./cache";
 import { logger } from "./log/logger";
-import { readSetting } from "./setting";
-import { createResource, Stream } from "./voice/core";
-import type { VolumeControl } from "./voice/volume";
-import { isSeekable } from "./voice/opusStream";
+import { createResource } from "./voice/core";
 import { Segment, sendSkipMessage } from "./voice/segment";
 import { segmentAt, upcomingSegments } from "./voice/segmentTiming";
 import {
@@ -29,7 +20,6 @@ import {
 	nativePushNormalize,
 	nativeSetFades,
 	nativeSetSpeed,
-	nativeVoiceActive,
 } from "./voice/native";
 import { fadeSettings } from "./voice/sidecar";
 import { serverLocked, serverValue } from "./serverSetting";
@@ -70,8 +60,6 @@ const MAX_FAILURES = 3;
 /** Failures longer ago than this say nothing about the next song. */
 const FAILURES_FORGOTTEN_MS = 30_000;
 
-const setting = readSetting();
-
 export interface Resource {
 	/** The radio picked it, not a member */
 	radio?: boolean;
@@ -83,20 +71,8 @@ export interface Resource {
 	segments: Segment[] | null;
 	/** The rest of a track a cut-in interrupted: already counted as a listen. */
 	resumed?: boolean;
-	/**
-	 * The cache id, which is what the sidecar plays by.
-	 *
-	 * Only the native path needs it; the discord.js path already holds an open
-	 * stream and never looks the track up again.
-	 */
+	/** The cache id, which is what the sidecar plays by. */
 	videoId?: string;
-	/**
-	 * The three below belong to the discord.js path and are absent in native
-	 * mode, where no audio passes through this process at all.
-	 */
-	resource?: AudioResource<unknown>;
-	volume?: VolumeControl;
-	stream?: Stream;
 }
 
 export interface SongDataPacket {
@@ -131,24 +107,18 @@ export interface SongDataPacket {
 	volume: number;
 	isPlaying: boolean;
 	history: string[];
-	useYoutubeDl: boolean;
+	/**
+	 * This and `canCrossfade`, `canSpeed` and `canMix` below are always true:
+	 * only dashboards from before the bot could always do these ask.
+	 */
 	canSeek: boolean;
 	/** How long the seam between two tracks is mixed over, in milliseconds. */
 	crossfadeMs: number;
 	/** The shorter fade used when a track is skipped rather than ending. */
 	skipFadeMs: number;
-	/**
-	 * Whether fades can do anything here.
-	 *
-	 * Only the sidecar mixes two tracks; on the @discordjs/voice path both
-	 * values above are accepted and ignored, so a dashboard should show the
-	 * control as unavailable rather than let someone set a fade that is
-	 * silently dropped.
-	 */
 	canCrossfade: boolean;
 	/** Queue 1's playback speed, 0 to 10; the song clock runs this much faster. */
 	speed: number;
-	/** Only the sidecar can change speed, so a dashboard should hide it otherwise. */
 	canSpeed: boolean;
 	paused: boolean;
 	pausedInMs: number;
@@ -162,10 +132,6 @@ export interface SongDataPacket {
 	skipToTimestamp: number | null;
 	/** The playing song's non-music parts, each from and to in seconds. */
 	nonMusic: [number, number][];
-	/**
-	 * Whether songs can be mixed in over the queue. Like fades, only the
-	 * sidecar can do it, so a dashboard should hide the controls otherwise.
-	 */
 	canMix: boolean;
 	/** Silence the queue leaves between its songs, in milliseconds. */
 	gapMs: number;
@@ -270,7 +236,9 @@ export interface AudioPlayerSetting {
 	autoSuggest: boolean;
 }
 
-export class CustomAudioPlayer extends AudioPlayer {
+export class CustomAudioPlayer {
+	/** Told when a song has ended, to move on to the next: see {@link signalIdle}. */
+	onSongEnd: () => void = () => {};
 	guildId: string;
 	/**
 	 * Which of the guild's queues this is. Queue 1 is the one `/play` fills and
@@ -394,19 +362,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 	skipMessageFor: string | null;
 	currentLanguage: Language;
 
-	/**
-	 * The sidecar's state, on a player that drives it, and null on one driving
-	 * @discordjs/voice.
-	 *
-	 * Decided once, when the player is created, so a flag flipped mid-song
-	 * cannot leave one half of a player talking to the wrong backend.
-	 */
-	readonly nativePlayback: NativePlayback | null;
-
-	/** Whether this player drives the Rust sidecar instead of @discordjs/voice. */
-	get native() {
-		return this.nativePlayback !== null;
-	}
+	/** What the sidecar last said about this queue. */
+	readonly nativePlayback = new NativePlayback();
 
 	/** Milliseconds the seam between two tracks is mixed over. Zero is a cut. */
 	crossfadeMs: number;
@@ -426,11 +383,9 @@ export class CustomAudioPlayer extends AudioPlayer {
 	constructor(
 		guildId: string,
 		channel: Channel | null = null,
-		options?: CreateAudioPlayerOptions,
 		queueId = 1,
 		helper: CustomAudioPlayer["helper"] = null,
 	) {
-		super(options);
 		this.guildId = guildId;
 		this.helper = helper;
 		this.queueId = queueId;
@@ -440,7 +395,6 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.closed = false;
 		this.generation = 0;
 		this.mainVolume = 100;
-		this.nativePlayback = nativeVoiceActive() ? new NativePlayback() : null;
 
 		const fades = fadeSettings(guildId);
 		this.crossfadeMs = fades.crossfadeMs;
@@ -512,21 +466,14 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.setVolume(this.volume);
 	}
 
-	/**
-	 * Send a gain to whichever backend is playing.
-	 *
-	 * The sidecar keeps a passthrough path at gain 1.0 where no codec runs at
-	 * all, so this is the one place that decides between the two.
-	 */
 	private applyGain(gain: number) {
-		if (!this.nativePlayback) return this.nowPlaying?.volume?.setVolume(gain);
 		// Queue 1's volume is the whole guild's, as it was before there were
 		// other queues; theirs is their own, under it.
 		if (this.queueId === 1) return nativeSetVolume(this.voiceKey, gain);
 		nativeSetQueueVolume(this.voiceKey, this.sidecarQueue, gain);
 	}
 
-	/** What the backend is given for a volume: the configured boost applies once, on the guild's. */
+	/** What the sidecar is given for a volume: the configured boost applies once, on the guild's. */
 	private gainFor(volume: number) {
 		if (this.isMuting) return 0;
 		return this.queueId === 1 ? volume * (serverValue(this.guildId, "volumeModifier") ?? 1) : volume;
@@ -535,13 +482,12 @@ export class CustomAudioPlayer extends AudioPlayer {
 	/** Queue 1's own level within the guild's sound, in percent. */
 	setMainVolume(volume: number) {
 		this.mainVolume = volume;
-		if (this.nativePlayback)
-			nativeSetQueueVolume(this.voiceKey, this.sidecarQueue, gainFromPercent(volume));
+		nativeSetQueueVolume(this.voiceKey, this.sidecarQueue, gainFromPercent(volume));
 	}
 
 	resetAll() {
 		this.speed = 1;
-		if (this.nativePlayback) this.nativePlayback.speed = 1;
+		this.nativePlayback.speed = 1;
 		this.hardStop();
 		this.volume = 1;
 		this.reset();
@@ -558,7 +504,6 @@ export class CustomAudioPlayer extends AudioPlayer {
 		const wasLoading = this.loading !== null;
 		this.dropLoading();
 		this.stall.reset();
-		if (!this.nativePlayback) return this.stop() || wasLoading;
 		const wasPlaying = this.isPlaying || wasLoading;
 		this.nativePlayback.armed = null;
 		this.nativePlayback.promoted = null;
@@ -592,7 +537,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.startFrom = 0;
 		this.wait = null;
 		this.skipping = false;
-		this.nativePlayback?.clear();
+		this.nativePlayback.clear();
 	}
 
 	/**
@@ -603,7 +548,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.closed = true;
 		this.clearSongTimeouts();
 		this.reset();
-		if (send && this.nativePlayback) nativeRemoveQueue(this.voiceKey, this.sidecarQueue);
+		if (send) nativeRemoveQueue(this.voiceKey, this.sidecarQueue);
 	}
 
 	/** Stop and clear the queue. On queue 1, every other queue goes too, unless `keepMix`. */
@@ -792,8 +737,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 			return resource;
 		} catch (error) {
 			if (!mine.dropped) throw error;
-			// Opened for nothing, once it is
-			void getting.then((late) => late?.stream?.stream.destroy(), () => {});
+			// It may still fail, with nobody left to hear of it
+			getting.catch(() => {});
 			throw mine.dropped;
 		} finally {
 			if (this.loading === mine) {
@@ -853,7 +798,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		const { loading } = this;
 		if (!loading || now - loading.since < SHOW_LOADING_MS) return null;
 		const id = getYouTubeVideoId(loading.url);
-		if (id && this.nativePlayback?.promoted?.trackId === id) return null;
+		if (id && this.nativePlayback.promoted?.trackId === id) return null;
 		return {
 			url: loading.url,
 			title: loading.title ?? cachedVideoDetails(loading.url)?.title ?? null,
@@ -902,7 +847,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 	/** Have the radio's first song downloaded, once it is what plays next. */
 	prefetchRadio() {
-		if (!setting.USE_YOUTUBE_DL || !this.isPlaying || this.queue.length) return;
+		if (!this.isPlaying || this.queue.length) return;
 		const next = this.upNext;
 		if (next) void prefetch(next.url, false, true);
 	}
@@ -940,10 +885,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * position, so it resumes once this one ends. A livestream has no position
 	 * worth returning to, and is dropped instead.
 	 *
-	 * Replacing the resource directly is the same move a seek that cannot be
-	 * done in place makes: on @discordjs/voice the old resource is swapped out
-	 * without an idle state, and the sidecar treats a `play` as replacing its
-	 * active slot, so neither path advances the queue for the track cut off.
+	 * The sidecar treats a `play` as replacing its active slot, so the queue
+	 * does not advance for the track cut off.
 	 */
 	interruptWith(resource: Resource) {
 		const current = this.heardNow;
@@ -961,7 +904,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 				resumed: true,
 			});
 		}
-		// A cut-in is meant to be heard, and is: both backends end a queue's
+		// A cut-in is meant to be heard, and is: the sidecar ends a queue's
 		// pause when a new track starts on it.
 		this.playResource(resource);
 		return resumed;
@@ -1036,8 +979,6 @@ export class CustomAudioPlayer extends AudioPlayer {
 						: {}),
 			});
 			if (!repeat) log.info(`Not playing "${resource.title}" (${resource.videoId ?? resource.url}): ${why.replaceAll("_", " ")}`, { guild: this.guildId });
-			// Opened for nothing: let the download and decode behind it go
-			resource.stream?.stream.destroy();
 			this.endPlayback();
 			if (this.upNext) this.wait = { from: Date.now(), after: "skip" };
 			return false;
@@ -1077,11 +1018,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			void topUpRadio(this);
 		}
 
-		if (this.nativePlayback) {
-			this.startNative(this.nativePlayback, resource);
-		} else if (resource.resource) {
-			this.play(resource.resource);
-		}
+		this.startNative(resource);
 		this.applyGain(this.gainFor(this.volume));
 		if (this.loopFromStart) {
 			this.loopFromStart = false;
@@ -1097,7 +1034,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			if (next) {
 				// Adding songs only fetches the first few of a list, and none while
 				// nothing plays. Asking now hides a wait of seconds at the change.
-				if (readSetting().USE_YOUTUBE_DL) prefetch(next.url, false, true).catch(() => {});
+				prefetch(next.url, false, true).catch(() => {});
 				void reviewSongOfUrl(next.url).then((nextSong) => nextSong && prejudgeTopics(this.guildId, nextSong));
 			}
 		}
@@ -1122,7 +1059,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * advances here as it always does, and sending a `play` for the track
 	 * already playing would restart it and undo the crossfade that just ran.
 	 */
-	private startNative(playback: NativePlayback, resource: Resource) {
+	private startNative(resource: Resource) {
+		const { nativePlayback: playback } = this;
 		const trackId = resource.videoId;
 		const startMs = Math.max(0, Math.round(resource.startFrom ?? 0));
 		playback.anchorAt(startMs, Date.now());
@@ -1140,7 +1078,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		const promoted = playback.takePromotion();
 		if (shouldSendPlay(promoted, trackId, startMs, Date.now())) {
 			playback.armed = null;
-			nativePlay(this.voiceKey, this.sidecarQueue, trackId, startMs);
+			nativePlay(this.voiceKey, this.sidecarQueue, trackId, startMs, resource.details?.live === true);
 		}
 		armNext(this);
 	}
@@ -1149,7 +1087,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.volume = volume;
 		// A queue past the first may be set before it plays anything: its
 		// level is its own, and the sidecar keeps it for the next track.
-		const idleQueue = this.queueId !== 1 && this.nativePlayback;
+		const idleQueue = this.queueId !== 1;
 		if ((idleQueue || (this.isPlaying && this.nowPlaying)) && !this.isMuting) {
 			this.applyGain(this.gainFor(volume));
 		}
@@ -1159,11 +1097,9 @@ export class CustomAudioPlayer extends AudioPlayer {
 	 * Set how fast this queue plays, 0 to 10 on a 0.01 step, pitch kept.
 	 * 0 holds the track where it is and plays nothing.
 	 *
-	 * Kept across songs, like the volume. False without the sidecar, which is
-	 * the only backend that can stretch audio.
+	 * Kept across songs, like the volume.
 	 */
 	setSpeed(speed: number) {
-		if (!this.nativePlayback) return false;
 		const next = clampSpeed(speed);
 		// What has played so far was at the old speed: pin it before the new
 		// one starts counting, for the clock here and the dashboard's alike.
@@ -1178,7 +1114,6 @@ export class CustomAudioPlayer extends AudioPlayer {
 		// Segments come sooner or later on the clock now
 		this.clearSongTimeouts();
 		this.updateSongTimeouts();
-		return true;
 	}
 
 	/** Count the song's clock, here and on the dashboard, from `position` as of now. */
@@ -1195,7 +1130,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		const position = this.getCurrentSongPosition();
 		if (!this.stall.starved(Date.now())) return;
 		if (position === null) return;
-		this.nativePlayback?.anchorAt(position, Date.now());
+		this.nativePlayback.anchorAt(position, Date.now());
 		this.pinClock(position);
 		this.clearSongTimeouts();
 	}
@@ -1203,7 +1138,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 	/** Where the playing song really is, heard about once a second. */
 	reportPosition(positionMs: number) {
 		const now = Date.now();
-		this.nativePlayback?.anchorAt(positionMs, now);
+		this.nativePlayback.anchorAt(positionMs, now);
 		// Between songs the reports are about one or the other
 		if (!this.isPlaying || this.loading) return;
 		const change = this.stall.report(positionMs, now, this.isPaused || this.speed <= 0);
@@ -1228,16 +1163,17 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 	/**
 	 * Start the playing song again where it stands, for one whose download
-	 * died under it. Only with the sidecar.
+	 * died under it. A livestream has no "here" to go back to: it goes on from
+	 * what is on air.
 	 */
 	playAgainFromHere() {
 		const { nativePlayback: playback, nowPlaying } = this;
-		if (!playback || !this.isPlaying || this.isPaused || !nowPlaying?.videoId) return;
-		const position = Math.max(0, Math.round(this.getCurrentSongPosition() ?? 0));
+		if (!this.isPlaying || this.isPaused || !nowPlaying?.videoId) return;
+		const position = nowPlaying.details.live ? 0 : Math.max(0, Math.round(this.getCurrentSongPosition() ?? 0));
 		this.stall.retried(position, Date.now());
 		// A play empties the slot after it as well
 		playback.armed = null;
-		nativePlay(this.voiceKey, this.sidecarQueue, nowPlaying.videoId, position);
+		nativePlay(this.voiceKey, this.sidecarQueue, nowPlaying.videoId, position, nowPlaying.details.live === true);
 		armNext(this);
 	}
 
@@ -1277,32 +1213,22 @@ export class CustomAudioPlayer extends AudioPlayer {
 		this.pushFades();
 	}
 
-	/** Send the current fades to the sidecar, if it is the one playing. */
+	/** Send the current fades to the sidecar. */
 	pushFades() {
-		if (!this.nativePlayback) return;
 		nativeSetFades(this.voiceKey, this.sidecarQueue, this.crossfadeMs, this.skipFadeMs);
 	}
 
 	/**
-	 * Move playback within the current song without rebuilding the resource.
-	 *
-	 * Returns false when the playing stream cannot be seeked in place (the
-	 * ffmpeg fallback path), leaving the caller to recreate the resource.
+	 * Move playback within the current song. False when nothing plays.
 	 */
 	seekTo(seconds: number) {
 		if (!this.nowPlaying || !this.isPlaying) return false;
-		if (this.nativePlayback) {
-			// The sidecar plays from an indexed cache file, or from a stream it
-			// keeps whole while the track is loaded, so every track it can play
-			// at all, it can seek in — ahead of the download too, by waiting.
-			this.stall.moved();
-			nativeSeek(this.voiceKey, this.sidecarQueue, seconds * 1000, this.nowPlaying.videoId ?? null);
-			this.nativePlayback.anchorAt(seconds * 1000, Date.now());
-		} else {
-			const stream = this.nowPlaying.volume;
-			if (!isSeekable(stream)) return false;
-			stream.relocate(seconds * 1000);
-		}
+		// The sidecar plays from an indexed cache file, or from a stream it
+		// keeps whole while the track is loaded, so every track it can play
+		// at all, it can seek in — ahead of the download too, by waiting.
+		this.stall.moved();
+		nativeSeek(this.voiceKey, this.sidecarQueue, seconds * 1000, this.nowPlaying.videoId ?? null);
+		this.nativePlayback.anchorAt(seconds * 1000, Date.now());
 		this.startFrom = seconds * 1000;
 		this.pauseCounter = 0;
 		this.updateStartTime();
@@ -1320,11 +1246,8 @@ export class CustomAudioPlayer extends AudioPlayer {
 		const { heardNow: song, nativePlayback } = this;
 		// A livestream has no places to jump to
 		if (!song?.details.durationInSec) return null;
-		if (nativePlayback) {
-			const { fetched } = nativePlayback;
-			return fetched && fetched.trackId === song.videoId ? fetched.ms : null;
-		}
-		return isSeekable(song.volume) ? song.volume.fetchedMs : null;
+		const { fetched } = nativePlayback;
+		return fetched && fetched.trackId === song.videoId ? fetched.ms : null;
 	}
 
 	/** Whether the playing song is fetched as far as this, so that it can be jumped to. */
@@ -1372,20 +1295,18 @@ export class CustomAudioPlayer extends AudioPlayer {
 			paused: this.isPaused,
 			pausedInMs: this.pauseCounter,
 			pausedTimestamp: this.pauseTimestamp,
-			useYoutubeDl: setting.USE_YOUTUBE_DL,
-			// Always: only dashboards from before this was no longer a setting ask
 			canSeek: true,
 			crossfadeMs: this.crossfadeMs,
 			skipFadeMs: this.skipFadeMs,
-			canCrossfade: this.native,
+			canCrossfade: true,
 			speed: this.speed,
-			canSpeed: this.native,
+			canSpeed: true,
 			loop: this.customSetting.looping ?? false,
 			autoSuggest: this.customSetting.autoSuggest ?? false,
 			autoSkip: this.customSetting.autoSkipSegment ?? false,
 			skipToTimestamp: this.currentSegment()?.segment[1] ?? null,
 			nonMusic: this.heardNow?.segments?.map(({ segment }) => segment) ?? [],
-			canMix: this.native,
+			canMix: true,
 			mix: this.mixData(),
 			gapMs: this.gapMs,
 			queues: [this.laneData(), ...extraQueues(this.voiceKey).map((queue) => queue.laneData())],
@@ -1475,17 +1396,13 @@ export class CustomAudioPlayer extends AudioPlayer {
 		if (this.isPaused) return false;
 		// Read before the flag flips: once paused, the position is frozen at
 		// the anchor, and everything since the last report would be lost.
-		const position = this.nativePlayback ? this.getCurrentSongPosition() : null;
+		const position = this.getCurrentSongPosition();
 		this.isPaused = true;
 		this.pauseTimestamp = Date.now();
-		if (this.nativePlayback) {
-			// No report arrives while paused, so the wall clock must stop
-			// contributing to the position too.
-			this.nativePlayback.anchorAt(position ?? 0, Date.now());
-			nativePause(this.voiceKey, this.sidecarQueue);
-		} else {
-			super.pause();
-		}
+		// No report arrives while paused, so the wall clock must stop
+		// contributing to the position too.
+		this.nativePlayback.anchorAt(position ?? 0, Date.now());
+		nativePause(this.voiceKey, this.sidecarQueue);
 		this.updateSongTimeouts();
 		return this.isPaused;
 	}
@@ -1499,34 +1416,28 @@ export class CustomAudioPlayer extends AudioPlayer {
 			if (this.wait) this.wait.from += paused;
 			// Time starts counting again from now, not from the last report,
 			// which arrived before the pause.
-			this.nativePlayback?.resumeAt(Date.now());
+			this.nativePlayback.resumeAt(Date.now());
 			this.updateSongTimeouts();
 		}
-		if (this.nativePlayback) {
-			nativeResume(this.voiceKey, this.sidecarQueue);
-			// The callers announce success from this, so it has to mean "was
-			// paused and is not any more" rather than "the message was sent".
-			return wasPaused;
-		}
-		return super.unpause();
+		nativeResume(this.voiceKey, this.sidecarQueue);
+		// The callers announce success from this, so it has to mean "was
+		// paused and is not any more" rather than "the message was sent".
+		return wasPaused;
 	}
 
 	/**
 	 * End the current track, moving on to whatever is queued.
 	 *
-	 * In native mode the sidecar owns playback, so this asks it to stop and the
-	 * queue advances when it reports the track finished — the same order the
-	 * discord.js player produces, where `stop()` leads to an idle state and the
-	 * handler for that plays the next song.
+	 * The sidecar owns playback, so this asks it to stop and the queue advances
+	 * when it reports the track finished.
 	 */
-	stop(force?: boolean) {
+	stop() {
 		if (this.loading) {
 			// Nothing plays yet: the song on its way is dropped, and the next one is due
 			this.endPlayback();
 			if (this.upNext) this.wait = { from: Date.now(), after: "skip" };
 			return true;
 		}
-		if (!this.nativePlayback) return super.stop(force);
 		if (!this.isPlaying) return false;
 		this.skipping = true;
 		nativeSkip(this.voiceKey, this.sidecarQueue);
@@ -1535,22 +1446,16 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 	/** Leave a song that no longer comes for the next one. Unlike a skip, that says nothing about the song. */
 	leaveSong() {
-		if (!this.nativePlayback) return super.stop();
 		if (!this.isPlaying) return false;
 		nativeSkip(this.voiceKey, this.sidecarQueue);
 		return true;
 	}
 
-	/**
-	 * Run the queue-advance handler.
-	 *
-	 * The base player emits this itself when a resource runs out. Nothing
-	 * drives that state machine in native mode, so the sidecar's `finished`
-	 * report stands in for it and both paths continue through the same code.
-	 */
+	/** The sidecar reported the song finished: run the queue-advance handler. */
 	signalIdle() {
-		this.emit(AudioPlayerStatus.Idle, this.state, this.state);
+		this.onSongEnd();
 	}
+
 	bulkAddToQueue(
 		links: string[],
 		repeating = false,
@@ -1559,10 +1464,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 		by?: string,
 	) {
 		for (const link of links) this.dropRadioPick(link);
-		if (
-			setting.USE_YOUTUBE_DL &&
-			(this.queue.length > 0 || this.busy)
-		) {
+		if (this.queue.length > 0 || this.busy) {
 			for (const link of maxPrefetch >= 0
 				? links.slice(0, maxPrefetch)
 				: links) {
@@ -1595,7 +1497,6 @@ export class CustomAudioPlayer extends AudioPlayer {
 	) {
 		this.dropRadioPick(link);
 		if (
-			setting.USE_YOUTUBE_DL &&
 			(this.queue.length > 0 || this.busy) &&
 			allowPrefetch
 		) {
@@ -1666,16 +1567,7 @@ export class CustomAudioPlayer extends AudioPlayer {
 			return { success: true, skipped: true, skipTo };
 		}
 		if (asked && !this.canReach(skipTo.segment[1])) return { success: false, processing: true, skipTo };
-		// An in-place jump keeps the same resource, so playback never restarts
-		if (this.seekTo(skipTo.segment[1])) {
-			return { success: true, skipped: false, skipTo };
-		}
-		const resource = await createResource(
-			this.nowPlaying.url,
-			skipTo.segment[1],
-		);
-		if (!resource) return { success: false };
-		this.playResource(resource, true);
+		if (!this.seekTo(skipTo.segment[1])) return { success: false };
 		return { success: true, skipped: false, skipTo };
 	}
 
@@ -1688,23 +1580,9 @@ export class CustomAudioPlayer extends AudioPlayer {
 
 	getCurrentSongPosition() {
 		if (!this.isPlaying) return null;
-		if (this.nativePlayback) {
-			return (
-				this.nativePlayback.positionAt(this.isPaused || this.stall.since !== null, Date.now()) ??
-				this.startFrom
-			);
-		}
-		// The stream's anchor is the real position once it can be seeked in
-		// place: the wall clock has no idea a relocate happened
-		const stream = this.nowPlaying?.volume;
-		if (isSeekable(stream)) return stream.positionMs;
-		if (this.isPaused)
-			return (
-				this.pauseTimestamp -
-				this.startTime -
-				this.pauseCounter +
-				this.startFrom
-			);
-		return Date.now() - this.startTime - this.pauseCounter + this.startFrom;
+		return (
+			this.nativePlayback.positionAt(this.isPaused || this.stall.since !== null, Date.now()) ??
+			this.startFrom
+		);
 	}
 }

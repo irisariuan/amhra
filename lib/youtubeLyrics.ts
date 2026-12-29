@@ -264,7 +264,7 @@ function captionsFromFetcher(videoId: string): Promise<CaptionTrack[] | null> {
 
 /** Every set of subtitles a video has. */
 export async function listCaptions(videoId: string): Promise<CaptionTrack[]> {
-	if (nativeFetchBin.enabled() && nativeFetchBin.available()) {
+	if (nativeFetchBin.available()) {
 		const tracks = await captionsFromFetcher(videoId);
 		if (tracks) return tracks;
 	}

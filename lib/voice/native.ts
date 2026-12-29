@@ -1,9 +1,8 @@
 import type { VoiceBasedChannel } from "discord.js";
-import { getVoiceConnection } from "@discordjs/voice";
 import type { CustomAudioPlayer, CustomClient } from "../custom";
 import { logger } from "../log/logger";
 import { readSetting } from "../setting";
-import { cachedVideoTitle, getYouTubeVideoId } from "../youtube";
+import { cachedVideoDetails, cachedVideoTitle, getYouTubeVideoId } from "../youtube";
 import { isCached, oversizedBytes, streamsDirect } from "./cache";
 import { nativeFetchBin } from "./nativeFetch";
 import { planArm } from "./nativePlan";
@@ -21,6 +20,7 @@ import {
 	joinVoiceViaSidecar,
 	LeftVoiceError,
 	normalizesVolume,
+	runningSidecar,
 	sidecar,
 	sidecarBin,
 	type SidecarCommand,
@@ -30,7 +30,7 @@ import {
 const log = logger("voice");
 
 /**
- * The playback path that runs through the Rust sidecar.
+ * Playback, which runs through the Rust sidecar.
  *
  * Everything user-facing stays here: the queue, the segment timers, the
  * messages. What moves out is the part with a deadline — the voice socket, the
@@ -42,47 +42,45 @@ const log = logger("voice");
  * downloads each track itself, straight into the reader that plays it, and
  * frees it once the track is done. Nothing here downloads at all then.
  *
- * This sits behind `USE_RUST_VOICE`. With the flag off, or with the binaries
- * missing, nothing here runs and @discordjs/voice keeps the job.
+ * Without the Rust programs the bot cannot play or listen at all; it says so in
+ * the log, to whoever asks for music, and on the dashboard: {@link voiceProblem}.
  */
-
-let warnedMissing = false;
 
 /**
  * Whether the sidecar streams tracks itself instead of playing them from the
- * cache. Only meaningful while {@link nativeVoiceActive}.
+ * cache.
  */
 export function nativeNoCache() {
 	return readSetting().NATIVE_NO_CACHE === true;
 }
 
+/** What keeps the bot from playing: a Rust program that is not there, or a sidecar that does not start. */
+export type VoiceProblem = "missing" | "failing";
+
 /**
- * Whether playback should go through the sidecar right now.
+ * What is wrong with the Rust programs, or null when the bot can play.
  *
  * Normally both binaries are required, not just the sidecar: it plays from the
  * cache, and without the fetcher there would be nothing in it to play. With
  * caching off the sidecar fetches for itself, and it alone is enough.
  */
-export function nativeVoiceActive() {
-	if (!sidecarBin.enabled()) return false;
-	if (sidecarBin.available() && (nativeNoCache() || nativeFetchBin.available())) {
-		return true;
-	}
-	if (!warnedMissing) {
-		warnedMissing = true;
-		log.warn("USE_RUST_VOICE is on but the Rust binaries are missing, so playback stays on the discord.js path. Build them with: cargo build --release --manifest-path rust/Cargo.toml");
-	}
-	return false;
+export function voiceProblem(): VoiceProblem | null {
+	if (!sidecarBin.available() || !(nativeNoCache() || nativeFetchBin.available())) return "missing";
+	return runningSidecar()?.failing ? "failing" : null;
 }
 
-/**
- * Stands in for a `VoiceConnection` at the call sites that only ask whether
- * there is a connection and how to end it.
- *
- * The sidecar has no object to hand back — the guild's worker thread is the
- * connection — so this exists to keep every command's "am I in voice?" check
- * working without each of them learning about two playback paths.
- */
+/** Whether the bot can play in voice right now. */
+export function voiceReady() {
+	return voiceProblem() === null;
+}
+
+/** The Rust programs the bot needs that are not there, by where they should be. */
+export function missingVoicePrograms(): string[] {
+	return [sidecarBin, ...(nativeNoCache() ? [] : [nativeFetchBin])]
+		.filter((binary) => !binary.available())
+		.map((binary) => binary.path());
+}
+
 /**
  * How long a voice socket closed under the bot may wait for the credentials of
  * a move before the session is given up. A moderator dragging the bot closes
@@ -117,6 +115,12 @@ export function helperOfKey(key: string): string | null {
 	return key.split("/")[1] ?? null;
 }
 
+/**
+ * A bot's seat in a voice channel: its own, or a helper's.
+ *
+ * The sidecar's worker thread is the connection itself; this is what the
+ * commands ask whether the bot is in voice, and tell to leave.
+ */
 export class NativeConnection {
 	readonly guildId: string;
 	/** Its name in the connection map: see {@link helperKey}. */
@@ -155,15 +159,6 @@ export class NativeConnection {
 		this.channelId = channelId;
 		this.connected = connected;
 		this.leaveGateway = leaveGateway;
-	}
-
-	/**
-	 * discord.js routes a player's audio to a connection by subscribing it. The
-	 * sidecar's worker is already the only consumer of its guild, so there is
-	 * nothing to route and nothing to return.
-	 */
-	subscribe(_player: unknown) {
-		return undefined;
 	}
 
 	disconnect() {
@@ -244,11 +239,7 @@ export class NativeConnection {
 		this.pendingDrop = null;
 	}
 
-	/**
-	 * discord.js separates disconnecting from tearing the object down, and
-	 * `disconnectConnection` does both in turn. There is only one thing to do
-	 * here, so this is a no-op once it has been done.
-	 */
+	/** The same as {@link disconnect}, for a seat that may be given up already. */
 	destroy() {
 		if (connections.get(this.key) === this) this.disconnect();
 	}
@@ -266,19 +257,19 @@ function dropHelperPlayer(key: string) {
 	const player = helperPlayers.get(key);
 	if (!player) return null;
 	helperPlayers.delete(key);
-	player.nativePlayback?.clear();
-	player.clearSongTimeouts();
-	player.reset();
+	forgetPlayer(player);
 	return player;
 }
 
-/** The voice channel a queue plays in, on either backend; null if not known. */
+/** A player whose bot is out of voice: nothing it was playing goes on. */
+function forgetPlayer(player: CustomAudioPlayer | undefined) {
+	player?.clearSongTimeouts();
+	player?.reset();
+}
+
+/** The voice channel a queue plays in; null if not known. */
 export function voiceChannelOf(player: Pick<CustomAudioPlayer, "guildId" | "voiceKey">): string | null {
-	return (
-		connections.get(player.voiceKey)?.channelId ??
-		getVoiceConnection(player.guildId)?.joinConfig.channelId ??
-		null
-	);
+	return connections.get(player.voiceKey)?.channelId ?? null;
 }
 
 /** The main bot's connection in a server. */
@@ -408,6 +399,8 @@ export function joinVoiceNative(channel: VoiceBasedChannel) {
 		if (connections.get(guildId) === connection) {
 			connections.delete(guildId);
 			seatLost({ guildId, channelId: connection.channelId, cause: "connection", main: true });
+			// Nor is anything heard of what was asked for meanwhile
+			forgetPlayer(boundClient?.player.get(guildId));
 		}
 		throw error;
 	});
@@ -463,30 +456,31 @@ type QueueName = string;
 
 /**
  * Whether the sidecar should stream `trackId` itself rather than read it from
- * the cache: always with caching off, otherwise only for a track too large to
- * cache.
+ * the cache: always with caching off, otherwise only for a livestream or a
+ * track too large to cache.
  *
  * A track found too large is streamed for as long as it has no cache file,
  * whatever the limit is now: if the limit was raised between the fetch that
  * refused it and this play, there is still nothing on disk to read.
  */
-export function streamTrack(trackId: string) {
+export function streamTrack(trackId: string, live = false) {
 	return (
 		nativeNoCache() ||
+		live ||
 		streamsDirect(trackId) ||
 		(oversizedBytes(trackId) !== null && !isCached(trackId))
 	);
 }
 
 /** Start a track on a queue. Its own pause ends with it; other queues' do not. */
-export function nativePlay(key: string, queueId: QueueName, trackId: string, startMs = 0) {
+export function nativePlay(key: string, queueId: QueueName, trackId: string, startMs = 0, live = false) {
 	send(key, {
 		type: "play",
 		guildId: guildOfKey(key),
 		queueId,
 		trackId,
 		startMs: Math.max(0, Math.round(startMs)),
-		stream: streamTrack(trackId),
+		stream: streamTrack(trackId, live),
 	});
 }
 
@@ -578,11 +572,12 @@ export function cachedTrackId(url: string) {
  * gap of arming nothing — and the queue's own prefetch is what fills the cache.
  * Streaming, arming is what starts the download, which lands long before the
  * seam it is for. That includes a track too large to cache, once its size is
- * known.
+ * known. Never a livestream: armed early, it would start as far behind.
  */
 function armableTrackId(url: string) {
-	if (nativeNoCache()) return getYouTubeVideoId(url);
 	const id = getYouTubeVideoId(url);
+	if (cachedVideoDetails(url)?.live) return null;
+	if (nativeNoCache()) return id;
 	if (id && streamsDirect(id)) return id;
 	return cachedTrackId(url);
 }
@@ -597,7 +592,7 @@ function armableTrackId(url: string) {
  */
 export function armNext(player: CustomAudioPlayer) {
 	const playback = player.nativePlayback;
-	if (!playback || !player.isPlaying) return;
+	if (!player.isPlaying) return;
 	const next = player.upNext;
 	// A track resuming from a position cannot be armed: the sidecar would
 	// promote it from the top at the seam, then be told to seek a moment later.
@@ -695,11 +690,9 @@ export function bindNativeVoice(client: CustomClient) {
 				seatLost({ guildId, channelId, cause: removed ? "disconnect" : "connection", main: true });
 			}
 			const player = client.player.get(payload.guildId);
-			if (!player?.nativePlayback) return;
+			if (!player) return;
 			log.warn(`Lost the voice connection: ${payload.reason}`, { guild: payload.guildId });
-			player.nativePlayback.clear();
-			player.clearSongTimeouts();
-			player.reset();
+			forgetPlayer(player);
 		};
 		// Being moved by a moderator closes the socket the same way being
 		// kicked does. Leaving here would pull the bot out of the channel it
@@ -719,7 +712,7 @@ interface PositionReport {
 /** A queue reported where it is: re-anchor its clock and arm what follows. */
 function onPosition(player: CustomAudioPlayer | null, { trackId, positionMs, fetchedMs }: PositionReport) {
 	if (!player) return;
-	if (player.nativePlayback) player.nativePlayback.fetched = { trackId, ms: fetchedMs };
+	player.nativePlayback.fetched = { trackId, ms: fetchedMs };
 	player.reportPosition(positionMs);
 	armNext(player);
 }
@@ -731,8 +724,7 @@ function onStarved(player: CustomAudioPlayer | null, trackId: string) {
 
 /** A queue's track ended. The same for the main bot and every helper. */
 function onFinished(player: CustomAudioPlayer | null, trackId: string) {
-	const playback = player?.nativePlayback;
-	if (!player || !playback) return;
+	if (!player) return;
 	// The queue is moving on already
 	if (player.loading) return;
 	// A report for a track that is no longer the current one is stale — a
@@ -748,11 +740,8 @@ function onFinished(player: CustomAudioPlayer | null, trackId: string) {
 	// Captured here, before the advance below runs, because that advance
 	// is asynchronous and a position report landing part-way through it
 	// re-arms the new queue head over the top of this.
-	playback.promote(Date.now());
+	player.nativePlayback.promote(Date.now());
 	player.clearSongTimeouts();
-	// Nothing drives the base player's state machine in this mode, so the
-	// queue-advance handler is triggered from here instead. One path, the
-	// same one the discord.js player takes when a track ends.
 	player.signalIdle();
 }
 

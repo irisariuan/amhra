@@ -18,6 +18,7 @@ import {
 } from "../lib/voice/alwaysOn";
 import { bindAutoJoin } from "../lib/voice/autoJoin";
 import { sweepLeave } from "../lib/voice/leave";
+import * as native from "../lib/voice/native";
 import { bindHelperVoice, helperConnections } from "../lib/voice/native";
 
 /** Auto-join with helpers, live, on a fleet that only keeps track of seats. The main bot sits in MAIN. */
@@ -106,6 +107,7 @@ class FakeFleet extends EventEmitter {
 
 let fleet = new FakeFleet();
 const running = spyOn(fleetModule, "runningFleet").mockImplementation(() => fleet as never);
+const voice = spyOn(native, "voiceReady").mockReturnValue(true);
 let now = Date.now();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
 function pass(ms: number) {
@@ -152,6 +154,7 @@ beforeEach(async () => {
 });
 afterAll(() => {
 	running.mockRestore();
+	voice.mockRestore();
 	setSystemTime();
 	for (const seat of helperConnections()) seat.disconnect();
 	replaceGuildSetting(G, {});

@@ -45,16 +45,6 @@
    "default": false,
    "description": "Using HTTPS"
   },
-  "USE_YOUTUBE_DL": {
-   "type": "boolean",
-   "default": false,
-   "description": "Use yt-dlp instead of the Node.js audio stream"
-  },
-  "USE_NATIVE_FETCH": {
-   "type": "boolean",
-   "default": false,
-   "description": "Download through the Rust fetcher (amhra-fetch) instead of yt-dlp"
-  },
   "NATIVE_FETCH_BIN": {
    "type": "string",
    "description": "Path to the amhra-fetch binary; defaults to rust/target/release/amhra-fetch"
@@ -68,15 +58,10 @@
    "type": "string",
    "description": "Path to Chrome or Chromium for USE_BROWSER_FETCH; found by itself when unset"
   },
-  "USE_RUST_VOICE": {
-   "type": "boolean",
-   "default": false,
-   "description": "Play through the Rust voice sidecar instead of @discordjs/voice"
-  },
   "NATIVE_NO_CACHE": {
    "type": "boolean",
    "default": false,
-   "description": "With USE_RUST_VOICE, stream tracks straight into voice without writing them to the cache; each track is held in memory only while it plays"
+   "description": "Stream tracks straight into voice without writing them to the cache; each track is held in memory only while it plays"
   },
   "DIRECT_STREAM_OVER_MB": {
    "type": "number",
@@ -91,14 +76,14 @@
   "NORMALIZE_VOLUME": {
    "type": "boolean",
    "default": false,
-   "description": "Play every song at about the same loudness: loud ones are turned down, quiet ones up (Rust voice path only)"
+   "description": "Play every song at about the same loudness: loud ones are turned down, quiet ones up"
   },
   "CROSSFADE_IN_MS": {
    "type": "integer",
    "default": 0,
    "minimum": 0,
    "maximum": 15000,
-   "description": "Overlap between one track and the next in milliseconds; 0 is a hard cut (Rust voice path only)"
+   "description": "Overlap between one track and the next in milliseconds; 0 is a hard cut"
   },
   "SKIP_FADE_IN_MS": {
    "type": "integer",
@@ -174,16 +159,6 @@
    "exclusiveMinimum": 0,
    "description": "Most disk space the song cache may take, in GB; past it, the songs not played for longest are deleted (no limit if empty)"
   },
-  "MAX_REPLAY_BUFFER_IN_SEC": {
-   "type": "number",
-   "minimum": 0,
-   "description": "Seconds of already-played audio kept in memory for instant backward seek; beyond this the cache file is re-read. Default 30"
-  },
-  "MAX_STREAM_BUFFER_IN_MB": {
-   "type": "number",
-   "exclusiveMinimum": 0,
-   "description": "Memory budget per stream for not-yet-played audio; past it packets are dropped and re-read from the cache file. Bounds livestreams. Default 34 (~30min of audio)"
-  },
   "AUTO_SCHEDULE_PREMIERES": {
    "type": "boolean",
    "default": true,
@@ -199,7 +174,7 @@
   "VOICE_COMMANDS": {
    "type": "boolean",
    "default": false,
-   "description": "Let servers turn on voice commands (\"Amhra, skip\"). Needs USE_RUST_VOICE, a sidecar built with --features voice-commands and the models from scripts/download-voice-models.sh; loads about 570MB of models. Restart to apply"
+   "description": "Let servers turn on voice commands (\"Amhra, skip\"). Needs a sidecar built with --features voice-commands and the models from scripts/download-voice-models.sh; loads about 570MB of models. Restart to apply"
   },
   "MENTION_COMMANDS": {
    "type": "boolean",

@@ -11,6 +11,8 @@ bun install
 bun run build         # Prisma client + TypeScript into dist/
 bun run build:native  # Rust voice binaries, on the shared ONNX Runtime
 ```
+The bot cannot play anything without the Rust binaries. It also needs `ffmpeg` and `yt-dlp` installed.
+
 ### NPM
 ```sh
 npm install
@@ -72,7 +74,7 @@ scripts/download-voice-models.sh --whisper-v3-turbo
 ```
 
 Set `VOICE_RECOGNISER` to `"whisper-v3-turbo"` in `data/setting.json` and restart
-the bot. Voice commands require `USE_RUST_VOICE` and `VOICE_COMMANDS` to be enabled.
+the bot. Voice commands require `VOICE_COMMANDS` to be enabled.
 `VOICE_LANGUAGE` supports `auto`, `en`, `zh`, `ja`, `ko`, or `yue`;
 Whisper transcribes in the source language. The existing recogniser thread and
 provider settings also apply. Qwen3-ASR 0.6B (`"qwen3-0.6B"`) remains the default;

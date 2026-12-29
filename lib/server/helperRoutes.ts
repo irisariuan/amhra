@@ -19,7 +19,7 @@ import { refreshHelpers } from "../fleet/manager";
 import { helperPlayers } from "../fleet/players";
 import { logger } from "../log/logger";
 import { hasSecret } from "../secrets";
-import { helperConnections, helperKey, nativeVoiceActive } from "../voice/native";
+import { helperConnections, helperKey, voiceReady } from "../voice/native";
 import { auth, getRequestAccount } from "./auth";
 import { forgetHelperPresence } from "./botProfileRoutes";
 import { playerId, type PlayerRef } from "./playerPlan";
@@ -106,7 +106,7 @@ export function collectHelpers(client: CustomClient) {
 		return {
 			// What stops helpers from working at all, for the panel to say.
 			keySet: hasSecret("HELPER_TOKEN_KEY"),
-			rustVoice: nativeVoiceActive(),
+			rustVoice: voiceReady(),
 			fleetBuilt: fleetBin.available(),
 			running: runningFleet()?.running ?? false,
 			helpers,

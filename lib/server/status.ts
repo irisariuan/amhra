@@ -9,7 +9,7 @@ import { readSetting } from "../setting";
 import { deployBuilds, runningSha } from "../version";
 import { holdFor } from "../upgradePlan";
 import { getFolderSize } from "../voice/cache";
-import { nativeVoiceActive } from "../voice/native";
+import { voiceProblem } from "../voice/native";
 import { extraQueues } from "../voice/queues";
 import { runningSidecar } from "../voice/sidecar";
 
@@ -126,7 +126,10 @@ export async function collectStatus(client: CustomClient) {
 			autoUpgrade: autoUpgradeEnabled(),
 		},
 		voice: {
-			rust: nativeVoiceActive(),
+			/** Whether the bot can play at all; false when something below is wrong. */
+			rust: voiceProblem() === null,
+			/** The Rust programs are "missing", or the sidecar is "failing" to start. */
+			problem: voiceProblem(),
 			sidecarRunning: pool?.running ?? false,
 			voiceSessions: pool?.guilds.size ?? 0,
 		},

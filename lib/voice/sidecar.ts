@@ -162,7 +162,6 @@ const sameShape: SameShape<SidecarEvent, WireEvent> = true;
 void sameShape;
 
 export const sidecarBin = nativeBinary(
-	(setting) => setting.USE_RUST_VOICE,
 	(setting) => setting.NATIVE_VOICE_BIN,
 	"amhra-sidecar",
 );
@@ -178,7 +177,9 @@ export class Sidecar extends EventEmitter {
 	private pending = Buffer.alloc(0);
 	private backoff = MIN_BACKOFF_MS;
 	private stopping = false;
-	/** Guilds the sidecar is connected to, so a restart can be reported. */
+	/** It exited, or could not be run, and has not come up since. */
+	failing = false;
+	/** Guilds the sidecar holds or was told to connect to, so losing them can be reported. */
 	readonly guilds = new Set<string>();
 
 	/**
@@ -241,6 +242,7 @@ export class Sidecar extends EventEmitter {
 				this.emit("event", payload);
 			}
 			this.guilds.clear();
+			if (!this.stopping) this.failing = true;
 			this.emit("exited", code);
 			if (this.stopping) return;
 
@@ -284,8 +286,11 @@ export class Sidecar extends EventEmitter {
 		const payload = Buffer.from(JSON.stringify(command), "utf8");
 		const header = Buffer.alloc(4);
 		header.writeUInt32BE(payload.length, 0);
+		// Before it answers: a crash while it connects loses the guild too.
+		if (command.type === "connect") this.guilds.add(command.guildId);
 		// One write, so a crash cannot leave a header without its body.
-		return child.stdin.write(Buffer.concat([header, payload]));
+		child.stdin.write(Buffer.concat([header, payload]));
+		return true;
 	}
 
 	/** Wait for the next event of a given type for a guild. */
@@ -348,6 +353,7 @@ export class Sidecar extends EventEmitter {
 					log.warn(`Voice sidecar speaks protocol ${payload.version}, this bot speaks ${PROTOCOL_VERSION}`);
 				}
 				this.backoff = MIN_BACKOFF_MS;
+				this.failing = false;
 				log.info(`Voice sidecar ready (pid ${payload.pid})`);
 				break;
 			case "ready":
@@ -615,15 +621,18 @@ export function joinVoiceViaSidecar(
 			if (settled || !sessionId || !endpoint || !token) return;
 			settled = true;
 			clearTimeout(timer);
-			connect();
-			resolve();
+			if (connect()) return resolve();
+			// It would sit in the channel, silent
+			leave();
+			adapter.destroy();
+			reject(new Error("The voice sidecar is not running"));
 		}
 
 		/** Hand the sidecar the current credentials. */
 		function connect() {
-			if (!sessionId || !endpoint || !token) return;
+			if (!sessionId || !endpoint || !token) return false;
 			const client = sidecar();
-			client.send({
+			const sent = client.send({
 				type: "connect",
 				guildId: guild.id,
 				channelId,
@@ -641,6 +650,7 @@ export function joinVoiceViaSidecar(
 			client.send({ type: "setFades", guildId: guild.id, queueId: null, ...fadeSettings(guild.id) });
 			client.send({ type: "setNormalize", guildId: guild.id, normalize: normalizesVolume(guild.id) });
 			hooks.onReconnect?.();
+			return sent;
 		}
 
 		function join() {

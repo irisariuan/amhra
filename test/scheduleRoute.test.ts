@@ -57,7 +57,7 @@ const spies = [
 		async (token) => ({ id: `link-${token}`, type: "anonymous", permission: Permission.User, guildScope: [G] }) as never,
 	),
 	spyOn(native, "getNativeConnection").mockImplementation((id) => (id === G ? ({ channelId: LOUNGE } as never) : undefined)),
-	spyOn(native, "nativeVoiceActive").mockReturnValue(true),
+	spyOn(native, "voiceReady").mockReturnValue(true),
 	spyOn(core, "getVideoInfo").mockResolvedValue({ video_details: { title: "Song", url, durationInSec: 100 } } as never),
 ];
 

@@ -24,7 +24,6 @@ import { indexChoices } from "../../lib/autocompletePlan";
 import {
 	queueOf,
 	queueOption,
-	queueRefusal,
 	respondQueues,
 	typingQueue,
 } from "../../lib/voice/queueOption";
@@ -175,8 +174,6 @@ export default {
 		if (isPlaylist(input))
 			return interaction.reply(languageText("schedule_video_only", language));
 		const queue = queueOf(interaction);
-		const refusal = queueRefusal(queue, language);
-		if (refusal) return interaction.reply({ content: refusal });
 
 		await interaction.deferReply();
 
@@ -222,7 +219,6 @@ export default {
 			await respondToSchedule(guildId, result.entry.id, "cancelled", "join failed");
 			return interaction.editReply(misc.errorMessageObj(language));
 		}
-		connection.subscribe(player);
 
 		const { entry } = result;
 		return interaction.editReply({

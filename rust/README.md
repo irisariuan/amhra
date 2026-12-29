@@ -1,7 +1,14 @@
 # amhra Rust workspace
 
-The audio path, moving to Rust in phases. Each phase is independently useful and
-independently revertable; the TypeScript bot keeps working throughout.
+Everything the bot does with audio: downloading, playing and listening. The
+TypeScript bot decides what plays; these programs do it, and there is no other
+way to play, so they have to be built or come with the release. They need
+`yt-dlp` and `ffmpeg` on the machine for the songs YouTube does not give in Opus,
+and for livestreams.
+
+Without them the bot still runs. It says so in its log at start and on the
+dashboard's Overview, answers whoever asks for music that its voice program is
+missing, and starts playing within seconds of them being built.
 
 | crate | what it owns | phase |
 | --- | --- | --- |
@@ -33,21 +40,13 @@ cargo test --manifest-path rust/Cargo.toml -p amhra-fetch --test live -- --ignor
 
 ## Phase 1: fetching
 
-Turn it on in `data/setting.json`:
-
-```json
-{ "USE_NATIVE_FETCH": true }
-```
-
-`NATIVE_FETCH_BIN` overrides the binary path; the default is
-`rust/target/release/amhra-fetch`. With the flag off — or the binary missing —
-`lib/voice/stream.ts` uses yt-dlp exactly as before, so this is a switch, not a
-cutover.
+`NATIVE_FETCH_BIN` in `data/setting.json` overrides the binary path; the default
+is `rust/target/release/amhra-fetch`.
 
 ### When YouTube still asks for a sign-in: a browser
 
 ```json
-{ "USE_NATIVE_FETCH": true, "USE_BROWSER_FETCH": true }
+{ "USE_BROWSER_FETCH": true }
 ```
 
 With `USE_BROWSER_FETCH`, a track that every other way failed to get is played
@@ -139,8 +138,13 @@ amhra-fetch <video id> --profiles /tmp/none.json --no-fallback --force --cache-d
 
 If every profile fails, `amhra-fetch` shells out to `yt-dlp` and indexes its
 output the same way, logging why. yt-dlp is optional: a missing binary is
-reported, not fatal. A non-WebM result (legacy AAC) is cached without an index
-and reported as `"index": null`.
+reported, not fatal. Audio that is not Opus (some videos only
+have AAC) goes through `ffmpeg` on its way, so what is cached or streamed always
+is.
+
+A livestream is never downloaded: `amhra-fetch` refuses one, and the sidecar
+streams it through yt-dlp for as long as it is on. It keeps the last 128 MB of it
+to seek back in, a couple of hours.
 
 The yt-dlp fallback supports Deno, Node or Bun with `yt-dlp-ejs`.
 The bot names available runtimes in `YTDLP_JS_RUNTIMES`, one `RUNTIME[:PATH]` per line.
@@ -190,8 +194,7 @@ use the list too. Without it, everything connects directly.
   than going around it.
 - A proxy has to keep one outgoing address for a whole song: YouTube ties a
   download URL to the address that asked for it.
-- Looking songs up (search, playlists, titles) still connects directly, and so
-  does the ytdl-core download used when `USE_YOUTUBE_DL` is off.
+- Looking songs up (search, playlists, titles) still connects directly.
 
 ### Guest cookies
 
@@ -379,7 +382,7 @@ reports `Finished(first)` and `Started(second)` as the blend begins.
 ## Streaming without the cache
 
 ```json
-{ "USE_RUST_VOICE": true, "NATIVE_NO_CACHE": true }
+{ "NATIVE_NO_CACHE": true }
 ```
 
 The sidecar then downloads each track itself, with the same client ladder and
@@ -399,7 +402,7 @@ What that costs:
 - The next track is armed by starting its stream, so crossfades still work.
 - A URL refused part-way through resumes under the next client only if that
   client serves the same itag at the same size, so the bytes line up.
-- Before the first byte, yt-dlp can fall back to a verified WebM Opus stream.
+- Before the first byte, it can fall back to yt-dlp.
   After playback starts it cannot restart the track.
 - A track already whole in the cache is still played from there, since that
   costs nothing. A partial `.temp.music` is not trusted, because nothing is
@@ -408,17 +411,14 @@ What that costs:
 ### Only the large ones
 
 ```json
-{ "USE_NATIVE_FETCH": true, "DIRECT_STREAM_OVER_MB": 200 }
+{ "DIRECT_STREAM_OVER_MB": 200 }
 ```
 
 Everything is cached as usual except tracks whose file is bigger than the
 limit. The bot runs `amhra-fetch --max-bytes`, which reads the size of the
 chosen format and stops before downloading anything when it is over, printing
 `{"ok":false,"tooLarge":true,"bytes":N,"limit":N}`. The bot remembers the
-track and, with `USE_RUST_VOICE`, asks the sidecar to stream it as above. On
-the discord.js path it plays from a yt-dlp pipe instead. With yt-dlp only, the
-size is not known up front, so the download stops being saved once it passes
-the limit and carries on as a plain stream. A track already in the cache
+track and asks the sidecar to stream it as above. A track already in the cache
 plays from there whatever its size.
 
 ## Receiving
@@ -1035,7 +1035,7 @@ starts:
 
 | setting | default | |
 | --- | --- | --- |
-| `VOICE_COMMANDS` | off | let servers turn voice commands on; needs `USE_RUST_VOICE` |
+| `VOICE_COMMANDS` | off | let servers turn voice commands on |
 | `VOICE_WAKE_MODEL` | `models/voice/kws-emhara` | |
 | `VOICE_WAKE_KEYWORDS` | `training/wake/keywords.txt` | |
 | `VOICE_COLLECT_WAKE_CLIPS` | **on** | save wake clips from servers that turned voice commands on |
@@ -1255,7 +1255,7 @@ accounts that play in other channels of the same server at the same time.
 - **Inviting.** A bot cannot add another bot. `/addbots` (Manage Server only)
   replies with one invite button per helper not yet in the server; someone
   with Manage Server presses each and chooses Authorize.
-- **Needs** `USE_RUST_VOICE` and both binaries (`bun run build:native`).
+- **Needs** the `amhra-sidecar` and `amhra-fleet` binaries (`bun run build:native`).
 - **Upgrades.** CI ships `amhra-fleet` with the other binaries. A staged build
   takes over once no helper is playing; a full upgrade waits for helpers like
   any other player, and a maintenance window restarts it with the bot.

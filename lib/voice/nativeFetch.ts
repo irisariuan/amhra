@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { logger } from "../log/logger";
-import { readSetting } from "../setting";
 import { browserFetch, stopBrowser, useBrowserFetch } from "./browserFetch";
 import {
 	TooLargeToCacheError,
@@ -23,15 +22,12 @@ import { stageOf, type FetchStage } from "./stallPlan";
 const log = logger("download");
 
 /**
- * Downloads through the Rust fetcher (`rust/amhra-fetch`) instead of yt-dlp.
+ * Downloads through the Rust fetcher (`rust/amhra-fetch`), which falls back to
+ * yt-dlp by itself.
  *
- * The two differ in more than language. yt-dlp is piped: its stdout *is* the
- * audio, so the process, the file and the playing stream are one lifetime, and
- * a copy of every track is kept in memory to serve a second listener. The Rust
- * fetcher only writes files — `<id>.temp.music` while downloading, renamed to
- * `<id>.music` when whole, plus an `<id>.idx` seek index — and playback reads
- * them back with the follow-mode reader that already exists. Nothing is
- * buffered twice, and a download nobody is listening to costs no memory at all.
+ * It only writes files — `<id>.temp.music` while downloading, renamed to
+ * `<id>.music` when whole, plus an `<id>.idx` seek index — and the sidecar
+ * reads them, following one that is still growing.
  *
  * It also downloads in ranges. An unranged YouTube GET is throttled to roughly
  * playback speed; the same file fetched as ranges arrives about a hundred times
@@ -82,7 +78,6 @@ const inFlight = new Map<string, InFlight>();
 let stopping = false;
 
 export const nativeFetchBin = nativeBinary(
-	(setting) => setting.USE_NATIVE_FETCH,
 	(setting) => setting.NATIVE_FETCH_BIN,
 	"amhra-fetch",
 );

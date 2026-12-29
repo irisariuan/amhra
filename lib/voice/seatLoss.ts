@@ -1,4 +1,3 @@
-import type { VoiceConnection } from "@discordjs/voice";
 import type { NativeConnection } from "./native";
 
 /**
@@ -33,9 +32,6 @@ export function seatLost(loss: SeatLoss) {
 }
 
 /** Someone asked the bot behind this connection to go. */
-export function sentAway(connection: VoiceConnection | NativeConnection) {
-	const native = "channelId" in connection;
-	const channelId = native ? connection.channelId : connection.joinConfig.channelId;
-	const guildId = native ? connection.guildId : connection.joinConfig.guildId;
-	if (channelId) seatLost({ guildId, channelId, cause: "leave", main: !(native && connection.helper) });
+export function sentAway({ guildId, channelId, helper }: NativeConnection) {
+	seatLost({ guildId, channelId, cause: "leave", main: !helper });
 }

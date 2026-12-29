@@ -20,7 +20,6 @@ export default {
 		}
 		const connection = getConnection(interaction.guildId);
 		if (connection) {
-			// First: the discord.js path forgets its channel once disconnected
 			sentAway(connection);
 			disconnectConnection(connection);
 			await interaction.reply({

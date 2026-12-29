@@ -4,14 +4,18 @@ import { withoutVoiceScope, withVoiceScope } from "../fleet/scope";
 import type { Language } from "../interaction";
 import { callHelper, claimHelper, helperAvailable } from "./alwaysOn";
 import { getAudioPlayer, getConnection, joinVoice, needsHelper, type VoiceHandle } from "./core";
-import { helperConnectionIn } from "./native";
+import { helperConnectionIn, voiceReady } from "./native";
 import { extraQueues } from "./queues";
 import { hasSchedule } from "./schedule";
 
 export type Brought =
 	| { connection: VoiceHandle }
-	/** `busy`: the bot has music on and stays; `no-helper`: the helper that was to come could not */
+	/**
+	 * `busy`: the bot has music on and stays; `no-helper`: the helper that was to come could not;
+	 * `no-voice`: the voice program is missing or not running
+	 */
 	| { refused: "busy" }
+	| { refused: "no-voice" }
 	| { refused: "no-helper"; error: unknown };
 
 export interface BringOptions {
@@ -40,6 +44,7 @@ async function bring(
 	channel: VoiceBasedChannel,
 	{ language, textChannel, beforeWait, sparing }: BringOptions,
 ): Promise<Brought> {
+	if (!voiceReady()) return { refused: "no-voice" };
 	const { guild } = channel;
 	// The main bot is busy in another channel: send a helper bot here.
 	const taken = !!sparing && mainInUse(client, channel);
@@ -70,9 +75,8 @@ async function bring(
 		return { connection: helper };
 	}
 	if (existingPlayer) existingConnection?.destroy();
-	const connection = joinVoice(channel, guild);
-	const player = existingPlayer ?? getAudioPlayer(client, guild.id, textChannel, language);
-	if (player) connection.subscribe(player);
+	const connection = joinVoice(channel);
+	if (!existingPlayer) getAudioPlayer(client, guild.id, textChannel, language);
 	return { connection };
 }
 
@@ -82,10 +86,10 @@ export function takesBot(channel: GuildBasedChannel): channel is VoiceChannel {
 }
 
 /** The main bot's connection, and the channel it is for. */
-export function mainSeat(guildId: string): { connection: VoiceHandle; channelId: string | null } | undefined {
+export function mainSeat(guildId: string): { connection: VoiceHandle; channelId: string } | undefined {
 	const connection = withoutVoiceScope(() => getConnection(guildId));
 	if (!connection) return undefined;
-	return { connection, channelId: "channelId" in connection ? connection.channelId : connection.joinConfig.channelId };
+	return { connection, channelId: connection.channelId };
 }
 
 /**

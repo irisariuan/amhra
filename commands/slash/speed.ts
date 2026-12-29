@@ -6,7 +6,6 @@ import {
 } from "../../lib/voice/core";
 import { type Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
-import { nativeVoiceActive } from "../../lib/voice/native";
 import { MAX_SPEED, MIN_SPEED } from "../../lib/voice/nativePlan";
 import { queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
 
@@ -50,11 +49,6 @@ export default {
 				content: languageText("not_same_voice", language),
 			});
 		}
-		// Only the sidecar can stretch audio
-		if (!nativeVoiceActive())
-			return interaction.reply({
-				content: languageText("speed_native_only", language),
-			});
 		if (!connection)
 			return interaction.reply({
 				content: languageText("not_connected", language),

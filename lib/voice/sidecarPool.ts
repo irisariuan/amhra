@@ -24,6 +24,7 @@ export interface SidecarProcess extends EventEmitter {
 	stop(): void;
 	send(command: SidecarCommand): boolean;
 	readonly running: boolean;
+	readonly failing: boolean;
 }
 
 export interface PoolOptions {
@@ -162,6 +163,11 @@ export class SidecarPool extends EventEmitter {
 
 	get running(): boolean {
 		return this.current?.process.running ?? false;
+	}
+
+	/** Whether the current process died, or never started, and is not back yet. */
+	get failing(): boolean {
+		return this.current?.process.failing ?? false;
 	}
 
 	/** The binary new sessions start on. */

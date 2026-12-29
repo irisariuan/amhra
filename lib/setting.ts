@@ -14,7 +14,18 @@ export function readSetting(
 }
 
 /** Settings nothing reads any more, which an older setting.json may still hold. */
-const REMOVED_KEYS = ["PREFIX", "PRELOAD", "MESSAGE_LOGGING", "VOICE_LOGGING", "SEEK"];
+const REMOVED_KEYS = [
+	"PREFIX",
+	"PRELOAD",
+	"MESSAGE_LOGGING",
+	"VOICE_LOGGING",
+	"SEEK",
+	"USE_RUST_VOICE",
+	"USE_YOUTUBE_DL",
+	"USE_NATIVE_FETCH",
+	"MAX_REPLAY_BUFFER_IN_SEC",
+	"MAX_STREAM_BUFFER_IN_MB",
+];
 
 /** Settings the bot cannot do without: an emptied one stays, to be seen and mended. */
 const REQUIRED_KEYS = new Set(["CLIENT_ID", "REDIRECT_URI"]);
@@ -95,9 +106,6 @@ export interface Setting {
 
 	/** Also log `debug` lines (lib/log/entry.ts) */
 	DETAIL_LOGGING: boolean;
-	USE_YOUTUBE_DL: boolean;
-	/** Download through the Rust fetcher instead of yt-dlp */
-	USE_NATIVE_FETCH?: boolean;
 	/** Override the amhra-fetch binary path; defaults to the cargo build output */
 	NATIVE_FETCH_BIN?: string;
 	/**
@@ -107,10 +115,8 @@ export interface Setting {
 	USE_BROWSER_FETCH?: boolean;
 	/** Chrome or Chromium for USE_BROWSER_FETCH; found by itself when unset */
 	BROWSER_BIN?: string;
-	/** Play through the Rust voice sidecar instead of @discordjs/voice */
-	USE_RUST_VOICE?: boolean;
 	/**
-	 * With USE_RUST_VOICE, have the sidecar stream each track straight from
+	 * Have the sidecar stream each track straight from
 	 * YouTube into the voice connection instead of downloading it into the
 	 * cache first. Nothing is written to disk; a track is held in memory while
 	 * it plays, so it can still seek both ways, and freed when it ends.
@@ -123,13 +129,12 @@ export interface Setting {
 	 */
 	DIRECT_STREAM_OVER_MB?: number;
 	/**
-	 * Bring every song to about the same loudness. Off unless set. Only the
-	 * Rust voice path can; the legacy path ignores it.
+	 * Bring every song to about the same loudness. Off unless set.
 	 */
 	NORMALIZE_VOLUME?: boolean;
 	/**
 	 * Overlap between one track and the next, in milliseconds. Zero is a hard
-	 * cut. Only the Rust voice path can blend; the legacy path ignores it.
+	 * cut.
 	 */
 	CROSSFADE_IN_MS?: number;
 	/**
@@ -180,10 +185,6 @@ export interface Setting {
 	USE_COOKIES: boolean;
 	/** The most the song cache may take on disk; no limit if unset */
 	MAX_CACHE_IN_GB?: number;
-	/** Seconds of already-played audio kept in memory for instant backward seek */
-	MAX_REPLAY_BUFFER_IN_SEC?: number;
-	/** Memory budget for not-yet-played audio; past it the cache file is re-read */
-	MAX_STREAM_BUFFER_IN_MB?: number;
 
 	VOLUME_MODIFIER: number;
 	/**

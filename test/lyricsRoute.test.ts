@@ -49,7 +49,7 @@ const spies = [
 		async (token) => ({ id: `lyrics-${token}`, type: "anonymous", permission: Permission.User, guildScope: [G] }) as never,
 	),
 	spyOn(native, "getNativeConnection").mockImplementation((id) => (id === G ? ({ channelId: LOUNGE } as never) : undefined)),
-	spyOn(native, "nativeVoiceActive").mockReturnValue(true),
+	spyOn(native, "voiceReady").mockReturnValue(true),
 ];
 
 let server: Server;

@@ -200,7 +200,7 @@ export async function playbackState(
 			loop: player.customSetting.looping ?? false,
 			autoSuggest: player.customSetting.autoSuggest ?? false,
 			autoSkipNonMusic: player.customSetting.autoSkipSegment ?? false,
-			crossfadeMs: player.native ? player.crossfadeMs : 0,
+			crossfadeMs: player.crossfadeMs,
 			mix: (mix ?? []).map((track) => ({
 				queue: track.queueId,
 				playing: track.isPlaying ? (track.nowPlaying?.title ?? null) : null,

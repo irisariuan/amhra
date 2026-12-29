@@ -1,5 +1,5 @@
 import bodyParser from "body-parser";
-import { keyOf, nativeVoiceActive, syncNormalize } from "../voice/native";
+import { keyOf, syncNormalize } from "../voice/native";
 import { readFileSync } from "node:fs";
 import express, { type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -431,8 +431,6 @@ export function initServer(client: CustomClient) {
 			if (heldToDjs(guildId, who)) {
 				return res.status(403).json({ error: "dj-only" });
 			}
-			// Only the sidecar plays more than one queue
-			if (queue !== undefined && queue !== 1 && !nativeVoiceActive()) return res.sendStatus(501);
 			const key = keyOf(requestedPlayer(res));
 			const player = queueAt(client, key);
 			// A schedule waits in the bot's voice seat, so there has to be one
