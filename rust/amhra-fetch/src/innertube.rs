@@ -18,6 +18,7 @@ use crate::format::{AudioFormat, best_opus};
 use crate::guest;
 use crate::account::{self, BrowserSession};
 use crate::player_js::Player;
+use crate::quic::Quic;
 use crate::proxy::Route;
 use crate::web::{self, Browser, Song, WebError};
 
@@ -105,6 +106,8 @@ pub struct Attempt {
 pub struct Extractor {
 	route: Route,
 	client: reqwest::Client,
+	/// For the page and its audio only. `None` with a proxy, as few carry it.
+	quic: Option<Quic>,
 	profiles: Vec<Profile>,
 	/// Cookie-capable prefix, set only on a direct client with redirects disabled.
 	cookie_profiles: usize,
@@ -226,8 +229,9 @@ impl Extractor {
 		};
 		let client = route.apply(builder)?.build()?;
 		let web_guest = guest.as_ref().map(|file| file.with_extension("web.txt"));
+		let quic = route.is_direct().then(Quic::new).and_then(Result::ok);
 		Ok(Self {
-			route, client, profiles, cookie_profiles,
+			route, client, quic, profiles, cookie_profiles,
 			guest: Guest::kept_in(guest),
 			web_guest: Guest::kept_in(web_guest),
 		})
@@ -424,6 +428,7 @@ impl Extractor {
 			match &opened {
 				Err(WebError::Refused(reason)) if again && guest::is_refusal(reason) => {
 					again = false;
+					web::say("YouTube asked this guest to sign in; trying once more as a new one");
 					self.forget(&self.web_guest, &visitor).await;
 					visitor = self.visitor(&self.web_guest).await;
 				}
@@ -438,7 +443,7 @@ impl Extractor {
 
 	/// The browser the page and its audio are asked for as.
 	pub(crate) fn browser<'a>(&'a self, cookies: &'a str) -> Browser<'a> {
-		Browser { client: &self.client, user_agent: MINT_USER_AGENT, cookies }
+		Browser { client: &self.client, quic: self.quic.as_ref(), user_agent: MINT_USER_AGENT, cookies }
 	}
 
 	/// First profile that works, for callers with no interest in retrying.
@@ -468,27 +473,28 @@ impl Extractor {
 			return Arc::clone(visitor);
 		}
 		let kept = guest.file.as_deref().and_then(guest::load);
-		let visitor = Arc::new(self.mint(kept).await);
+		let as_browser = std::ptr::eq(guest, &self.web_guest);
+		let visitor = Arc::new(self.mint(kept, as_browser).await);
 		*held = Some(Arc::clone(&visitor));
 		visitor
 	}
 
 	/// Ask the home page who we are: the `kept` guest again, or a new one
 	/// without it or when YouTube no longer knows it.
-	async fn mint(&self, mut kept: Option<String>) -> Visitor {
-		let mut request = self.client.get(HOME_PAGE).header("User-Agent", MINT_USER_AGENT);
-		if let Some(cookies) = &kept {
-			request = request.header("Cookie", cookies);
+	async fn mint(&self, mut kept: Option<String>, as_browser: bool) -> Visitor {
+		let mut browser = self.browser(kept.as_deref().unwrap_or_default());
+		if !as_browser {
+			browser.quic = None;
 		}
 		let mut new = Vec::new();
 		let mut id = None;
-		if let Ok(response) = request.send().await {
-			let headers = response.headers().get_all("set-cookie").iter();
+		if let Ok(reply) = browser.page(HOME_PAGE).await {
+			let headers = reply.headers.get_all("set-cookie").iter();
 			new = guest::from_response(headers.filter_map(|header| header.to_str().ok()));
 			if kept.as_deref().is_some_and(|kept| guest::replaced(kept, &new)) {
 				kept = None;
 			}
-			id = response.text().await.ok().as_deref().and_then(scrape_visitor_data);
+			id = scrape_visitor_data(&String::from_utf8_lossy(&reply.body));
 		}
 		let known = AtomicBool::new(kept.is_some());
 		Visitor { id, cookies: kept.unwrap_or_else(|| new.join("; ")), new, known }

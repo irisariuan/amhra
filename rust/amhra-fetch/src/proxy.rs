@@ -80,6 +80,14 @@ impl Route {
 		}
 	}
 
+	/// Whether requests leave without any proxy. One set for the whole system
+	/// counts: it may be the only way out, or there to be used.
+	pub(crate) fn is_direct(&self) -> bool {
+		const NAMES: [&str; 4] = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"];
+		self.proxy.is_none()
+			&& NAMES.iter().all(|name| std::env::var(name).unwrap_or_default().is_empty())
+	}
+
 	/// Send `builder`'s requests this way.
 	pub(crate) fn apply(
 		&self,
