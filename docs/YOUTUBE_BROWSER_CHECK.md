@@ -45,3 +45,21 @@ clients amhra-fetch asks as (visionos and ios) also passed, 23 of 24 times,
 once they had the home page's cookies. So this explains refusals of new
 guests here, and does not prove what a server that is refused with those
 cookies is refused for.
+
+## How the player asks for audio (2026-12-29)
+
+Read from what a signed-out Chrome sent and got while it played a song, then
+tried with plain requests. `rust/amhra-fetch/src/web.rs` is built on this.
+
+- The page has one address for all sound and picture,
+  `streamingData.serverAbrStreamingUrl`. The player POSTs to it and gets the
+  next pieces back, about 20 s of sound at a time.
+- A request says where playback is, which format is wanted, which pieces are
+  held, and hands back `videoPlaybackUstreamerConfig` from the page. With field
+  40 of its state set to 1, only sound comes back.
+- The page's `n` is refused with a 403. The value the player's script makes of
+  it is accepted.
+- No cookies, and nothing from the "are you human" script, were needed. That
+  was from a cloud machine; YouTube may ask more of other addresses.
+- A 213 s song came whole, byte for byte the declared size, in 1.4 s to 2.4 s.
+  Nothing held it back for the length of an advert.

@@ -5,7 +5,10 @@ pub mod download;
 pub mod format;
 mod account;
 mod guest;
+mod page_script;
 mod player_js;
+mod web;
+mod wire;
 pub mod innertube;
 pub mod proxy;
 pub mod ytdlp;
@@ -279,11 +282,67 @@ async fn native_fetch_via(
 		}
 	}
 
+	match web_fetch(extractor, video_id, paths, options.max_bytes, on_progress).await {
+		Err(NativeFailure::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+		settled => return settled,
+	}
+
 	Err(NativeFailure::Failed(if reasons.is_empty() {
 		"no client profile was usable".to_owned()
 	} else {
 		reasons.join("; ")
 	}))
+}
+
+/// What [`web`] goes by in results and logs, where a client profile's name is.
+const WEB_PROFILE: &str = "web page";
+
+/// The light copy of a browser, once no profile is left.
+async fn web_fetch(
+	extractor: &Extractor,
+	video_id: &str,
+	paths: &CachePaths,
+	max_bytes: Option<u64>,
+	on_progress: &mut impl FnMut(u64, u64),
+) -> Result<FetchResult, NativeFailure> {
+	let failed = |error: &dyn std::fmt::Display| NativeFailure::Failed(error.to_string());
+	let song = extractor.open_page(video_id).await.map_err(|error| failed(&error))?;
+	if let Some(limit) = max_bytes
+		&& song.bytes > limit
+	{
+		return Err(NativeFailure::TooLarge { bytes: song.bytes, limit });
+	}
+
+	let saved = async {
+		let mut cache = download::CacheWriter::create(paths).await?;
+		let mut stream = web::Stream::new(extractor.browser(""), &song);
+		while let Some(audio) = stream.next().await? {
+			cache.write(&audio).await?;
+			on_progress(cache.written, song.bytes);
+		}
+		Ok::<_, web::WebError>(cache.publish(paths, song.duration_ms).await?)
+	};
+	let summary = match saved.await {
+		Ok(summary) => summary,
+		Err(error) => {
+			paths.discard_temps().await;
+			return Err(failed(&error));
+		}
+	};
+	Ok(FetchResult {
+		video_id: video_id.to_owned(),
+		title: song.title,
+		path: paths.music.clone(),
+		index_path: Some(paths.index.clone()),
+		bytes: summary.bytes,
+		frames: summary.frames,
+		duration_ms: summary.duration_ms,
+		itag: Some(song.itag),
+		source: Source::InnerTube,
+		profile: Some(WEB_PROFILE.to_owned()),
+		elapsed_ms: 0,
+		fallback_reason: None,
+	})
 }
 
 /// Why the native half of [`fetch`] did not produce a file.
@@ -431,11 +490,49 @@ async fn stream_via(
 		}
 	}
 
+	// It starts at the beginning, so not once the listener has heard any of it.
+	if writer.sent() == 0 {
+		match web_stream(extractor, video_id, writer, committed).await {
+			Err(StreamError::Failed(reason)) => reasons.push(format!("{WEB_PROFILE}: {reason}")),
+			settled => return settled,
+		}
+	}
+
 	Err(StreamError::Failed(if reasons.is_empty() {
 		"no client profile was usable".to_owned()
 	} else {
 		reasons.join("; ")
 	}))
+}
+
+/// [`web_fetch`] for [`stream`].
+async fn web_stream(
+	extractor: &Extractor,
+	video_id: &str,
+	writer: &mut amhra_audio::StreamWriter,
+	committed: &mut Option<(u32, u64)>,
+) -> Result<Streamed, StreamError> {
+	let song = extractor
+		.open_page(video_id)
+		.await
+		.map_err(|error| StreamError::Failed(error.to_string()))?;
+	writer.expect(song.bytes);
+	let mut stream = web::Stream::new(extractor.browser(""), &song);
+	while let Some(audio) =
+		stream.next().await.map_err(|error| StreamError::Failed(error.to_string()))?
+	{
+		if !writer.push(&audio) {
+			return Err(StreamError::Abandoned);
+		}
+		// Should it stop here, only this same file may carry on.
+		*committed = Some((song.itag, song.bytes));
+	}
+	Ok(Streamed {
+		title: song.title,
+		bytes: song.bytes,
+		itag: Some(song.itag),
+		profile: WEB_PROFILE.to_owned(),
+	})
 }
 
 #[derive(Debug, thiserror::Error)]

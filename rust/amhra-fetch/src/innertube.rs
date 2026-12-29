@@ -19,6 +19,7 @@ use crate::guest;
 use crate::account::{self, BrowserSession};
 use crate::player_js::Player;
 use crate::proxy::Route;
+use crate::web::{self, Browser, Song, WebError};
 
 const PLAYER_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/player";
 const DEFAULT_PROFILES: &str = include_str!("profiles.json");
@@ -364,6 +365,34 @@ impl Extractor {
 			}
 			_ => Err(ExtractError::NoProfileWorked(tried.join(", "))),
 		}
+	}
+
+	/// Open the video's page like a signed-out browser, for when every profile
+	/// was refused. A kept guest that is refused is replaced once by a new one.
+	pub(crate) async fn open_page(&self, video_id: &str) -> Result<Song, WebError> {
+		// Next to the guests, which are in the cache too.
+		let scripts = self.guest.as_deref().and_then(Path::parent).map(|dir| dir.with_file_name("player"));
+		let mut visitor = self.visitor().await;
+		loop {
+			let known = visitor.known.load(Ordering::Relaxed);
+			let opened = web::open(self.browser(&visitor.cookies), video_id, scripts.as_deref()).await;
+			match &opened {
+				Err(WebError::Refused(reason)) if known && guest::is_refusal(reason) => {
+					self.forget(&visitor).await;
+					visitor = self.visitor().await;
+				}
+				Err(_) => return opened,
+				Ok(_) => {
+					self.answered(&visitor);
+					return opened;
+				}
+			}
+		}
+	}
+
+	/// The browser the page and its audio are asked for as.
+	pub(crate) fn browser<'a>(&'a self, cookies: &'a str) -> Browser<'a> {
+		Browser { client: &self.client, user_agent: MINT_USER_AGENT, cookies }
 	}
 
 	/// First profile that works, for callers with no interest in retrying.

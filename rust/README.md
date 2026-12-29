@@ -108,6 +108,31 @@ A URL can pass the player endpoint and still be refused by the media host —
 YouTube bot-checks in both places — so a rejected download resumes the ladder at
 the next profile rather than giving up on the native path.
 
+### When every client is refused: the web page itself
+
+After the last profile, and before yt-dlp, `amhra-fetch` does what a signed-out
+browser does, without one (`src/web.rs`):
+
+```text
+home page        cookies of a guest
+video's page     title, formats, the audio address
+player script    turns the address's `n` into the value the audio host accepts
+audio host       "I have up to 20 s, what is next?", over and over
+```
+
+The script is YouTube's own, 3.4 MB, kept in `cache/player` until its version
+changes. It runs in QuickJS inside the program (about 1 MB, no files, no
+network, limited in memory and time). Adverts are never asked for, so there are
+none to skip. It works through `YOUTUBE_PROXIES` and keeps to the size limit.
+Results name it as the profile `web page`.
+
+Try it alone, with no other client in the way:
+
+```bash
+echo '{"profiles":[]}' > /tmp/none.json
+amhra-fetch <video id> --profiles /tmp/none.json --no-fallback --force --cache-dir /tmp/amhra-try
+```
+
 ### Fallback
 
 If every profile fails, `amhra-fetch` shells out to `yt-dlp` and indexes its

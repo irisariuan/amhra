@@ -94,7 +94,7 @@ pub(crate) fn save(file: &Path, cookies: &[String]) {
 }
 
 /// Written aside and renamed, as another download may be reading it.
-fn write(file: &Path, contents: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write(file: &Path, contents: &[u8]) -> std::io::Result<()> {
 	if let Some(dir) = file.parent() {
 		std::fs::create_dir_all(dir)?;
 	}
