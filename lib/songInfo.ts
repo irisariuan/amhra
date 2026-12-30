@@ -5,7 +5,7 @@ import { readLogoFont } from "./logoFont";
 import { addedId, type TitleFont } from "./logoFontPlan";
 import { colourByHand, fontByHand, known, setByHand } from "./looks";
 import type { Setting } from "./setting";
-import { findAlbum, findLogo, movingCoversOn } from "./movingCover";
+import { findAlbum, findLogo, findReleases, movingCoversOn } from "./movingCover";
 import type { AlbumCovers, AppleArtist, ArtistLogo, MovingCover } from "./movingCoverPlan";
 import { type Refusal, ScheduledFetcher, type ScheduledFetch } from "./scheduledFetch";
 import {
@@ -101,6 +101,8 @@ interface Store {
 	covers: Map<string, Kept<boolean>>;
 	/** Its covers on Apple Music, or null, by release group id. */
 	editions: Map<string, Kept<AlbumCovers | null>>;
+	/** Moving covers of what else a song came out on, by recording id. Only asked for when its album has none. */
+	releaseCovers: Map<string, Kept<MovingCover[]>>;
 	/** By MusicBrainz artist id. */
 	logos: Map<string, Kept<KeptLogo>>;
 }
@@ -131,7 +133,7 @@ function load(): Store {
 		log.warn("Saved song info unreadable, starting empty", { error });
 	}
 	const map = (name: string) => new Map(Object.entries(saved[name] ?? {}));
-	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers"), editions: map("editions"), logos: map("logos") };
+	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers"), editions: map("editions"), releaseCovers: map("releaseCovers"), logos: map("logos") };
 	return store;
 }
 
@@ -243,7 +245,7 @@ export function learnMore(info: SongInfo, urgent = false) {
 /** After Apple failed to answer, how long to leave it alone. */
 const APPLE_BACKOFF_MS = 60_000;
 let appleQuietUntil = 0;
-/** Albums and artists being looked for. */
+/** Albums, artists and songs being looked for. */
 const finding = new Set<string>();
 
 /** Look for the covers of a song's album and the artist's logo on Apple Music, unless that was done before. Not in MusicBrainz's line: it is another service. */
@@ -274,6 +276,27 @@ async function learnEditions(info: SongInfo) {
 	} finally {
 		finding.delete(albumId);
 		if (wantLogo) finding.delete(artistId);
+	}
+}
+
+/** Look for a moving cover on what else a song came out on, unless its album has one or that was done before. */
+async function learnReleaseCovers(info: SongInfo) {
+	const { albumId, recording } = info;
+	if (info.altered || !enabled() || !movingCoversOn() || Date.now() < appleQuietUntil) return;
+	const { editions, releaseCovers } = load();
+	const album = albumId ? editions.get(albumId) : null;
+	// Not while its album is still to be asked about
+	if (album === undefined || album?.value?.moving.length || finding.has(recording)) return;
+	const kept = releaseCovers.get(recording);
+	if (fresh(kept, kept?.value.length ? FOUND_TTL : MISSING_TTL)) return;
+	finding.add(recording);
+	try {
+		keep(releaseCovers, recording, await findReleases(info), MAX_SONGS);
+	} catch (error) {
+		appleQuietUntil = Date.now() + APPLE_BACKOFF_MS;
+		log.warn("Could not look for a song's covers on Apple Music", { error });
+	} finally {
+		finding.delete(recording);
 	}
 }
 
@@ -346,6 +369,7 @@ export async function learnPlaying(song: SongQuery, urgent = true) {
 	if (!info) return;
 	learnMore(info, true);
 	await learnEditions(info);
+	await learnReleaseCovers(info);
 }
 
 /** The names {@link namesFor} gives, if they are known already; undefined when the song was never looked up. */
@@ -389,9 +413,9 @@ export interface ShownSongInfo {
 	genres: string[];
 	/** Release group id of its cover, when it has one. */
 	coverId: string | null;
-	/** Its album's moving cover, when there is one. */
+	/** Its album's moving cover, else that of its single or another release, when there is one. */
 	movingCover: MovingCover | null;
-	/** Those of its other editions that look different. */
+	/** Those of the other editions that look different. */
 	otherMovingCovers: MovingCover[];
 	/** Its other editions' normal covers: paths of pictures on Apple's is1-ssl.mzstatic.com, without their size. */
 	otherCovers: string[];
@@ -423,6 +447,7 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 	const info = id ? knownSong(id) : null;
 	if (!info || info.altered) return null;
 	const editions = movingCoversOn() && info.albumId ? load().editions.get(info.albumId)?.value : null;
+	const moving = editions?.moving.length ? editions.moving : ((movingCoversOn() && load().releaseCovers.get(info.recording)?.value) || []);
 	const logo = movingCoversOn() && byOne(info) ? load().logos.get(info.artistId)?.value : null;
 	const byHand = fontByHand(info.artistId);
 	const font = shownFont(byHand ?? (logo?.logo ? logo.font : null));
@@ -433,8 +458,8 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 		year: info.year ?? null,
 		genres: knownGenres(info.artistId).slice(0, 3),
 		coverId: info.albumId && load().covers.get(info.albumId)?.value ? info.albumId : null,
-		movingCover: editions?.moving[0] ?? null,
-		otherMovingCovers: editions?.moving.slice(1) ?? [],
+		movingCover: moving[0] ?? null,
+		otherMovingCovers: moving.slice(1),
 		// The first is the standard edition's, which the Cover Art Archive has too
 		otherCovers: editions?.still.slice(1) ?? [],
 		artistLogo: logo?.logo ? { ...logo.logo, font } : null,
