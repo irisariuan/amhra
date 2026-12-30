@@ -1,4 +1,4 @@
-import { looksAltered, looksLikeCover, type SongInfo, spellings, workKey } from "../songInfoPlan";
+import { looksAltered, looksLikeCover, type SongInfo, workKey } from "../songInfoPlan";
 import { cleanChannel, normalize, stripFeat, stripNoise } from "../songTitle";
 
 /**
@@ -49,8 +49,8 @@ const TAKE =
 const FILLER =
 	/^(mv|pv|tv|hd|hq|4k|8k|3d|8d|amv|mad|fmv|ost|ktv|live|cover|covered|remix|karaoke|audio|video|musicvideo|official|officialvideo|officialaudio|officialmusicvideo|officiallyricvideo|lyric|lyrics|lyricvideo|version|ver|edit|remaster|remastered|instrumental|acoustic|slowed|reverb|spedup|nightcore|music|song|new|feat|ft|and|the|eng|engsub|topic|歌詞|歌词|中字|字幕|가사|라이브|커버|カバー|ライブ|カラオケ|歌ってみた|\d+)$/;
 
-/** Playing it, or watching it, rather than the song. */
-const LESSON = /\b(piano|guitar|tutorial|reaction)\b|教學|教学/i;
+/** More takes that looksAltered does not know: on a tour, or someone playing or watching it. */
+const TAKEN = /\b(tour|concert|piano|guitar|tutorial|reaction)\b|演唱會|演唱会|ツアー|콘서트|教學|教学/i;
 const NUMBER = /\b(?:part|pt|vol|volume|chapter|act)\.?\s*(\d+|[ivx]+)\b/i;
 
 /** Letters and digits with single spaces between words, and one around, so that words are found whole. */
@@ -74,6 +74,32 @@ function names(text: string, name: string) {
 	const words = name.trim().split(" ");
 	return words.every((word) => has(text, ` ${word} `));
 }
+
+/** Words for the take, the release or the guests, not for the song. */
+const ASIDE =
+	/\b(version|ver|edit|mix|remix|explicit|clean|bonus|track|prod|produced|from|live|deluxe|feat|ft|featuring|with|official|video|clip|audio|lyrics?|m\/?v|subs?|remaster(ed)?|cover(ed)?|performance|teaser|ost|theme|opening|ending|demo|inst|instrumental|acoustic|session|tour|concert|single|album|full|short|take|karaoke|sped|slowed|reverb|nightcore)\b|版|字幕|歌詞|歌词|主題歌|主題曲|主题曲|バージョン|カバー|ライブ|カラオケ|歌ってみた|演唱會|演唱会|現場|伴奏|翻唱|가사|버전|커버|라이브|주제가|노래방/iu;
+
+const latinOnly = (text: string) => text.replace(/[^\p{Script=Latin}\p{N}\p{P}\s]+/gu, " ").trim();
+const otherOnly = (text: string) => text.replace(/[\p{Script=Latin}\p{N}\p{P}\s]+/gu, " ").trim();
+
+/**
+ * A name, and the same name in another script where both are there: "晴天 Sunny
+ * Day", "밤편지(Through the Night)". Brackets in the same script are an aside:
+ * two songs with "(Taylor's Version)" are not one song.
+ */
+function spellings(text: string): string[] {
+	const plain = text.replace(/\s*[([（【][^)\]）】]*[)\]）】]\s*/g, " ").trim() || text;
+	const inner = [...text.matchAll(/[([（]([^)\]）]+)[)\]）]/g)].map((match) => match[1]!);
+	const latin = normalize(latinOnly(plain)).length > 1;
+	const other = normalize(otherOnly(plain)).length > 1;
+	const translated = inner.filter((name) => (latin ? !other && !normalize(latinOnly(name)) : !!normalize(latinOnly(name))));
+	const split = latin && other ? [latinOnly(plain), otherOnly(plain)] : [];
+	return [...new Set([plain, ...[...split, ...translated].filter((name) => !ASIDE.test(name))])].filter((name) => normalize(name));
+}
+
+/** Without brackets on the take and guests: a producer's or guest's channel is named there, but the song is not by them. */
+const withoutAsides = (text: string) =>
+	stripFeat(text.replace(/[([（]([^)\]）]*)[)\]）]/g, (all, inner: string) => (ASIDE.test(inner) ? " " : all)));
 
 /** A name as it is, without guests, and without what follows about the take. */
 function forms(text: string): string[] {
@@ -134,7 +160,7 @@ export function readSong({ title, channel, facts }: SongVideo): ReadSong {
 	if (info) for (const artist of [info.mainArtist, ...info.artistNames]) add(info.title, artist, true);
 	const pair = (first: string, second: string) => {
 		// "A - B" may be either way round, unless one is known to be the artist
-		const difference = isArtist(first) - isArtist(second);
+		const difference = isArtist(withoutAsides(first)) - isArtist(withoutAsides(second));
 		if (difference >= 0) add(second, first, difference > 0);
 		if (difference <= 0) add(first, second, difference < 0);
 	};
@@ -162,7 +188,7 @@ export function readSong({ title, channel, facts }: SongVideo): ReadSong {
 		channel: spaced(cleaned),
 		channelKey: normalize(cleaned),
 		cover: looksLikeCover(title),
-		altered: looksAltered(title) || LESSON.test(title),
+		altered: looksAltered(title) || TAKEN.test(title),
 		number: title.match(NUMBER)?.[1]?.toLowerCase() ?? "",
 		readings: [...readings.values()],
 	};

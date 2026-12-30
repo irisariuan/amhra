@@ -73,7 +73,7 @@ const TITLE_IN = /^(.+?)\s*(?:【([^】]+)】|《([^》]+)》|["“]([^"”]+)["
 const COVERED_BY = /[([（【]?\s*(covered\b.*|cover by\b.*|cover)$/i;
 
 /** One name written in two scripts as each: "晴天 Sunny Day" and "밤편지(Through the Night)" are two names of a song. */
-export function spellings(name: string): string[] {
+function spellings(name: string): string[] {
 	const inner = [...name.matchAll(/[([（]([^)\]）]+)[)\]）]/g)].map((match) => match[1]!);
 	const plain = plainTitle(name);
 	const latin = plain.replace(/[^\p{Script=Latin}\p{N}\p{P}\s]+/gu, " ").trim();

@@ -71,6 +71,51 @@ describe("the same song", () => {
 		expect(wrong).toEqual([]);
 	});
 
+	test.each([
+		"Taylor's Version",
+		"Explicit",
+		"Radio Edit",
+		"Bonus Track",
+		"10 Minute Version",
+		"Live at the NRJ Awards",
+		"Prod. by Someone",
+		"Twilight",
+		"feat. Someone",
+		"ドラマ主題歌",
+		"가사",
+	])("two songs of one artist that both say (%s) are different", (aside) => {
+		for (const channel of ["TaylorSwiftVEVO", "Someone"]) {
+			expect(same(`Taylor Swift - Style (${aside}) | ${channel}`, `Taylor Swift - Blank Space (${aside}) | ${channel}`)).toBe(false);
+			// Still a version of its own song
+			expect(same(`Taylor Swift - Style (${aside}) | ${channel}`, "Taylor Swift - Style | TaylorSwiftVEVO")).toBe(true);
+		}
+	});
+
+	test("nor does an aside in another script than the name make them the same", () => {
+		for (const aside of ["Short Version", "Bonus Track", "Prod. by Someone", "Feat. G-DRAGON", "Live at Budokan"]) {
+			expect(same(`米津玄師 - 感電 (${aside}) | 米津玄師`, `米津玄師 - Lemon (${aside}) | 米津玄師`)).toBe(false);
+			expect(same(`아이유 - 밤편지 (${aside}) | 1theK`, `아이유 - 팔레트 (${aside}) | 1theK`)).toBe(false);
+			expect(same(`米津玄師 - 感電 ${aside} | 米津玄師`, `米津玄師 - 春雷 ${aside} | 米津玄師`)).toBe(false);
+		}
+	});
+
+	test("a name in brackets in another script is the song's other name", () => {
+		expect(same("IU - 밤편지(Through the Night) | 1theK", "IU - Through the Night | IU - Topic")).toBe(true);
+		expect(same("Kenshi Yonezu - Lemon (檸檬) | Kenshi Yonezu", "檸檬 / Kenshi Yonezu | Someone")).toBe(true);
+	});
+
+	test.each([
+		"Sabrina Carpenter - Nobody’s Son",
+		"Sabrina Carpenter - Nobody's Son (Live from the Short n' Sweet Tour)",
+		"Sabrina Carpenter - Nobody's Son - Short n’ Sweet Tour (Paris)",
+		"Sabrina Carpenter - Nobody's Son at the Short n' Sweet Tour",
+	])("a fan's tour recording is a version, whichever apostrophe it has: %s", (title) => {
+		const recording = `${title} | Sabrina's Short n' Sweet Tour`;
+		expect(same("Nobody’s Son | Sabrina Carpenter - Topic", recording)).toBe(true);
+		expect(same("Sabrina Carpenter - Nobody's Son (Official Lyric Video) | SabrinaCarpenterVEVO", recording)).toBe(true);
+		expect(same("Sabrina Carpenter - Espresso | Sabrina Carpenter", recording)).toBe(false);
+	});
+
 	test("a numbered part is a song of its own", () => {
 		expect(same("Band - Story (Part 1) | Band", "Band - Story (Part 2) | Band")).toBe(false);
 	});
