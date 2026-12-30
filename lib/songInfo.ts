@@ -85,6 +85,9 @@ const MAX_ARTISTS = 1_000;
 /** How long a lyrics search waits for the real names before it goes by the title. */
 const NAMES_WAIT_MS = 2_500;
 
+/** Goes up when titles or albums are read in a new way, so that what was not found is asked for again. */
+const READER = 2;
+
 interface Kept<T> {
 	at: number;
 	value: T;
@@ -134,6 +137,10 @@ function load(): Store {
 	}
 	const map = (name: string) => new Map(Object.entries(saved[name] ?? {}));
 	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers"), editions: map("editions"), releaseCovers: map("releaseCovers"), logos: map("logos") };
+	if ((saved.reader as unknown) !== READER) {
+		for (const [id, { value }] of store.songs) if (!value) store.songs.delete(id);
+		for (const [id, { value }] of store.editions) if (!value?.moving.length) store.editions.delete(id);
+	}
 	return store;
 }
 
@@ -144,7 +151,7 @@ export function flushSongInfo() {
 	saveTimer = null;
 	try {
 		const all = Object.fromEntries(Object.entries(load()).map(([name, map]) => [name, Object.fromEntries(map)]));
-		writeFileSync(`${file}.tmp`, JSON.stringify(all));
+		writeFileSync(`${file}.tmp`, JSON.stringify({ ...all, reader: READER }));
 		renameSync(`${file}.tmp`, file);
 	} catch (error) {
 		log.warn("Could not save song info", { error });

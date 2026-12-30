@@ -182,6 +182,13 @@ describe("guessTitle", () => {
 		expect(guessTitle("IU - Palette (팔레트) [MV]")[0].track).toBe("Palette (팔레트)");
 	});
 
+	test("wide brackets and signs, as Japanese titles have them, are read like the others", () => {
+		expect(guessTitle("Official髭男dism - Pretender［Official Video］")[0]).toEqual({ track: "Pretender", artist: "Official髭男dism" });
+		expect(guessTitle("あいみょん － マリーゴールド（Official Video）")[0]).toEqual({ track: "マリーゴールド", artist: "あいみょん" });
+		expect(guessTitle("replica / Vaundy：MUSIC VIDEO", "Vaundy")[0].track).toBe("replica / Vaundy");
+		expect(guessTitle("逆光 - replica -", "Vaundy").at(-1)?.track).toBe("逆光 - replica -");
+	});
+
 	test("cleans channel suffixes", () => {
 		expect(cleanChannel("RickAstleyVEVO")).toBe("RickAstley");
 		expect(cleanChannel("Queen Official")).toBe("Queen");

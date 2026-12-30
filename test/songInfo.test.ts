@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { forgetLyrics, lyricsForTrack } from "../lib/lyrics";
@@ -213,6 +213,18 @@ describe("asking", () => {
 		const before = asked.length;
 		expect(await namesFor({ url, ...short })).toEqual([]);
 		expect(asked).toHaveLength(before);
+	});
+
+	test("what an older version did not find is asked for again, what it found is kept", async () => {
+		answer(usual);
+		const file = join(dir, `${files++}.json`);
+		const at = Date.now();
+		writeFileSync(file, JSON.stringify({ songs: { [video.id]: { at, value: null }, aaaaaaaaaaa: { at, value: { title: "Kept" } } } }));
+		useSongInfoFile(file);
+		expect(knownSong(video.id)).toBeUndefined();
+		expect(knownSong("aaaaaaaaaaa")?.title).toBe("Kept");
+		await learnSong(video);
+		expect(knownSong(video.id)?.title).toBe("Lemon");
 	});
 
 	test("after a refusal nothing is kept, and it is left alone for a while", async () => {
