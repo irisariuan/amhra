@@ -313,7 +313,10 @@ export function destroyAudioPlayer(
 ): boolean {
 	const helper = scopedHelper(guildId);
 	if (helper) {
-		helperPlayers.get(helper.key)?.resetAll();
+		const player = helperPlayers.get(helper.key);
+		player?.resetAll();
+		// As for the main bot's below
+		if (player) player.closed = true;
 		return helperPlayers.delete(helper.key);
 	}
 	// Called by someone in a channel the main bot is not in (a helper's, which

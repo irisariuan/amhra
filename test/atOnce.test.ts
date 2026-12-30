@@ -6,6 +6,8 @@ import { Collection } from "discord.js";
 import removeCommand from "../commands/slash/remove";
 import skipCommand from "../commands/slash/skip";
 import { CustomAudioPlayer, type CustomClient, type QueueItem, type Resource } from "../lib/custom";
+import { helperPlayers } from "../lib/fleet/players";
+import { withVoiceScope } from "../lib/fleet/scope";
 import { useGuildSettingFile } from "../lib/guildSetting";
 import { Language } from "../lib/interaction";
 import { languageText } from "../lib/language";
@@ -274,6 +276,23 @@ describe("while a song is looked for", () => {
 		expect(player.closed).toBe(true);
 		await expect(player.load(item("a"))).rejects.toBeInstanceOf(LoadDropped);
 		expect(create).not.toHaveBeenCalled();
+	});
+
+	test("a helper's player reset: nothing plays on it either", async () => {
+		const { client, guildId } = playing(null);
+		const key = `${guildId}/h1`;
+		const player = new CustomAudioPlayer(guildId, null, 1, { botId: "h1", userId: "h1" });
+		helperPlayers.set(key, player);
+		const seat = spyOn(native, "helperConnectionIn").mockReturnValue({ key, channelId: "here" } as never);
+		try {
+			expect(withVoiceScope({ guildId, channelId: "here" }, () => core.destroyAudioPlayer(client, guildId))).toBe(true);
+			expect(client.player.get(guildId)?.closed).toBe(false);
+			await expect(player.load(item("a"))).rejects.toBeInstanceOf(LoadDropped);
+			expect(create).not.toHaveBeenCalled();
+		} finally {
+			seat.mockRestore();
+			helperPlayers.delete(key);
+		}
 	});
 
 	test("two people starting queue 2 at once share it", async () => {
