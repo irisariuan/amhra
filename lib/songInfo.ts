@@ -404,15 +404,27 @@ function shownFont(font: TitleFont | null | undefined): ShownFont | null {
 /** Look up a song that is shown, and all there is to show of it: the one that plays now, or with `urgent` off the one after it. */
 export async function learnPlaying(song: SongQuery, urgent = true) {
 	await learnSong(song, urgent);
-	const info = knownSong(song.id);
-	if (info) await learnShown(info);
+	await learnShown(song.id);
 }
 
-/** All there is to show of a song that a video is taken for. */
-async function learnShown(info: SongInfo) {
+/**
+ * All there is to show of the song that a video is taken for, by everyone or by one person, unless it was looked up
+ * before. Asked at each look at a player, as what the video is linked to may change while it plays.
+ */
+async function learnShown(videoId: string, person?: string) {
+	const info = knownSong(videoId, person);
+	if (!info) return;
 	learnMore(info, true);
 	await learnEditions(info);
 	await learnReleaseCovers(info);
+}
+
+/** What a watched player shows of the song that plays: its covers, genres and logo, and the font that goes with it. */
+export function learnWatched(url: string | undefined, person?: string) {
+	const id = url && getYouTubeVideoId(url);
+	if (!id) return;
+	void learnShown(id, person);
+	void learnFont(url, undefined, person);
 }
 
 // ---- Linking by hand ----
@@ -483,10 +495,7 @@ export function ownSongInfo(url: string | undefined, person: string): ShownSongI
 	if (!id || !isLinked(id)) return undefined;
 	const [own, others] = [knownSong(id, person), knownSong(id)];
 	if (own?.recording === others?.recording) return undefined;
-	if (own) {
-		void learnShown(own);
-		void learnFont(url, undefined, person);
-	}
+	learnWatched(url, person);
 	return shownSongInfo(url, person);
 }
 

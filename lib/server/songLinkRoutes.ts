@@ -10,7 +10,6 @@ import { adminLink, linkedVideos, linkFor, optionsFor, recommended, saidBy, sayL
 import { getVideoInfo } from "../voice/core";
 import { auth, getRequestAccount } from "./auth";
 import { discordIdOf } from "./playerAccess";
-import { byName } from "./songBanRoutes";
 import { nudgePlayers } from "./stream";
 
 const log = logger("dashboard");
@@ -160,7 +159,7 @@ export function registerSongLinkRoutes(app: Express) {
 			const song = pick ? await songIn(res, video, pick) : (pick as null | undefined);
 			if (pick && !song) return;
 			const account = getRequestAccount(res);
-			setLink(video, song, byName(account));
+			setLink(video, song);
 			log.info(`Song of ${id} ${song ? `set to ${song.recording}` : song === null ? "set to none" : "left to people again"} for everyone by account ${account?.id}`);
 			nudgePlayers();
 			return await answer(res, video);

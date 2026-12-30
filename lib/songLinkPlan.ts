@@ -26,7 +26,7 @@ export interface VideoLinks {
 	/** By Discord user id. */
 	people: Record<string, Say>;
 	/** What an admin set for everyone; null for "none of them": the video's own title is shown. */
-	set?: { pick: string | null; by: string; at: number };
+	set?: { pick: string | null; at: number };
 }
 
 export interface LinkOption {

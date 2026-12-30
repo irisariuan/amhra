@@ -10,7 +10,7 @@ import { forgetLinks, linkedVideos, MAX_VIDEOS, saidOf, sayLink, setLink, useSon
 const hadUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL ||= "postgresql://test:test@localhost:5432/test";
 const { linkView } = await import("../lib/server/songLinkRoutes");
-const { playerDataFor } = await import("../lib/server/stream");
+const { playerData, playerDataFor } = await import("../lib/server/stream");
 if (hadUrl === undefined) delete process.env.DATABASE_URL;
 else process.env.DATABASE_URL = hadUrl;
 
@@ -46,8 +46,8 @@ describe("which song a video is linked to", () => {
 	});
 	test("an admin's link counts for all, also none at all", () => {
 		const people = { p: { pick: B, at: 1 } };
-		expect(linkOf(links(people, { pick: C, by: "x", at: 2 }), auto, "p")).toMatchObject({ song: { title: "C" }, by: "admin" });
-		expect(linkOf(links(people, { pick: null, by: "x", at: 2 }), auto, "p")).toEqual({ song: null, by: "admin" });
+		expect(linkOf(links(people, { pick: C, at: 2 }), auto, "p")).toMatchObject({ song: { title: "C" }, by: "admin" });
+		expect(linkOf(links(people, { pick: null, at: 2 }), auto, "p")).toEqual({ song: null, by: "admin" });
 	});
 	test("nothing is recommended that more people reported than picked", () => {
 		expect(mostPopular(optionsOf(links({ p: { pick: B, at: 1 }, q: { wrong: [B, A], at: 1 } }), auto))).toBeNull();
@@ -124,10 +124,10 @@ describe("what is kept", () => {
 	});
 	test("an admin's link stays through people's, and can be taken back", () => {
 		sayLink(video, "p", { pick: song(B, "Mine") });
-		setLink(video, song(C, "For all"), "Admin");
+		setLink(video, song(C, "For all"));
 		expect(shownSongInfo(url, "p")?.title).toBe("For all");
 		expect(linkedVideos(knownSong)).toMatchObject([{ videoId: video.id, byAdmin: true, picks: 1, reports: 0 }]);
-		setLink(video, undefined, "Admin");
+		setLink(video, undefined);
 		expect(shownSongInfo(url)?.title).toBe("Mine");
 	});
 	test("a person's own can be listed and forgotten, and nobody else's goes", () => {
@@ -193,6 +193,30 @@ describe("asking the database", () => {
 		const linked = await songToLink(cover, B);
 		sayLink(cover, "p", { pick: linked! });
 		expect(shownSongInfo(url)?.title).toBe("Pretender");
+	});
+	test("whatever the playing video is linked to, its cover and genres are looked for while it plays", async () => {
+		const asked: string[] = [];
+		process.env.MUSICBRAINZ = "1";
+		globalThis.fetch = (async (input: string) => {
+			asked.push(String(input));
+			return String(input).includes("coverartarchive") ? new Response(null, { status: 307 }) : Response.json({ genres: [{ name: "j-pop", count: 3 }] });
+		}) as unknown as typeof fetch;
+		const player = { getData: () => ({ song: { link: url } }), upNext: null };
+		const client = { player: new Map([["1", player]]), guilds: { cache: new Map() } } as unknown as Parameters<typeof playerData>[0];
+		const look = () => playerData(client, { guildId: "1" } as Parameters<typeof playerData>[1])?.songInfo;
+		const covered = async (cover: string) => {
+			for (let i = 0; i < 100 && look()?.coverId !== cover; i++) await Bun.sleep(20);
+			expect(look()).toMatchObject({ coverId: cover, genres: ["j-pop"] });
+		};
+		const linked = (n: string) => song(n === "one" ? B : C, n, { artistId: n, albumId: n });
+		// The first pick is what everyone sees at once
+		sayLink(video, "p", { pick: linked("one") });
+		await covered("one");
+		setLink(video, linked("two"));
+		await covered("two");
+		setLink(video, undefined);
+		await covered("one");
+		expect(asked).toHaveLength(4);
 	});
 	test("tells a song that is not there from no answer", async () => {
 		answer(() => Response.json({ recordings: [] }));

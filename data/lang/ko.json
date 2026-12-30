@@ -700,6 +700,7 @@
 	"PRIVACY_EXPORT": "📦 당신에 대해 저장한 모든 것입니다.",
 	"PRIVACY_FORGOT": "🗑️ 곡 {listens}개, 명령 사용 {uses}개, 음성 클립 {clips}개를 삭제했습니다. 설정은 그대로입니다.",
 	"PRIVACY_FORGOT_MODLOG": "회원님에 관한 관리 기록 {count}개도 삭제했습니다.",
+	"PRIVACY_FORGOT_SONGLINKS": "영상 {count}개의 곡에 대해 선택하거나 신고한 내용도 삭제했습니다.",
 	"PRIVACY_SET_OFF_DELETED": "⬜ **{option}**을(를) 끄고, 저장된 {count}개를 삭제했습니다.",
 	"PRIVACY_SET_OFF": "⬜ **{option}**을(를) 껐습니다.",
 	"PRIVACY_SET_ON": "✅ **{option}**을(를) 켰습니다. `/privacy set`으로 언제든 끌 수 있습니다.",

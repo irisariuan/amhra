@@ -10,7 +10,7 @@ import {
 import { deleteAccount } from "../../lib/deleteAccount";
 import { type Command, type Language } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
-import { exportUserData, FORGET_TARGETS, type ForgetTarget, forget, privacyReport, setPrivacy } from "../../lib/privacy";
+import { exportUserData, FORGET_TARGETS, type ForgetTarget, type Forgotten, forget, privacyReport, setPrivacy } from "../../lib/privacy";
 import { isPrivacyOption, PRIVACY_OPTIONS, type PrivacyOption } from "../../lib/privacyPlan";
 
 /** The English names of the choices, as the command offers them. */
@@ -33,6 +33,11 @@ const FORGET_NAMES: Record<ForgetTarget, string> = {
 	wakeClips: "Voice clips",
 	all: "Everything",
 };
+
+/** What goes with everything else, a line each. */
+const alsoDeleted = ({ modLog, songLinks }: Pick<Forgotten, "modLog" | "songLinks">, language: Language) =>
+	(modLog ? `\n${languageText("privacy_forgot_modlog", language, { count: modLog })}` : "") +
+	(songLinks ? `\n${languageText("privacy_forgot_songlinks", language, { count: songLinks })}` : "");
 
 const optionLabel = (option: PrivacyOption, language: Language) =>
 	languageText(`privacy_option_${option}`, language);
@@ -144,9 +149,7 @@ export default {
 			if (!FORGET_TARGETS.includes(what)) return;
 			const deleted = forget(userId, what);
 			await interaction.reply({
-				content:
-					languageText("privacy_forgot", language, { ...deleted }) +
-					(deleted.modLog ? `\n${languageText("privacy_forgot_modlog", language, { count: deleted.modLog })}` : ""),
+				content: languageText("privacy_forgot", language, { ...deleted }) + alsoDeleted(deleted, language),
 				flags: MessageFlags.Ephemeral,
 			});
 			return;
@@ -196,10 +199,7 @@ export default {
 										: "privacy_deleted_account",
 								language,
 								{ listens: deleted.listens, uses: deleted.uses, clips: deleted.clips },
-							) +
-							(deleted.modLog
-								? `\n${languageText("privacy_forgot_modlog", language, { count: deleted.modLog })}`
-								: ""),
+							) + alsoDeleted(deleted, language),
 					components: [],
 				})
 				.catch(() => {});

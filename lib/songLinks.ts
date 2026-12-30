@@ -41,9 +41,9 @@ export function sayLink(video: { id: string; title: string }, person: string, wh
 }
 
 /** Set a video's link for everyone; null for none at all, undefined to leave it to people again. */
-export function setLink(video: { id: string; title: string }, song: SongInfo | null | undefined, by: string, now = Date.now()) {
+export function setLink(video: { id: string; title: string }, song: SongInfo | null | undefined, now = Date.now()) {
 	change(video.id, video.title, ({ set: _old, ...links }) =>
-		song === undefined ? links : { ...links, songs: song ? { ...links.songs, [song.recording]: song } : links.songs, set: { pick: song?.recording ?? null, by, at: now } },
+		song === undefined ? links : { ...links, songs: song ? { ...links.songs, [song.recording]: song } : links.songs, set: { pick: song?.recording ?? null, at: now } },
 	);
 }
 

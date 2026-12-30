@@ -5,7 +5,7 @@ import { hasAnyAdminFlag, hasPermission, Permission } from "../db/account";
 import type { LogEntry } from "../log/entry";
 import { logger, onLog, recentLog } from "../log/logger";
 import { logCounts } from "../log/search";
-import { learnFont, learnPlaying, ownSongInfo, shownSongInfo } from "../songInfo";
+import { learnPlaying, learnWatched, ownSongInfo, shownSongInfo } from "../songInfo";
 import { queueAt } from "../voice/core";
 import { keyOf } from "../voice/native";
 import { cachedVideoDetails } from "../youtube";
@@ -121,7 +121,7 @@ function nextSongInfo(url: string | undefined) {
 export function playerData(client: CustomClient, ref: PlayerRef) {
 	const player = queueAt(client, keyOf(ref));
 	const data = player?.getData();
-	void learnFont(data?.song?.link);
+	learnWatched(data?.song?.link);
 	return data ? { ...data, songInfo: shownSongInfo(data.song?.link), nextSongInfo: nextSongInfo(player?.upNext?.url), nextLink: player?.upNext?.url, schedules: publicSchedules(keyOf(ref)), helpers: botsBeside(client, ref) } : null;
 }
 
