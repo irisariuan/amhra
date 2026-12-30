@@ -21,12 +21,17 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 | `lib/looks.ts`, `lib/server/lookRoutes.ts` | fonts and colours an admin set by hand, and the API for the dashboard's editor |
 | `lib/songTitle.ts` | reading a song and artist out of a YouTube title |
 | `lib/voice/radioPlan.ts` | what the radio does with it (`SongFacts`) |
+| `lib/voice/sameSong.ts` | whether two videos are versions of one song |
 
 - **A match has to be sure.** Title and artist must both agree, and the length too where a title agrees
   only in part. Otherwise everything works from the title and channel, as without MusicBrainz.
 - **Covers, live takes and remixes** use the original's names for lyrics and to tell repeats, but the
   player shows the video's own title. The radio ranks covers lower, unless a third or more of what the
   listeners choose are covers.
+- **The radio never picks another version** (live, cover, remix, lyric video, sped up, …) of a song that is
+  playing, queued or was heard lately. `lib/voice/sameSong.ts` tells by MusicBrainz where it knows both videos, else by
+  the song's name and artist in both titles. A version that someone queues plays as always. Its picks come from
+  YouTube's own mix of each liked song, as a search for a song's name finds little but its other versions.
 - **One request a second, on average,** is what MusicBrainz allows from one address. After a quiet time up
   to ten go out within a second, then one a second again. Requests wait in one line, the playing song and
   lyrics first. Lyrics wait at most 2.5 s for the names. The radio never waits: what it does not know

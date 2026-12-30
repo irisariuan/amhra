@@ -4,7 +4,7 @@ import ytSearch from "yt-search";
 import { Memo } from "./memo";
 import { logger } from "./log/logger";
 import { readSetting } from "./setting";
-import { getPlaylistId, isPlaylistUrl, readPlaylist } from "./youtubePlaylist";
+import { fetchMix, getPlaylistId, isPlaylistUrl, readPlaylist } from "./youtubePlaylist";
 
 const log = logger("download");
 
@@ -172,9 +172,27 @@ interface VideoNames {
 /** Title and channel of the videos searches found lately, by video ID. */
 const foundNames = new Memo<string, VideoNames>(60 * 60 * 1000, 2000);
 
+/**
+ * Recent mixes, by the video they were made from. The suggestions panel asks
+ * for the same ones each time the queue changes.
+ */
+const mixes = new Memo<string, YouTubeVideo[]>(60 * 60 * 1000, 300, (videos) => videos.length === 0);
+
+/** Songs that YouTube says go with a video, best first. Empty when it has none, or did not answer. */
+export function getYouTubeMix(id: string): Promise<YouTubeVideo[]> {
+	return mixes.get(id, async () => {
+		const videos = (await fetchMix(id)).filter((video) => video.id !== id);
+		for (const { id, title, channel } of videos) {
+			if (channel.name) foundNames.set(id, { title, channel });
+		}
+		return videos;
+	});
+}
+
 /** Forget every cached search and video. For tests and a manual cache clear. */
 export function forgetYouTubeLookups() {
 	searches.clear();
+	mixes.clear();
 	videoInfos.clear();
 	foundNames.clear();
 }
@@ -229,6 +247,13 @@ export function getYouTubeVideoInfo(url: string): Promise<YouTubeVideoInfo> {
 export function cachedVideoTitle(url: string): string | null {
 	const id = parseVideoId(url) ?? url;
 	return videoInfos.peek(id)?.video_details.title ?? null;
+}
+
+/** A video's title and channel if they were seen lately, without asking YouTube. */
+export function seenVideoNames(url: string): { title: string; channel: string } | null {
+	const id = parseVideoId(url) ?? url;
+	const names = foundNames.peek(id) ?? videoInfos.peek(id)?.video_details;
+	return names?.title ? { title: names.title, channel: names.channel?.name ?? "" } : null;
 }
 
 /** A video's details if they were looked up lately, without asking YouTube. */

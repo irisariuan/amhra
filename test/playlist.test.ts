@@ -5,6 +5,7 @@ import {
 	forgetVisitorData,
 	getPlaylistId,
 	isPlaylistUrl,
+	parseMix,
 	readPlaylist,
 	scrapeVisitorData,
 } from "../lib/youtubePlaylist";
@@ -393,5 +394,23 @@ describe("readPlaylist", () => {
 		expect(readPlaylist("https://www.youtube.com/watch?v=abc")).rejects.toThrow(
 			/Not a YouTube playlist/,
 		);
+	});
+});
+
+describe("a mix", () => {
+	test("reads the songs beside the player", () => {
+		const song = {
+			playlistPanelVideoRenderer: {
+				videoId: "abcdefghijk",
+				title: { simpleText: "Band - Song" },
+				longBylineText: { runs: [{ text: "Band", navigationEndpoint: { browseEndpoint: { browseId: "UC1" } } }] },
+				lengthText: { simpleText: "3:51" },
+			},
+		};
+		const answer = { contents: { twoColumnWatchNextResults: { playlist: { playlist: { contents: [song, { other: {} }] } } } } };
+		expect(parseMix(answer)).toMatchObject([
+			{ id: "abcdefghijk", title: "Band - Song", durationInSec: 231, channel: { name: "Band" } },
+		]);
+		expect(parseMix(null)).toEqual([]);
 	});
 });

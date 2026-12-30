@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	agoToDays,
+	artistQuery,
 	artistKey,
 	artistName,
 	channelAffinity,
@@ -19,12 +20,12 @@ import {
 	recentlyHeard,
 	scoreTracks,
 	seedQuery,
-	songKey,
 	songTitle,
 	type Candidate,
 	type ListenEvent,
 	type SongFacts,
 } from "../lib/voice/radioPlan";
+import { readSong } from "../lib/voice/sameSong";
 
 const NOW = 1_800_000_000_000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -44,7 +45,7 @@ function video(id: string, channel: string, extra: Partial<Candidate> = {}): Can
 	};
 }
 
-const none = { recentIds: new Set<string>(), recentTitles: new Set<string>(), affinity: new Map<string, number>() };
+const none = { recentIds: new Set<string>(), recentSongs: [], affinity: new Map<string, number>() };
 
 describe("how much a listen counts", () => {
 	test("halves every half-life", () => {
@@ -99,11 +100,6 @@ describe("titles", () => {
 		expect(songTitle("Song | Official Lyric Video")).toBe("Song");
 	});
 
-	test("the same song uploaded twice has one key", () => {
-		expect(songKey("Song (Official Video)")).toBe(songKey("SONG [Lyrics]"));
-		expect(songKey("Song ft. Someone")).toBe(songKey("Song"));
-	});
-
 	test("the artist is not repeated in a query", () => {
 		expect(seedQuery({ title: "Band - Song (Official Video)", channel: "BandVEVO" })).toBe("Band - Song");
 		expect(seedQuery({ title: "Song", channel: "Band - Topic" })).toBe("Song Band");
@@ -111,6 +107,22 @@ describe("titles", () => {
 });
 
 describe("ranking", () => {
+	test("no version of the song playing, and all of its artist's other songs", () => {
+		const now = { id: "now", title: "Band - Hit (Official Video)", channel: "BandVEVO", score: 1 };
+		const titles = ["Band - Hit (Live at Wembley)", "Hit - Band (sped up)", "Band - Hit | Karaoke Version", "Band - Hit Parade", "Band - Other"];
+		const found = titles.map((title, n) => video(`v${n}`, "Someone", { title }));
+		expect(rankCandidates([now], [found], none).map((r) => r.title)).toEqual(["Band - Hit Parade", "Band - Other"]);
+		// With nothing else left to play, a seed may come back, but not what is left out by name
+		const again = { ...none, seedsAgain: true };
+		expect(rankCandidates([now], [found.slice(0, 3)], again)).toHaveLength(1);
+		expect(rankCandidates([now], [found.slice(0, 3)], { ...again, recentSongs: [readSong(now)] })).toEqual([]);
+	});
+
+	test("without a mix, the artist is searched for and not the song", () => {
+		expect(artistQuery({ title: "[MV] IU _ Palette", channel: "1theK" })).toBe("IU songs");
+		expect(artistQuery({ title: "Palette", channel: "IU - Topic" })).toBe("IU songs");
+	});
+
 	const seeds = [
 		{ id: "s1", title: "Seed one", channel: "A", score: 2 },
 		{ id: "s2", title: "Seed two", channel: "B", score: 1 },
@@ -139,7 +151,7 @@ describe("ranking", () => {
 	test("a re-upload of a song heard lately is dropped", () => {
 		const ranked = rankCandidates(seeds, [[video("dup", "C", { title: "Hit (Official Video)" })]], {
 			...none,
-			recentTitles: new Set([songKey("Hit [Lyrics]")]),
+			recentSongs: [readSong({ title: "Hit [Lyrics]", channel: "D" })],
 		});
 		expect(ranked).toEqual([]);
 	});
@@ -202,7 +214,7 @@ describe("helpers", () => {
 });
 
 describe("reasons in a server", () => {
-	const none = { recentIds: new Set<string>(), recentTitles: new Set<string>(), affinity: new Map<string, number>() };
+	const none = { recentIds: new Set<string>(), recentSongs: [], affinity: new Map<string, number>() };
 	const video = (id: string, channel: string): Candidate => ({
 		id,
 		url: `https://youtu.be/${id}`,
