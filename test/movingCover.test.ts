@@ -140,7 +140,7 @@ describe("asking Apple", () => {
 	const knowing = (name: string, song = info, more: Record<string, object> = {}) => {
 		const file = join(dir, name);
 		const kept = (value: unknown) => ({ at: Date.now(), value });
-		writeFileSync(file, JSON.stringify({ reader: 2, songs: { [video.id]: kept(song) }, genres: { a: kept([]) }, covers: { g: kept(true) }, ...more }));
+		writeFileSync(file, JSON.stringify({ reader: 3, songs: { [video.id]: kept(song) }, genres: { a: kept([]) }, covers: { g: kept(true) }, ...more }));
 		useSongInfoFile(file);
 	};
 	const video = { id: "4NRXx6U8ABQ", title: "The Weeknd - Blinding Lights", channel: "The Weeknd", durationInSec: 200 };

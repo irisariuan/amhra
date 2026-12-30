@@ -9,7 +9,7 @@ const NOISE =
 	/official|video|audio|lyrics?|visuali[sz]er|music|\bmv\b|\bm\/v\b|\bpv\b|\bhd\b|\bhq\b|\b4k\b|\b1080p\b|remaster(ed)?|topic|歌詞|字幕|中字|動態|color coded|eng|rom|full ver/i;
 const BRACKETS = /\(([^)]*)\)|\[([^\]]*)\]|【([^】]*)】|〔([^〕]*)〕/g;
 const QUOTES = /[「『]([^」』]+)[」』]/;
-const SEPARATORS = /\s+[-–—|_]\s+|\s*[｜－]\s*/;
+export const SEPARATORS = /\s+[-–—|_]\s+|\s*[｜－]\s*/;
 /** Brackets as wide as a Japanese letter. They mean the same as the others. */
 const WIDE = /[（）［］｛｝]/g;
 
