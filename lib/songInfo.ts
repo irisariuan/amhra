@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { logger } from "./log/logger";
-import { findAlbumCovers, movingCoversOn } from "./movingCover";
-import type { AlbumCovers, MovingCover } from "./movingCoverPlan";
+import { readLogoFont } from "./logoFont";
+import type { TitleFont } from "./logoFontPlan";
+import { findAlbum, findLogo, movingCoversOn } from "./movingCover";
+import type { AlbumCovers, AppleArtist, ArtistLogo, MovingCover } from "./movingCoverPlan";
 import { type Refusal, ScheduledFetcher, type ScheduledFetch } from "./scheduledFetch";
 import {
 	type NewRelease,
@@ -96,6 +98,16 @@ interface Store {
 	covers: Map<string, Kept<boolean>>;
 	/** Its covers on Apple Music, or null, by release group id. */
 	editions: Map<string, Kept<AlbumCovers | null>>;
+	/** By MusicBrainz artist id. */
+	logos: Map<string, Kept<KeptLogo>>;
+}
+
+interface KeptLogo {
+	/** Their page on Apple Music, so that it need not be found again; null when it was not found. */
+	apple: AppleArtist | null;
+	logo: ArtistLogo | null;
+	/** What goes with it, once the model has looked at it. */
+	font?: TitleFont;
 }
 
 let file = `${process.cwd()}/data/songInfo.json`;
@@ -116,7 +128,7 @@ function load(): Store {
 		log.warn("Saved song info unreadable, starting empty", { error });
 	}
 	const map = (name: string) => new Map(Object.entries(saved[name] ?? {}));
-	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers"), editions: map("editions") };
+	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers"), editions: map("editions"), logos: map("logos") };
 	return store;
 }
 
@@ -139,6 +151,10 @@ function keep<T>(map: Map<string, Kept<T>>, key: string, value: T, max: number) 
 	map.delete(key);
 	map.set(key, { at: Date.now(), value });
 	while (map.size > max) map.delete(map.keys().next().value as string);
+	saveSoon();
+}
+
+function saveSoon() {
 	saveTimer ??= setTimeout(flushSongInfo, 5_000);
 	saveTimer.unref?.();
 }
@@ -224,23 +240,62 @@ export function learnMore(info: SongInfo, urgent = false) {
 /** After Apple failed to answer, how long to leave it alone. */
 const APPLE_BACKOFF_MS = 60_000;
 let appleQuietUntil = 0;
-const findingCovers = new Set<string>();
+/** Albums and artists being looked for. */
+const finding = new Set<string>();
 
-/** Look for the covers of a song's album on Apple Music, unless that was done before. Not in MusicBrainz's line: it is another service. */
+/** Look for the covers of a song's album and the artist's logo on Apple Music, unless that was done before. Not in MusicBrainz's line: it is another service. */
 async function learnEditions(info: SongInfo) {
-	const { albumId } = info;
+	const { albumId, artistId } = info;
 	if (!albumId || info.altered || !enabled() || !movingCoversOn() || Date.now() < appleQuietUntil) return;
-	const kept = load().editions.get(albumId);
-	if (fresh(kept, kept?.value?.moving.length ? FOUND_TTL : MISSING_TTL) || findingCovers.has(albumId)) return;
-	findingCovers.add(albumId);
+	const { editions, logos } = load();
+	const kept = editions.get(albumId);
+	const known = logos.get(artistId);
+	const wantCovers = !fresh(kept, kept?.value?.moving.length ? FOUND_TTL : MISSING_TTL);
+	const wantLogo = !fresh(known, known?.value.logo ? FOUND_TTL : MISSING_TTL) && !finding.has(artistId);
+	if ((!wantCovers && !wantLogo) || finding.has(albumId)) return;
+	finding.add(albumId);
+	if (wantLogo) finding.add(artistId);
 	try {
-		keep(load().editions, albumId, await findAlbumCovers(info), MAX_SONGS);
+		let apple = known?.value.apple ?? null;
+		// The album's page says who the artist is, so it is also read for a song whose covers are known
+		if (wantCovers || !apple) {
+			const found = await findAlbum(info);
+			if (wantCovers || found) keep(editions, albumId, found?.covers ?? null, MAX_SONGS);
+			apple ??= found?.artist ?? null;
+		}
+		// Another album may tell what the last one did not
+		if (wantLogo || (apple && known && !known.value.apple)) await learnLogo(artistId, apple);
 	} catch (error) {
 		appleQuietUntil = Date.now() + APPLE_BACKOFF_MS;
-		log.warn("Could not look for album covers on Apple Music", { error });
+		log.warn("Could not look for covers and logos on Apple Music", { error });
 	} finally {
-		findingCovers.delete(albumId);
+		finding.delete(albumId);
+		if (wantLogo) finding.delete(artistId);
 	}
+}
+
+/** Look for the logo on an artist's page. */
+async function learnLogo(artistId: string, apple: AppleArtist | null) {
+	const { logos } = load();
+	const before = logos.get(artistId)?.value;
+	// Should the page fail, it alone is asked for again
+	if (apple) logos.set(artistId, { at: 0, value: { ...before, apple, logo: before?.logo ?? null } });
+	const logo = apple && (await findLogo(apple));
+	const same = logo && before?.logo?.path === logo.path;
+	keep(logos, artistId, { apple, logo, ...(same && before?.font ? { font: before.font } : {}) }, MAX_ARTISTS);
+}
+
+/** Have the model choose the font that goes with an artist's logo, unless it did. */
+async function learnFont({ artistId, altered }: SongInfo) {
+	const { logos } = load();
+	const logo = logos.get(artistId)?.value.logo;
+	if (!logo || altered || logos.get(artistId)?.value.font || !enabled() || !movingCoversOn()) return;
+	const font = await readLogoFont(logo);
+	// It may be another one by now
+	const kept = logos.get(artistId);
+	if (!font || kept?.value.logo?.path !== logo.path) return;
+	kept.value = { ...kept.value, font };
+	saveSoon();
 }
 
 /** Look up a song that is shown, and all there is to show of it: the one that plays now, or with `urgent` off the one after it. */
@@ -250,6 +305,7 @@ export async function learnPlaying(song: SongQuery, urgent = true) {
 	if (!info) return;
 	learnMore(info, true);
 	await learnEditions(info);
+	await learnFont(info);
 }
 
 /** The names {@link namesFor} gives, if they are known already; undefined when the song was never looked up. */
@@ -299,8 +355,19 @@ export interface ShownSongInfo {
 	otherMovingCovers: MovingCover[];
 	/** Its other editions' normal covers: paths of pictures on Apple's is1-ssl.mzstatic.com, without their size. */
 	otherCovers: string[];
+	/**
+	 * The artist's name as they draw it: a picture on Apple's is1-ssl.mzstatic.com, without its size, and
+	 * the font for the song's title that goes with it, once the model chose one. Null for a song by several.
+	 */
+	artistLogo: (ArtistLogo & { font: TitleFont | null }) | null;
 	/** Its page on MusicBrainz. */
 	url: string;
+}
+
+/** Whether a song is by its main artist alone, guests aside: the logo of one would leave out the other. */
+function byOne({ artist, mainArtist }: SongInfo) {
+	const rest = artist.startsWith(mainArtist) ? artist.slice(mainArtist.length) : null;
+	return rest !== null && /^$|^\s*[(,]?\s*(feat|ft|featuring)\b/i.test(rest);
 }
 
 /**
@@ -312,6 +379,7 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 	const info = id ? knownSong(id) : null;
 	if (!info || info.altered) return null;
 	const editions = movingCoversOn() && info.albumId ? load().editions.get(info.albumId)?.value : null;
+	const logo = movingCoversOn() && byOne(info) ? load().logos.get(info.artistId)?.value : null;
 	return {
 		title: info.title,
 		artist: info.artist,
@@ -323,6 +391,7 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 		otherMovingCovers: editions?.moving.slice(1) ?? [],
 		// The first is the standard edition's, which the Cover Art Archive has too
 		otherCovers: editions?.still.slice(1) ?? [],
+		artistLogo: logo?.logo ? { ...logo.logo, font: logo.font ?? null } : null,
 		url: `https://musicbrainz.org/recording/${info.recording}`,
 	};
 }

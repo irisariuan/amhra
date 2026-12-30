@@ -3,6 +3,7 @@ import {
 	ApplicationCommandOptionType,
 	type SlashCommandBuilder,
 } from "discord.js";
+import { stopReadingLogo } from "../logoFont";
 import { type Command, Language } from "../interaction";
 import { logger } from "../log/logger";
 import { readSetting, type Setting } from "../setting";
@@ -720,6 +721,8 @@ async function askModel(
 	onText?: (answer: string) => void,
 	temperature = 0,
 ): Promise<string | undefined> {
+	// Someone is waiting for this one
+	stopReadingLogo();
 	try {
 		const response = await fetch(`${url.replace(/\/+$/, "")}/chat/completions`, {
 			method: "POST",

@@ -91,6 +91,22 @@ export function modelEndpoint(
 	return { url, model, audio: gemma !== null };
 }
 
+/**
+ * That server, if its model can be shown pictures: any Gemma 4 can, Qwen3 reads
+ * text only. Not where the bot would serve it with MLX's server, which takes text only.
+ */
+export function pictureEndpoint(
+	setting: Setting = readSetting(),
+	platform: NodeJS.Platform = process.platform,
+	arch: string = process.arch,
+): { url: string; model: string } | null {
+	const endpoint = modelEndpoint(setting, platform, arch);
+	if (!endpoint || !/gemma-?4/i.test(endpoint.model)) return null;
+	const { url, model, audio } = endpoint;
+	const launch = setting.VOICE_INTENT_MODEL_SERVE === false ? null : launchFor(url, model, platform, arch, intentRuntime(setting), audio);
+	return launch?.command === "uv" ? null : { url, model };
+}
+
 /** MLX has no CPU-only mode worth having, so the CPU is llama.cpp's. */
 function usesMlx(platform: NodeJS.Platform, arch: string, runtime: IntentRuntime) {
 	return platform === "darwin" && arch === "arm64" && runtime !== "cpu";

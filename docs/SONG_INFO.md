@@ -15,7 +15,8 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 | `lib/songInfoPlan.ts` | what to ask, reading answers, picking the match (pure) |
 | `lib/songInfo.ts` | what is asked, and what is kept |
 | `lib/scheduledFetch.ts` | the line of requests and its limits, for any service |
-| `lib/movingCover.ts`, `lib/movingCoverPlan.ts` | the album's moving cover on Apple Music |
+| `lib/movingCover.ts`, `lib/movingCoverPlan.ts` | the album's moving cover and the artist's logo on Apple Music |
+| `lib/logoFont.ts`, `lib/logoFontPlan.ts` | the font that goes with a logo, chosen by the model; the prompt is in the second |
 | `lib/songTitle.ts` | reading a song and artist out of a YouTube title |
 | `lib/voice/radioPlan.ts` | what the radio does with it (`SongFacts`) |
 
@@ -51,6 +52,20 @@ and fills the player with it. This reads a web page, not an official interface, 
 when Apple changes the page; songs then have their normal cover. Up to six editions
 of the album are looked at, for `otherMovingCovers` and `otherCovers`: those that look different, told by the
 colours Apple gives with each. On the dashboard a click on the cover goes to the next one. `MOVING_COVERS=0` in `.env` turns it off.
+
+## Artist logos
+
+Some artists have their name on Apple Music as a picture, drawn their way. The album's page links to its
+artist, so the logo is read from exactly that artist's page, never from one that only has the same name. Sent are the
+names, as for the covers, and the ids Apple gave for them. The answer is kept by artist: a logo for 90 days, "has
+none" for 7. A song by two artists together shows no logo, as one would leave out the other; a guest ("feat.") is fine.
+`MOVING_COVERS=0` turns this off too.
+
+With a Gemma 4 model for voice commands (`VOICE_RECOGNISER` "gemma-4-…", or a Gemma 4 `VOICE_INTENT_MODEL` in
+`llama-server`), the bot shows it each new logo once and asks how the song's title should be set beside it: weight,
+slant and letter spacing (`artistLogo.font`). Nobody waits for this: it stops as soon as the model is needed for a
+command, and is tried again half a minute later, or ten minutes after a failure. Other models read text only, so the font is then
+the usual one.
 
 While someone has the player open, the song after the playing one is looked up too (`nextSongInfo` in the
 player's data), so that the dashboard has its covers ready when it starts.
