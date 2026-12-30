@@ -87,7 +87,8 @@ test("how thick, slanted and far apart the letters are is measured", () => {
 test("the kind of font is found in the model's answer", () => {
 	const reply = (content: string) => ({ choices: [{ message: { content } }] });
 	expect(readFamily(reply("Fraunces"))).toBe("serif");
-	expect(readFamily(reply("**Dancing Script**."))).toBe("script");
+	expect(readFamily(reply("**Great Vibes**."))).toBe("calligraphy");
+	expect(readFamily(reply("Caveat"))).toBe("handwriting");
 	expect(() => readFamily(reply("Comic Sans"))).toThrow();
 	expect(() => readFamily({})).toThrow();
 });
@@ -96,7 +97,7 @@ test("letters with thin cross strokes are not set in plain ones", () => {
 	const letters = { stroke: 0.11, lean: 0, gap: 0.1, contrast: 2 };
 	expect(titleFont("plain", letters).family).toBe("serif");
 	expect(titleFont("wide", letters).family).toBe("serif");
-	expect(titleFont("script", letters).family).toBe("script");
+	expect(titleFont("handwriting", letters).family).toBe("handwriting");
 	expect(titleFont("plain", { ...letters, contrast: 1.2 }).family).toBe("plain");
 	expect(titleFont("plain", { ...letters, stroke: 0.3 }).family).toBe("plain");
 });

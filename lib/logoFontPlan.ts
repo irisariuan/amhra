@@ -6,14 +6,15 @@ import { deflateSync, inflateSync } from "node:zlib";
  * Pure; lib/logoFont.ts asks.
  */
 
-/** The fonts the model picks from, by the names it knows, and what the dashboard is told: it has a variable font for each (its lib/title-font.ts). */
+/** The fonts the model picks from, by names it knows, and what the dashboard is told: it has a variable font like each (its lib/title-font.ts). */
 const FONTS = {
 	Fraunces: { family: "serif", look: "soft, warm serif letters" },
 	"Big Shoulders": { family: "tall", look: "tall, narrow, strong letters" },
 	Unbounded: { family: "wide", look: "very wide, broad letters" },
 	Oxanium: { family: "angular", look: "letters of straight lines and corners" },
 	"Grenze Gotisch": { family: "gothic", look: "dark blackletter, for metal" },
-	"Dancing Script": { family: "script", look: "flowing handwriting" },
+	"Great Vibes": { family: "calligraphy", look: "elegant calligraphy, flowing and joined, with swashes" },
+	Caveat: { family: "handwriting", look: "casual handwriting with a pen or marker" },
 	// The dashboard's own, which the model does not know
 	Helvetica: { family: "plain", look: "plain and neutral, when none of the others match" },
 } as const;
