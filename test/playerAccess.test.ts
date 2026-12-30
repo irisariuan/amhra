@@ -274,7 +274,7 @@ describe("a helper's player", () => {
 		const file = join(dir, "songs.json");
 		const info = { recording: "r", title: "Next One", artist: "Someone", mainArtist: "Someone", artistId: "a", album: "Album", albumId: "g" };
 		const kept = (value: unknown) => ({ at: Date.now(), value });
-		writeFileSync(file, JSON.stringify({ reader: 2, songs: { bbbbbbbbbbb: kept(info) }, genres: { a: kept([]) }, covers: { g: kept(true) } }));
+		writeFileSync(file, JSON.stringify({ reader: 3, songs: { bbbbbbbbbbb: kept(info) }, genres: { a: kept([]) }, covers: { g: kept(true) } }));
 		useSongInfoFile(file);
 		const player = client.player.get(G)!;
 		try {
