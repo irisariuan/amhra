@@ -1,5 +1,5 @@
 import z from "zod";
-import { cleanChannel, guessTitle, loosely, normalize, stripNoise, type TitleGuess } from "./songTitle";
+import { cleanChannel, guessTitle, loosely, normalize, stripNoise, SEPARATORS, type TitleGuess } from "./songTitle";
 
 /**
  * Matching a YouTube video to a song in MusicBrainz: what to ask, how the
@@ -77,13 +77,22 @@ const COVERED_BY = /[([（【]?\s*(covered\b.*|cover by\b.*|cover)$/i;
 /** Words in brackets that say which take of a song it is or what it is for, which many songs share: not another name of it. */
 const WHICH = /\b(from|feat|ft|with|prod|ver|version|take|tour|edit|mix|theme|ost|remaster(ed)?)\b/i;
 
+/** Whether a name is written once in Latin letters and once in others, side by side. In "Official髭男dism" or "Behind the scenes of 夜 in Tokyo" they are parts of one name. */
+function inTwoScripts(name: string) {
+	if (SEPARATORS.test(name)) return false;
+	const words = name.split(/\s+/).map((word) => ({ latin: /\p{Script=Latin}/u.test(word), other: /(?!\p{Script=Latin})\p{L}/u.test(word) }));
+	if (words.some(({ latin, other }) => latin && other)) return false;
+	const scripts = words.filter(({ latin, other }) => latin || other).map(({ latin }) => latin);
+	return scripts.filter((latin, i) => i > 0 && latin !== scripts[i - 1]).length === 1;
+}
+
 /** One name written in two scripts as each: "晴天 Sunny Day" and "밤편지(Through the Night)" are two names of a song. */
 function spellings(name: string): string[] {
 	const inner = [...name.matchAll(/[([（]([^)\]）]+)[)\]）]/g)].map((match) => match[1]!).filter((text) => !looksAltered(text) && !WHICH.test(text));
 	const plain = plainTitle(name);
 	const latin = plain.replace(/[^\p{Script=Latin}\p{N}\p{P}\s]+/gu, " ").trim();
 	const other = plain.replace(/[\p{Script=Latin}\p{N}\p{P}\s]+/gu, " ").trim();
-	const split = normalize(latin).length > 1 && normalize(other).length > 1 ? [latin, other] : [];
+	const split = inTwoScripts(plain) && normalize(latin).length > 1 && normalize(other).length > 1 ? [latin, other] : [];
 	return [...new Set([plain, ...split, ...inner])].filter((text) => normalize(text));
 }
 
@@ -259,9 +268,14 @@ export function scoreRecording(recording: Recording, song: SongQuery, readings: 
 
 	let named = 0;
 	const titles = spellings(recording.title);
+	// The artist's name is in most titles of their videos, so only a video of just that name is that song
+	const fits = (name: string, track: string) => (byArtist(name) === 2 && normalize(name) !== normalize(track) ? 0 : loosely(name, track));
 	for (const reading of readings) {
-		const title = Math.max(...[recording.title, ...titles].map((name) => loosely(name, reading.track)));
-		const artist = Math.max(byArtist(reading.artist), fromChannel);
+		const title = Math.max(...[recording.title, ...titles].map((name) => fits(name, reading.track)));
+		const inTitle = byArtist(reading.artist);
+		// "Artist - Song" read the other way round: a video is not named after its artist where its title names a song too
+		if (!inTitle && byArtist(reading.track) === 2) continue;
+		const artist = Math.max(inTitle, fromChannel);
 		if (!title || !artist) continue;
 		named = Math.max(named, title * 2 + artist);
 	}

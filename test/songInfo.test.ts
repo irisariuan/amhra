@@ -146,6 +146,14 @@ describe("matching", () => {
 		expect(toSongInfo(pickRecording(found, cover)!, cover, found).take).toBeUndefined();
 	});
 
+	test("a recording that only has the artist's name in its title is not the song", () => {
+		const about = (title: string, name: string) => pickRecording(read(by(title, name, 300_000)), { id: "x", title: `${name} - Unknown Song`, channel: name, durationInSec: 300 });
+		expect(about("Behind The Scenes from Official髭男dism one-man tour", "Official髭男dism")).toBeNull();
+		expect(about("米津玄師 Interview", "米津玄師")).toBeNull();
+		expect(about("King Gnu", "King Gnu")).toBeNull();
+		expect(pickRecording(read(by("Black Sabbath", "Black Sabbath", 380_000)), { id: "x", title: "Black Sabbath - Black Sabbath", channel: "Black Sabbath", durationInSec: 380 })).not.toBeNull();
+	});
+
 	test("a remaster's year is the song's first", () => {
 		const remaster = recording({ id: "r2", "first-release-date": "2024-01-01" });
 		expect(toSongInfo(read(remaster)[0]!, video, read(remaster, recording())).year).toBe(2018);

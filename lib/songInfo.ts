@@ -86,7 +86,7 @@ const MAX_ARTISTS = 1_000;
 const NAMES_WAIT_MS = 2_500;
 
 /** Goes up when titles or albums are read in a new way, so that songs and what was not found are asked for again. */
-const READER = 2;
+const READER = 3;
 
 interface Kept<T> {
 	at: number;
