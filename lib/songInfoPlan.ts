@@ -266,6 +266,7 @@ export function scoreRecording(recording: Recording, song: SongQuery, readings: 
 		Math.max(0, ...[text, ...spellings(text)].flatMap((part) => names.map((name) => hasName(part, name))));
 	const fromChannel = channel ? byArtist(channel) : 0;
 
+	const whole = new Set(guessTitle(song.title, song.channel).map(({ track }) => normalize(track)));
 	let named = 0;
 	const titles = spellings(recording.title);
 	// The artist's name is in most titles of their videos, so only a video of just that name is that song
@@ -273,8 +274,9 @@ export function scoreRecording(recording: Recording, song: SongQuery, readings: 
 	for (const reading of readings) {
 		const title = Math.max(...[recording.title, ...titles].map((name) => fits(name, reading.track)));
 		const inTitle = byArtist(reading.artist);
-		// "Artist - Song" read the other way round: a video is not named after its artist where its title names a song too
-		if (!inTitle && byArtist(reading.track) === 2) continue;
+		// "Artist - Song" read the other way round: a video is not named after its artist where its title names more
+		// than them, and a piece of the title with their name is not its song either
+		if (byArtist(reading.track) === 2 && (!inTitle || !whole.has(normalize(reading.track)))) continue;
 		const artist = Math.max(inTitle, fromChannel);
 		if (!title || !artist) continue;
 		named = Math.max(named, title * 2 + artist);
