@@ -95,6 +95,7 @@ test("the kind of font is found in the model's answer", () => {
 test("letters with thin cross strokes are not set in plain ones", () => {
 	const letters = { stroke: 0.11, lean: 0, gap: 0.1, contrast: 2 };
 	expect(titleFont("plain", letters).family).toBe("serif");
+	expect(titleFont("wide", letters).family).toBe("serif");
 	expect(titleFont("script", letters).family).toBe("script");
 	expect(titleFont("plain", { ...letters, contrast: 1.2 }).family).toBe("plain");
 	expect(titleFont("plain", { ...letters, stroke: 0.3 }).family).toBe("plain");

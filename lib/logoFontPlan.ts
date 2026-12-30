@@ -75,9 +75,9 @@ function along(steps: readonly (readonly [number, number])[], share: number) {
 /** Upright letters with stems this much thicker than their thin strokes, and not fat all over, nearly always have serifs. */
 const looksSerif = ({ contrast, stroke, lean }: Lettering) => contrast >= 1.7 && stroke < 0.25 && Math.abs(lean) < 5;
 
-/** The font for a logo, from the kind that the model picked and what was measured. A small model takes serifs for plain letters. */
+/** The font for a logo, from the kind that the model picked and what was measured. A small model does not see serifs, and calls such letters plain, wide or tall. */
 export const titleFont = (picked: Family, letters: Lettering): TitleFont => ({
-	family: picked === "plain" && looksSerif(letters) ? "serif" : picked,
+	family: ["plain", "wide", "tall"].includes(picked) && looksSerif(letters) ? "serif" : picked,
 	...fontLike(letters),
 });
 
