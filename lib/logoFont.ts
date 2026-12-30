@@ -1,5 +1,5 @@
 import { logger } from "./log/logger";
-import { fontLike, fontRequest, measure, onBackground, readFamily, type TitleFont } from "./logoFontPlan";
+import { fontRequest, measure, onBackground, readFamily, type TitleFont, titleFont } from "./logoFontPlan";
 import { fetchLogo } from "./movingCover";
 import type { ArtistLogo } from "./movingCoverPlan";
 import { readSetting, type Setting } from "./setting";
@@ -51,7 +51,7 @@ export async function readLogoFont(logo: ArtistLogo, { name, genres }: Artist, s
 			await response.body?.cancel();
 			throw new Error(`HTTP ${response.status}`);
 		}
-		return { family: readFamily(await response.json()), ...fontLike(letters) };
+		return titleFont(readFamily(await response.json()), letters);
 	} catch (error) {
 		quietUntil = Date.now() + (stop.signal.aborted ? YIELD_MS : BACKOFF_MS);
 		if (!stop.signal.aborted) log.warn("The model could not choose a font for an artist's logo", { error });

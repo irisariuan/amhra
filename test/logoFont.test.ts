@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { deflateSync, inflateSync } from "node:zlib";
 import { readLogoFont, resetLogoFont, stopReadingLogo } from "../lib/logoFont";
-import { fontLike, fontRequest, measure, onBackground, readFamily } from "../lib/logoFontPlan";
+import { fontLike, fontRequest, measure, onBackground, readFamily, titleFont } from "../lib/logoFontPlan";
 import type { Setting } from "../lib/setting";
 import { pictureEndpoint } from "../lib/voice/intentServer";
 
@@ -90,6 +90,14 @@ test("the kind of font is found in the model's answer", () => {
 	expect(readFamily(reply("**Dancing Script**."))).toBe("script");
 	expect(() => readFamily(reply("Comic Sans"))).toThrow();
 	expect(() => readFamily({})).toThrow();
+});
+
+test("letters with thin cross strokes are not set in plain ones", () => {
+	const letters = { stroke: 0.11, lean: 0, gap: 0.1, contrast: 2 };
+	expect(titleFont("plain", letters).family).toBe("serif");
+	expect(titleFont("script", letters).family).toBe("script");
+	expect(titleFont("plain", { ...letters, contrast: 1.2 }).family).toBe("plain");
+	expect(titleFont("plain", { ...letters, stroke: 0.3 }).family).toBe("plain");
 });
 
 const at = (setting: Partial<Setting>) => pictureEndpoint(setting as Setting, "darwin", "arm64");

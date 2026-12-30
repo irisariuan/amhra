@@ -64,7 +64,7 @@ none" for 7. A song by two artists together shows no logo, as one would leave ou
 With a Gemma 4 model for voice commands (`VOICE_RECOGNISER` "gemma-4-…", or a Gemma 4 `VOICE_INTENT_MODEL` in
 `llama-server`), the bot shows it each logo once and asks which kind of font
 suits the artist's song titles (`FONTS`; the dashboard has a variable font for each). Small models misjudge how thick and slanted
-letters are, so weight, slant and letter spacing are measured on the logo. Both go into `artistLogo.font`. The answer is kept with the artist, so all their songs share it. It is only asked for while somebody has the player open on a song with a moving cover, the only place it shows. Nobody waits for this: it stops as soon as the model is needed for a
+letters are, so weight, slant and letter spacing are measured on the logo, and so is whether it has serifs, which they take for plain letters. All of it goes into `artistLogo.font`. The answer is kept with the artist, so all their songs share it. It is only asked for while somebody has the player open on a song with a moving cover, the only place it shows. Nobody waits for this: it stops as soon as the model is needed for a
 command, and is tried again half a minute later, or ten minutes after a failure. Other models read text only, so the font is then
 the usual one.
 

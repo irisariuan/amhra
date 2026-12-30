@@ -8,7 +8,7 @@ import { deflateSync, inflateSync } from "node:zlib";
 
 /** The fonts the model picks from, by the names it knows, and what the dashboard is told: it has a variable font for each (its lib/title-font.ts). */
 const FONTS = {
-	Fraunces: { family: "serif", look: "elegant letters with serifs, the small feet at the ends of strokes" },
+	Fraunces: { family: "serif", look: "soft, warm serif letters" },
 	"Big Shoulders": { family: "tall", look: "tall, narrow, strong letters" },
 	Unbounded: { family: "wide", look: "very wide, broad letters" },
 	Oxanium: { family: "angular", look: "letters of straight lines and corners" },
@@ -71,6 +71,15 @@ function along(steps: readonly (readonly [number, number])[], share: number) {
 	const [[from, low], [to, high]] = [steps[next - 1]!, steps[next]!];
 	return low + ((share - from) / (to - from)) * (high - low);
 }
+
+/** Upright letters with stems this much thicker than their thin strokes, and not fat all over, nearly always have serifs. */
+const looksSerif = ({ contrast, stroke, lean }: Lettering) => contrast >= 1.7 && stroke < 0.25 && Math.abs(lean) < 5;
+
+/** The font for a logo, from the kind that the model picked and what was measured. A small model takes serifs for plain letters. */
+export const titleFont = (picked: Family, letters: Lettering): TitleFont => ({
+	family: picked === "plain" && looksSerif(letters) ? "serif" : picked,
+	...fontLike(letters),
+});
 
 /** The settings of a font with strokes, slant and gaps like the logo's. */
 export const fontLike = ({ stroke, lean, gap }: Lettering): Omit<TitleFont, "family"> => ({
@@ -179,15 +188,28 @@ export function onBackground(png: Buffer): Buffer {
 
 // ---- Its letters ----
 
-/** How a logo's letters are drawn: the thickness of their strokes and the room between them as shares of their height, and degrees they lean. */
+/** How a logo's letters are drawn: the thickness of their strokes and the room between them as shares of their height, degrees they lean, and how much thicker their stems are than their thin strokes. */
 export interface Lettering {
 	stroke: number;
 	lean: number;
 	gap: number;
+	contrast: number;
 }
 
 /** Leaning further than this is a drawing, no letters (degrees). */
 const MAX_LEAN = 24;
+
+/** How long each stretch of ink is along a line, added to `into`. A single pixel is only an edge. */
+function runs(length: number, ink: (at: number) => number, into: number[]) {
+	let run = 0;
+	for (let at = 0; at <= length; at++) {
+		if (at < length && ink(at) > 0.5) run++;
+		else {
+			if (run > 1) into.push(run);
+			run = 0;
+		}
+	}
+}
 
 /** Measures the letters of a logo. Null when it is empty. */
 export function measure(png: Buffer): Lettering | null {
@@ -245,5 +267,13 @@ export function measure(png: Buffer): Lettering | null {
 		}
 	}
 	gaps.sort((a, b) => a - b);
-	return { stroke: (2 * area) / (outline * 0.8) / tall, lean: best.lean, gap: (gaps[gaps.length >> 1] ?? 0) / tall };
+	// Along the rows it goes through stems, along the columns through bars and serifs
+	const across: number[] = [];
+	const down: number[] = [];
+	for (let y = top; y < top + tall; y++) runs(width, (x) => ink(x, y), across);
+	for (let x = 0; x < width; x++) runs(tall, (y) => ink(x, top + y), down);
+	across.sort((a, b) => a - b);
+	down.sort((a, b) => a - b);
+	const contrast = (across[across.length >> 1] ?? 1) / (down[down.length >> 2] ?? 1);
+	return { contrast, stroke: (2 * area) / (outline * 0.8) / tall, lean: best.lean, gap: (gaps[gaps.length >> 1] ?? 0) / tall };
 }
