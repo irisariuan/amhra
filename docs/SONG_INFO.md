@@ -54,7 +54,7 @@ and fills the player with it. This reads a web page, not an official interface, 
 when Apple changes the page; songs then have their normal cover. Up to six editions
 of the album are looked at, for `otherMovingCovers` and `otherCovers`: those that look different, told by the
 colours Apple gives with each. Many songs came out as a single with a moving cover of its own, on an album that has none: then the
-artist's other releases with that song are looked at, up to five of them, kept by song. On the dashboard a click on the cover goes to the next one. `MOVING_COVERS=0` in `.env` turns it off.
+artist's own releases named after the song are looked at, kept by song. On the dashboard a click on the cover goes to the next one. `MOVING_COVERS=0` in `.env` turns it off.
 
 ## Artist logos
 

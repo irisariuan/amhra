@@ -48,9 +48,11 @@ const MAX_ALBUMS = 6;
 /** Most releases of a single song whose page is looked at. */
 const MAX_RELEASES = 5;
 /** What the brackets after a song's name may say for it to be the same recording. */
-const SAME_SONG = /^\s*(feat|ft|featuring|with|explicit|clean)\b/i;
+const SAME_SONG = /^\s*(feat|ft|featuring|with|explicit|clean|from)\b/i;
+/** What stands after a release's name that is no part of it. "The 1st Album" is common in Korea. */
+const KIND = /\s+-\s+(Single|EP|The .{1,20} Album)$/i;
 /** What the brackets after an album's name may say for it to have the same cover. */
-const EDITION = /deluxe|edition|expanded|version|remaster|bonus|complete|anniversary|explicit|feat/i;
+const EDITION = /deluxe|edition|expanded|extended|version|remaster|bonus|complete|anniversary|explicit|feat|soundtrack|motion picture/i;
 const PICTURE = /^https:\/\/is\d-ssl\.mzstatic\.com(\/image\/thumb\/[\w/.-]+)\/\{w\}x\{h\}bb\.\{f\}$/;
 /** An artist's pictures leave open how they are cut, too. */
 const LOGO = /^https:\/\/is\d-ssl\.mzstatic\.com(\/image\/thumb\/[\w/.-]+)\/\{w\}x\{h\}(?:\{c\}|bb)\.\{f\}$/;
@@ -104,17 +106,25 @@ export function readSongs(html: string): FoundSong[] {
 	);
 }
 
+/** A name to compare with others. One of only signs, such as "÷" and "=", which are two albums, stays as it is. */
+const key = (name: string) => normalize(name) || name.normalize("NFKC").trim();
+
+/** Whether a name is that of the song, guests and the film it is from aside. */
+function sameSong(name: string, info: SongInfo) {
+	const plain = (title: string) => key(title.replace(/\s*[([]([^)\]]*)[)\]]/g, (all, text: string) => (SAME_SONG.test(text) ? "" : all)));
+	return plain(name) === plain(info.title);
+}
+
 /** The albums and singles a song is on, by Apple's ids. Not those with a remix or a live take of it. */
 export function releasesOf(songs: FoundSong[], info: SongInfo): string[] {
-	const plain = (title: string) => normalize(title.replace(/\s*[([]([^)\]]*)[)\]]/g, (all, text: string) => (SAME_SONG.test(text) ? "" : all)));
 	const known = knownNames(info);
-	const fitting = songs.filter(({ title, artists }) => plain(title) === plain(info.title) && artists.some((artist) => known.has(normalize(artist))));
+	const fitting = songs.filter(({ title, artists }) => sameSong(title, info) && artists.some((artist) => known.has(normalize(artist))));
 	return [...new Set(fitting.map(({ album }) => album))].slice(0, MAX_RELEASES);
 }
 
-/** Those of a song's releases that are the artist's own: the cover of a collection of hits, or of a concert, is not the song's. */
+/** Those of a song's releases that are its own: by the artist, and named after it. The cover of a collection of hits is not the song's, even if the artist made it. */
 export function ownReleases(albums: ShownAlbum[], info: SongInfo): ShownAlbum[] {
-	return albums.filter((album) => artistOf([album], info) !== null && !looksAltered(album.name));
+	return albums.filter((album) => artistOf([album], info) !== null && sameSong(album.name.replace(KIND, ""), info) && !looksAltered(album.name));
 }
 
 /** The albums on a search page. */
@@ -129,9 +139,12 @@ export function readAlbums(html: string): FoundAlbum[] {
 	);
 }
 
+/** What a name like "NewJeans 1st EP 'New Jeans'" has in quotes. */
+const quoted = (name: string) => /\b(?:EP|Album|Single)\s+['‘"“](.+)['’"”]$/i.exec(name)?.[1];
+
 /** An album's name without "- Single" and which edition it is; null for a remix album and the like. */
 function plainAlbum(name: string): string | null {
-	const base = name.replace(/\s+-\s+(Single|EP)$/i, "");
+	const base = name.replace(KIND, "");
 	const brackets = [...base.matchAll(/[([（]([^)\]）]*)[)\]）]/g)].map((match) => match[1]!);
 	if (brackets.some((text) => !EDITION.test(text))) return null;
 	return base.replace(/\s*[([（][^)\]）]*[)\]）]/g, "").trim() || base;
@@ -145,12 +158,12 @@ export function pickAlbums(albums: FoundAlbum[], info: SongInfo): FoundAlbum[] {
 	const { album } = info;
 	if (!album) return [];
 	const known = knownNames(info);
-	const same = (name: string) => normalize(name.replace(/\s+-\s+(Single|EP)$/i, "")) === normalize(album);
+	const same = (name: string) => [name.replace(KIND, ""), quoted(name)].some((one) => one && key(one) === key(album));
 	return albums
 		.filter(({ name, artists }) => {
 			const plain = plainAlbum(name);
 			return (
-				(same(name) || (plain !== null && normalize(plain) === normalize(plainAlbum(album) ?? album))) &&
+				(same(name) || (plain !== null && key(plain) === key(plainAlbum(album) ?? album))) &&
 				artists.some((artist) => known.has(normalize(artist)))
 			);
 		})

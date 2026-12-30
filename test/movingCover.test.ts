@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findAlbum } from "../lib/movingCover";
-import { artistOf, coversOf, pickAlbums, readAlbum, readAlbums, readLogo } from "../lib/movingCoverPlan";
+import { artistOf, coversOf, pickAlbums, readAlbum, readAlbums, readLogo, releasesOf } from "../lib/movingCoverPlan";
 import { resetLogoFont } from "../lib/logoFont";
 import { setColour, setFont, useLookFile } from "../lib/looks";
 import { artistToEdit, chooseAgain, findArtists, learnFont, learnPlaying, shownSongInfo, useSongInfoFile } from "../lib/songInfo";
@@ -41,6 +41,23 @@ describe("which album", () => {
 			album("4", "After Hours - Single", "charlieonnafriday"),
 			album("5", "After Hours Live", "The Weeknd"),
 		])).toEqual(["2", "1"]);
+	});
+
+	test("the same album under a longer name", () => {
+		const of = (name: string, found: string) => names([album("1", found, "The Weeknd")], { ...info, album: name });
+		expect(of("New Jeans", "NewJeans 1st EP 'New Jeans'")).toEqual(["1"]);
+		expect(of("Armageddon", "Armageddon - The 1st Album")).toEqual(["1"]);
+		expect(of("KPop Demon Hunters", "KPop Demon Hunters (Soundtrack from the Netflix Film)")).toEqual(["1"]);
+		expect(of("New Jeans", "Live at 'New Jeans'")).toEqual([]);
+		expect(of("÷", "÷ (Deluxe)")).toEqual(["1"]);
+		expect(of("÷", "= (Deluxe)")).toEqual([]);
+	});
+
+	test("a song's title of only signs is like no other", () => {
+		const song = { title: "???", artists: ["The Weeknd"], album: "1" };
+		expect(releasesOf([song], { ...info, title: "÷" })).toEqual([]);
+		expect(releasesOf([song], { ...info, title: "???" })).toEqual(["1"]);
+		expect(releasesOf([{ ...song, title: "Blinding Lights (feat. X)" }], info)).toEqual(["1"]);
 	});
 
 	test("an artist's name has to be all of it", () => {
@@ -172,7 +189,8 @@ describe("asking Apple", () => {
 		const pages: Record<string, string> = {
 			"/us/album/7": release("After Hours", null, weeknd),
 			"/us/album/10": release("Live at SoFi", "LIVE", weeknd),
-			"/us/album/11": release("Hits 2020", "HITS"),
+			"/us/album/11": release("Blinding Lights", "HITS"),
+			"/us/album/15": release("The Highlights", "OWN-HITS", weeknd),
 			"/us/album/12": release("Blinding Lights - Single", "SINGLE", weeknd),
 		};
 		answer(({ pathname, searchParams }) =>
@@ -182,6 +200,7 @@ describe("asking Apple", () => {
 				: page([{ items: [
 					song("10", "Blinding Lights", "The Weeknd"),
 					song("11", "Blinding Lights", "The Weeknd"),
+					song("15", "Blinding Lights", "The Weeknd"),
 					song("12", "Blinding Lights (feat. Someone)", "The Weeknd"),
 					song("13", "Blinding Lights (Remix)", "The Weeknd"),
 					song("14", "Blinding Lights", "Someone Else"),
