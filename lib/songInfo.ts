@@ -85,12 +85,14 @@ const MAX_ARTISTS = 1_000;
 /** How long a lyrics search waits for the real names before it goes by the title. */
 const NAMES_WAIT_MS = 2_500;
 
-/** Goes up when titles or albums are read in a new way, so that songs, and covers that were not found, are asked for again. */
+/** Goes up when titles or albums are read in a new way, so that songs and what was not found are asked for again. */
 const READER = 2;
 
 interface Kept<T> {
 	at: number;
 	value: T;
+	/** Found by an older version: it counts until the song is looked up again. */
+	old?: boolean;
 }
 
 interface Store {
@@ -138,7 +140,10 @@ function load(): Store {
 	const map = (name: string) => new Map(Object.entries(saved[name] ?? {}));
 	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers"), editions: map("editions"), releaseCovers: map("releaseCovers"), logos: map("logos") };
 	if ((saved.reader as unknown) !== READER) {
-		store.songs.clear();
+		for (const [id, kept] of store.songs) {
+			if (kept.value) kept.old = true;
+			else store.songs.delete(id);
+		}
 		for (const [id, { value }] of store.editions) if (!value?.moving.length) store.editions.delete(id);
 	}
 	return store;
@@ -198,6 +203,9 @@ export function knownSong(videoId: string): SongInfo | null | undefined {
 	return fresh(kept, kept?.value ? FOUND_TTL : MISSING_TTL) ? kept!.value : undefined;
 }
 
+/** Whether a video is still to be looked up, or once more. */
+const toAsk = (videoId: string) => knownSong(videoId) === undefined || !!load().songs.get(videoId)?.old;
+
 /** An artist's genres, without asking. */
 export function knownGenres(artistId: string): string[] {
 	return load().genres.get(artistId)?.value ?? [];
@@ -224,7 +232,7 @@ async function lookUp(fetch: ScheduledFetch, song: SongQuery) {
  * waiting. Resolves when it is known, or could not be found out.
  */
 export function learnSong(song: SongQuery, urgent = false): Promise<void> {
-	if (knownSong(song.id) !== undefined) return Promise.resolve();
+	if (!toAsk(song.id)) return Promise.resolve();
 	return queue(`song:${song.id}`, urgent, (fetch) => lookUp(fetch, song));
 }
 
@@ -402,7 +410,7 @@ export async function namesFor(track: {
 }): Promise<TitleGuess[]> {
 	const id = getYouTubeVideoId(track.url);
 	if (!id) return [];
-	if (knownSong(id) === undefined) {
+	if (toAsk(id)) {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const late = new Promise<void>((resolve) => {
 			timer = setTimeout(resolve, NAMES_WAIT_MS);
@@ -485,7 +493,7 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 function* matchedSongs() {
 	for (const [videoId] of [...load().songs].reverse()) {
 		const info = knownSong(videoId);
-		if (info && !info.altered) yield { videoId, info };
+		if (info && tellsOf(info)) yield { videoId, info };
 	}
 }
 

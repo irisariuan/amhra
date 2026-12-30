@@ -287,9 +287,10 @@ export function scoreRecording(recording: Recording, song: SongQuery, readings: 
 	return score;
 }
 
-/** Whether a recording is the very live take or remix that a video's title names: "水平線 (Live at NISSAN STADIUM, 2026)". */
+/** Whether a recording is the very live take or remix that a video's title names: "水平線 (Live at NISSAN STADIUM, 2026)". Many concerts have a "Song (Live)", so the length must agree. */
 function isTake(recording: Recording, song: SongQuery) {
 	if (!looksAltered(recording.title) || COVER.test(song.title)) return false;
+	if (!song.durationInSec || !recording.length || Math.abs(recording.length / 1000 - song.durationInSec) > 15) return false;
 	return guessTitle(song.title, song.channel).some(({ track }) => normalize(track) === normalize(recording.title));
 }
 

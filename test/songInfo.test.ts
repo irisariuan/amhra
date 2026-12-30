@@ -140,6 +140,8 @@ describe("matching", () => {
 		const found = read(studio, live("2020", "水平線 (live film 2020)", "Film"), live("2026", song.title, "Tour"));
 		const info = toSongInfo(pickRecording(found, song)!, song, found);
 		expect(info).toMatchObject({ recording: "2026", album: "Tour", altered: true, take: true });
+		const longer = { ...song, durationInSec: 420 };
+		expect(toSongInfo(pickRecording(found, longer)!, longer, found).take).toBeUndefined();
 		const cover = { ...song, title: "水平線 (covered by Someone)", channel: "back number" };
 		expect(toSongInfo(pickRecording(found, cover)!, cover, found).take).toBeUndefined();
 	});
@@ -235,15 +237,20 @@ describe("asking", () => {
 		expect(asked).toHaveLength(before);
 	});
 
-	test("what an older version did not find is asked for again", async () => {
+	test("what an older version saved is asked for again, and what it found counts until then", async () => {
 		answer(usual);
 		const file = join(dir, `${files++}.json`);
 		const at = Date.now();
-		writeFileSync(file, JSON.stringify({ songs: { [video.id]: { at, value: null } }, editions: { a: { at, value: null } } }));
+		writeFileSync(file, JSON.stringify({ songs: { [video.id]: { at, value: null }, aaaaaaaaaaa: { at, value: { title: "Old" } } }, editions: { a: { at, value: null } } }));
 		useSongInfoFile(file);
 		expect(knownSong(video.id)).toBeUndefined();
 		await learnSong(video);
 		expect(knownSong(video.id)?.title).toBe("Lemon");
+		expect(knownSong("aaaaaaaaaaa")?.title).toBe("Old");
+		await learnSong({ ...video, id: "aaaaaaaaaaa" });
+		expect(knownSong("aaaaaaaaaaa")?.title).toBe("Lemon");
+		await learnSong({ ...video, id: "aaaaaaaaaaa" });
+		expect(asked).toHaveLength(2);
 	});
 
 	test("after a refusal nothing is kept, and it is left alone for a while", async () => {

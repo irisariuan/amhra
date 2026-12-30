@@ -23,8 +23,9 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 | `lib/voice/radioPlan.ts` | what the radio does with it (`SongFacts`) |
 | `lib/voice/sameSong.ts` | whether two videos are versions of one song |
 
-- **Titles are the uploader's own**, from YouTube's oEmbed: elsewhere YouTube may give a translated one
-  ("back number-Suiheisen" for `back number - 水平線`), which is found nowhere.
+- **Titles are the uploader's own**, from YouTube's oEmbed: YouTube's player may give another. It calls
+  the music video `back number - 水平線` "Suiheisen (Live at NISSAN STADIUM, 2026)" as YouTube Music does, or
+  translates it ("back number-Suiheisen").
 - **A match has to be sure.** Title and artist must both agree, and the length too where a title agrees
   only in part. Otherwise everything works from the title and channel, as without MusicBrainz.
 - **Covers, live takes and remixes** use the original's names for lyrics and to tell repeats, but the

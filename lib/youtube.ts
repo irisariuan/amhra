@@ -265,7 +265,8 @@ export function cachedVideoDetails(url: string): YouTubeVideo | null {
 /**
  * A video's title and channel from YouTube's oEmbed endpoint, which sites use
  * to show a link: public, and no player is asked for. The title is the one its
- * uploader wrote, while the rest of YouTube may answer with a translated one.
+ * uploader wrote, while a player may answer with a translated one, or with
+ * YouTube Music's, which can be that of another take.
  * Null when it says nothing.
  */
 async function fetchNames(id: string): Promise<VideoNames | null> {
@@ -304,7 +305,7 @@ async function fetchVideoInfo(url: string): Promise<YouTubeVideoInfo> {
 		video_details: {
 			id: details.id,
 			url: `${WATCH_URL}${details.id}`,
-			// "水平線", not YouTube's "Suiheisen": other places know the song by it
+			// "水平線", not "Suiheisen (Live at NISSAN STADIUM, 2026)" as YouTube Music calls that music video
 			title: original?.title || details.title || names?.title || "",
 			durationInSec: details.lengthSeconds,
 			ageRestricted: details.isAgeRestricted === true,
