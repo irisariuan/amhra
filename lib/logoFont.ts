@@ -1,5 +1,5 @@
 import { logger } from "./log/logger";
-import { fontRequest, measure, onBackground, readFamily, type TitleFont, titleFont } from "./logoFontPlan";
+import { fontRequest, measure, onBackground, readFamily, type MoreFont, type TitleFont, titleFont } from "./logoFontPlan";
 import { fetchLogo } from "./movingCover";
 import type { ArtistLogo } from "./movingCoverPlan";
 import { readSetting, type Setting } from "./setting";
@@ -43,7 +43,7 @@ function attempt<T>(read: () => T): T | null {
  * The font for this logo, or null when there is none to be had for it: asked again, it would be the same.
  * Undefined when it may be asked for later: there is no model that sees, it is busy, or it failed. Never throws.
  */
-export async function readLogoFont(logo: ArtistLogo, { name, genres }: Artist, setting: Setting = readSetting()): Promise<TitleFont | null | undefined> {
+export async function readLogoFont(logo: ArtistLogo, { name, genres }: Artist, setting: Setting = readSetting(), more: MoreFont[] = []): Promise<TitleFont | null | undefined> {
 	const endpoint = pictureEndpoint(setting);
 	if (!endpoint || reading || Date.now() < quietUntil || intentServer()?.ready === false) return undefined;
 	const stop = new AbortController();
@@ -56,7 +56,7 @@ export async function readLogoFont(logo: ArtistLogo, { name, genres }: Artist, s
 		const response = await fetch(`${endpoint.url.replace(/\/+$/, "")}/chat/completions`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify(fontRequest(endpoint.model, onBackground(picture), name, genres)),
+			body: JSON.stringify(fontRequest(endpoint.model, onBackground(picture), name, genres, more)),
 			signal: AbortSignal.any([stop.signal, AbortSignal.timeout(TIMEOUT_MS)]),
 		});
 		if (!response.ok) {
@@ -64,7 +64,7 @@ export async function readLogoFont(logo: ArtistLogo, { name, genres }: Artist, s
 			throw new Error(`HTTP ${response.status}`);
 		}
 		const reply: unknown = await response.json();
-		const family = attempt(() => readFamily(reply));
+		const family = attempt(() => readFamily(reply, more));
 		return family && titleFont(family, letters);
 	} catch (error) {
 		if (!stop.signal.aborted) {

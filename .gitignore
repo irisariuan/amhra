@@ -50,6 +50,11 @@ data/lyricsDelay.json
 data/lyricsDelay.json.tmp
 data/songInfo.json
 data/songInfo.json.tmp
+data/looks.json
+data/looks.json.tmp
+data/addedFonts.json
+data/addedFonts.json.tmp
+data/fonts/
 data/recordings/*
 data/lastUsed.record
 data/sessionReset.done

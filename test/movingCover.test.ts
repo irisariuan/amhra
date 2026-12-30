@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { findAlbum } from "../lib/movingCover";
 import { artistOf, coversOf, pickAlbums, readAlbum, readAlbums, readLogo } from "../lib/movingCoverPlan";
 import { resetLogoFont } from "../lib/logoFont";
-import { learnFont, learnPlaying, shownSongInfo, useSongInfoFile } from "../lib/songInfo";
+import { setColour, setFont, useLookFile } from "../lib/looks";
+import { artistToEdit, chooseAgain, findArtists, learnFont, learnPlaying, shownSongInfo, useSongInfoFile } from "../lib/songInfo";
 import type { Setting } from "../lib/setting";
 import type { SongInfo } from "../lib/songInfoPlan";
 import { songLevels } from "../lib/voice/songLevels";
@@ -190,6 +191,66 @@ describe("asking Apple", () => {
 		await learnFont(url, setting);
 		expect(asked).toHaveLength(before + 2);
 		expect(shownSongInfo(url)?.artistLogo?.font).toBeNull();
+	});
+
+	test("a font set by hand counts, also without a logo, until it is taken back or chosen again", async () => {
+		resetLogoFont();
+		useLookFile(join(dir, "looks.json"));
+		const setting = { VOICE_RECOGNISER: "gemma-4-E2B" } as Setting;
+		const who = { of: "The Weeknd", by: "ariuan" };
+		const [own, chosen] = [{ family: "neon", weight: 400, slant: 0, spacing: 0 }, { family: "serif", weight: 400, slant: 0, spacing: 0 }] as const;
+		const kept = (value: unknown) => ({ at: Date.now(), value });
+		const logo = { path: "/image/thumb/V7", width: 10, height: 5 };
+		knowing("hand.json", info, { logos: { a: kept({ apple: null, logo, font: chosen }) }, editions: { g: kept({ moving: [{ square: "x" }], still: [] }) } });
+		expect(shownSongInfo(url)).toMatchObject({ titleFont: chosen, colour: null });
+		setFont("a", own, who);
+		setColour("g", "#aa0011", who);
+		expect(shownSongInfo(url)).toMatchObject({ titleFont: own, artistLogo: { font: own }, colour: "#aa0011" });
+
+		// The model is not asked for what nobody would see
+		answer(() => new Response("", { status: 500 }));
+		chooseAgain("all");
+		await learnFont(url, setting);
+		expect(asked).toEqual([]);
+		setFont("a", null, who);
+		expect(shownSongInfo(url)?.titleFont).toBeNull();
+		await learnFont(url, setting);
+		expect(asked.length).toBeGreaterThan(0);
+
+		knowing("handNoLogo.json", info, {});
+		setFont("a", own, who);
+		expect(shownSongInfo(url)).toMatchObject({ titleFont: own, artistLogo: null });
+		setFont("a", null, who);
+	});
+
+	test("for the editor, artists are found by any of their names and songs, those set by hand first", () => {
+		useLookFile(join(dir, "editor.json"));
+		const who = { of: "Gone", by: "ariuan" };
+		const kept = (value: unknown) => ({ at: Date.now(), value });
+		const other = { ...info, artistId: "b", mainArtist: "米津玄師", artist: "米津玄師", artistNames: ["Kenshi Yonezu"], albumId: "h", album: "STRAY SHEEP", title: "Lemon" };
+		knowing("editor-songs.json", info, {
+			songs: {
+				one: kept(null),
+				aaaaaaaaaaa: kept(info),
+				bbbbbbbbbbb: kept({ ...info, title: "Save Your Tears" }),
+				ccccccccccc: kept({ ...info, albumId: undefined, album: undefined, title: "Alone" }),
+				ddddddddddd: kept({ ...other, artistId: "c", altered: true }),
+				eeeeeeeeeee: kept(other),
+			},
+		});
+		const ids = (text: string) => findArtists(text).map(({ id }) => id);
+		expect(ids("")).toEqual(["b", "a"]);
+		expect([ids("yonezu"), ids("stray lemon"), ids("save tears"), ids("nobody")]).toEqual([["b"], ["b"], ["a"], []]);
+		setColour("g", "#aa0011", who);
+		expect(findArtists("")).toMatchObject([{ id: "a", byHand: true }, { id: "b", byHand: false }]);
+
+		// One song of each album, the last one looked up
+		expect(artistToEdit("a")).toMatchObject({ name: "The Weeknd", fontByHand: null, albums: [{ id: null, song: { title: "Alone" } }, { id: "g", videoId: "bbbbbbbbbbb", song: { title: "Save Your Tears", colour: "#aa0011" } }] });
+		expect(artistToEdit("c")).toBeNull();
+		// Its songs are forgotten after a while, what was set is not
+		setFont("z", { family: "neon", weight: 400, slant: 0, spacing: 0 }, who);
+		expect(ids("gone")).toEqual(["z"]);
+		expect(artistToEdit("z")).toMatchObject({ name: "Gone", fontByHand: { family: "neon" }, albums: [] });
 	});
 
 	const withArtist = page([{ items: [{ ...by(["55", "The Weeknd"]), artwork: null }] }]);

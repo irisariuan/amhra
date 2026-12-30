@@ -102,6 +102,16 @@ test("letters with thin cross strokes are not set in plain ones", () => {
 	expect(titleFont("handwriting", letters).family).toBe("handwriting");
 	expect(titleFont("plain", { ...letters, contrast: 1.2 }).family).toBe("plain");
 	expect(titleFont("plain", { ...letters, stroke: 0.3 }).family).toBe("plain");
+	// Bodoni Moda only for letters like its own
+	expect(titleFont("fashion", { ...letters, contrast: 6 }).family).toBe("fashion");
+	expect(titleFont("marker", { ...letters, contrast: 6 }).family).toBe("fashion");
+	expect(titleFont("added:rye", { ...letters, contrast: 6 }).family).toBe("added:rye");
+	expect(titleFont("fashion", letters).family).toBe("serif");
+	expect(titleFont("deco", letters).family).toBe("serif");
+	expect(titleFont("deco", { ...letters, stroke: 0.3 }).family).toBe("deco");
+	expect(titleFont("deco", { ...letters, contrast: 1.1 }).family).toBe("plain");
+	expect(titleFont("deco", { ...letters, lean: 10 }).family).toBe("plain");
+	expect(titleFont("fashion", { ...letters, stroke: 0.37, lean: 10 }).family).toBe("plain");
 });
 
 const at = (setting: Partial<Setting>) => pictureEndpoint(setting as Setting, "darwin", "arm64");
