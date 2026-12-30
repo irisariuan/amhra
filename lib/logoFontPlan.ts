@@ -112,7 +112,7 @@ const HAIRLINES = 3;
 /** Limelight is upright, and thick beside thin too, if less so. */
 const DECO = 1.5;
 /** Letters that the model takes others with serifs for, or the ones without a flourish that leans. */
-const TAKEN_FOR_SERIF: string[] = ["plain", "wide", "tall", "calligraphy", "fashion"];
+const TAKEN_FOR_SERIF: string[] = ["plain", "wide", "tall", "calligraphy", "fashion", "deco"];
 
 /** The font for a logo, from the kind that the model picked and what was measured. A small model does not see serifs, and calls such letters plain, wide, tall or, with a flourish, calligraphy. And it picks Bodoni Moda or Limelight for whatever looks expensive, so those have to fit. */
 export function titleFont(picked: Family | AddedFamily, letters: Lettering): TitleFont {
