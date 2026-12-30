@@ -9,7 +9,7 @@ import { deflateSync, inflateSync } from "node:zlib";
 /** The fonts the model picks from, by names it knows, and what the dashboard is told: it has a font like each (its lib/title-font.ts). */
 const FONTS = {
 	Fraunces: { family: "serif", look: "soft, warm serif letters" },
-	"Bodoni Moda": { family: "fashion", look: "elegant serif letters with thick and hairline strokes, as on fashion magazines" },
+	"Bodoni Moda": { family: "fashion", look: "serif letters with very thick and hair-thin strokes" },
 	Cinzel: { family: "capitals", look: "classical Roman capitals, epic and solemn" },
 	"Roboto Slab": { family: "slab", look: "sturdy letters with thick, square serifs" },
 	"Special Elite": { family: "typewriter", look: "worn typewriter letters" },
@@ -107,11 +107,22 @@ function along(steps: readonly (readonly [number, number])[], share: number) {
 /** Upright letters with stems this much thicker than their thin strokes, and not fat all over, nearly always have serifs. */
 const looksSerif = ({ contrast, stroke, lean }: Lettering) => contrast >= 1.7 && stroke < 0.25 && Math.abs(lean) < 5;
 
-/** The font for a logo, from the kind that the model picked and what was measured. A small model does not see serifs, and calls such letters plain, wide, tall or, with a flourish, calligraphy, which leans. */
-export const titleFont = (picked: Family | AddedFamily, letters: Lettering): TitleFont => ({
-	family: ["plain", "wide", "tall", "calligraphy"].includes(picked) && looksSerif(letters) ? "serif" : picked,
-	...fontLike(letters),
-});
+/** Strokes this much thicker than the hairlines between them are what Bodoni Moda is known for. */
+const HAIRLINES = 3;
+/** Limelight is upright, and thick beside thin too, if less so. */
+const DECO = 1.5;
+/** Letters that the model takes others with serifs for, or the ones without a flourish that leans. */
+const TAKEN_FOR_SERIF: string[] = ["plain", "wide", "tall", "calligraphy", "fashion"];
+
+/** The font for a logo, from the kind that the model picked and what was measured. A small model does not see serifs, and calls such letters plain, wide, tall or, with a flourish, calligraphy. And it picks Bodoni Moda or Limelight for whatever looks expensive, so those have to fit. */
+export function titleFont(picked: Family | AddedFamily, letters: Lettering): TitleFont {
+	const serif = looksSerif(letters);
+	const settings = fontLike(letters);
+	if (serif && letters.contrast >= HAIRLINES && !addedId(picked)) return { family: "fashion", ...settings };
+	if (serif && TAKEN_FOR_SERIF.includes(picked)) return { family: "serif", ...settings };
+	const wrong = picked === "fashion" || (picked === "deco" && (letters.contrast < DECO || Math.abs(letters.lean) >= 5));
+	return { family: wrong ? "plain" : picked, ...settings };
+}
 
 /** The settings of a font with strokes, slant and gaps like the logo's. */
 export const fontLike = ({ stroke, lean, gap }: Lettering): Omit<TitleFont, "family"> => ({

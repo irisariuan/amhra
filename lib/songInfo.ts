@@ -401,7 +401,7 @@ export interface ShownSongInfo {
 	 */
 	artistLogo: (ArtistLogo & { font: ShownFont | null }) | null;
 	/** The font for the song's title: that of the logo, or the one an admin set, which an artist without a logo can have too. */
-	titleFont: ShownFont | null;
+	titleFont: (ShownFont & { byHand: boolean }) | null;
 	/** The player's colour, "#rrggbb", where an admin set one for the album. */
 	colour: string | null;
 	/** Its page on MusicBrainz. */
@@ -438,7 +438,7 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 		// The first is the standard edition's, which the Cover Art Archive has too
 		otherCovers: editions?.still.slice(1) ?? [],
 		artistLogo: logo?.logo ? { ...logo.logo, font } : null,
-		titleFont: font,
+		titleFont: font && { ...font, byHand: !!byHand },
 		colour: colourByHand(info.albumId),
 		url: `https://musicbrainz.org/recording/${info.recording}`,
 	};
