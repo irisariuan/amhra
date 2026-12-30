@@ -515,14 +515,17 @@ export function nativeSeek(key: string, queueId: QueueName, positionMs: number, 
 	});
 }
 
-/** The level of the whole guild's sound, every queue together. */
-export function nativeSetVolume(key: string, gain: number) {
-	send(key, { type: "setVolume", guildId: guildOfKey(key), gain });
+/**
+ * The level of the whole guild's sound, every queue together. While it is
+ * being dragged, the sound follows closely; otherwise it glides there.
+ */
+export function nativeSetVolume(key: string, gain: number, dragging = false) {
+	send(key, { type: "setVolume", guildId: guildOfKey(key), gain, dragging });
 }
 
 /** One queue's level, under the guild's. */
-export function nativeSetQueueVolume(key: string, queueId: QueueName, gain: number) {
-	send(key, { type: "setQueueVolume", guildId: guildOfKey(key), queueId, gain });
+export function nativeSetQueueVolume(key: string, queueId: QueueName, gain: number, dragging = false) {
+	send(key, { type: "setQueueVolume", guildId: guildOfKey(key), queueId, gain, dragging });
 }
 
 /** One queue's playback speed, 0 to 10, pitch kept. 0 holds it silent. */

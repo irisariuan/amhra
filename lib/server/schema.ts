@@ -141,12 +141,19 @@ const RemoveRadioSongSchema = z.object({
 	}),
 });
 
+/**
+ * The slider is still held: the sound follows it, and the volume it is let go
+ * at comes after, without this.
+ */
+const Dragging = z.boolean().optional();
+
 // SetVolume: detail is a number (0..2) directly in body per core.ts logic
 const SetVolumeSchema = z.object({
 	action: z.literal(SongEditType.SetVolume),
 	...Base,
 	detail: z.object({
 		volume: z.number().nonnegative().max(5, "Volume must be <= 5"),
+		dragging: Dragging,
 	}),
 });
 
@@ -271,7 +278,7 @@ const SetMixTrackSchema = z.object({
 	action: z.literal(SongEditType.SetMixTrack),
 	...Base,
 	/** Any queue, "1" included; `paused` holds or releases just that one. */
-	detail: TrackSettings.extend({ track: TrackId, paused: z.boolean().optional() }),
+	detail: TrackSettings.extend({ track: TrackId, paused: z.boolean().optional(), dragging: Dragging }),
 });
 
 /** Move a track on to its next song now, cutting short any gap. */

@@ -11,6 +11,7 @@ import { CustomAudioPlayer, type CustomClient } from "../lib/custom";
 import { noteLinkOwner, useDashboardLinkFile } from "../lib/dashboardLinkOwner";
 import { Permission } from "../lib/db/permission";
 import { helperPlayers } from "../lib/fleet/players";
+import { recentLog } from "../lib/log/logger";
 import { setGuildSetting, useGuildSettingFile } from "../lib/guildSetting";
 import { Language } from "../lib/interaction";
 import { SongEditType } from "../lib/server/event";
@@ -226,6 +227,17 @@ describe("a helper's player", () => {
 		expect(await edit({ action: SongEditType.SetVolume, detail: { volume: 0.4 } })).toBe(200);
 		expect(helperPlayers.get(KEY)?.volume).toBe(0.4);
 		expect(client.player.get(G)?.volume).toBe(1);
+	});
+	test("a volume being dragged is set at once, and only where it is let go is logged", async () => {
+		const lines = () => recentLog().filter((entry) => entry.guildId === G && entry.message.includes("changed the volume")).reduce((all, entry) => all + (entry.count ?? 1), 0);
+		const before = lines();
+		for (const volume of [0.9, 0.7, 0.5]) {
+			expect(await edit({ action: SongEditType.SetVolume, detail: { volume, dragging: true } })).toBe(200);
+			expect(helperPlayers.get(KEY)?.volume).toBe(volume);
+		}
+		expect(lines()).toBe(before);
+		expect(await edit({ action: SongEditType.SetVolume, detail: { volume: 0.5 } })).toBe(200);
+		expect(lines()).toBe(before + 1);
 	});
 	test("quitting sends only the helper out", async () => {
 		expect(await edit({ action: SongEditType.Quit })).toBe(200);

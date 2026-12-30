@@ -473,11 +473,11 @@ export class CustomAudioPlayer {
 		this.setVolume(this.volume);
 	}
 
-	private applyGain(gain: number) {
+	private applyGain(gain: number, dragging = false) {
 		// Queue 1's volume is the whole guild's, as it was before there were
 		// other queues; theirs is their own, under it.
-		if (this.queueId === 1) return nativeSetVolume(this.voiceKey, gain);
-		nativeSetQueueVolume(this.voiceKey, this.sidecarQueue, gain);
+		if (this.queueId === 1) return nativeSetVolume(this.voiceKey, gain, dragging);
+		nativeSetQueueVolume(this.voiceKey, this.sidecarQueue, gain, dragging);
 	}
 
 	/** What the sidecar is given for a volume: the configured boost applies once, on the guild's. */
@@ -486,10 +486,10 @@ export class CustomAudioPlayer {
 		return this.queueId === 1 ? volume * (serverValue(this.guildId, "volumeModifier") ?? 1) : volume;
 	}
 
-	/** Queue 1's own level within the guild's sound, in percent. */
-	setMainVolume(volume: number) {
+	/** Queue 1's own level within the guild's sound, in percent. `dragging`: see setVolume. */
+	setMainVolume(volume: number, dragging = false) {
 		this.mainVolume = volume;
-		nativeSetQueueVolume(this.voiceKey, this.sidecarQueue, gainFromPercent(volume));
+		nativeSetQueueVolume(this.voiceKey, this.sidecarQueue, gainFromPercent(volume), dragging);
 	}
 
 	resetAll() {
@@ -1094,13 +1094,14 @@ export class CustomAudioPlayer {
 		armNext(this);
 	}
 
-	setVolume(volume: number) {
+	/** `dragging`: the slider is still held, and more follow at once. */
+	setVolume(volume: number, dragging = false) {
 		this.volume = volume;
 		// A queue past the first may be set before it plays anything: its
 		// level is its own, and the sidecar keeps it for the next track.
 		const idleQueue = this.queueId !== 1;
 		if ((idleQueue || (this.isPlaying && this.nowPlaying)) && !this.isMuting) {
-			this.applyGain(this.gainFor(volume));
+			this.applyGain(this.gainFor(volume), dragging);
 		}
 	}
 

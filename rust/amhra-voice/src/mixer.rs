@@ -13,7 +13,8 @@
 //!
 //! No gain is ever applied as a step. A volume change glides to the new level
 //! over [`VOLUME_GLIDE_MS`], so turning a song down or up sounds like a hand
-//! on a fader rather than a jump. A queue joining or leaving is quicker: it
+//! on a fader rather than a jump; one that is being dragged follows the hand
+//! more closely, over [`DRAG_GLIDE_MS`]. A queue joining or leaving is quicker: it
 //! slides across one frame, which is enough to keep it from clicking. A queue
 //! that drops out while others play comes back in that way, and one being
 //! removed is faded to silence over its last frame.
@@ -40,6 +41,11 @@ pub const MAX_QUEUES: usize = 9;
 /// still feels like it answers at once. A change that arrives mid-glide starts
 /// a fresh glide from wherever the level has got to.
 pub const VOLUME_GLIDE_MS: u32 = 300;
+
+/// The same for a volume that is being dragged: it changes again and again, so
+/// each glide only has to reach to the next change. Long enough to join them
+/// into one smooth move, short enough that the sound stays under the hand.
+pub const DRAG_GLIDE_MS: u32 = 100;
 
 /// Frames of a passed-through queue kept to warm the codecs on, for when the
 /// mix leaves the free path. A decoder and an encoder that start cold come out
@@ -94,11 +100,11 @@ impl Source {
 	}
 
 	/// The gain this frame should end at, moving towards `target` by one
-	/// frame of `frame_ms`.
+	/// frame of `frame_ms`. A change that starts now takes `glide_ms`.
 	///
 	/// Only a source that was heard on the frame before glides. One that is
 	/// joining, or was silent, takes its level within this frame.
-	fn step(&mut self, target: f32, frame_ms: u32) -> f32 {
+	fn step(&mut self, target: f32, frame_ms: u32, glide_ms: u32) -> f32 {
 		if std::mem::take(&mut self.snap) {
 			self.glide = None;
 			return target;
@@ -108,29 +114,32 @@ impl Source {
 				self.glide = None;
 				return target;
 			}
-			self.glide = Some(Glide { from: self.applied, to: target, done_ms: 0 });
+			self.glide = Some(Glide { from: self.applied, to: target, done_ms: 0, over_ms: glide_ms });
 		}
 		let glide = self.glide.as_mut().expect("set above");
 		glide.done_ms += frame_ms;
-		if glide.done_ms >= VOLUME_GLIDE_MS {
+		if glide.done_ms >= glide.over_ms {
 			self.glide = None;
 			return target;
 		}
-		let progress = glide.done_ms as f32 / VOLUME_GLIDE_MS as f32;
+		let progress = glide.done_ms as f32 / glide.over_ms as f32;
 		glide.from + (glide.to - glide.from) * progress
 	}
 }
 
-/// A level change spread over [`VOLUME_GLIDE_MS`].
+/// A level change spread over `over_ms`.
 #[derive(Debug, Clone, Copy)]
 struct Glide {
 	from: f32,
 	to: f32,
 	done_ms: u32,
+	over_ms: u32,
 }
 
 pub struct Mixer {
 	master: f32,
+	/// How long the glide to a level set now takes.
+	glide_ms: u32,
 	sources: Vec<Source>,
 	encoder: Option<opus::Encoder>,
 	/// One source's decoded frame.
@@ -167,6 +176,7 @@ impl Mixer {
 	pub fn new() -> Self {
 		Self {
 			master: 1.0,
+			glide_ms: VOLUME_GLIDE_MS,
 			sources: Vec::new(),
 			encoder: None,
 			pcm: vec![0; MAX_SAMPLES],
@@ -185,6 +195,12 @@ impl Mixer {
 	/// The overall level, applied on top of every queue's own.
 	pub fn set_master(&mut self, gain: f32) {
 		self.master = gain.max(0.0);
+	}
+
+	/// Whether the levels set from now on come from a hand that is still
+	/// dragging, and so are followed closely ([`DRAG_GLIDE_MS`]).
+	pub fn set_dragging(&mut self, dragging: bool) {
+		self.glide_ms = if dragging { DRAG_GLIDE_MS } else { VOLUME_GLIDE_MS };
 	}
 
 	/// A queue's own level, under the master. Unity for one never set.
@@ -300,7 +316,7 @@ impl Mixer {
 			let heard = frames.iter().any(|(id, _)| *id == self.recent_id);
 			self.warm_up(heard)?;
 		}
-		let Self { master, sources, pcm, sum, failures, .. } = self;
+		let Self { master, glide_ms, sources, pcm, sum, failures, .. } = self;
 		// Interleaved samples in this frame. Set by the first queue to produce
 		// audio, so the RTP clock advances by what that queue says.
 		let mut filled = 0;
@@ -337,7 +353,7 @@ impl Mixer {
 			// never bites.
 			let span = decoded.min(filled);
 			let frame_ms = (span / CHANNELS as usize * 1000 / SAMPLE_RATE as usize) as u32;
-			let next = source.step(source.gain * *master, frame_ms);
+			let next = source.step(source.gain * *master, frame_ms, *glide_ms);
 			let from = source.applied * source.applied_level;
 			accumulate(&mut sum[..span], &pcm[..span], from, next * frame.level);
 			source.applied = next;
@@ -652,6 +668,42 @@ mod tests {
 		// And it settles at the new level.
 		let settled = level[20 + glide_frames + 5] / source;
 		assert!((0.2..0.3).contains(&settled), "it settled at {settled:.2}");
+	}
+
+	#[test]
+	fn a_dragged_volume_follows_the_hand_without_jumping() {
+		// Down from full to a fifth in 0.8 s, a change every 80 ms, as the
+		// dashboard sends them.
+		let steps = 10;
+		let hand = |step: usize| 1.0 - 0.8 * step as f32 / steps as f32;
+		let run = |dragging: bool| {
+			let mut source = Source::new("1");
+			source.snap = false;
+			let mut mixer = Mixer::new();
+			mixer.set_dragging(dragging);
+			let mut heard = Vec::new();
+			for step in 1..=steps {
+				for _ in 0..4 {
+					source.applied = source.step(hand(step), 20, mixer.glide_ms);
+					heard.push(source.applied);
+				}
+			}
+			heard
+		};
+		let dragged = run(true);
+		// Never more than a small step from one frame to the next
+		let mut before = 1.0;
+		for level in &dragged {
+			assert!(*level <= before && before - level < 0.05, "from {before} to {level}");
+			before = *level;
+		}
+		// Never further behind the hand than the change before
+		for step in 1..=steps {
+			let level = dragged[step * 4 - 1];
+			assert!(level - hand(step) < 0.04, "at step {step} it was at {level}, not {}", hand(step));
+		}
+		// The glide of a single change would trail well behind
+		assert!(run(false).last().unwrap() - hand(steps) > 0.1);
 	}
 
 	#[test]
