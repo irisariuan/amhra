@@ -14,7 +14,7 @@ be files in `data/`.
 
 `SavedSetting` holds every store of `lib/settingStore.ts`: `userSetting`, `guildSetting`, `songBans`,
 `playLimits`, `memberBlocks`, `commandsOff`, `aiReview`, `botPresence`, `youtubeProxies` (addresses
-encrypted, as before), `lyricsDelay` and `dashboardLinks`.
+encrypted, as before), `lyricsDelay`, `looks`, `addedFonts` (the files are in `data/fonts/`) and `dashboardLinks`.
 
 Not in the database: `data/setting.json` and `.env` (read before it can be reached), the bot's log,
 wake clips, the song cache, the AI review answers and `~/.amhra`.

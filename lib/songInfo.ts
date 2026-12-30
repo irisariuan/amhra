@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { addedFont, fontsForModel } from "./addedFonts";
 import { logger } from "./log/logger";
 import { readLogoFont } from "./logoFont";
-import type { TitleFont } from "./logoFontPlan";
+import { addedId, type TitleFont } from "./logoFontPlan";
+import { colourByHand, fontByHand, known } from "./looks";
 import type { Setting } from "./setting";
 import { findAlbum, findLogo, movingCoversOn } from "./movingCover";
 import type { AlbumCovers, AppleArtist, ArtistLogo, MovingCover } from "./movingCoverPlan";
@@ -297,13 +299,44 @@ export async function learnFont(url: string | undefined, setting?: Setting) {
 	const { artistId, mainArtist } = info;
 	const { logos } = load();
 	const { logo, font: chosen } = logos.get(artistId)?.value ?? {};
-	if (!logo || chosen !== undefined) return;
-	const font = await readLogoFont(logo, { name: mainArtist, genres: shown.genres }, setting);
+	if (!logo || chosen !== undefined || fontByHand(artistId)) return;
+	const font = await readLogoFont(logo, { name: mainArtist, genres: shown.genres }, setting, fontsForModel());
 	// It may be another one by now
 	const kept = logos.get(artistId);
 	if (font === undefined || kept?.value.logo?.path !== logo.path) return;
 	kept.value = { ...kept.value, font };
 	saveSoon();
+}
+
+/** Have the model choose anew, when the artist is shown next: for one artist, all, or those that have a font of this family. */
+export function chooseAgain(which: { artistId: string } | { family: string } | "all") {
+	const { logos } = load();
+	const forget = ({ value }: Kept<KeptLogo>) => delete value.font;
+	if (which === "all") for (const kept of logos.values()) forget(kept);
+	else if ("family" in which) {
+		for (const kept of logos.values()) if (kept.value.font?.family === which.family) forget(kept);
+	} else {
+		const kept = logos.get(which.artistId);
+		if (kept) forget(kept);
+	}
+	saveSoon();
+}
+
+/** The font the model chose for an artist: undefined while it did not, null when there is none to be had. */
+export const chosenFont = (artistId: string): TitleFont | null | undefined => load().logos.get(artistId)?.value.font;
+
+/** A font with what a page has to know of it to get it, if an admin added it. */
+export interface ShownFont extends TitleFont {
+	added?: { id: string; version: string; weights: number[]; variable: boolean; italic: boolean; hand: boolean };
+}
+
+function shownFont(font: TitleFont | null | undefined): ShownFont | null {
+	const there = known(font);
+	const id = there && addedId(there.family);
+	const own = id && addedFont(id);
+	if (!there || !id || !own) return there;
+	const { version, weights, variable, italic, category } = own;
+	return { ...there, added: { id, version, weights, variable, italic, hand: category === "handwriting" } };
 }
 
 /** Look up a song that is shown, and all there is to show of it: the one that plays now, or with `urgent` off the one after it. */
@@ -366,7 +399,11 @@ export interface ShownSongInfo {
 	 * The artist's name as they draw it: a picture on Apple's is1-ssl.mzstatic.com, without its size, and
 	 * the font for the song's title that goes with it, once the model chose one. Null for a song by several.
 	 */
-	artistLogo: (ArtistLogo & { font: TitleFont | null }) | null;
+	artistLogo: (ArtistLogo & { font: ShownFont | null }) | null;
+	/** The font for the song's title: that of the logo, or the one an admin set, which an artist without a logo can have too. */
+	titleFont: ShownFont | null;
+	/** The player's colour, "#rrggbb", where an admin set one for the album. */
+	colour: string | null;
 	/** Its page on MusicBrainz. */
 	url: string;
 }
@@ -387,6 +424,8 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 	if (!info || info.altered) return null;
 	const editions = movingCoversOn() && info.albumId ? load().editions.get(info.albumId)?.value : null;
 	const logo = movingCoversOn() && byOne(info) ? load().logos.get(info.artistId)?.value : null;
+	const byHand = fontByHand(info.artistId);
+	const font = shownFont(byHand ?? (logo?.logo ? logo.font : null));
 	return {
 		title: info.title,
 		artist: info.artist,
@@ -398,7 +437,9 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 		otherMovingCovers: editions?.moving.slice(1) ?? [],
 		// The first is the standard edition's, which the Cover Art Archive has too
 		otherCovers: editions?.still.slice(1) ?? [],
-		artistLogo: logo?.logo ? { ...logo.logo, font: logo.font ?? null } : null,
+		artistLogo: logo?.logo ? { ...logo.logo, font } : null,
+		titleFont: font,
+		colour: colourByHand(info.albumId),
 		url: `https://musicbrainz.org/recording/${info.recording}`,
 	};
 }

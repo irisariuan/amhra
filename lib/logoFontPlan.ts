@@ -6,33 +6,59 @@ import { deflateSync, inflateSync } from "node:zlib";
  * Pure; lib/logoFont.ts asks.
  */
 
-/** The fonts the model picks from, by names it knows, and what the dashboard is told: it has a variable font like each (its lib/title-font.ts). */
+/** The fonts the model picks from, by names it knows, and what the dashboard is told: it has a font like each (its lib/title-font.ts). */
 const FONTS = {
 	Fraunces: { family: "serif", look: "soft, warm serif letters" },
+	"Bodoni Moda": { family: "fashion", look: "elegant serif letters with thick and hairline strokes, as on fashion magazines" },
+	Cinzel: { family: "capitals", look: "classical Roman capitals, epic and solemn" },
+	"Roboto Slab": { family: "slab", look: "sturdy letters with thick, square serifs" },
+	"Special Elite": { family: "typewriter", look: "worn typewriter letters" },
 	"Big Shoulders": { family: "tall", look: "tall, narrow, strong letters" },
 	Unbounded: { family: "wide", look: "very wide, broad letters" },
-	Oxanium: { family: "angular", look: "letters of straight lines and corners" },
-	"Grenze Gotisch": { family: "gothic", look: "dark blackletter, for metal" },
+	Oxanium: { family: "angular", look: "futuristic letters of straight lines and corners" },
+	"Pixelify Sans": { family: "pixel", look: "blocky pixels of old video games" },
+	Comfortaa: { family: "rounded", look: "thin, geometric letters with round ends" },
+	Fredoka: { family: "bubbly", look: "fat, soft, bubbly letters, cute" },
+	Limelight: { family: "deco", look: "art deco of the 1920s" },
+	Monoton: { family: "neon", look: "letters of several parallel lines, like neon signs" },
+	Shrikhand: { family: "retro", look: "fat, curvy, leaning letters of the 1970s" },
+	"Grenze Gotisch": { family: "gothic", look: "medieval blackletter" },
+	"Metal Mania": { family: "metal", look: "jagged letters with sharp spikes, for heavy metal" },
+	"Permanent Marker": { family: "marker", look: "rough capitals written with a thick marker or brush" },
 	"Great Vibes": { family: "calligraphy", look: "elegant calligraphy, flowing and joined, with swashes" },
-	Caveat: { family: "handwriting", look: "casual handwriting with a pen or marker" },
+	Caveat: { family: "handwriting", look: "casual handwriting with a pen" },
 	// The dashboard's own, which the model does not know
 	Helvetica: { family: "plain", look: "plain and neutral, when none of the others match" },
 } as const;
 export type Family = (typeof FONTS)[keyof typeof FONTS]["family"];
+export const FAMILIES = Object.values(FONTS).map(({ family }) => family);
 
-/** How the song's title is set: the kind of variable font, its weight (100 to 900), degrees it leans to the right (0 to 14), and em between its letters. */
+/** A font that an admin added (lib/addedFonts.ts), as the model is told of it. */
+export interface MoreFont {
+	id: string;
+	name: string;
+	look: string;
+}
+/** An added font in {@link TitleFont}'s `family`. */
+export type AddedFamily = `added:${string}`;
+export const addedId = (family: string) => (family.startsWith("added:") ? family.slice(6) : null);
+
+/** How the song's title is set: the kind of font, its weight (100 to 900), degrees it leans to the right (0 to 14), and em between its letters. */
 export interface TitleFont {
-	family: Family;
+	family: Family | AddedFamily;
 	weight: number;
 	slant: number;
 	spacing: number;
 }
 
 /** The request to an OpenAI-compatible server that has a model which sees pictures. Who the artist is helps it more than a sharper picture. */
-export function fontRequest(model: string, png: Buffer, artist: string, genres: string[]) {
+export function fontRequest(model: string, png: Buffer, artist: string, genres: string[], more: MoreFont[] = []) {
+	const fonts = [...Object.entries(FONTS).map(([name, { look }]) => ({ name, look })), ...more];
+	// The one for when none matches goes last
+	fonts.push(...fonts.splice(Object.keys(FONTS).length - 1, 1));
 	const text = [
 		`This is the logo of ${artist}${genres.length ? ` (${genres.join(", ")})` : ""}. Which font should their song titles have, to match the logo's letters and their music?`,
-		Object.entries(FONTS).map(([name, { look }]) => `${name}: ${look}.`).join(" "),
+		fonts.map(({ name, look }) => `${name}: ${look}.`).join("\n"),
 		"Answer with the name of the font only.",
 	].join("\n");
 	return {
@@ -47,18 +73,23 @@ export function fontRequest(model: string, png: Buffer, artist: string, genres: 
 			},
 		],
 		temperature: 0,
-		max_tokens: 12,
+		max_tokens: 16,
 		chat_template_kwargs: { enable_thinking: false },
 	};
 }
 
-/** The kind of font in the server's reply. Throws when there is none. */
-export function readFamily(reply: unknown): Family {
+/** The font in the server's reply. Throws when there is none. */
+export function readFamily(reply: unknown, more: MoreFont[] = []): Family | AddedFamily {
 	const content = (reply as { choices?: { message?: { content?: unknown } }[] } | null)?.choices?.[0]?.message?.content;
 	const answer = typeof content === "string" ? content.toLowerCase() : "";
-	const named = Object.entries(FONTS).find(([name]) => answer.includes(name.toLowerCase()));
+	const fonts: { name: string; family: Family | AddedFamily }[] = [
+		...Object.entries(FONTS).map(([name, { family }]) => ({ name, family })),
+		...more.map(({ id, name }) => ({ name, family: `added:${id}` as const })),
+	];
+	// The longest, as "Roboto" is in "Roboto Slab" too
+	const named = fonts.filter(({ name }) => answer.includes(name.toLowerCase())).sort((a, b) => b.name.length - a.name.length)[0];
 	if (!named) throw new Error("no font in the reply");
-	return named[1].family;
+	return named.family;
 }
 
 /** What a stroke, or a gap between letters, as a share of the letters' height, is in the font. */
@@ -77,7 +108,7 @@ function along(steps: readonly (readonly [number, number])[], share: number) {
 const looksSerif = ({ contrast, stroke, lean }: Lettering) => contrast >= 1.7 && stroke < 0.25 && Math.abs(lean) < 5;
 
 /** The font for a logo, from the kind that the model picked and what was measured. A small model does not see serifs, and calls such letters plain, wide, tall or, with a flourish, calligraphy, which leans. */
-export const titleFont = (picked: Family, letters: Lettering): TitleFont => ({
+export const titleFont = (picked: Family | AddedFamily, letters: Lettering): TitleFont => ({
 	family: ["plain", "wide", "tall", "calligraphy"].includes(picked) && looksSerif(letters) ? "serif" : picked,
 	...fontLike(letters),
 });

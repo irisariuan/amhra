@@ -17,6 +17,8 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 | `lib/scheduledFetch.ts` | the line of requests and its limits, for any service |
 | `lib/movingCover.ts`, `lib/movingCoverPlan.ts` | the album's moving cover and the artist's logo on Apple Music |
 | `lib/logoFont.ts`, `lib/logoFontPlan.ts` | the font that goes with a logo, chosen by the model; the prompt is in the second |
+| `lib/addedFonts.ts`, `lib/addedFontPlan.ts` | fonts that an admin adds from Google Fonts or Fontsource |
+| `lib/looks.ts`, `lib/server/lookRoutes.ts` | fonts and colours an admin set by hand, and the API for the dashboard's editor |
 | `lib/songTitle.ts` | reading a song and artist out of a YouTube title |
 | `lib/voice/radioPlan.ts` | what the radio does with it (`SongFacts`) |
 
@@ -67,6 +69,26 @@ suits the artist's song titles (`FONTS`; the dashboard has a variable font for e
 letters are, so weight, slant and letter spacing are measured on the logo, and so is whether it has serifs, which they do not see. All of it goes into `artistLogo.font`. The answer is kept with the artist, so all their songs share it. It is only asked for while somebody has the player open on a song with a moving cover, the only place it shows. Nobody waits for this: it stops as soon as someone says the wake word or the model is needed for a
 command, and is tried again half a minute later, or ten minutes after a failure. A logo that cannot be read, or gets no usable answer, is not asked about again. Other models read text only, so the font is then
 the usual one.
+
+## Fonts and colours by hand
+
+A web admin with the `globalSettings` flag can change on the dashboard how the player looks, for everyone:
+
+```
+an artist's title font:  set by hand  ──►  else chosen by the model  ──►  else the usual one
+an album's colour:       set by hand  ──►  else taken from the cover
+```
+
+What was set by hand (`data/looks.json`) stays whatever the model would choose, needs no model, and counts for artists
+without a logo too. "Choose again" takes it back for one artist, and the model looks at the logo the next time it shows. For
+all artists at once, it leaves alone what was set by hand.
+
+An admin can also add fonts while the bot runs, up to 24. The list is Fontsource's, which has all of Google Fonts; how
+Google describes each comes from Google's own tags. The files come once from Fontsource's packages on npm, are checked
+against npm's checksum and kept in `data/fonts/`. Browsers get them from here, so neither Google nor Fontsource
+sees who looks at the player. From then on the model picks from them too, by their name and a short description, which the admin
+can change. Lost files are fetched again. When a font is removed, artists that had it are left to the model again. The more fonts, the longer the model
+takes and the worse a small one picks.
 
 While someone has the player open, the song after the playing one is looked up too (`nextSongInfo` in the
 player's data), so that the dashboard has its covers ready when it starts.
