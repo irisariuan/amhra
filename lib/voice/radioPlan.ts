@@ -9,12 +9,14 @@
  *     played to the end all count up; skipped early counts down.
  *  2. The best few become seeds, at most one per artist so a seed list is not
  *     five songs by the same band. The song playing now is always one.
- *  3. Each seed is searched for, and so are the newest songs of the artists
- *     the listeners like most. A result found from several seeds, by a liked
+ *  3. YouTube's mix of each seed gives songs that go with it, and a search
+ *     finds the newest songs of the artists the listeners like most. (A search
+ *     for a seed's own title finds little but other versions of it.) A result found from several seeds, by a liked
  *     artist, or released in the last few months ranks higher; one heard
  *     before, even long ago, ranks lower, so the radio keeps finding songs the
  *     room has not heard. Anything heard lately, too long or too short to be
- *     a song, or the same song uploaded again, is dropped.
+ *     a song, or another version of a song that is on, waiting or heard lately
+ *     (live, cover, remix, lyric video, …; lib/voice/sameSong.ts), is dropped.
  *
  * Where MusicBrainz knows a video, the artist is the real one rather than the
  * channel, the same song under another title is still the same song, and
@@ -22,8 +24,9 @@
  * have to do.
  */
 
-import { looksLikeCover, type NewRelease, type SongInfo, workKey } from "../songInfoPlan";
-import { normalize } from "../songTitle";
+import { looksLikeCover, type NewRelease, type SongInfo } from "../songInfoPlan";
+import { guessTitle, normalize } from "../songTitle";
+import { isSameSong, type ReadSong, readSong } from "./sameSong";
 
 /** What MusicBrainz knows of a video (lib/songInfo.ts), once it was looked up. */
 export interface SongFacts {
@@ -103,6 +106,8 @@ export function localReason(
 export const HALF_LIFE_MS = 14 * 24 * 60 * 60 * 1000;
 /** Songs this recent in the history are not played again. */
 export const RECENT_WINDOW = 40;
+/** The same, when nothing else is left to play. */
+export const RECENT_WINDOW_SHORT = 5;
 /** Shorter than this is a jingle or a clip, not a song. */
 export const MIN_SONG_SEC = 60;
 /** Longer than this is a mix, an album or a livestream. */
@@ -244,24 +249,30 @@ export function seedQuery(seed: { title: string; channel: string }): string {
 	return `${title} ${channel}`;
 }
 
+/** A search for an artist's songs, for a seed that YouTube has no mix for. */
+export function artistQuery(seed: { title: string; channel: string; facts?: SongFacts }): string {
+	const artist = seed.facts?.info.mainArtist ?? guessTitle(seed.title, seed.channel)[0]?.artist;
+	return `${artist || cleanChannel(seed.channel) || songTitle(seed.title)} songs`;
+}
+
 /**
- * Rank everything the seeds' searches found.
+ * Rank everything that was found for the seeds.
  *
  * `results` is one list per seed, in the seeds' order, each in YouTube's
- * order. `recentIds` are tracks heard lately; `recentTitles` are their titles,
- * so a re-upload of one is caught too.
+ * order. `recentIds` are tracks to leave out, and `recentSongs` are songs to
+ * leave out in every version.
  */
 export function rankCandidates(
 	seeds: Seed[],
 	results: Candidate[][],
 	options: {
 		recentIds: Set<string>;
-		recentTitles: Set<string>;
+		recentSongs: ReadSong[];
 		affinity: Map<string, number>;
 		/** Every track in the history, however old: heard before ranks lower. */
 		heardIds?: Set<string>;
-		/** The songs heard lately, by `workKey`: so a cover or a retitled upload of one is caught. */
-		recentWorks?: Set<string>;
+		/** The seeds may be found again themselves: for when there is nothing else left. */
+		seedsAgain?: boolean;
 		/** From {@link genreTaste}. */
 		genres?: Map<string, number>;
 		/** Do not rank covers lower: these listeners play them. */
@@ -270,9 +281,9 @@ export function rankCandidates(
 ): RankedCandidate[] {
 	const ranked = new Map<string, RankedCandidate>();
 	// A new release is searched for by its own name, to be found
-	const played = seeds.filter((seed) => !seed.release);
-	const seedTitles = new Set(played.map((seed) => songKey(seed.title)));
-	const seedWorks = new Set(played.flatMap((seed) => (seed.facts ? [workKey(seed.facts.info)] : [])));
+	const played = options.seedsAgain ? [] : seeds.filter((seed) => !seed.id.startsWith("new:"));
+	const leaveOut = [...options.recentSongs, ...played.map(readSong)];
+	const songs = new Map<string, ReadSong>();
 	results.forEach((list, seedIndex) => {
 		const seed = seeds[seedIndex];
 		if (!seed) return;
@@ -283,12 +294,7 @@ export function rankCandidates(
 				video.durationInSec > MAX_SONG_SEC
 			)
 				return;
-			const key = songKey(video.title);
-			// The seed itself again, or something heard lately, re-uploaded
-			if (seedTitles.has(key) || options.recentTitles.has(key)) return;
 			if (looksLikeCompilation(video.title)) return;
-			const work = video.facts && workKey(video.facts.info);
-			if (work && (seedWorks.has(work) || options.recentWorks?.has(work))) return;
 			if (seed.release && !isRelease(video, seed.release)) return;
 			// Higher in a search, higher here; the first seed counts most
 			const found = (1 / (1 + position * 0.3)) * (1 / (1 + seedIndex * 0.15));
@@ -297,6 +303,9 @@ export function rankCandidates(
 				existing.score += found;
 				return;
 			}
+			const song = readSong(video);
+			if (leaveOut.some((one) => isSameSong(one, song))) return;
+			songs.set(video.id, song);
 			const liked = likedArtist(options.affinity, video);
 			// Liked artists rise; ones mostly skipped sink
 			const artist = Math.max(-1, Math.min(1.5, liked * 0.5));
@@ -318,22 +327,14 @@ export function rankCandidates(
 			});
 		});
 	});
-	// One song per title: the best ranked version wins
-	const byTitle = new Map<string, RankedCandidate>();
-	for (const candidate of ranked.values()) {
-		const key = songKey(candidate.title);
-		const kept = byTitle.get(key);
-		if (!kept || kept.score < candidate.score) byTitle.set(key, candidate);
-	}
-	// And one per song where it is known under several titles
-	const works = new Set<string>();
-	return [...byTitle.values()]
+	// One version of each song: the best ranked
+	const kept: ReadSong[] = [];
+	return [...ranked.values()]
 		.sort((a, b) => b.score - a.score)
-		.filter(({ facts }) => {
-			if (!facts) return true;
-			const work = workKey(facts.info);
-			if (works.has(work)) return false;
-			works.add(work);
+		.filter(({ id }) => {
+			const song = songs.get(id)!;
+			if (kept.some((one) => isSameSong(one, song))) return false;
+			kept.push(song);
 			return true;
 		});
 }
@@ -457,13 +458,12 @@ export function chooseSeveral<T>(ranked: T[], count: number, random: () => numbe
 	return picks;
 }
 
-/** The ids and titles heard lately, to keep out of the next picks. */
-export function recentlyHeard(events: ListenEvent[], extraIds: string[] = []) {
-	const recent = events.slice(-RECENT_WINDOW);
+/** What was heard in the last `count` listens, to keep out of the next picks. */
+export function recentlyHeard(events: ListenEvent[], extraIds: string[] = [], count = RECENT_WINDOW) {
+	const recent = [...new Map(events.slice(-count).map((event) => [event.id, event])).values()];
 	return {
 		recentIds: new Set([...recent.map((event) => event.id), ...extraIds]),
-		recentTitles: new Set(recent.map((event) => songKey(event.title))),
-		recentWorks: new Set(recent.flatMap((event) => (event.facts ? [workKey(event.facts.info)] : []))),
+		recentSongs: recent.map(readSong),
 	};
 }
 
@@ -479,14 +479,6 @@ export function songTitle(title: string): string {
 		.replace(TRAILING_NOISE, "")
 		.replace(/\s+/g, " ")
 		.trim();
-}
-
-/** The same song, however it was uploaded, gives the same key. */
-export function songKey(title: string): string {
-	return songTitle(title)
-		.toLowerCase()
-		.replace(/\b(feat|ft)\.?\s.*$/, "")
-		.replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 /** "ArtistVEVO" and "Artist - Topic" are the same artist as "Artist". */

@@ -49,6 +49,9 @@ const CLIENTS = [
 /** The web client on its own, for calls with no fallback worth making. */
 export const WEB_CLIENT = CLIENTS[0];
 
+/** The radio and playlists wait for these answers. */
+const TIMEOUT_MS = 15_000;
+
 /** Runaway guard: 100 pages of the web client is 10k entries. */
 const MAX_PAGES = 100;
 
@@ -313,7 +316,7 @@ export type InnerTubeClient = (typeof CLIENTS)[number];
  * lookup asks `player` — so the minting is not repeated per caller.
  */
 export async function innertube(
-	endpoint: "browse" | "player",
+	endpoint: "browse" | "player" | "next",
 	client: InnerTubeClient,
 	body: Json,
 ): Promise<Json | null> {
@@ -333,6 +336,7 @@ export async function innertube(
 				// checks both.
 				...(visitor ? { "x-goog-visitor-id": visitor } : {}),
 			},
+			signal: AbortSignal.timeout(TIMEOUT_MS),
 			body: JSON.stringify({
 				context: { client: visitor ? { ...client, visitorData: visitor } : client },
 				...body,
@@ -390,6 +394,37 @@ export async function fetchPlaylist(url: string): Promise<PlaylistListing> {
 	}
 
 	throw new Error(`Could not read playlist ${listId}`);
+}
+
+/** The songs in the answer of a mix: the panel beside the player. */
+export function parseMix(response: unknown): PlaylistVideo[] {
+	return (collect(response, "playlistPanelVideoRenderer") as Json[]).flatMap((renderer) => {
+		const id = renderer?.videoId;
+		const title = renderer?.title?.simpleText ?? renderer?.title?.runs?.[0]?.text;
+		if (typeof id !== "string" || !id || typeof title !== "string") return [];
+		const byline = renderer.longBylineText?.runs?.[0];
+		return [
+			videoOf(
+				id,
+				title,
+				parseDuration(renderer.lengthText?.simpleText ?? renderer.lengthText?.runs?.[0]?.text),
+				byline?.text ?? "",
+				byline?.navigationEndpoint?.browseEndpoint?.browseId,
+				[],
+			),
+		];
+	});
+}
+
+/**
+ * The mix YouTube makes from a video: about 25 songs that go with it, by its
+ * artist and by others. Empty when it has none, or did not answer.
+ */
+export async function fetchMix(videoId: string): Promise<PlaylistVideo[]> {
+	const ask = async () => parseMix(await innertube("next", WEB_CLIENT, { videoId, playlistId: `RD${videoId}` }));
+	const songs = await ask();
+	// Now and then one request is refused and the next is not
+	return songs.length ? songs : ask();
 }
 
 /**

@@ -17,13 +17,15 @@ const dir = mkdtempSync(join(tmpdir(), "amhra-radio-"));
 const link = (n: number) => `https://www.youtube.com/watch?v=${String(n).padStart(11, "0")}`;
 const listeners = spyOn(listenHistory, "listenersOf");
 const history = spyOn(listenHistory, "historyFor");
+const mix = spyOn(youtube, "getYouTubeMix");
 const search = spyOn(youtube, "searchYouTube");
 
 beforeAll(() => {
 	useGuildSettingFile(join(dir, "guilds.json"));
 	listeners.mockReturnValue(["ann"]);
 	history.mockReturnValue([{ id: "seedseedsee", title: "Seed", channel: "Band", at: Date.now() }]);
-	search.mockImplementation((async () =>
+	search.mockResolvedValue([]);
+	mix.mockImplementation((async () =>
 		Array.from({ length: 12 }, (_, n) => ({
 			id: String(n).padStart(11, "0"),
 			url: link(n),
@@ -35,7 +37,7 @@ beforeAll(() => {
 });
 afterEach(() => listeners.mockReturnValue(["ann"]));
 afterAll(() => {
-	for (const spy of [listeners, history, search]) spy.mockRestore();
+	for (const spy of [listeners, history, search, mix]) spy.mockRestore();
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -111,6 +113,40 @@ describe("the radio's own list", () => {
 		await Bun.sleep(5);
 		expect(player.radioQueue).toHaveLength(RADIO_AHEAD);
 		expect(player.radioQueue.map(({ url }) => url)).not.toContain(gone);
+	});
+});
+
+describe("other versions of a song", () => {
+	const found = (...titles: string[]) =>
+		titles.map((title, n) => ({ id: `version${String(n).padStart(4, "0")}`, url: `https://www.youtube.com/watch?v=version${String(n).padStart(4, "0")}`, title, channel: { name: "Someone", url: "" }, durationInSec: 200, thumbnails: [] }));
+
+	test("of one in the queue are not picked", async () => {
+		const player = radioPlayer();
+		player.queue = [{ url: link(50), repeating: false, title: "Band - Hit (Official Video)" }];
+		mix.mockResolvedValueOnce(found("Band - Hit (Live)", "Band - Hit (Cover)", "Band - Other"));
+		await topUpRadio(player);
+		expect(player.radioQueue.map(({ title }) => title)).toEqual(["Band - Other"]);
+	});
+
+	test("leave the radio's list when someone queues one, which stays queued", async () => {
+		const player = radioPlayer();
+		player.radioQueue = [{ ...pick(1), title: "Band - Hit" }, { ...pick(2), title: "Band - Other" }];
+		player.queue = [{ url: link(50), repeating: false, title: "Band - Hit (Live at Wembley)" }];
+		mix.mockResolvedValueOnce([]);
+		await topUpRadio(player);
+		expect(player.radioQueue.map(({ title }) => title)).toEqual(["Band - Other"]);
+		expect(player.queue).toHaveLength(1);
+	});
+
+	test("with everything heard lately, the radio still has a song", async () => {
+		const songs = found("Band - One", "Band - Two", "Band - Three", "Band - Four", "Band - Five", "Band - Six", "Band - Seven");
+		history.mockReturnValue(songs.map(({ id, title }, n) => ({ id, title, channel: "Band", at: Date.now() - (songs.length - n) * 1000 })));
+		mix.mockResolvedValue(songs);
+		const player = radioPlayer();
+		player.history = songs.map(({ url }) => url);
+		expect(await topUpRadio(player)).toBe(true);
+		// Not one of the last five
+		expect(player.radioQueue.map(({ title }) => title).sort()).toEqual(["Band - One", "Band - Two"]);
 	});
 });
 

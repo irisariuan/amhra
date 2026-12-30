@@ -1,4 +1,4 @@
-import { getYouTubeVideoId, searchYouTube, type YouTubeVideo } from "../youtube";
+import { getYouTubeMix, getYouTubeVideoId, searchYouTube, seenVideoNames, type YouTubeVideo } from "../youtube";
 import { logger } from "../log/logger";
 import type { CustomAudioPlayer } from "../custom";
 import { reviewAhead } from "../aiReview";
@@ -11,6 +11,7 @@ import {
 	agoToDays,
 	artistKey,
 	artistName,
+	artistQuery,
 	channelAffinity,
 	chooseSeveral,
 	discoverySeeds,
@@ -18,14 +19,18 @@ import {
 	likesCovers,
 	localReason,
 	pickSeeds,
+	RECENT_WINDOW,
+	RECENT_WINDOW_SHORT,
 	rankCandidates,
 	recentlyHeard,
 	scoreTracks,
+	type Seed,
 	seedQuery,
 	type Candidate,
 	type RankedCandidate,
 	type SongFacts,
 } from "./radioPlan";
+import { isSameSong, readSong, type SongVideo } from "./sameSong";
 
 const log = logger("player");
 
@@ -79,6 +84,17 @@ function toCandidate(video: YouTubeVideo): Candidate {
 	};
 }
 
+/** What YouTube has for a seed: its mix, or else songs by its artist. A search only for new songs. */
+async function findFor(seed: Seed): Promise<Candidate[]> {
+	try {
+		if (seed.id.startsWith("new:")) return (await searchYouTube(seedQuery(seed))).map(toCandidate);
+		const mix = await getYouTubeMix(seed.id);
+		return (mix.length ? mix : await searchYouTube(artistQuery(seed))).map(toCandidate);
+	} catch {
+		return [];
+	}
+}
+
 /**
  * Songs for a guild, from what it and the people listening have played, and
  * from what its liked artists released lately. Best first.
@@ -88,8 +104,12 @@ export async function recommend(
 	listeners: string[],
 	options: {
 		current?: { url: string; title: string; channel: string };
-		/** Ids or URLs to leave out, such as what is already queued. */
-		exclude?: string[];
+		/** Songs to leave out in every version, whatever happens: what is on or waiting. */
+		waiting?: (SongVideo & { url: string })[];
+		/** Ids or URLs played before, to leave out unless nothing else is left. */
+		played?: string[];
+		/** Songs that may be picked at all; all of them without it. */
+		allowed?: (track: Candidate) => boolean;
 		now?: number;
 	} = {},
 ): Promise<RankedCandidate[]> {
@@ -120,23 +140,27 @@ export async function recommend(
 	];
 	learn(scoreTracks(events, now).filter((track) => track.score > 0), LEARN_LIKED);
 	if (!seeds.length) return [];
-	const results = await Promise.all(
-		seeds.map((seed) =>
-			searchYouTube(seedQuery(seed))
-				.then((videos) => videos.map(toCandidate))
-				.catch(() => [] as Candidate[]),
-		),
-	);
-	const excludeIds = (options.exclude ?? [])
-		.map((item) => getYouTubeVideoId(item) ?? item)
-		.concat(currentId ? [currentId] : []);
-	const ranked = rankCandidates(seeds, results, {
-		...recentlyHeard(events, excludeIds),
-		affinity,
-		heardIds: new Set(events.map((e) => e.id)),
-		genres: genreTaste(events, now),
-		coversWelcome: likesCovers(events, now),
-	});
+	const allowed = options.allowed ?? (() => true);
+	const results = (await Promise.all(seeds.map(findFor))).map((list) => list.filter(allowed));
+	const idOf = (url: string) => getYouTubeVideoId(url) ?? url;
+	const waiting = [...(options.waiting ?? []), ...(options.current ? [{ ...options.current, ...current }] : [])];
+	const waitingIds = waiting.map(({ url }) => idOf(url));
+	const waitingSongs = waiting.map(readSong);
+	const rank = (playedIds: string[], window: number, seedsAgain: boolean) => {
+		const { recentIds, recentSongs } = recentlyHeard(events, [...waitingIds, ...playedIds], window);
+		return rankCandidates(seeds, results, {
+			recentIds,
+			recentSongs: [...waitingSongs, ...recentSongs],
+			seedsAgain,
+			affinity,
+			heardIds: new Set(events.map((e) => e.id)),
+			genres: genreTaste(events, now),
+			coversWelcome: likesCovers(events, now),
+		});
+	};
+	let ranked = rank((options.played ?? []).map(idOf), RECENT_WINDOW, false);
+	// Everything found was heard lately: rather a song from a while ago than silence
+	if (!ranked.length) ranked = rank([], RECENT_WINDOW_SHORT, true);
 	learn(ranked, LEARN_RANKED);
 	return ranked;
 }
@@ -152,14 +176,25 @@ function currentOf(player: CustomAudioPlayer | undefined) {
 	};
 }
 
-/** What the player has queued, played or had removed this session, to leave out. */
-function excludeOf(player: CustomAudioPlayer | undefined) {
+/** What the player has queued, on the radio's list, or had taken off that: no version of these is wanted. */
+function waitingOf(player: CustomAudioPlayer | undefined): (SongVideo & { url: string })[] {
 	if (!player) return [];
-	return [
-		...player.history,
-		...[...player.queue, ...player.radioQueue].map((item) => item.url),
-		...player.radioRemoved,
+	const items: { url: string; title?: string; channel?: string }[] = [
+		...player.queue,
+		...player.radioQueue,
+		...[...player.radioRemoved].map((url) => ({ url })),
 	];
+	return items.map((item) => ({ url: item.url, ...songOf(item) }));
+}
+
+/** What is known of a song in a list, which may have been added as a link only. */
+function songOf({ url, title, channel }: { url: string; title?: string; channel?: string }): SongVideo {
+	const seen = seenVideoNames(url);
+	return {
+		title: title ?? seen?.title ?? "",
+		channel: channel ?? seen?.channel ?? "",
+		...factsOf(getYouTubeVideoId(url) ?? url),
+	};
 }
 
 /**
@@ -189,7 +224,7 @@ export async function getSuggestions(
 		const ranked = await recommend(
 			guildId,
 			listenersOf(player),
-			{ current, exclude: excludeOf(player) },
+			{ current, waiting: waitingOf(player), played: player?.history },
 		);
 		const local = playedHere(guildId, current);
 		return ranked.slice(0, limit).map((track) => ({
@@ -203,6 +238,31 @@ export async function getSuggestions(
 		log.warn("Could not fetch suggestions", { error: err });
 		return [];
 	}
+}
+
+/** Whether a song is on or waiting in the player already, in any version. */
+function takenBy(player: CustomAudioPlayer) {
+	const current = currentOf(player);
+	const songs = [...waitingOf(player), ...(current ? [{ url: current.url, ...songOf(current) }] : [])];
+	const ids = new Set(songs.map(({ url }) => getYouTubeVideoId(url) ?? url));
+	const read = songs.map(readSong);
+	return (track: SongVideo & { id: string }) => {
+		if (ids.has(track.id)) return true;
+		const song = readSong(track);
+		return read.some((one) => isSameSong(one, song));
+	};
+}
+
+/** Take songs off the radio's list that someone has since put on or queued in another version. */
+function dropOtherVersions(player: CustomAudioPlayer) {
+	if (!player.radioQueue.length) return;
+	const picks = player.radioQueue;
+	const current = currentOf(player);
+	const songs = [...player.queue, ...(current ? [current] : [])].map((item) => readSong(songOf(item)));
+	player.radioQueue = picks.filter((pick) => {
+		const song = readSong(songOf(pick));
+		return !songs.some((one) => isSameSong(one, song));
+	});
 }
 
 /** How many songs the radio keeps ready behind the queue. */
@@ -224,6 +284,7 @@ export async function topUpRadio(player: CustomAudioPlayer): Promise<boolean> {
 	// Nobody in the channel to play to: 24/7 mode starts it again once
 	// someone joins
 	if (!player.radioOn || listenersOf(player).length === 0) return false;
+	dropOtherVersions(player);
 	if (player.radioQueue.length < RADIO_AHEAD) {
 		let busy = picking.get(player);
 		if (busy?.generation !== player.generation) {
@@ -247,18 +308,17 @@ async function pickFor(player: CustomAudioPlayer): Promise<void> {
 		const current = currentOf(player);
 		const ranked = await recommend(guildId, listenersOf(player), {
 			current,
-			exclude: excludeOf(player),
+			waiting: waitingOf(player),
+			played: player.history,
+			allowed: (track) =>
+				!songBanFor(guildId, songFacts(track.url, track.title, track.id)) &&
+				!tooLongHere(guildId, track.durationInSec),
 		});
 		// The radio may have been turned off, or the player stopped, meanwhile
 		if (player.closed || player.generation !== generation || !player.radioOn) return;
-		// Songs queued, played or removed during the search
-		const taken = new Set(excludeOf(player).map((url) => getYouTubeVideoId(url) ?? url));
-		const playable = ranked.filter(
-			(track) =>
-				!taken.has(track.id) &&
-				!songBanFor(guildId, songFacts(track.url, track.title, track.id)) &&
-				!tooLongHere(guildId, track.durationInSec),
-		);
+		// Songs queued, started or removed during the search
+		const taken = takenBy(player);
+		const playable = ranked.filter((track) => !taken(track));
 		const local = playedHere(guildId, current);
 		for (const pick of chooseSeveral(playable, RADIO_AHEAD - player.radioQueue.length, Math.random)) {
 			player.radioQueue.push({
