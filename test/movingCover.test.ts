@@ -160,6 +160,48 @@ describe("asking Apple", () => {
 		expect(shownSongInfo(url)?.movingCover).toBeNull();
 	});
 
+	test("a song whose album has none gets its single's, and nobody else's", async () => {
+		const song = (id: string, title: string, artist: string) => ({
+			contentDescriptor: { kind: "song", url: `https://music.apple.com/us/album/a-song/${id}?i=1` },
+			title,
+			subtitleLinks: [{ title: artist }],
+		});
+		const release = (title: string, video: string | null, ...artists: [string, string][]) =>
+			page([{ items: [{ title, ...by(...artists), videoArtwork: video && { dictionary: { motionDetailSquare: { video: `https://mvod.itunes.apple.com${path(video)}` } } } }] }]);
+		const weeknd: [string, string] = ["55", "The Weeknd"];
+		const pages: Record<string, string> = {
+			"/us/album/7": release("After Hours", null, weeknd),
+			"/us/album/10": release("Live at SoFi", "LIVE", weeknd),
+			"/us/album/11": release("Hits 2020", "HITS"),
+			"/us/album/12": release("Blinding Lights - Single", "SINGLE", weeknd),
+		};
+		answer(({ pathname, searchParams }) =>
+			new Response(
+				pathname !== "/us/search" ? (pages[pathname] ?? page([{ items: [{}] }]))
+				: searchParams.get("term") === "The Weeknd After Hours" ? page([{ items: [album("7", "After Hours", "The Weeknd")] }])
+				: page([{ items: [
+					song("10", "Blinding Lights", "The Weeknd"),
+					song("11", "Blinding Lights", "The Weeknd"),
+					song("12", "Blinding Lights (feat. Someone)", "The Weeknd"),
+					song("13", "Blinding Lights (Remix)", "The Weeknd"),
+					song("14", "Blinding Lights", "Someone Else"),
+				] }]),
+			),
+		);
+		knowing("single.json");
+		await learnPlaying(video);
+		expect(shownSongInfo(url)).toMatchObject({ movingCover: { square: path("SINGLE") }, otherMovingCovers: [] });
+		expect(asked.filter((one) => /album\/1[34]/.test(one))).toEqual([]);
+		const before = asked.length;
+		await learnPlaying(video);
+		expect(asked).toHaveLength(before);
+
+		// Also a song that is on no album
+		knowing("no-album.json", { ...info, album: undefined, albumId: undefined });
+		await learnPlaying(video);
+		expect(shownSongInfo(url)?.movingCover).toEqual({ square: path("SINGLE") });
+	});
+
 	test("the font is asked for once an artist, and only where it shows", async () => {
 		resetLogoFont();
 		const setting = { VOICE_RECOGNISER: "gemma-4-E2B" } as Setting;
@@ -264,14 +306,14 @@ describe("asking Apple", () => {
 		await learnPlaying(video);
 		await learnPlaying(video);
 		expect(shownSongInfo(url)?.artistLogo).toEqual(shown);
-		expect(asked.map((asked) => new URL(asked).pathname)).toEqual(["/us/search", "/us/album/7", "/us/artist/55"]);
+		expect(asked.map((asked) => new URL(asked).pathname)).toEqual(["/us/search", "/us/album/7", "/us/artist/55", "/us/search", "/jp/search"]);
 
 		knowing("known.json", info, { editions: { g: { at: Date.now(), value: { moving: [{ square: "x" }], still: [] } } } });
 		asked = [];
 		await learnPlaying(video);
 		await learnPlaying(video);
 		expect(shownSongInfo(url)?.artistLogo).toEqual(shown);
-		expect(asked).toHaveLength(3);
+		expect(asked).toHaveLength(5);
 	});
 
 	test("an artist without one is not asked for again", async () => {
@@ -280,7 +322,8 @@ describe("asking Apple", () => {
 		await learnPlaying(video);
 		await learnPlaying(video);
 		expect(shownSongInfo(url)?.artistLogo).toBeNull();
-		expect(asked).toHaveLength(3);
+		// The last two are for the song, as its album has no moving cover
+		expect(asked).toHaveLength(5);
 	});
 
 	test("when only the logo fails, the covers stay and only its page is asked for again", async () => {

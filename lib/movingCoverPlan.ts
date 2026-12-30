@@ -1,5 +1,5 @@
 import { scriptJson } from "./musicLinkPlan";
-import type { SongInfo } from "./songInfoPlan";
+import { looksAltered, type SongInfo } from "./songInfoPlan";
 import { normalize } from "./songTitle";
 
 /**
@@ -45,6 +45,10 @@ export interface FoundAlbum {
 
 /** Most albums whose page is looked at. Many are there twice, with and without explicit words. */
 const MAX_ALBUMS = 6;
+/** Most releases of a single song whose page is looked at. */
+const MAX_RELEASES = 5;
+/** What the brackets after a song's name may say for it to be the same recording. */
+const SAME_SONG = /^\s*(feat|ft|featuring|with|explicit|clean)\b/i;
 /** What the brackets after an album's name may say for it to have the same cover. */
 const EDITION = /deluxe|edition|expanded|version|remaster|bonus|complete|anniversary|explicit|feat/i;
 const PICTURE = /^https:\/\/is\d-ssl\.mzstatic\.com(\/image\/thumb\/[\w/.-]+)\/\{w\}x\{h\}bb\.\{f\}$/;
@@ -62,7 +66,8 @@ interface Links {
 }
 interface Section {
 	items?: {
-		contentDescriptor?: { kind?: unknown; identifiers?: { storeAdamID?: unknown } };
+		contentDescriptor?: { kind?: unknown; url?: unknown; identifiers?: { storeAdamID?: unknown } };
+		title?: unknown;
 		titleLinks?: Links[];
 		subtitleLinks?: Links[];
 		artwork?: unknown;
@@ -80,16 +85,46 @@ function sectionsOf(html: string): Section[] {
 	return sections;
 }
 
+/** A song on a search page, with the album or single it is on there. */
+export interface FoundSong {
+	title: string;
+	artists: string[];
+	album: string;
+}
+
+const namesIn = (links: Links[] | undefined) => (links ?? []).flatMap(({ title }) => (typeof title === "string" ? [title] : []));
+
+/** The songs on a search page: each release of one has its own. */
+export function readSongs(html: string): FoundSong[] {
+	return sectionsOf(html).flatMap(({ items }) =>
+		(items ?? []).flatMap(({ contentDescriptor: about, title, subtitleLinks }) => {
+			const album = typeof about?.url === "string" ? /\/album\/(?:[^/?]+\/)?(\d+)\?/.exec(about.url)?.[1] : undefined;
+			return about?.kind === "song" && typeof title === "string" && album ? [{ title, artists: namesIn(subtitleLinks), album }] : [];
+		}),
+	);
+}
+
+/** The albums and singles a song is on, by Apple's ids. Not those with a remix or a live take of it. */
+export function releasesOf(songs: FoundSong[], info: SongInfo): string[] {
+	const plain = (title: string) => normalize(title.replace(/\s*[([]([^)\]]*)[)\]]/g, (all, text: string) => (SAME_SONG.test(text) ? "" : all)));
+	const known = knownNames(info);
+	const fitting = songs.filter(({ title, artists }) => plain(title) === plain(info.title) && artists.some((artist) => known.has(normalize(artist))));
+	return [...new Set(fitting.map(({ album }) => album))].slice(0, MAX_RELEASES);
+}
+
+/** Those of a song's releases that are the artist's own: the cover of a collection of hits, or of a concert, is not the song's. */
+export function ownReleases(albums: ShownAlbum[], info: SongInfo): ShownAlbum[] {
+	return albums.filter((album) => artistOf([album], info) !== null && !looksAltered(album.name));
+}
+
 /** The albums on a search page. */
 export function readAlbums(html: string): FoundAlbum[] {
-	const names = (links: Links[] | undefined) =>
-		(links ?? []).flatMap(({ title }) => (typeof title === "string" ? [title] : []));
 	return sectionsOf(html).flatMap(({ items }) =>
 		(items ?? []).flatMap(({ contentDescriptor: about, titleLinks, subtitleLinks }) => {
 			const id = about?.identifiers?.storeAdamID;
-			const [name] = names(titleLinks);
+			const [name] = namesIn(titleLinks);
 			if (about?.kind !== "album" || typeof id !== "string" || !/^\d+$/.test(id) || !name) return [];
-			return [{ id, name, artists: names(subtitleLinks) }];
+			return [{ id, name, artists: namesIn(subtitleLinks) }];
 		}),
 	);
 }
@@ -102,18 +137,21 @@ function plainAlbum(name: string): string | null {
 	return base.replace(/\s*[([（][^)\]）]*[)\]）]/g, "").trim() || base;
 }
 
+/** Every name a song's artist goes by, to compare with. */
+const knownNames = (info: SongInfo) => new Set([info.artist, info.mainArtist, ...info.artistNames].map(normalize).filter(Boolean));
+
 /** The albums that are the song's, the one of just that name first. A wrong cover is worse than none. */
 export function pickAlbums(albums: FoundAlbum[], info: SongInfo): FoundAlbum[] {
 	const { album } = info;
 	if (!album) return [];
-	const known = new Set([info.artist, info.mainArtist, ...info.artistNames].map(normalize));
+	const known = knownNames(info);
 	const same = (name: string) => normalize(name.replace(/\s+-\s+(Single|EP)$/i, "")) === normalize(album);
 	return albums
 		.filter(({ name, artists }) => {
 			const plain = plainAlbum(name);
 			return (
 				(same(name) || (plain !== null && normalize(plain) === normalize(plainAlbum(album) ?? album))) &&
-				artists.some((artist) => normalize(artist) && known.has(normalize(artist)))
+				artists.some((artist) => known.has(normalize(artist)))
 			);
 		})
 		.sort((a, b) => Number(same(b.name)) - Number(same(a.name)))
@@ -148,6 +186,7 @@ const alike = (a: number[], b: number[]) => a.length > 0 && a.length === b.lengt
 
 /** What an album's page shows of it. */
 export interface ShownAlbum {
+	name: string;
 	moving: MovingCover | null;
 	movingColours: number[];
 	still: string | null;
@@ -164,6 +203,7 @@ export function readAlbum(html: string): ShownAlbum {
 	const tall = videoPath(header.tallVideoArtwork, "motionDetailTall");
 	const picture = (header.artwork as { dictionary?: Artwork } | null | undefined)?.dictionary;
 	return {
+		name: typeof header.title === "string" ? header.title : "",
 		moving: square || tall ? { ...(square ? { square } : {}), ...(tall ? { tall } : {}) } : null,
 		movingColours: coloursOf((header.videoArtwork as VideoArtwork | null | undefined)?.dictionary?.motionDetailSquare?.previewFrame),
 		still: typeof picture?.url === "string" ? (PICTURE.exec(picture.url)?.[1] ?? null) : null,
@@ -199,7 +239,7 @@ export function readLogo(html: string): ArtistLogo | null {
 }
 
 /** The covers of an album's editions, each that looks different once. */
-export function coversOf(albums: Omit<ShownAlbum, "artists">[]): AlbumCovers {
+export function coversOf(albums: Omit<ShownAlbum, "artists" | "name">[]): AlbumCovers {
 	const unlike = (all: typeof albums, key: "moving" | "still", colours: "movingColours" | "stillColours") =>
 		all.filter((album, i) => {
 			const own = JSON.stringify(album[key]);
