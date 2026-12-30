@@ -185,9 +185,12 @@ function leavesOut(before: readonly { url: string }[], sent: readonly { url: str
 	});
 }
 
-/** Whether it is one of the many volumes a slider passes while it is held. */
+/** Whether it is one of the many volumes a slider passes while it is held, and changes nothing else. */
 export function isDragging(data: SongEditRequest) {
-	return "detail" in data && !!data.detail && "dragging" in data.detail && data.detail.dragging === true;
+	if (data.action === SongEditType.SetVolume) return data.detail.dragging === true;
+	if (data.action !== SongEditType.SetMixTrack) return false;
+	const { volume, gapMs, loop, paused, dragging } = data.detail;
+	return dragging === true && volume !== undefined && gapMs === undefined && loop === undefined && paused === undefined;
 }
 
 /** What each action did, for its line in the log. */

@@ -61,7 +61,7 @@ Set `CLIENT_ID` to your bot application ID for command registration, then run `b
 
 Reference `data/settingSchema.json` for more options
 
-If you want to limit API usage, you may enable rate limit for the `ENABLE_RATE_LIMIT` option
+If you want to limit API usage, you may enable rate limit for the `ENABLE_RATE_LIMIT` option. It counts every request, and a volume slider that is held sends up to about 12 a second, so leave room for that
 
 ### Whisper large-v3-turbo for voice commands
 
