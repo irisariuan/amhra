@@ -91,7 +91,12 @@ async function advance(player: CustomAudioPlayer) {
 	if (after === "skip" && player.queueId === 1) recordSkip(player.guildId, Date.now(), player.voiceKey);
 	// Radio mode: normally its songs are picked as one starts (below);
 	// this catches the radio having none ready when the queue runs out.
-	if (!player.upNext && player.nowPlaying) await topUpRadio(player);
+	const { nowPlaying: ended, generation } = player;
+	if (!player.upNext && ended) {
+		await topUpRadio(player);
+		// Stopped, or another song started, while the radio looked: that goes on from there
+		if (player.generation !== generation || player.loading || player.nowPlaying !== ended) return;
+	}
 	if (!player.upNext) {
 		log.info(`Queue ${player.queueId} finished`, { guild: player.guildId });
 		return player.endPlayback();
@@ -189,7 +194,7 @@ export function createQueue(
 	/** The number to give it, when it is free; the lowest free one otherwise. */
 	number?: number,
 ) {
-	if (helperHasLeft(main)) return null;
+	if (main.closed || helperHasLeft(main)) return null;
 	const { guildId } = main;
 	return addQueue(main.voiceKey, number, (n) => {
 		const player = createAudioPlayer(guildId, channel, n, main.helper);
@@ -318,7 +323,10 @@ export function destroyAudioPlayer(
 	if (scoped && mainChannel && mainChannel !== scoped) return false;
 	if (client.player.has(guildId)) {
 		// reset player to the init status
-		client.player.get(guildId)?.resetAll();
+		const player = client.player.get(guildId);
+		player?.resetAll();
+		// A /play still searching holds on to it, and must not play on it beside the next one
+		if (player) player.closed = true;
 		client.player.delete(guildId);
 		return true;
 	}
@@ -338,9 +346,12 @@ export function scopedHelper(guildId: string | null) {
  */
 export function needsHelper(guild: Guild, channelId: string): boolean {
 	if (voiceProblem() === "failing") return !helperConnectionIn(guild.id, channelId);
-	const mainChannel = guild.members.me?.voice.channelId;
+	const connection = getNativeConnection(guild.id);
+	if (!connection) return false;
+	// Where it is or is on its way to: Discord says it is there only a moment
+	// later, and someone in another channel would take it away meanwhile
+	const mainChannel = connection.channelId;
 	if (!mainChannel || mainChannel === channelId) return false;
-	if (!getNativeConnection(guild.id)) return false;
 	return !helperConnectionIn(guild.id, channelId);
 }
 
@@ -441,6 +452,10 @@ export function getBotVoiceChannel(
 		const channel = guild.channels.cache.get(helper.channelId);
 		if (channel?.isVoiceBased()) return channel as VoiceChannel;
 	}
+	// On its way to a channel counts as being there, as in needsHelper
+	const seat = getNativeConnection(guild.id);
+	const seated = seat && guild.channels.cache.get(seat.channelId);
+	if (seated?.isVoiceBased()) return seated as VoiceChannel;
 	return guild.channels.cache.find((channel): channel is VoiceChannel => {
 		return !!(
 			channel.isVoiceBased() &&

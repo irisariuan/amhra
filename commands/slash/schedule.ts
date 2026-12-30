@@ -21,6 +21,7 @@ import { botForCaller } from "../../lib/voice/callerBot";
 import { parseScheduleTime } from "../../lib/voice/schedulePlan";
 import { djRefused, guildMemberOf } from "../../lib/moderation";
 import { indexChoices } from "../../lib/autocompletePlan";
+import { noteSeen, placeNow } from "../../lib/voice/seenList";
 import {
 	queueOf,
 	queueOption,
@@ -80,13 +81,11 @@ export default {
 		if (typingQueue(interaction))
 			return respondQueues(interaction, client, language, { offerNew: true });
 		// Otherwise it is cancel's "index"
-		const labels = interaction.guild
-			? schedulesFrom(interaction.guild, channelOf(interaction)).map(
-					(entry) =>
-						entry.title +
-						(entry.premiere ? languageText("schedule_premiere_tag", language) : ""),
-				)
-			: [];
+		const entries = interaction.guild ? schedulesFrom(interaction.guild, channelOf(interaction)) : [];
+		const labels = entries.map(
+			(entry) => entry.title + (entry.premiere ? languageText("schedule_premiere_tag", language) : ""),
+		);
+		noteSeen(interaction.user.id, `schedule:${interaction.guildId}`, entries.map((entry) => entry.id));
 		return interaction.respond(indexChoices(labels, interaction.options.getFocused()));
 	},
 	async execute({ interaction, client, language }) {
@@ -122,7 +121,9 @@ export default {
 
 		if (subcommand === "cancel") {
 			const index = interaction.options.getInteger("index", true);
-			const entry = schedulesFrom(interaction.guild, channelOf(interaction))[index - 1];
+			const entries = schedulesFrom(interaction.guild, channelOf(interaction));
+			// One may have started, or been cancelled, since they were shown the list
+			const entry = entries[placeNow(interaction.user.id, `schedule:${guildId}`, index - 1, entries.map(({ id }) => id))];
 			if (
 				!entry ||
 				!(await respondToSchedule(

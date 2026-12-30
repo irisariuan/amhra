@@ -39,9 +39,18 @@ const StopSchema = z.object({
 	action: z.literal(SongEditType.Stop),
 	...Base,
 });
+/**
+ * What is done to the playing song names it by the link the caller saw, so
+ * that it is turned down once another plays (409 `song-changed`), rather than
+ * done to that one. Left out by older dashboards.
+ */
+const SeenSong = z.string().min(1).max(2048).optional();
+const OnSeenSong = z.object({ url: SeenSong }).optional();
+
 const SkipSchema = z.object({
 	action: z.literal(SongEditType.Skip),
 	...Base,
+	detail: OnSeenSong,
 });
 const QuitSchema = z.object({
 	action: z.literal(SongEditType.Quit),
@@ -59,6 +68,7 @@ const UnmuteSchema = z.object({
 const SkipSegmentSchema = z.object({
 	action: z.literal(SongEditType.SkipSegment),
 	...Base,
+	detail: OnSeenSong,
 });
 
 // SetTime: needs detail.sec >= 0
@@ -67,6 +77,7 @@ const SetTimeSchema = z.object({
 	...Base,
 	detail: z.object({
 		sec: z.number().int().nonnegative(),
+		url: SeenSong,
 	}),
 });
 
@@ -109,12 +120,14 @@ const AddPlaylistSchema = z.object({
 	}),
 });
 
-// RemoveSong: requires detail.index
+// RemoveSong: requires detail.index; `url` is the song seen there, which is
+// found by it when the queue has moved since (409 `song-gone` when it is gone)
 const RemoveSongSchema = z.object({
 	action: z.literal(SongEditType.RemoveSong),
 	...Base,
 	detail: z.object({
 		index: z.number().int().nonnegative(),
+		url: SeenSong,
 	}),
 });
 
@@ -159,12 +172,14 @@ const SetCrossfadeSchema = z.object({
 		),
 });
 
-// SetQueue: requires array of queue items
+// SetQueue: requires array of queue items. `before` is the links of the queue
+// as the caller saw it, so that what others changed since is kept
 const SetQueueSchema = z.object({
 	action: z.literal(SongEditType.SetQueue),
 	...Base,
 	detail: z.object({
 		queue: z.array(QueueItemSchema).min(1),
+		before: z.array(z.string().max(2048)).optional(),
 	}),
 });
 
@@ -263,7 +278,7 @@ const SetMixTrackSchema = z.object({
 const SkipMixTrackSchema = z.object({
 	action: z.literal(SongEditType.SkipMixTrack),
 	...Base,
-	detail: z.object({ track: TrackId }),
+	detail: z.object({ track: TrackId, url: SeenSong }),
 });
 
 /**

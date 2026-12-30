@@ -257,6 +257,7 @@ function dropHelperPlayer(key: string) {
 	const player = helperPlayers.get(key);
 	if (!player) return null;
 	helperPlayers.delete(key);
+	player.closed = true;
 	forgetPlayer(player);
 	return player;
 }

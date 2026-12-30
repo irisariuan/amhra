@@ -175,7 +175,7 @@ export default {
 					});
 				});
 				// The same song may have gone from loading to playing meanwhile
-				if (!sameVideo(skipping?.url, upNow()?.url)) {
+				if (player.skipUnderway || !sameVideo(skipping?.url, upNow()?.url)) {
 					log.info("Skip vote dropped: the song changed", { guild: player.guildId });
 					return await interaction.editReply({
 						content: languageText(
@@ -200,6 +200,11 @@ export default {
 				});
 			}
 		} else {
+			// Someone else skipped it a moment ago, or it ended: the song that
+			// follows is not the one this was about
+			if (player.skipUnderway || !sameVideo(skipping?.url, upNow()?.url)) {
+				return await interaction.editReply({ content: languageText("skip_already", language) });
+			}
 			modLog(guildId, "skipped", {
 				userId: interaction.user.id,
 				by: interaction.user.username,

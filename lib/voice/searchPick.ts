@@ -221,12 +221,15 @@ async function swapTrack(
 	currentUrl: string,
 	nextUrl: string,
 ) {
-	if (player.nowPlaying?.url === currentUrl) {
+	const playing = player.nowPlaying;
+	if (playing?.url === currentUrl) {
 		// A failure to build the resource is not the same as the track being
 		// gone, so it is left to throw: the caller says "something went wrong"
 		// rather than the misleading "that track is no longer here".
 		const resource = await createResource(nextUrl);
-		if (!resource) return false;
+		// Skipped, stopped or over while the other one was fetched: what plays
+		// now is not theirs to replace
+		if (!resource || player.closed || player.heardNow !== playing) return false;
 		player.playResource(resource);
 		return true;
 	}

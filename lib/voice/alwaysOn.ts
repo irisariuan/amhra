@@ -559,7 +559,6 @@ function startRadio(client: CustomClient, player: CustomAudioPlayer, channelId: 
 	});
 	if (!go) return;
 	radio.starting = true;
-	// A helper that left has its player dropped, not closed
 	const gone = () => player.closed || helperHasLeft(player);
 	void (async () => {
 		try {

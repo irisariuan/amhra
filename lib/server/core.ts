@@ -384,7 +384,8 @@ export function initServer(client: CustomClient) {
 
 	app.post(
 		"/api/song/edit",
-		jsonParser,
+		// A long queue is sent back whole when it is put in another order
+		bodyParser.json({ limit: "1mb" }),
 		auth(Permission.User),
 		basicCheckBuilder(["action", "guildId"]),
 		checkPlayerMiddleware(client),

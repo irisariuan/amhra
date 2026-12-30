@@ -4,6 +4,7 @@ import {
 	disconnectConnection,
 	getConnection,
 } from "../../lib/voice/core";
+import { withoutVoiceScope } from "../../lib/fleet/scope";
 import { sentAway } from "../../lib/voice/seatLoss";
 import type { Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
@@ -17,12 +18,12 @@ export default {
 		if (connection) {
 			sentAway(connection);
 			disconnectConnection(connection);
+			// Its player goes with it, before the reply: by the time that is out,
+			// someone may have brought the bot back. A helper's has gone already.
+			if (!connection.helper) withoutVoiceScope(() => destroyAudioPlayer(client, connection.guildId));
 			await interaction.reply({
 				content: languageText("disconnected", language),
 			});
-			if (!interaction.guildId) return;
-			//also destroy the audio player if there is one
-			destroyAudioPlayer(client, interaction.guildId);
 		} else {
 			await interaction.reply({
 				content: languageText("not_connected", language),
