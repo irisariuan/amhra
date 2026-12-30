@@ -52,6 +52,8 @@ data/songInfo.json
 data/songInfo.json.tmp
 data/looks.json
 data/looks.json.tmp
+data/songLinks.json
+data/songLinks.json.tmp
 data/addedFonts.json
 data/addedFonts.json.tmp
 data/fonts/
