@@ -85,9 +85,14 @@ const MAX_ARTISTS = 1_000;
 /** How long a lyrics search waits for the real names before it goes by the title. */
 const NAMES_WAIT_MS = 2_500;
 
+/** Goes up when titles or albums are read in a new way, so that songs and what was not found are asked for again. */
+const READER = 2;
+
 interface Kept<T> {
 	at: number;
 	value: T;
+	/** Found by an older version: it counts until the song is looked up again. */
+	old?: boolean;
 }
 
 interface Store {
@@ -134,6 +139,13 @@ function load(): Store {
 	}
 	const map = (name: string) => new Map(Object.entries(saved[name] ?? {}));
 	store = { songs: map("songs"), genres: map("genres"), releases: map("releases"), covers: map("covers"), editions: map("editions"), releaseCovers: map("releaseCovers"), logos: map("logos") };
+	if ((saved.reader as unknown) !== READER) {
+		for (const [id, kept] of store.songs) {
+			if (kept.value) kept.old = true;
+			else store.songs.delete(id);
+		}
+		for (const [id, { value }] of store.editions) if (!value?.moving.length) store.editions.delete(id);
+	}
 	return store;
 }
 
@@ -144,7 +156,7 @@ export function flushSongInfo() {
 	saveTimer = null;
 	try {
 		const all = Object.fromEntries(Object.entries(load()).map(([name, map]) => [name, Object.fromEntries(map)]));
-		writeFileSync(`${file}.tmp`, JSON.stringify(all));
+		writeFileSync(`${file}.tmp`, JSON.stringify({ ...all, reader: READER }));
 		renameSync(`${file}.tmp`, file);
 	} catch (error) {
 		log.warn("Could not save song info", { error });
@@ -191,6 +203,9 @@ export function knownSong(videoId: string): SongInfo | null | undefined {
 	return fresh(kept, kept?.value ? FOUND_TTL : MISSING_TTL) ? kept!.value : undefined;
 }
 
+/** Whether a video is still to be looked up, or once more. */
+const toAsk = (videoId: string) => knownSong(videoId) === undefined || !!load().songs.get(videoId)?.old;
+
 /** An artist's genres, without asking. */
 export function knownGenres(artistId: string): string[] {
 	return load().genres.get(artistId)?.value ?? [];
@@ -217,7 +232,7 @@ async function lookUp(fetch: ScheduledFetch, song: SongQuery) {
  * waiting. Resolves when it is known, or could not be found out.
  */
 export function learnSong(song: SongQuery, urgent = false): Promise<void> {
-	if (knownSong(song.id) !== undefined) return Promise.resolve();
+	if (!toAsk(song.id)) return Promise.resolve();
 	return queue(`song:${song.id}`, urgent, (fetch) => lookUp(fetch, song));
 }
 
@@ -242,6 +257,9 @@ export function learnMore(info: SongInfo, urgent = false) {
 	}
 }
 
+/** Whether what is known of a video is about what is heard, not about the song it is a cover or a live take of. */
+const tellsOf = (info: SongInfo) => !info.altered || !!info.take;
+
 /** After Apple failed to answer, how long to leave it alone. */
 const APPLE_BACKOFF_MS = 60_000;
 let appleQuietUntil = 0;
@@ -251,7 +269,7 @@ const finding = new Set<string>();
 /** Look for the covers of a song's album and the artist's logo on Apple Music, unless that was done before. Not in MusicBrainz's line: it is another service. */
 async function learnEditions(info: SongInfo) {
 	const { albumId, artistId } = info;
-	if (!albumId || info.altered || !enabled() || !movingCoversOn() || Date.now() < appleQuietUntil) return;
+	if (!albumId || !tellsOf(info) || !enabled() || !movingCoversOn() || Date.now() < appleQuietUntil) return;
 	const { editions, logos } = load();
 	const kept = editions.get(albumId);
 	const known = logos.get(artistId);
@@ -282,7 +300,7 @@ async function learnEditions(info: SongInfo) {
 /** Look for a moving cover on what else a song came out on, unless its album has one or that was done before. */
 async function learnReleaseCovers(info: SongInfo) {
 	const { albumId, recording } = info;
-	if (info.altered || !enabled() || !movingCoversOn() || Date.now() < appleQuietUntil) return;
+	if (!tellsOf(info) || !enabled() || !movingCoversOn() || Date.now() < appleQuietUntil) return;
 	const { editions, releaseCovers } = load();
 	const album = albumId ? editions.get(albumId) : null;
 	// Not while its album is still to be asked about
@@ -392,7 +410,7 @@ export async function namesFor(track: {
 }): Promise<TitleGuess[]> {
 	const id = getYouTubeVideoId(track.url);
 	if (!id) return [];
-	if (knownSong(id) === undefined) {
+	if (toAsk(id)) {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const late = new Promise<void>((resolve) => {
 			timer = setTimeout(resolve, NAMES_WAIT_MS);
@@ -440,12 +458,12 @@ function byOne({ artist, mainArtist }: SongInfo) {
 
 /**
  * What to show of a video, from what is known. Null for a cover, live take or
- * remix: the names would be the original's, not what is heard.
+ * remix that is not known itself: the names would be the original's, not what is heard.
  */
 export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 	const id = url && getYouTubeVideoId(url);
 	const info = id ? knownSong(id) : null;
-	if (!info || info.altered) return null;
+	if (!info || !tellsOf(info)) return null;
 	const editions = movingCoversOn() && info.albumId ? load().editions.get(info.albumId)?.value : null;
 	const moving = editions?.moving.length ? editions.moving : ((movingCoversOn() && load().releaseCovers.get(info.recording)?.value) || []);
 	const logo = movingCoversOn() && byOne(info) ? load().logos.get(info.artistId)?.value : null;
@@ -475,7 +493,7 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 function* matchedSongs() {
 	for (const [videoId] of [...load().songs].reverse()) {
 		const info = knownSong(videoId);
-		if (info && !info.altered) yield { videoId, info };
+		if (info && tellsOf(info)) yield { videoId, info };
 	}
 }
 

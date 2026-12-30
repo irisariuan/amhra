@@ -9,16 +9,21 @@ const NOISE =
 	/official|video|audio|lyrics?|visuali[sz]er|music|\bmv\b|\bm\/v\b|\bpv\b|\bhd\b|\bhq\b|\b4k\b|\b1080p\b|remaster(ed)?|topic|歌詞|字幕|中字|動態|color coded|eng|rom|full ver/i;
 const BRACKETS = /\(([^)]*)\)|\[([^\]]*)\]|【([^】]*)】|〔([^〕]*)〕/g;
 const QUOTES = /[「『]([^」』]+)[」』]/;
-const SEPARATORS = /\s+[-–—|_]\s+|\s*[｜]\s*/;
+const SEPARATORS = /\s+[-–—|_]\s+|\s*[｜－]\s*/;
+/** Brackets as wide as a Japanese letter. They mean the same as the others. */
+const WIDE = /[（）［］｛｝]/g;
 
 /** A title without the words about the upload. */
 export function stripNoise(text: string) {
 	return text
+		.replace(WIDE, (bracket) => bracket.normalize("NFKC"))
 		.replace(BRACKETS, (whole, ...groups: (string | undefined)[]) => {
 			const inner = groups.slice(0, 4).find((g) => g !== undefined) ?? "";
 			return NOISE.test(inner) ? " " : whole;
 		})
 		.replace(/\b(official\s+)?(music\s+)?(video|audio|mv)\b\s*$/i, "")
+		// What led to those words: "Song / Artist：MUSIC VIDEO"
+		.replace(/\s*[：:|｜／/]\s*$/, "")
 		.replace(/\s+/g, " ")
 		.trim();
 }

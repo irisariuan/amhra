@@ -23,10 +23,14 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 | `lib/voice/radioPlan.ts` | what the radio does with it (`SongFacts`) |
 | `lib/voice/sameSong.ts` | whether two videos are versions of one song |
 
+- **Titles are the uploader's own**, from YouTube's oEmbed: YouTube's player may give another. It calls
+  the music video `back number - 水平線` "Suiheisen (Live at NISSAN STADIUM, 2026)" as YouTube Music does, or
+  translates it ("back number-Suiheisen").
 - **A match has to be sure.** Title and artist must both agree, and the length too where a title agrees
   only in part. Otherwise everything works from the title and channel, as without MusicBrainz.
 - **Covers, live takes and remixes** use the original's names for lyrics and to tell repeats, but the
-  player shows the video's own title. The radio ranks covers lower, unless a third or more of what the
+  player shows the video's own title. A live take or remix that MusicBrainz has itself, by that very
+  title, is shown with its own names, album and the artist's logo. The radio ranks covers lower, unless a third or more of what the
   listeners choose are covers.
 - **The radio never picks another version** (live, cover, remix, lyric video, sped up, …) of a song that is
   playing, queued or was heard lately. `lib/voice/sameSong.ts` tells by MusicBrainz where it knows both videos, else by

@@ -42,6 +42,8 @@ export interface SongInfo {
 	 * may be by someone else and sound different.
 	 */
 	altered?: boolean;
+	/** It is that very live take or remix which this tells about, not the song it is of. */
+	take?: boolean;
 }
 
 /** A song an artist brought out lately. */
@@ -72,9 +74,12 @@ function words(text: string) {
 const TITLE_IN = /^(.+?)\s*(?:【([^】]+)】|《([^》]+)》|["“]([^"”]+)["”]|(?<=\s)['‘]([^'’]+)['’])/;
 const COVERED_BY = /[([（【]?\s*(covered\b.*|cover by\b.*|cover)$/i;
 
+/** Words in brackets that say which take of a song it is or what it is for, which many songs share: not another name of it. */
+const WHICH = /\b(from|feat|ft|with|prod|ver|version|take|tour|edit|mix|theme|ost|remaster(ed)?)\b/i;
+
 /** One name written in two scripts as each: "晴天 Sunny Day" and "밤편지(Through the Night)" are two names of a song. */
 function spellings(name: string): string[] {
-	const inner = [...name.matchAll(/[([（]([^)\]）]+)[)\]）]/g)].map((match) => match[1]!);
+	const inner = [...name.matchAll(/[([（]([^)\]）]+)[)\]）]/g)].map((match) => match[1]!).filter((text) => !looksAltered(text) && !WHICH.test(text));
 	const plain = plainTitle(name);
 	const latin = plain.replace(/[^\p{Script=Latin}\p{N}\p{P}\s]+/gu, " ").trim();
 	const other = plain.replace(/[\p{Script=Latin}\p{N}\p{P}\s]+/gu, " ").trim();
@@ -277,8 +282,16 @@ export function scoreRecording(recording: Recording, song: SongQuery, readings: 
 	// Another take of the song than the video, where its own title says so
 	const take = `${recording.title} ${recording.disambiguation ?? ""}`;
 	if (looksAltered(take) !== looksAltered(song.title)) score -= 1.5;
+	if (isTake(recording, song)) score += 1;
 	if (recording.releases?.some((release) => release.status === "Official")) score += 0.5;
 	return score;
+}
+
+/** Whether a recording is the very live take or remix that a video's title names: "水平線 (Live at NISSAN STADIUM, 2026)". Many concerts have a "Song (Live)", so the length must agree. */
+function isTake(recording: Recording, song: SongQuery) {
+	if (!looksAltered(recording.title) || COVER.test(song.title)) return false;
+	if (!song.durationInSec || !recording.length || Math.abs(recording.length / 1000 - song.durationInSec) > 15) return false;
+	return guessTitle(song.title, song.channel).some(({ track }) => normalize(track) === normalize(recording.title));
 }
 
 function dateOf(recording: Recording) {
@@ -306,13 +319,13 @@ export function pickRecording(recordings: Recording[], song: SongQuery): Recordi
 
 const TYPE_ORDER = ["Album", "EP", "Single"];
 
-/** The release a song is best known from: its first official album, else EP, else single. No compilations or live albums. */
-function homeRelease(recordings: Recording[]) {
+/** The release a song is best known from: its first official album, else EP, else single. No compilations, and live albums only for a take. */
+function homeRelease(recordings: Recording[], take: boolean) {
 	const fitting = recordings.flatMap((recording) => recording.releases ?? []).flatMap((release) => {
 		const group = release["release-group"];
 		const type = TYPE_ORDER.indexOf(group?.["primary-type"] ?? "");
 		if (!group || !release.title || type < 0) return [];
-		if (release.status !== "Official" || group["secondary-types"]?.length) return [];
+		if (release.status !== "Official" || group["secondary-types"]?.some((kind) => !take || !/^(Live|Remix)$/.test(kind))) return [];
 		return [{ title: release.title, id: group.id, type, date: release.date || "9999" }];
 	});
 	return fitting.sort((a, b) => a.type - b.type || a.date.localeCompare(b.date))[0];
@@ -351,8 +364,9 @@ function firstYear(recordings: Recording[]) {
 export function toSongInfo(recording: Recording, song: SongQuery, found: Recording[] = []): SongInfo {
 	const [first] = recording["artist-credit"];
 	const artist = creditText(recording);
-	const recordings = sameSong(recording, found);
-	const release = homeRelease(recordings);
+	const take = isTake(recording, song);
+	const recordings = take ? [recording] : sameSong(recording, found);
+	const release = homeRelease(recordings, take);
 	const year = firstYear(recordings);
 	return {
 		recording: recording.id,
@@ -364,6 +378,7 @@ export function toSongInfo(recording: Recording, song: SongQuery, found: Recordi
 		...(release ? { album: release.title, albumId: release.id } : {}),
 		...(year ? { year } : {}),
 		...(looksAltered(song.title) ? { altered: true } : {}),
+		...(take ? { take } : {}),
 	};
 }
 
