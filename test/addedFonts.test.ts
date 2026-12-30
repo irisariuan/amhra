@@ -148,6 +148,11 @@ describe("adding a font", () => {
 		expect(await fontSample("own")).toBeNull();
 	});
 
+	test("a name that every object has is no font", async () => {
+		expect(addedFont("constructor")).toBeNull();
+		expect(await fontFile("constructor", "font.css")).toBeNull();
+	});
+
 	test("removed, its files go", async () => {
 		await addFont("rye", "ariuan");
 		expect(removeFont("rye")).toBe(true);
@@ -193,6 +198,8 @@ describe("set by hand", () => {
 	test("what is no font is refused", () => {
 		expect(readFont({ ...font, family: "serif", weight: 5000 })).toBeUndefined();
 		expect(readFont({ ...font, family: "url(x)" })).toBeUndefined();
+		expect(readFont({ ...font, family: "constructor" })).toBeUndefined();
+		expect(readFont({ ...font, family: "added:constructor" })).toBeUndefined();
 		expect(readFont(null)).toBeUndefined();
 	});
 });

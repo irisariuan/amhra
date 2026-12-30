@@ -65,7 +65,11 @@ export function useAddedFonts(dir: string) {
 }
 
 export const addedFonts = () => store.all() as Record<string, AddedFont>;
-export const addedFont = (id: string): AddedFont | null => addedFonts()[id] ?? null;
+/** Only what was added, not what every object has, such as "constructor". */
+export function addedFont(id: string): AddedFont | null {
+	const all = addedFonts();
+	return Object.hasOwn(all, id) ? all[id]! : null;
+}
 /** They as the model picks from them. */
 export const fontsForModel = (): MoreFont[] => Object.entries(addedFonts()).map(([id, { name, look }]) => ({ id, name, look }));
 
