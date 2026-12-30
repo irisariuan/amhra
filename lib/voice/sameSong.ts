@@ -51,6 +51,8 @@ const FILLER =
 
 /** More takes that looksAltered does not know: on a tour, or someone playing or watching it. */
 const TAKEN = /\b(tour|concert|piano|guitar|tutorial|reaction)\b|演唱會|演唱会|ツアー|콘서트|教學|教学/i;
+/** "OST Part 2" counts the soundtrack's releases. */
+const SOUNDTRACK = /\bost\b[\s.,-]*(part|pt|vol|volume)\.?\s*\d+/gi;
 const NUMBER = /\b(?:part|pt|vol|volume|chapter|act)\.?\s*(\d+|[ivx]+)\b/i;
 
 /** Letters and digits with single spaces between words, and one around, so that words are found whole. */
@@ -103,8 +105,15 @@ const withoutAsides = (text: string) =>
 
 /** A name as it is, without guests, and without what follows about the take. */
 function forms(text: string): string[] {
-	const plain = stripFeat(text.trim());
-	return [...new Set([text.trim(), plain, plain.replace(TAKE, "")])].flatMap(spellings);
+	// Cut inside a bracket, "感電 (Radio Edit)" would leave "感電 (Radio"
+	const closed = (part: string) => part.replace(/\s*[([（][^)\]）]*$/, "");
+	const plain = closed(stripFeat(text.trim()));
+	const cut = closed(plain.replace(TAKE, ""));
+	const whole = [text.trim(), plain].flatMap(spellings);
+	if (cut === plain) return whole;
+	// "感電 Radio Edit" leaves "感電 Radio": the Latin rest may be of the take, so it is no name by itself
+	const other = normalize(otherOnly(cut)).length > 1 ? otherOnly(cut) : "";
+	return [...whole, ...(other ? [cut, other] : spellings(cut))];
 }
 
 /** A song's name in quotes or such brackets, with the artist before it. */
@@ -189,7 +198,7 @@ export function readSong({ title, channel, facts }: SongVideo): ReadSong {
 		channelKey: normalize(cleaned),
 		cover: looksLikeCover(title),
 		altered: looksAltered(title) || TAKEN.test(title),
-		number: title.match(NUMBER)?.[1]?.toLowerCase() ?? "",
+		number: title.replace(SOUNDTRACK, " ").match(NUMBER)?.[1]?.toLowerCase() ?? "",
 		readings: [...readings.values()],
 	};
 }

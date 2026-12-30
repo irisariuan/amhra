@@ -92,7 +92,7 @@ describe("the same song", () => {
 	});
 
 	test("nor does an aside in another script than the name make them the same", () => {
-		for (const aside of ["Short Version", "Bonus Track", "Prod. by Someone", "Feat. G-DRAGON", "Live at Budokan"]) {
+		for (const aside of ["Short Version", "Radio Edit", "Japanese Ver.", "10 Minute Version", "X&Y Tour, Deluxe Edition", "Remix feat. Someone", "Bonus Track", "Prod. by Someone", "Feat. G-DRAGON", "Live at Budokan"]) {
 			expect(same(`米津玄師 - 感電 (${aside}) | 米津玄師`, `米津玄師 - Lemon (${aside}) | 米津玄師`)).toBe(false);
 			expect(same(`아이유 - 밤편지 (${aside}) | 1theK`, `아이유 - 팔레트 (${aside}) | 1theK`)).toBe(false);
 			expect(same(`米津玄師 - 感電 ${aside} | 米津玄師`, `米津玄師 - 春雷 ${aside} | 米津玄師`)).toBe(false);
@@ -118,6 +118,8 @@ describe("the same song", () => {
 
 	test("a numbered part is a song of its own", () => {
 		expect(same("Band - Story (Part 1) | Band", "Band - Story (Part 2) | Band")).toBe(false);
+		// The number of a soundtrack is not the song's
+		expect(same("Band - Story (Drama OST Part 2) | Label", "Band - Story | Band")).toBe(true);
 	});
 
 	test("MusicBrainz knows it under any title, and tells two songs of one name apart", () => {
