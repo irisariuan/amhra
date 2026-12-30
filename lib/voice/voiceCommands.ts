@@ -17,6 +17,7 @@ import type { CustomClient } from "../custom";
 import { type Command, Language } from "../interaction";
 import { languageText, languageVariants, parseLocale } from "../language";
 import { logger } from "../log/logger";
+import { stopReadingLogo } from "../logoFont";
 import { allows } from "../privacyChoices";
 import { forgetMentionMemory } from "../mention/mentionMemory";
 import { readSetting } from "../setting";
@@ -234,9 +235,12 @@ function handlers(client: CustomClient, lookup: Lookup) {
 		},
 		woke: (payload: Extract<SidecarEvent, { type: "woke" }>, ear: Ear) => {
 			heard(payload.guildId, payload.userId, ear);
+			// Gemma may hear their words too, before anything is asked of it here
+			stopReadingLogo();
 			onWoke(client, payload, ear).catch((error) => log.error("Could not post a voice transcript", { guild: payload.guildId, error }));
 		},
 		captured: ({ guildId, userId }: Extract<SidecarEvent, { type: "captured" }>) => {
+			stopReadingLogo();
 			listening.get(listeningKey(guildId, userId))?.set("transcribing");
 		},
 		partial: ({ guildId, userId, text }: Extract<SidecarEvent, { type: "partial" }>) => {

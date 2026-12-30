@@ -56,12 +56,12 @@ export async function findLogo({ store, id }: AppleArtist): Promise<ArtistLogo |
 
 const MAX_LOGO_BYTES = 5 * 1024 * 1024;
 
-/** A logo as a PNG that fits in a square of this many pixels. Throws when it could not be had. */
-export async function fetchLogo({ path }: ArtistLogo, side: number): Promise<Buffer> {
+/** A logo as a PNG that fits in a square of this many pixels; null when it is not there, or too large. Throws when Apple could not be asked. */
+export async function fetchLogo({ path }: ArtistLogo, side: number): Promise<Buffer | null> {
 	const response = await get(`https://is1-ssl.mzstatic.com${path}/${side}x${side}bb.png`);
 	if (!response || Number(response.headers.get("content-length") ?? 0) > MAX_LOGO_BYTES) {
 		await response?.body?.cancel();
-		throw new Error("The logo is not there, or too large");
+		return null;
 	}
 	return Buffer.from(await response.arrayBuffer());
 }

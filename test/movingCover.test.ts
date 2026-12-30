@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findAlbum } from "../lib/movingCover";
 import { artistOf, coversOf, pickAlbums, readAlbum, readAlbums, readLogo } from "../lib/movingCoverPlan";
+import { resetLogoFont } from "../lib/logoFont";
 import { learnFont, learnPlaying, shownSongInfo, useSongInfoFile } from "../lib/songInfo";
 import type { Setting } from "../lib/setting";
 import type { SongInfo } from "../lib/songInfoPlan";
@@ -86,11 +87,15 @@ const logoPage = (url = "https://is1-ssl.mzstatic.com/image/thumb/V7EGiP85yrX/{w
 	page([{ items: [{ artistLogo: { dictionary: { url, width, height: 2100 } } }] }]);
 
 test("the artist is the album's, not another of the same name", () => {
-	const of = (...artists: [string, string][]) => artistOf([readAlbum(page([{ items: [by(...artists)] }]))], info);
+	const from = (song: SongInfo, ...artists: [string, string][]) => artistOf([readAlbum(page([{ items: [by(...artists)] }]))], song);
+	const of = (...artists: [string, string][]) => from(info, ...artists);
 	expect(of(["9", "Daft Punk"], ["7", "the weeknd"])).toBe("7");
 	expect(of(["8", "Abel Tesfaye"])).toBe("8");
 	expect(of(["9", "Daft Punk"])).toBeNull();
 	expect(of(["../1", "The Weeknd"])).toBeNull();
+	const both = { ...info, artist: "The Weeknd & Daft Punk", artistNames: ["Daft Punk", "Abel Tesfaye"] };
+	expect(from(both, ["9", "Daft Punk"], ["7", "The Weeknd"])).toBe("7");
+	expect(from(both, ["9", "Daft Punk"])).toBeNull();
 });
 
 test("a logo is a picture from Apple's own address, with its size", () => {
@@ -155,6 +160,7 @@ describe("asking Apple", () => {
 	});
 
 	test("the font is asked for once an artist, and only where it shows", async () => {
+		resetLogoFont();
 		const setting = { VOICE_RECOGNISER: "gemma-4-E2B" } as Setting;
 		const kept = (value: unknown) => ({ at: Date.now(), value });
 		const logos = { a: kept({ apple: null, logo: { path: "/image/thumb/V7", width: 10, height: 5 } }) };
@@ -176,6 +182,14 @@ describe("asking Apple", () => {
 		await learnFont(song(other), setting);
 		expect(asked).toHaveLength(2);
 		expect(shownSongInfo(song(other))?.artistLogo?.font).toEqual(font);
+
+		knowing("none.json", info, { logos, editions });
+		answer(({ hostname }) => (hostname === "127.0.0.1" ? Response.json({}) : new Response(white)));
+		const before = asked.length;
+		await learnFont(url, setting);
+		await learnFont(url, setting);
+		expect(asked).toHaveLength(before + 2);
+		expect(shownSongInfo(url)?.artistLogo?.font).toBeNull();
 	});
 
 	const withArtist = page([{ items: [{ ...by(["55", "The Weeknd"]), artwork: null }] }]);

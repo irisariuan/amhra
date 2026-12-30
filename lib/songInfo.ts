@@ -107,8 +107,8 @@ interface KeptLogo {
 	/** Their page on Apple Music, so that it need not be found again; null when it was not found. */
 	apple: AppleArtist | null;
 	logo: ArtistLogo | null;
-	/** What goes with it, once the model has looked at it. */
-	font?: TitleFont;
+	/** What goes with it, once the model has looked at it; null when it could not tell. */
+	font?: TitleFont | null;
 }
 
 let file = `${process.cwd()}/data/songInfo.json`;
@@ -293,15 +293,15 @@ async function learnLogo(artistId: string, apple: AppleArtist | null) {
 export async function learnFont(url: string | undefined, setting?: Setting) {
 	const shown = shownSongInfo(url);
 	const info = knownSong((url && getYouTubeVideoId(url)) || "");
-	if (!info || !shown?.movingCover || !shown.artistLogo || shown.artistLogo.font) return;
+	if (!info || !shown?.movingCover || !shown.artistLogo) return;
 	const { artistId, mainArtist } = info;
 	const { logos } = load();
-	const logo = logos.get(artistId)?.value.logo;
-	if (!logo) return;
+	const { logo, font: chosen } = logos.get(artistId)?.value ?? {};
+	if (!logo || chosen !== undefined) return;
 	const font = await readLogoFont(logo, { name: mainArtist, genres: shown.genres }, setting);
 	// It may be another one by now
 	const kept = logos.get(artistId);
-	if (!font || kept?.value.logo?.path !== logo.path) return;
+	if (font === undefined || kept?.value.logo?.path !== logo.path) return;
 	kept.value = { ...kept.value, font };
 	saveSoon();
 }

@@ -177,10 +177,15 @@ export function readAlbum(html: string): ShownAlbum {
 	};
 }
 
-/** Apple's id of the artist a song is by, from the pages of its albums; null when none of them says. */
+/** Apple's id of the main artist of a song, from the pages of its albums; null when none of them says. */
 export function artistOf(albums: Pick<ShownAlbum, "artists">[], info: SongInfo): string | null {
-	const known = new Set([info.mainArtist, ...info.artistNames].map(normalize).filter(Boolean));
-	return albums.flatMap(({ artists }) => artists).find(({ name }) => known.has(normalize(name)))?.id ?? null;
+	const artists = albums.flatMap((album) => album.artists);
+	const called = (names: string[]) => {
+		const known = new Set(names.map(normalize).filter(Boolean));
+		return artists.find(({ name }) => known.has(normalize(name)))?.id;
+	};
+	// With others beside them, the other names may be those of the others
+	return called([info.mainArtist]) ?? (info.artist === info.mainArtist ? called(info.artistNames) : null) ?? null;
 }
 
 /** The logo on an artist's page; null when they have none. */

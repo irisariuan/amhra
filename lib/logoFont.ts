@@ -16,7 +16,7 @@ const log = logger("player");
 const TIMEOUT_MS = 3 * 60_000;
 /** After it failed, how long the model is left alone. */
 const BACKOFF_MS = 10 * 60_000;
-/** After it was stopped for a command. */
+/** After someone began to speak to the bot, or it was given a command. */
 const YIELD_MS = 30_000;
 /** The logo fits in a square of this many pixels: larger ones take the model longer. */
 const SIDE = 448;
@@ -30,16 +30,28 @@ interface Artist {
 	genres: string[];
 }
 
-/** The font for this logo; null when there is no model that sees, it is busy, or it failed. Never throws. */
-export async function readLogoFont(logo: ArtistLogo, { name, genres }: Artist, setting: Setting = readSetting()): Promise<TitleFont | null> {
+/** What `read` gives; null when it cannot. */
+function attempt<T>(read: () => T): T | null {
+	try {
+		return read();
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The font for this logo, or null when there is none to be had for it: asked again, it would be the same.
+ * Undefined when it may be asked for later: there is no model that sees, it is busy, or it failed. Never throws.
+ */
+export async function readLogoFont(logo: ArtistLogo, { name, genres }: Artist, setting: Setting = readSetting()): Promise<TitleFont | null | undefined> {
 	const endpoint = pictureEndpoint(setting);
-	if (!endpoint || reading || Date.now() < quietUntil || intentServer()?.ready === false) return null;
+	if (!endpoint || reading || Date.now() < quietUntil || intentServer()?.ready === false) return undefined;
 	const stop = new AbortController();
 	reading = stop;
 	try {
 		const picture = await fetchLogo(logo, SIDE);
-		const letters = measure(picture);
-		if (!letters) throw new Error("the logo is empty");
+		const letters = picture && attempt(() => measure(picture));
+		if (!letters) return null;
 		stop.signal.throwIfAborted();
 		const response = await fetch(`${endpoint.url.replace(/\/+$/, "")}/chat/completions`, {
 			method: "POST",
@@ -51,18 +63,23 @@ export async function readLogoFont(logo: ArtistLogo, { name, genres }: Artist, s
 			await response.body?.cancel();
 			throw new Error(`HTTP ${response.status}`);
 		}
-		return titleFont(readFamily(await response.json()), letters);
+		const reply: unknown = await response.json();
+		const family = attempt(() => readFamily(reply));
+		return family && titleFont(family, letters);
 	} catch (error) {
-		quietUntil = Date.now() + (stop.signal.aborted ? YIELD_MS : BACKOFF_MS);
-		if (!stop.signal.aborted) log.warn("The model could not choose a font for an artist's logo", { error });
-		return null;
+		if (!stop.signal.aborted) {
+			quietUntil = Date.now() + BACKOFF_MS;
+			log.warn("The model could not choose a font for an artist's logo", { error });
+		}
+		return undefined;
 	} finally {
 		reading = null;
 	}
 }
 
-/** Stop looking at a logo: someone waits for the model. The logo is shown to it again later. */
+/** Stop looking at a logo, and start with none for a while: someone needs the model. The logo is shown to it again later. */
 export function stopReadingLogo() {
+	quietUntil = Math.max(quietUntil, Date.now() + YIELD_MS);
 	reading?.abort();
 }
 

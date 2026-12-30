@@ -145,9 +145,27 @@ test("the model is shown the logo and its font is taken", async () => {
 
 test("after a failure it is left alone for a while", async () => {
 	answer(() => new Response("", { status: 500 }));
-	expect(await readLogoFont(logo, artist, setting)).toBeNull();
-	expect(await readLogoFont(logo, artist, setting)).toBeNull();
+	expect(await readLogoFont(logo, artist, setting)).toBeUndefined();
+	expect(await readLogoFont(logo, artist, setting)).toBeUndefined();
 	expect(asked).toHaveLength(2);
+});
+
+test("a logo without an answer holds up no other", async () => {
+	answer(() => Response.json({ choices: [{ message: { content: "  " } }] }));
+	expect(await readLogoFont(logo, artist, setting)).toBeNull();
+	globalThis.fetch = (async () => new Response("no PNG")) as unknown as typeof fetch;
+	expect(await readLogoFont(logo, artist, setting)).toBeNull();
+	globalThis.fetch = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+	expect(await readLogoFont(logo, artist, setting)).toBeNull();
+	answer(() => Response.json({ choices: [{ message: { content: "Fraunces" } }] }));
+	expect((await readLogoFont(logo, artist, setting))?.family).toBe("serif");
+});
+
+test("none is begun while someone speaks", async () => {
+	answer(() => Response.json({ choices: [{ message: { content: "Fraunces" } }] }));
+	stopReadingLogo();
+	expect(await readLogoFont(logo, artist, setting)).toBeUndefined();
+	expect(asked).toHaveLength(0);
 });
 
 test("someone's command stops it", async () => {
@@ -155,5 +173,5 @@ test("someone's command stops it", async () => {
 		init?.signal?.addEventListener("abort", () => reject(new Error("stopped")));
 		stopReadingLogo();
 	}));
-	expect(await readLogoFont(logo, artist, setting)).toBeNull();
+	expect(await readLogoFont(logo, artist, setting)).toBeUndefined();
 });
