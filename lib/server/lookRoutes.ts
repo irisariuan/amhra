@@ -4,11 +4,10 @@ import { addedFont, addedFonts, addFont, describeFont, FontRefused, fontFile, fo
 import { FONT_ID } from "../addedFontPlan";
 import { Permission } from "../db/account";
 import { logger } from "../log/logger";
-import { colourByHand, dropFont, fontByHand, isColour, readFont, setColour, setFont, usesOf } from "../looks";
+import { dropFont, isColour, readFont, setColour, setFont, usesOf } from "../looks";
 import { readSetting } from "../setting";
-import { chooseAgain, chosenFont, knownSong } from "../songInfo";
+import { artistToEdit, chooseAgain, findArtists } from "../songInfo";
 import { pictureEndpoint } from "../voice/intentServer";
-import { getYouTubeVideoId } from "../youtube";
 import { auth, getRequestAccount } from "./auth";
 import { byName } from "./songBanRoutes";
 
@@ -23,10 +22,8 @@ const log = logger("dashboard");
 const MBID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const STATUS: Record<FontRefused["reason"], number> = { unknown: 404, full: 409, there: 409, unreachable: 502, unusable: 422 };
 
-/** Everything the editor shows, for the song it is open on. */
-function view(url: unknown) {
-	const videoId = typeof url === "string" ? getYouTubeVideoId(url) : null;
-	const song = videoId ? knownSong(videoId) : null;
+/** What there is to pick from. */
+function view() {
 	return {
 		/** Whether there is a model that can look at logos. */
 		canChoose: !!pictureEndpoint(readSetting()),
@@ -35,19 +32,6 @@ function view(url: unknown) {
 		fonts: Object.entries(addedFonts())
 			.map(([id, { from: _from, by: _by, ...font }]) => ({ id, ...font, uses: usesOf(id) }))
 			.sort((a, b) => a.name.localeCompare(b.name)),
-		song:
-			song && !song.altered
-				? {
-						artistId: song.artistId,
-						artist: song.mainArtist,
-						albumId: song.albumId ?? null,
-						album: song.album ?? null,
-						fontByHand: fontByHand(song.artistId),
-						/** Null too while the model has not chosen. */
-						fontChosen: chosenFont(song.artistId) ?? null,
-						colour: colourByHand(song.albumId),
-					}
-				: null,
 	};
 }
 
@@ -62,7 +46,15 @@ export function registerLookRoutes(app: Express) {
 	};
 	const nameIn = (body: { of?: unknown } | undefined) => (typeof body?.of === "string" ? body.of.slice(0, 200) : "");
 
-	app.get("/api/admin/looks", admin, (req, res) => res.json(view(req.query.url)));
+	app.get("/api/admin/looks", admin, (_req, res) => res.json(view()));
+
+	/** Whose looks can be set: artists of songs looked up so far. */
+	app.get("/api/admin/looks/artists", admin, (req, res) => res.json(findArtists(String(req.query.q ?? "").slice(0, 80))));
+
+	app.get("/api/admin/looks/artist/:id", admin, (req, res) => {
+		const artist = artistToEdit(String(req.params.id));
+		return artist ? res.json(artist) : res.sendStatus(404);
+	});
 
 	app.post("/api/admin/looks/artist/:id", jsonParser, admin, (req, res) => {
 		const id = String(req.params.id);

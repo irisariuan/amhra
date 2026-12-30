@@ -72,7 +72,8 @@ the usual one.
 
 ## Fonts and colours by hand
 
-A web admin with the `globalSettings` flag can change on the dashboard how the player looks, for everyone:
+A web admin with the `globalSettings` flag can change how the player looks, for everyone, on the dashboard under Server settings, "All servers". Any artist can be
+picked there of whom a song was looked up:
 
 ```
 an artist's title font:  set by hand  ──►  else chosen by the model  ──►  else the usual one

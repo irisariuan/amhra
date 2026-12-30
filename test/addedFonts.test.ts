@@ -235,7 +235,7 @@ describe("the routes", async () => {
 	test("only who may change the bot's settings can change anything, but everyone gets the fonts", async () => {
 		await addFont("rye", "ariuan");
 		holds = Permission.User;
-		for (const [path, method] of [["/admin/looks", "GET"], [`/admin/looks/artist/${ID}`, "POST"], [`/admin/looks/album/${ID}`, "POST"], ["/admin/looks/again", "POST"], ["/admin/fonts/search?q=rye", "GET"], ["/admin/fonts", "POST"], ["/admin/fonts/rye", "DELETE"]] as const)
+		for (const [path, method] of [["/admin/looks", "GET"], ["/admin/looks/artists?q=x", "GET"], [`/admin/looks/artist/${ID}`, "GET"], [`/admin/looks/artist/${ID}`, "POST"], [`/admin/looks/album/${ID}`, "POST"], ["/admin/looks/again", "POST"], ["/admin/fonts/search?q=rye", "GET"], ["/admin/fonts", "POST"], ["/admin/fonts/rye", "DELETE"]] as const)
 			expect([path, (await send(path, method, method === "POST" ? {} : undefined)).status]).toEqual([path, 403]);
 		const css = await send("/fonts/rye/6.0.1/font.css");
 		expect([css.status, css.headers.get("content-type")]).toEqual([200, "text/css; charset=utf-8"]);

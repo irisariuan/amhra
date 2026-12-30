@@ -37,6 +37,17 @@ export const setFont = (artistId: string, font: TitleFont | null, who: Who) => s
 /** With null the cover's counts again. */
 export const setColour = (albumId: string, colour: string | null, who: Who) => store.replace(`album:${albumId}`, colour ? { colour, ...who } : {});
 
+/** The artists with a font by hand and the albums with a colour, by id, with their names. */
+export function setByHand() {
+	const [artists, albums] = [new Map<string, string>(), new Map<string, string>()];
+	for (const [key, { font, colour, of }] of Object.entries(store.all())) {
+		const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+		if (kind === "artist" && known(font)) artists.set(id, of ?? "");
+		if (kind === "album" && colour) albums.set(id, of ?? "");
+	}
+	return { artists, albums };
+}
+
 /** How many artists have an added font by hand. */
 export const usesOf = (id: string) => Object.values(store.all()).filter(({ font }) => font && addedId(font.family) === id).length;
 

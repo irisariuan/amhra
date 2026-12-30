@@ -3,7 +3,7 @@ import { addedFont, fontsForModel } from "./addedFonts";
 import { logger } from "./log/logger";
 import { readLogoFont } from "./logoFont";
 import { addedId, type TitleFont } from "./logoFontPlan";
-import { colourByHand, fontByHand, known } from "./looks";
+import { colourByHand, fontByHand, known, setByHand } from "./looks";
 import type { Setting } from "./setting";
 import { findAlbum, findLogo, movingCoversOn } from "./movingCover";
 import type { AlbumCovers, AppleArtist, ArtistLogo, MovingCover } from "./movingCoverPlan";
@@ -442,6 +442,61 @@ export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
 		colour: colourByHand(info.albumId),
 		url: `https://musicbrainz.org/recording/${info.recording}`,
 	};
+}
+
+// ---- For the editor of looks ----
+
+/** The songs with a sure match, newest first, by whom they are. */
+function* matchedSongs() {
+	for (const [videoId] of [...load().songs].reverse()) {
+		const info = knownSong(videoId);
+		if (info && !info.altered) yield { videoId, info };
+	}
+}
+
+export interface KnownArtist {
+	id: string;
+	name: string;
+	/** The font or the colour of an album is set by hand. */
+	byHand: boolean;
+}
+
+/**
+ * Artists whose looks can be set: those of songs looked up so far, found by their name or that of an album or
+ * song of theirs. First those with something set by hand, then those looked up last.
+ */
+export function findArtists(text: string, max = 30): KnownArtist[] {
+	const words = text.normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean);
+	const { artists: withFont, albums: withColour } = setByHand();
+	const found = new Map<string, KnownArtist>();
+	const has = (...names: (string | undefined)[]) => {
+		const all = names.join("\n").normalize("NFKC").toLowerCase();
+		return words.every((word) => all.includes(word));
+	};
+	const coloured = new Set<string>();
+	for (const { info } of matchedSongs()) {
+		const { artistId: id, mainArtist: name, artistNames, album, albumId, title } = info;
+		if (albumId && withColour.has(albumId)) coloured.add(id);
+		if (!found.has(id) && has(name, ...artistNames, album, title)) found.set(id, { id, name, byHand: false });
+	}
+	// Whose songs were forgotten since
+	for (const [id, name] of withFont) if (!found.has(id) && name && has(name)) found.set(id, { id, name, byHand: true });
+	const all = [...found.values()].map((artist) => ({ ...artist, byHand: withFont.has(artist.id) || coloured.has(artist.id) }));
+	return [...all.filter(({ byHand }) => byHand), ...all.filter(({ byHand }) => !byHand)].slice(0, max);
+}
+
+/** One artist, with a song of each album that is known, newest first. Null for one that is not. */
+export function artistToEdit(id: string, max = 60) {
+	const albums = new Map<string, { id: string | null; videoId: string; song: ShownSongInfo }>();
+	let name = setByHand().artists.get(id);
+	for (const { videoId, info } of matchedSongs()) {
+		if (info.artistId !== id) continue;
+		name = info.mainArtist;
+		const song = albums.size < max && !albums.has(info.albumId ?? "") && shownSongInfo(`https://www.youtube.com/watch?v=${videoId}`);
+		if (song) albums.set(info.albumId ?? "", { id: info.albumId ?? null, videoId, song });
+	}
+	if (!name) return null;
+	return { id, name, fontByHand: fontByHand(id), /** Null too while the model has not chosen. */ fontChosen: chosenFont(id) ?? null, albums: [...albums.values()] };
 }
 
 // ---- New releases ----
