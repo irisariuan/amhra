@@ -49,8 +49,8 @@ const MAX_ALBUMS = 6;
 const MAX_RELEASES = 5;
 /** What the brackets after a song's name may say for it to be the same recording. */
 const SAME_SONG = /^\s*(feat|ft|featuring|with|explicit|clean|from)\b/i;
-/** What stands after a release's name that is no part of it. "The 1st Album" is common in Korea. */
-const KIND = /\s+-\s+(Single|EP|The .{1,20} Album)$/i;
+/** What stands after a release's name that is no part of it. "The 1st Album" and "The 2nd Mini Album" are common in Korea. */
+const KIND = /\s+-\s+(Single|EP|The \d+(?:st|nd|rd|th)(?: (?:Mini|Full))? Album)$/i;
 /** What the brackets after an album's name may say for it to have the same cover. */
 const EDITION = /deluxe|edition|expanded|extended|version|remaster|bonus|complete|anniversary|explicit|feat|soundtrack|motion picture/i;
 const PICTURE = /^https:\/\/is\d-ssl\.mzstatic\.com(\/image\/thumb\/[\w/.-]+)\/\{w\}x\{h\}bb\.\{f\}$/;

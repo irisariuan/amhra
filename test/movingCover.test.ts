@@ -49,6 +49,7 @@ describe("which album", () => {
 		expect(of("Armageddon", "Armageddon - The 1st Album")).toEqual(["1"]);
 		expect(of("KPop Demon Hunters", "KPop Demon Hunters (Soundtrack from the Netflix Film)")).toEqual(["1"]);
 		expect(of("New Jeans", "Live at 'New Jeans'")).toEqual([]);
+		expect(of("Confessions", "Confessions - The Remix Album")).toEqual([]);
 		expect(of("÷", "÷ (Deluxe)")).toEqual(["1"]);
 		expect(of("÷", "= (Deluxe)")).toEqual([]);
 	});
