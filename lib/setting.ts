@@ -311,6 +311,9 @@ export interface Setting {
 	 * set), which the bot starts as llama.cpp's `llama-server` with that
 	 * Gemma. With VOICE_INTENT_MODEL_URL set, the same model reads the
 	 * command too, so one model is held instead of two.
+	 *
+	 * It also looks at artists' logos, to choose the font of a song's title
+	 * beside them on the dashboard (docs/SONG_INFO.md).
 	 */
 	VOICE_RECOGNISER?:
 		| "qwen3-0.6B"

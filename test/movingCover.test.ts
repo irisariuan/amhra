@@ -2,9 +2,11 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findAlbumCovers } from "../lib/movingCover";
-import { coversOf, pickAlbums, readAlbum, readAlbums } from "../lib/movingCoverPlan";
-import { learnPlaying, shownSongInfo, useSongInfoFile } from "../lib/songInfo";
+import { findAlbum } from "../lib/movingCover";
+import { artistOf, coversOf, pickAlbums, readAlbum, readAlbums, readLogo } from "../lib/movingCoverPlan";
+import { resetLogoFont } from "../lib/logoFont";
+import { learnFont, learnPlaying, shownSongInfo, useSongInfoFile } from "../lib/songInfo";
+import type { Setting } from "../lib/setting";
 import type { SongInfo } from "../lib/songInfoPlan";
 import { songLevels } from "../lib/voice/songLevels";
 
@@ -77,6 +79,34 @@ test("covers that look the same are given once, the standard edition's first", (
 	expect(coversOf([plain("a"), plain("b"), plain("a")]).still).toEqual(["a", "b"]);
 });
 
+/** Who an album is by, as its page links to them */
+const by = (...artists: [string, string][]) => ({
+	subtitleLinks: artists.map(([id, title]) => ({ title, segue: { destination: { contentDescriptor: { kind: "artist", identifiers: { storeAdamID: id } } } } })),
+});
+const logoPage = (url = "https://is1-ssl.mzstatic.com/image/thumb/V7EGiP85yrX/{w}x{h}{c}.{f}", width = 6090) =>
+	page([{ items: [{ artistLogo: { dictionary: { url, width, height: 2100 } } }] }]);
+
+test("the artist is the album's, not another of the same name", () => {
+	const from = (song: SongInfo, ...artists: [string, string][]) => artistOf([readAlbum(page([{ items: [by(...artists)] }]))], song);
+	const of = (...artists: [string, string][]) => from(info, ...artists);
+	expect(of(["9", "Daft Punk"], ["7", "the weeknd"])).toBe("7");
+	expect(of(["8", "Abel Tesfaye"])).toBe("8");
+	expect(of(["9", "Daft Punk"])).toBeNull();
+	expect(of(["../1", "The Weeknd"])).toBeNull();
+	const both = { ...info, artist: "The Weeknd & Daft Punk", artistNames: ["Daft Punk", "Abel Tesfaye"] };
+	expect(from(both, ["9", "Daft Punk"], ["7", "The Weeknd"])).toBe("7");
+	expect(from(both, ["9", "Daft Punk"])).toBeNull();
+});
+
+test("a logo is a picture from Apple's own address, with its size", () => {
+	expect(readLogo(logoPage())).toEqual({ path: "/image/thumb/V7EGiP85yrX", width: 6090, height: 2100 });
+	expect(readLogo(logoPage("https://evil.example/image/thumb/V7EGiP85yrX/{w}x{h}{c}.{f}"))).toBeNull();
+	expect(readLogo(logoPage("https://is1-ssl.mzstatic.com/image/thumb/../a/{w}x{h}{c}.{f}"))).toBeNull();
+	expect(readLogo(logoPage(undefined, 0))).toBeNull();
+	expect(readLogo(page([{ items: [{ artistLogo: null }] }]))).toBeNull();
+	expect(() => readLogo(page([]))).toThrow();
+});
+
 describe("asking Apple", () => {
 	const realFetch = globalThis.fetch;
 	const dir = mkdtempSync(join(tmpdir(), "moving-cover-"));
@@ -88,10 +118,10 @@ describe("asking Apple", () => {
 		}) as unknown as typeof fetch;
 	};
 	/** Starts from a song MusicBrainz has told all about, so that only Apple is asked. */
-	const knowing = (name: string) => {
+	const knowing = (name: string, song = info, more: Record<string, object> = {}) => {
 		const file = join(dir, name);
 		const kept = (value: unknown) => ({ at: Date.now(), value });
-		writeFileSync(file, JSON.stringify({ songs: { [video.id]: kept(info) }, genres: { a: kept([]) }, covers: { g: kept(true) } }));
+		writeFileSync(file, JSON.stringify({ songs: { [video.id]: kept(song) }, genres: { a: kept([]) }, covers: { g: kept(true) }, ...more }));
 		useSongInfoFile(file);
 	};
 	const video = { id: "4NRXx6U8ABQ", title: "The Weeknd - Blinding Lights", channel: "The Weeknd", durationInSec: 200 };
@@ -111,7 +141,7 @@ describe("asking Apple", () => {
 		answer(({ pathname }) =>
 			new Response(pathname === "/jp/search" ? page([{ items: [album("7", "After Hours", "The Weeknd")] }]) : pathname === "/jp/album/7" ? albumPage() : page([])),
 		);
-		expect(await findAlbumCovers(info)).toEqual({ moving: [{ square: path("P1"), tall: path("P2") }], still: [] });
+		expect(await findAlbum(info)).toEqual({ covers: { moving: [{ square: path("P1"), tall: path("P2") }], still: [] }, artist: null });
 		expect(asked).toHaveLength(3);
 		expect(new URL(asked[0]!).searchParams.get("term")).toBe("The Weeknd After Hours");
 	});
@@ -127,6 +157,100 @@ describe("asking Apple", () => {
 		expect(asked).toHaveLength(2);
 		process.env.MOVING_COVERS = "0";
 		expect(shownSongInfo(url)?.movingCover).toBeNull();
+	});
+
+	test("the font is asked for once an artist, and only where it shows", async () => {
+		resetLogoFont();
+		const setting = { VOICE_RECOGNISER: "gemma-4-E2B" } as Setting;
+		const kept = (value: unknown) => ({ at: Date.now(), value });
+		const logos = { a: kept({ apple: null, logo: { path: "/image/thumb/V7", width: 10, height: 5 } }) };
+		const editions = { g: kept({ moving: [{ square: "x" }], still: [] }) };
+		const song = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+		const other = "aaaaaaaaaaa";
+		const font = { family: "serif", weight: 900, slant: 0, spacing: 0 };
+		const white = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "base64");
+		answer(({ hostname }) =>
+			hostname === "127.0.0.1" ? Response.json({ choices: [{ message: { content: "Fraunces" } }] }) : new Response(white),
+		);
+
+		knowing("still.json", info, { logos, editions: { g: kept(null) } });
+		await learnFont(url, setting);
+		expect(asked).toEqual([]);
+
+		knowing("font.json", info, { logos, editions, songs: { [video.id]: kept(info), [other]: kept({ ...info, title: "Heartless" }) } });
+		await learnFont(url, setting);
+		await learnFont(song(other), setting);
+		expect(asked).toHaveLength(2);
+		expect(shownSongInfo(song(other))?.artistLogo?.font).toEqual(font);
+
+		knowing("none.json", info, { logos, editions });
+		answer(({ hostname }) => (hostname === "127.0.0.1" ? Response.json({}) : new Response(white)));
+		const before = asked.length;
+		await learnFont(url, setting);
+		await learnFont(url, setting);
+		expect(asked).toHaveLength(before + 2);
+		expect(shownSongInfo(url)?.artistLogo?.font).toBeNull();
+	});
+
+	const withArtist = page([{ items: [{ ...by(["55", "The Weeknd"]), artwork: null }] }]);
+	const apple = (artist: () => Response) => ({ pathname }: URL) =>
+		pathname.endsWith("/search") ? new Response(page([{ items: [album("7", "After Hours", "The Weeknd")] }])) : pathname === "/us/artist/55" ? artist() : new Response(withArtist);
+
+	test("the artist's logo comes along, also for a song whose covers were known before", async () => {
+		const shown = { path: "/image/thumb/V7EGiP85yrX", width: 6090, height: 2100, font: null };
+		knowing("logo.json");
+		answer(apple(() => new Response(logoPage())));
+		await learnPlaying(video);
+		await learnPlaying(video);
+		expect(shownSongInfo(url)?.artistLogo).toEqual(shown);
+		expect(asked.map((asked) => new URL(asked).pathname)).toEqual(["/us/search", "/us/album/7", "/us/artist/55"]);
+
+		knowing("known.json", info, { editions: { g: { at: Date.now(), value: { moving: [{ square: "x" }], still: [] } } } });
+		asked = [];
+		await learnPlaying(video);
+		await learnPlaying(video);
+		expect(shownSongInfo(url)?.artistLogo).toEqual(shown);
+		expect(asked).toHaveLength(3);
+	});
+
+	test("an artist without one is not asked for again", async () => {
+		knowing("none.json");
+		answer(apple(() => new Response(page([{ items: [{ artistLogo: null }] }]))));
+		await learnPlaying(video);
+		await learnPlaying(video);
+		expect(shownSongInfo(url)?.artistLogo).toBeNull();
+		expect(asked).toHaveLength(3);
+	});
+
+	test("when only the logo fails, the covers stay and only its page is asked for again", async () => {
+		knowing("fails.json");
+		let fail = true;
+		answer(({ pathname }) =>
+			pathname.endsWith("/search") ? new Response(page([{ items: [album("7", "After Hours", "The Weeknd")] }]))
+			: pathname === "/us/album/7" ? new Response(page([{ items: [{ ...by(["55", "The Weeknd"]), videoArtwork: { dictionary: { motionDetailSquare: { video: `https://mvod.itunes.apple.com${path("P1")}` } } } }] }]))
+			: fail ? new Response("", { status: 500 }) : new Response(logoPage()));
+		await learnPlaying(video);
+		expect(shownSongInfo(url)).toMatchObject({ movingCover: { square: path("P1") }, artistLogo: null });
+		fail = false;
+		asked = [];
+		const now = Date.now;
+		Date.now = () => now() + 61_000;
+		try {
+			await learnPlaying(video);
+		} finally {
+			Date.now = now;
+		}
+		expect(shownSongInfo(url)?.artistLogo?.width).toBe(6090);
+		expect(asked).toHaveLength(1);
+	});
+
+	test("a song by two shows neither's logo, one with a guest the main artist's", async () => {
+		answer(apple(() => new Response(logoPage())));
+		for (const [artist, has] of [["The Weeknd & Ariana Grande", false], ["The Weeknd feat. Daft Punk", true]] as const) {
+			knowing(`two-${has}.json`, { ...info, artist });
+			await learnPlaying(video);
+			expect(!!shownSongInfo(url)?.artistLogo).toBe(has);
+		}
 	});
 
 	test("after a refusal it is left alone, and the song has its normal info", async () => {

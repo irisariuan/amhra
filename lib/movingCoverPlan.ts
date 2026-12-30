@@ -22,6 +22,21 @@ export interface AlbumCovers {
 	still: string[];
 }
 
+/** An artist's name as they draw it themselves, on a see-through background. */
+export interface ArtistLogo {
+	/** A picture on is1-ssl.mzstatic.com, to which a size is added. */
+	path: string;
+	/** Its full size in pixels. */
+	width: number;
+	height: number;
+}
+
+/** Where an artist's page is. */
+export interface AppleArtist {
+	store: string;
+	id: string;
+}
+
 export interface FoundAlbum {
 	id: string;
 	name: string;
@@ -33,12 +48,17 @@ const MAX_ALBUMS = 6;
 /** What the brackets after an album's name may say for it to have the same cover. */
 const EDITION = /deluxe|edition|expanded|version|remaster|bonus|complete|anniversary|explicit|feat/i;
 const PICTURE = /^https:\/\/is\d-ssl\.mzstatic\.com(\/image\/thumb\/[\w/.-]+)\/\{w\}x\{h\}bb\.\{f\}$/;
+/** An artist's pictures leave open how they are cut, too. */
+const LOGO = /^https:\/\/is\d-ssl\.mzstatic\.com(\/image\/thumb\/[\w/.-]+)\/\{w\}x\{h\}(?:\{c\}|bb)\.\{f\}$/;
+/** Largest side of a logo that is believed; the largest seen was 15,000. */
+const MAX_LOGO_SIDE = 50_000;
 /** How far apart two covers' colours (0 to 255) may be for them to be the same picture. */
 const SAME_COLOUR = 24;
 const VIDEO = /^https:\/\/mvod\.itunes\.apple\.com(\/itunes-assets\/[\w/.-]+\.m3u8)$/;
 
 interface Links {
 	title?: unknown;
+	segue?: { destination?: { contentDescriptor?: { kind?: unknown; identifiers?: { storeAdamID?: unknown } } } };
 }
 interface Section {
 	items?: {
@@ -48,6 +68,7 @@ interface Section {
 		artwork?: unknown;
 		videoArtwork?: unknown;
 		tallVideoArtwork?: unknown;
+		artistLogo?: unknown;
 	}[];
 }
 
@@ -102,6 +123,8 @@ export function pickAlbums(albums: FoundAlbum[], info: SongInfo): FoundAlbum[] {
 /** A picture as Apple describes it: with the colours it goes with, which tell pictures apart without fetching them. */
 interface Artwork {
 	url?: unknown;
+	width?: unknown;
+	height?: unknown;
 	bgColor?: unknown;
 	textColor1?: unknown;
 }
@@ -129,6 +152,8 @@ export interface ShownAlbum {
 	movingColours: number[];
 	still: string | null;
 	stillColours: number[];
+	/** Who it is by, those that have a page. */
+	artists: { id: string; name: string }[];
 }
 
 export function readAlbum(html: string): ShownAlbum {
@@ -143,12 +168,39 @@ export function readAlbum(html: string): ShownAlbum {
 		movingColours: coloursOf((header.videoArtwork as VideoArtwork | null | undefined)?.dictionary?.motionDetailSquare?.previewFrame),
 		still: typeof picture?.url === "string" ? (PICTURE.exec(picture.url)?.[1] ?? null) : null,
 		stillColours: coloursOf(picture),
+		artists: (header.subtitleLinks ?? []).flatMap(({ title, segue }) => {
+			const about = segue?.destination?.contentDescriptor;
+			const id = about?.identifiers?.storeAdamID;
+			// Found by the album, as another artist may have the same name
+			return typeof title === "string" && typeof id === "string" && /^\d+$/.test(id) && (about?.kind ?? "artist") === "artist" ? [{ id, name: title }] : [];
+		}),
 	};
 }
 
+/** Apple's id of the main artist of a song, from the pages of its albums; null when none of them says. */
+export function artistOf(albums: Pick<ShownAlbum, "artists">[], info: SongInfo): string | null {
+	const artists = albums.flatMap((album) => album.artists);
+	const called = (names: string[]) => {
+		const known = new Set(names.map(normalize).filter(Boolean));
+		return artists.find(({ name }) => known.has(normalize(name)))?.id;
+	};
+	// With others beside them, the other names may be those of the others
+	return called([info.mainArtist]) ?? (info.artist === info.mainArtist ? called(info.artistNames) : null) ?? null;
+}
+
+/** The logo on an artist's page; null when they have none. */
+export function readLogo(html: string): ArtistLogo | null {
+	const header = sectionsOf(html)[0]?.items?.[0];
+	if (!header) throw new Error("Apple Music's artist page has an unknown shape");
+	const { url, width, height } = (header.artistLogo as { dictionary?: Artwork } | null | undefined)?.dictionary ?? {};
+	const path = typeof url === "string" ? LOGO.exec(url)?.[1] : undefined;
+	const side = (value: unknown): value is number => typeof value === "number" && value >= 1 && value <= MAX_LOGO_SIDE;
+	return path && !path.includes("..") && side(width) && side(height) ? { path, width, height } : null;
+}
+
 /** The covers of an album's editions, each that looks different once. */
-export function coversOf(albums: ShownAlbum[]): AlbumCovers {
-	const unlike = (all: ShownAlbum[], key: "moving" | "still", colours: "movingColours" | "stillColours") =>
+export function coversOf(albums: Omit<ShownAlbum, "artists">[]): AlbumCovers {
+	const unlike = (all: typeof albums, key: "moving" | "still", colours: "movingColours" | "stillColours") =>
 		all.filter((album, i) => {
 			const own = JSON.stringify(album[key]);
 			return album[key] && !all.slice(0, i).some((other) => JSON.stringify(other[key]) === own || (other[key] && alike(other[colours], album[colours])));
