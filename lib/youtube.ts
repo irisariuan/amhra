@@ -264,13 +264,15 @@ export function cachedVideoDetails(url: string): YouTubeVideo | null {
 
 /**
  * A video's title and channel from YouTube's oEmbed endpoint, which sites use
- * to show a link: public, and no player is asked for. Null when it says nothing.
+ * to show a link: public, and no player is asked for. The title is the one its
+ * uploader wrote, while the rest of YouTube may answer with a translated one.
+ * Null when it says nothing.
  */
 async function fetchNames(id: string): Promise<VideoNames | null> {
 	try {
 		const link = encodeURIComponent(`${WATCH_URL}${id}`);
 		const response = await fetch(`https://www.youtube.com/oembed?format=json&url=${link}`, {
-			signal: AbortSignal.timeout(10_000),
+			signal: AbortSignal.timeout(5_000),
 		});
 		if (!response.ok) throw new Error(`HTTP ${response.status}`);
 		const { title, author_name, author_url } = (await response.json()) as Record<string, unknown>;
@@ -283,27 +285,27 @@ async function fetchNames(id: string): Promise<VideoNames | null> {
 			},
 		};
 	} catch (error) {
-		log.warn(`Could not look up the title of ${id}`, { error });
+		// Some videos may not be shown on other sites; their details have a title as a rule
+		log.debug(`Could not look up the title of ${id}`, { error });
 		return null;
 	}
 }
 
 async function fetchVideoInfo(url: string): Promise<YouTubeVideoInfo> {
-	const info = await getYtdl().getInfo(url);
+	const id = parseVideoId(url);
+	const [info, original] = await Promise.all([getYtdl().getInfo(url), id ? fetchNames(id) : null]);
 	const details = info.videoDetails;
 	const channelId = details.author.id;
 	// YouTube's TV client, which ytdl-core turns to when the others are
 	// refused, answers without title and author. ytdl-core then takes them from
 	// the web client, but a machine YouTube distrusts is refused there as well.
-	const names =
-		details.title && details.author.name
-			? null
-			: (foundNames.peek(details.id) ?? (await fetchNames(details.id)));
+	const names = original ?? foundNames.peek(details.id);
 	return {
 		video_details: {
 			id: details.id,
 			url: `${WATCH_URL}${details.id}`,
-			title: details.title || names?.title || "",
+			// "水平線", not YouTube's "Suiheisen": other places know the song by it
+			title: original?.title || details.title || names?.title || "",
 			durationInSec: details.lengthSeconds,
 			ageRestricted: details.isAgeRestricted === true,
 			live: details.isLive === true,

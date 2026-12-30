@@ -124,6 +124,26 @@ describe("matching", () => {
 		expect(pickRecording(read(by("Palette", "IU", 217_000)), song)).toBeNull();
 	});
 
+	const live = (id: string, title: string, album: string) =>
+		({ ...by(title, "back number", 297_000), id, releases: [{ title: album, status: "Official", "release-group": { id: album, "primary-type": "Album", "secondary-types": ["Live"] } }] });
+
+	test("words in brackets that many songs share are not a song's name", () => {
+		const other = live("happy", "ハッピーエンド (Live at NISSAN STADIUM, 2026)", "Live");
+		expect(pickRecording(read(other), { id: "x", title: "Suiheisen (Live at NISSAN STADIUM, 2026)", channel: "back number", durationInSec: 297 })).toBeNull();
+		const first = by("猫 (From THE FIRST TAKE)", "DISH//", 270_000);
+		expect(pickRecording(read(first), { id: "x", title: "DISH// - 沈丁花 (From THE FIRST TAKE)", channel: "DISH//", durationInSec: 270 })).toBeNull();
+	});
+
+	test("a live take that is known itself is told apart from the song, with its own album", () => {
+		const song = { id: "x", title: "水平線 (Live at NISSAN STADIUM, 2026)", channel: "back number", durationInSec: 297 };
+		const studio = { ...by("水平線", "back number", 288_000), id: "studio" };
+		const found = read(studio, live("2020", "水平線 (live film 2020)", "Film"), live("2026", song.title, "Tour"));
+		const info = toSongInfo(pickRecording(found, song)!, song, found);
+		expect(info).toMatchObject({ recording: "2026", album: "Tour", altered: true, take: true });
+		const cover = { ...song, title: "水平線 (covered by Someone)", channel: "back number" };
+		expect(toSongInfo(pickRecording(found, cover)!, cover, found).take).toBeUndefined();
+	});
+
 	test("a remaster's year is the song's first", () => {
 		const remaster = recording({ id: "r2", "first-release-date": "2024-01-01" });
 		expect(toSongInfo(read(remaster)[0]!, video, read(remaster, recording())).year).toBe(2018);
@@ -215,14 +235,13 @@ describe("asking", () => {
 		expect(asked).toHaveLength(before);
 	});
 
-	test("what an older version did not find is asked for again, what it found is kept", async () => {
+	test("what an older version did not find is asked for again", async () => {
 		answer(usual);
 		const file = join(dir, `${files++}.json`);
 		const at = Date.now();
-		writeFileSync(file, JSON.stringify({ songs: { [video.id]: { at, value: null }, aaaaaaaaaaa: { at, value: { title: "Kept" } } } }));
+		writeFileSync(file, JSON.stringify({ songs: { [video.id]: { at, value: null } }, editions: { a: { at, value: null } } }));
 		useSongInfoFile(file);
 		expect(knownSong(video.id)).toBeUndefined();
-		expect(knownSong("aaaaaaaaaaa")?.title).toBe("Kept");
 		await learnSong(video);
 		expect(knownSong(video.id)?.title).toBe("Lemon");
 	});

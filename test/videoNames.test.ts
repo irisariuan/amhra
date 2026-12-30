@@ -32,12 +32,18 @@ afterAll(() => {
 	fetching.mockRestore();
 });
 
-test("a complete answer is used as it is", async () => {
+test("a complete answer is used as it is when the names cannot be looked up", async () => {
 	getInfo.mockResolvedValue(answer("Song", "Singer"));
+	fetching.mockRejectedValue(new Error("offline"));
 	const { video_details } = await getYouTubeVideoInfo(URL);
 	expect(video_details.title).toBe("Song");
 	expect(video_details.channel.name).toBe("Singer");
-	expect(fetching).not.toHaveBeenCalled();
+});
+
+test("the title is the one its uploader wrote, not YouTube's translation", async () => {
+	getInfo.mockResolvedValue(answer("back number-Suiheisen", "back number"));
+	fetching.mockResolvedValue(Response.json({ title: "back number - 水平線", author_name: "back number", author_url: "https://www.youtube.com/@backnumberchannel" }));
+	expect((await getYouTubeVideoInfo(URL)).video_details.title).toBe("back number - 水平線");
 });
 
 test("a missing title and channel are looked up", async () => {
