@@ -16,7 +16,7 @@ import { LoadDropped } from "../voice/loading";
 import { tellLoadFailed } from "../voice/stallWatch";
 import { sentAway } from "../voice/seatLoss";
 import { deleteSkipMessage, sendSkipMessage } from "../voice/segment";
-import { getYouTubePlaylist } from "../youtube";
+import { getYouTubePlaylist, sameVideo } from "../youtube";
 import { findUpcoming, requestSchedule } from "../voice/schedule";
 import {
 	addTrack,
@@ -30,6 +30,7 @@ import {
 	skipTrack,
 	trackById,
 } from "../voice/mix";
+import { mergeQueue } from "../voice/queueMerge";
 import { SongEditType } from "./event";
 import { SongEditRequest } from "./schema";
 import { topUpRadio } from "../voice/suggest";
@@ -58,7 +59,7 @@ async function startSong(player: CustomAudioPlayer, next: QueueItem, force?: boo
 			log.error(`Could not load ${next.url}`, { guild: player.guildId });
 		} catch (error) {
 			// Skipped, stopped, or put behind another song: nothing went wrong
-			if (error instanceof LoadDropped) return player.generation === generation ? "started" : "stopped";
+			if (error instanceof LoadDropped) return player.generation === generation && !player.closed ? "started" : "stopped";
 			log.error(`Could not load ${next.url}`, { guild: player.guildId, error });
 		}
 		if (answered) tellLoadFailed(player, next.url, next.title);
@@ -90,7 +91,7 @@ export interface DashboardMember {
 }
 
 /** Why a dashboard action was turned down, by the server's moderation or a web admin's lock; the dashboard says it in its own words. */
-export type ModerationError = "blocked" | "dj-only" | "queue-limit" | "cooldown" | "unknown-member" | "locked" | "command-off" | "processing";
+export type ModerationError = "blocked" | "dj-only" | "queue-limit" | "cooldown" | "unknown-member" | "locked" | "command-off" | "processing" | "song-changed" | "song-gone";
 export type SongEditRefusal = { status: number; error: ModerationError };
 const refused = (status: number, error: ModerationError): SongEditRefusal => ({ status, error });
 
@@ -232,7 +233,7 @@ export async function handleSongInterruption(
 	// The whole queue is long, and says nothing the songs' own lines do not
 	const sent = "detail" in data && data.action !== SongEditType.SetQueue ? JSON.stringify(data.detail) : undefined;
 	if (status < 300) {
-		const song = "detail" in data && "url" in data.detail && data.detail.url ? `: ${data.detail.url}` : "";
+		const song = "detail" in data && data.detail && "url" in data.detail && data.detail.url ? `: ${data.detail.url}` : "";
 		log.info(`${name} ${DID[data.action]} from the dashboard${song}`, { guild: data.guildId, detail: sent });
 	} else {
 		const why = typeof result === "number" ? status : result.error;
@@ -260,7 +261,9 @@ async function editSong(
 	const djOnly = heldToDjs(guildId, who);
 	if (djOnly && DJ_ACTIONS.has(action)) return refused(403, "dj-only");
 	if (djOnly && action === SongEditType.RemoveSong) {
-		const target = player.queue[data.detail.index];
+		const at = locate(player.queue, data.detail.index, data.detail.url);
+		if (at < 0 && data.detail.url) return refused(409, "song-gone");
+		const target = player.queue[at];
 		if (!target || !who.discordId || target.by !== who.discordId) return refused(403, "dj-only");
 	}
 	if (djOnly && action === SongEditType.RemoveMixSong) {
@@ -281,6 +284,15 @@ async function editSong(
 		}
 	}
 	const by = who.discordId ?? undefined;
+	// Made for a song that is not the one playing any more: someone else
+	// skipped it, or it ended, between their seeing it and this
+	if (
+		(data.action === SongEditType.Skip || data.action === SongEditType.SetTime || data.action === SongEditType.SkipSegment) &&
+		data.detail?.url &&
+		(player.skipUnderway || !sameVideo(player.skipTarget?.url, data.detail.url))
+	) {
+		return refused(409, "song-changed");
+	}
 	switch (action) {
 		case SongEditType.Pause: {
 			pauseAll(player);
@@ -335,6 +347,8 @@ async function editSong(
 					}
 				}
 			}
+			// The bot was sent away meanwhile
+			if (player.closed) return 409;
 			player.addToQueue(data.detail.url, false, undefined, true, by);
 			if (by) noteAdded(guildId, by);
 			if (!player.busy) {
@@ -363,6 +377,7 @@ async function editSong(
 				const rules = serverLinkRules(guildId, by, room);
 				const { first, missed } = await firstMatch(listing.tracks, rules);
 				if (!first) return 404;
+				if (player.closed) return 409;
 				player.addToQueue(first.video.url, false, data.detail.next ? 0 : undefined, true, by);
 				if (by) noteAdded(guildId, by);
 				if (!player.busy) {
@@ -394,6 +409,7 @@ async function editSong(
 				log.error(`Could not read playlist ${data.detail.url}`, { guild: guildId, error });
 				return 502;
 			}
+			if (player.closed) return 409;
 			if (!playlist.videos.length) {
 				log.info(`Playlist ${data.detail.url} is empty`, { guild: guildId });
 				return 400;
@@ -423,6 +439,8 @@ async function editSong(
 			break;
 		}
 		case SongEditType.Skip: {
+			// An older dashboard, which does not say which song: skipped already
+			if (player.skipUnderway) break;
 			const skipping = player.loading ?? player.nowPlaying;
 			modLog(guildId, "skipped", {
 				...(by ? { userId: by } : {}),
@@ -434,8 +452,11 @@ async function editSong(
 			break;
 		}
 		case SongEditType.RemoveSong: {
-			const removedSong = player.queue.splice(data.detail.index, 1);
-			if (removedSong.at(0)) {
+			// Found by its link where the queue has moved since they saw it
+			const at = locate(player.queue, data.detail.index, data.detail.url);
+			if (at < 0 && data.detail.url) return refused(409, "song-gone");
+			const removedSong = at < 0 ? undefined : player.queue.splice(at, 1)[0];
+			if (removedSong) {
 				player.prefetchRadio();
 				reviewAhead(player);
 			} else {
@@ -467,10 +488,17 @@ async function editSong(
 		case SongEditType.SetQueue: {
 			if (data.detail.queue) {
 				// Reordering is no command; leaving songs out is /remove
-				if (who.off("remove") && leavesOut(player.queue, data.detail.queue)) return refused(403, "command-off");
+				const { queue, before } = data.detail;
+				const seen = before?.map((url) => ({ url })) ?? player.queue;
+				if (who.off("remove") && leavesOut(seen, queue)) return refused(403, "command-off");
 				// Who added each song is the bot's to know, not the dashboard's to
 				// send; someone held to the limits cannot add songs by naming them here
-				player.queue = carryOwners(player.queue, data.detail.queue, !who.off("play") && (who.dj || !addLimitsApply(guildId)));
+				const keepNew = !who.off("play") && (who.dj || !addLimitsApply(guildId));
+				// With the queue they saw, only what they changed is changed, and
+				// what others did meanwhile stays. Older dashboards do not send it.
+				player.queue = before
+					? mergeQueue<QueueItem>(before, queue, player.queue, keepNew)
+					: carryOwners(player.queue, queue, keepNew);
 				reviewAhead(player);
 			} else {
 				return 400;
@@ -575,6 +603,8 @@ async function editSong(
 		case SongEditType.SkipMixTrack: {
 			const track = laneById(player, data.detail.track);
 			if (!track) return 404;
+			const { url } = data.detail;
+			if (url && (track.skipUnderway || !sameVideo((track.skipTarget ?? track.upNext)?.url, url))) return refused(409, "song-changed");
 			skipTrack(track);
 			break;
 		}

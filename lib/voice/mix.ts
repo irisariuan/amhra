@@ -125,11 +125,12 @@ export async function queueOnTrack(
 	// Checked before the lookup as well as after, so a full mix does not cost
 	// one it will then refuse.
 	if (!track && isFull(main.voiceKey)) return { error: "full" };
-	const song = await resolveSong(url, startMs, gapBeforeMs);
+	const song = await main.whileAdding(resolveSong(url, startMs, gapBeforeMs));
 	if (!song) return { error: "not_found" };
-	if (helperHasLeft(main)) return { error: "left" };
+	if (main.closed || helperHasLeft(main)) return { error: "left" };
 
-	let target = track;
+	// Someone else may have started the queue by this number during the lookup
+	let target = track ?? (number === undefined ? undefined : trackAt(main.voiceKey, number));
 	let created = false;
 	if (target) {
 		// Removed while the lookup ran

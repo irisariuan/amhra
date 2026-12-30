@@ -1,11 +1,16 @@
 import { SlashCommandBuilder } from "discord.js";
 import { reviewAhead } from "../../lib/aiReview";
 import { callerKey, getAudioPlayer, queueAt } from "../../lib/voice/core";
+import type { CustomAudioPlayer } from "../../lib/custom";
 import type { Command } from "../../lib/interaction";
 import { languageText } from "../../lib/language";
 import { indexChoices } from "../../lib/autocompletePlan";
+import { noteSeen, placeNow } from "../../lib/voice/seenList";
 import { queueOf, queueOption, respondQueues, typingQueue } from "../../lib/voice/queueOption";
 import { djRefused, guildMemberOf } from "../../lib/moderation";
+
+/** This queue's name among the lists people are shown. */
+const listOf = (player: CustomAudioPlayer) => `queue:${player.voiceKey}:${player.queueId}`;
 
 export default {
 	data: new SlashCommandBuilder()
@@ -33,6 +38,7 @@ export default {
 		const labels = (player?.queue ?? []).map(
 			(item) => client.cache.getUrl(item.url)?.value?.title || item.url,
 		);
+		if (player) noteSeen(interaction.user.id, listOf(player), player.queue.map((item) => item.url));
 		return interaction.respond(indexChoices(labels, interaction.options.getFocused()));
 	},
 	async execute({ interaction, client, language }) {
@@ -48,13 +54,17 @@ export default {
 			language,
 			{ createPlayer: false, queue: queueOf(interaction) },
 		);
-		const index = interaction.options.getInteger("index", true);
+		const asked = interaction.options.getInteger("index", true);
 		if (!player) {
 			await interaction.reply({
 				content: languageText("not_playing", language),
 			});
 			return;
 		}
+		// The queue may have moved since they were shown it
+		const index = placeNow(interaction.user.id, listOf(player), asked - 1, player.queue.map((item) => item.url)) + 1;
+		if (index === 0 && asked >= 1)
+			return await interaction.reply({ content: languageText("remove_gone", language) });
 		// Voice and @mentions pass the number as said, without the slash option's minimum
 		if (index < 1 || index > player.queue.length)
 			return await interaction.reply({

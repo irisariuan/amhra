@@ -35,6 +35,7 @@ import { MAX_GAP_MS } from "../../lib/voice/queuePlan";
 import type { CustomAudioPlayer } from "../../lib/custom";
 import { offerTrackAlternatives } from "../../lib/voice/searchPick";
 import { QUEUE_OPTION, queueOf, queueOption, respondQueues } from "../../lib/voice/queueOption";
+import { noteSeen, placeNow } from "../../lib/voice/seenList";
 import { addAllowance, cappedVolume, djRefused, guildMemberOf, memberIsDj, noteAdded } from "../../lib/moderation";
 
 const log = logger("commands");
@@ -47,6 +48,9 @@ const trackOption = (description: string, required: boolean) => (opt: SlashComma
 	queueOption(description)(opt).setMinValue(2).setRequired(required);
 
 const TRACK = "The queue's number, 2 and up, as /mix list shows it";
+
+/** This queue's name among the lists people are shown. */
+const listOf = (track: CustomAudioPlayer) => `queue:${track.voiceKey}:${track.queueId}`;
 
 export default {
 	data: new SlashCommandBuilder()
@@ -158,6 +162,7 @@ export default {
 		if (focused.name === "song") {
 			const track = guildId ? trackAt(callerKey(guildId), queueOf(interaction) ?? 0) : undefined;
 			const labels = (track?.queue ?? []).map((song) => song.title ?? song.url);
+			if (track) noteSeen(interaction.user.id, listOf(track), track.queue.map((song) => song.url));
 			return interaction.respond(indexChoices(labels, String(focused.value)));
 		}
 		return respondQueues(interaction, client, language, {
@@ -239,7 +244,7 @@ export default {
 			// Kept so the user can switch to another hit afterwards
 			let searchResults: YouTubeVideo[] = [];
 			if (!isVideo(input)) {
-				searchResults = await searchYouTube(input);
+				searchResults = await player.whileAdding(searchYouTube(input));
 				if (!searchResults[0])
 					return interaction.editReply(languageText("mix_not_found", language));
 				url = searchResults[0].url;
@@ -265,7 +270,8 @@ export default {
 			}
 			noteAdded(guildId, interaction.user.id);
 			// Given for an existing track, they change it
-			if (!result.created) {
+			// (one someone else started meanwhile, only for a DJ where those are kept to DJs)
+			if (!result.created && (track || !djRefused(guildId, member))) {
 				if (volume !== null) setTrackVolume(result.track, volume);
 				if (gap !== null) setTrackGap(result.track, gap * 1000);
 			}
@@ -318,11 +324,14 @@ export default {
 
 		// The rest change what everyone hears: where only DJs may, only DJs do.
 		// Taking out a song of their own is the one thing left to everyone.
-		const ownSong =
-			subcommand === "remove" &&
-			trackAt(key, interaction.options.getInteger(QUEUE_OPTION, true))?.queue[
-				(interaction.options.getInteger("song") ?? 0) - 1
-			]?.by === interaction.user.id;
+		const from = subcommand === "remove" ? trackAt(key, interaction.options.getInteger(QUEUE_OPTION, true)) : undefined;
+		const songAsked = subcommand === "remove" ? interaction.options.getInteger("song") : null;
+		// From 0; the queue may have moved since they were shown it
+		const songAt =
+			from && songAsked !== null
+				? placeNow(interaction.user.id, listOf(from), songAsked - 1, from.queue.map((song) => song.url))
+				: null;
+		const ownSong = from !== undefined && songAt !== null && from.queue[songAt]?.by === interaction.user.id;
 		if (!ownSong && djRefused(guildId, member)) {
 			return interaction.reply({
 				content: languageText(
@@ -345,15 +354,14 @@ export default {
 
 		switch (subcommand) {
 			case "remove": {
-				const songAt = interaction.options.getInteger("song");
-				if (songAt === null) {
+				if (songAt === null || songAsked === null) {
 					removeTrack(track);
 					return interaction.reply(languageText("mix_track_removed", language, { track: index }));
 				}
-				const removed = removeSong(track, songAt - 1);
+				const removed = removeSong(track, songAt);
 				if (!removed)
 					return interaction.reply(
-						languageText("mix_no_song", language, { track: index, index: songAt }),
+						languageText("mix_no_song", language, { track: index, index: songAsked }),
 					);
 				return interaction.reply({
 					content: languageText("mix_song_removed", language, {

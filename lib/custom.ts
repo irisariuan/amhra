@@ -55,6 +55,9 @@ const log = logger("player");
 /** A song that ends with more than this left did not end by itself. */
 const CUT_OFF_MS = 5_000;
 
+/** A skip not done after this long got lost on the way, and may be asked for again. */
+const SKIP_ANSWER_MS = 3_000;
+
 /** After this many songs in a row could not be loaded, the queue stops and keeps the rest. */
 const MAX_FAILURES = 3;
 /** Failures longer ago than this say nothing about the next song. */
@@ -260,8 +263,12 @@ export class CustomAudioPlayer {
 	readonly stall = new StallWatch();
 	/** The track ending now was skipped, which cuts the gap after it short. */
 	skipping: boolean;
-	/** Set once the queue has been dropped, so a fetch still running for it plays nothing. */
+	/** The song the sidecar was last told to skip, and when: see {@link skipUnderway}. */
+	private skipAsked: { song: Resource; at: number } | null = null;
+	/** Set once the player or queue has been dropped, so a search or fetch still running for it plays nothing. */
 	closed: boolean;
+	/** Songs being looked up to be added: the bot is wanted here, though nothing plays or waits yet. */
+	adding = 0;
 	/**
 	 * Counts the times the player was reset (stopped, left, dropped). Work
 	 * that outlives a reply, such as queueing a music link's songs, notes it
@@ -712,6 +719,8 @@ export class CustomAudioPlayer {
 		this.putBackLoading();
 		// Not a streak of failures any more once somebody comes back to it later
 		if (Date.now() - this.failedAt > FAILURES_FORGOTTEN_MS) this.failures = 0;
+		// The bot left while the song was looked for
+		if (this.closed) throw new LoadDropped(false);
 		const { url, seek } = item;
 		const { promise: dropped, reject } = Promise.withResolvers<never>();
 		const mine: Loading = {
@@ -992,6 +1001,8 @@ export class CustomAudioPlayer {
 		this.failures = 0;
 		resource.radio ||= radioPick;
 		this.nowPlaying = resource;
+		// A skip of the one before says nothing about this one
+		this.skipping = false;
 		this.isPlaying = true;
 		this.isPaused = false;
 		this.wait = null;
@@ -1439,9 +1450,42 @@ export class CustomAudioPlayer {
 			return true;
 		}
 		if (!this.isPlaying) return false;
+		// Told twice, the sidecar would skip the song after it as well
+		if (this.skipUnderway) return true;
+		if (this.nowPlaying) this.skipAsked = { song: this.nowPlaying, at: Date.now() };
 		this.skipping = true;
 		nativeSkip(this.voiceKey, this.sidecarQueue);
 		return true;
+	}
+
+	/**
+	 * Whether the playing song is being skipped already: two people who press
+	 * skip at once both mean this song, not the one after it.
+	 */
+	get skipUnderway() {
+		const { skipAsked } = this;
+		return (
+			skipAsked !== null &&
+			this.isPlaying &&
+			!this.loading &&
+			skipAsked.song === this.nowPlaying &&
+			Date.now() - skipAsked.at < SKIP_ANSWER_MS
+		);
+	}
+
+	/** The song a skip would skip now: the one on its way, or else the one playing. */
+	get skipTarget() {
+		return this.loading ?? (this.isPlaying ? this.nowPlaying : null);
+	}
+
+	/** Count `work` as a song on its way in: see {@link adding}. */
+	async whileAdding<T>(work: Promise<T>): Promise<T> {
+		this.adding++;
+		try {
+			return await work;
+		} finally {
+			this.adding--;
+		}
 	}
 
 	/** Leave a song that no longer comes for the next one. Unlike a skip, that says nothing about the song. */

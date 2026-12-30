@@ -150,6 +150,7 @@ export default {
 		// Whatever throws from here on (a failed reply before anything is
 		// queued, say) must not leave the session marked as theirs: a no-op
 		// once something is queued or playing.
+		player.adding++;
 		try {
 			//searching data on youtube and add to queue
 			// find if there is cache, cache is saved in YoutubeVideo form
@@ -502,7 +503,7 @@ export default {
 					await answered();
 					if (e instanceof LoadDropped) {
 						// Skipped or stopped on the way, or another song went first
-						const stopped = player.generation !== generation;
+						const stopped = player.closed || player.generation !== generation;
 						await interaction.editReply({
 							content:
 								languageText(e.queued ? "add_to_queue_next" : "loading_dropped", language, {
@@ -555,6 +556,7 @@ export default {
 			player.startFailed(interaction.user.id);
 			throw e;
 		} finally {
+			player.adding--;
 			if (!added) unmark();
 		}
 	},

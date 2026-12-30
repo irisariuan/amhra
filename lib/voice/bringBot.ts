@@ -64,7 +64,7 @@ async function bring(
 
 	const existingPlayer = getAudioPlayer(client, guild.id, null, language, { createPlayer: false });
 	const existingConnection = getConnection(guild.id);
-	if (existingConnection && existingPlayer && (existingPlayer.busy || existingPlayer.queue.length > 0)) {
+	if (existingConnection && existingPlayer && (existingPlayer.busy || existingPlayer.adding || existingPlayer.queue.length > 0)) {
 		return { refused: "busy" };
 	}
 	const helper = helperConnectionIn(guild.id, channel.id);
@@ -103,7 +103,7 @@ function mainInUse(client: CustomClient, { guild, id }: VoiceBasedChannel) {
 	if (guild.members.me?.voice.channelId !== seat.channelId || hasSchedule(guild.id)) return true;
 	const main = client.player.get(guild.id);
 	return [...(main ? [main] : []), ...extraQueues(guild.id)].some(
-		(queue) => queue.busy || queue.isPaused || queue.wait || queue.queue.length > 0,
+		(queue) => queue.busy || queue.adding || queue.isPaused || queue.wait || queue.queue.length > 0,
 	);
 }
 
