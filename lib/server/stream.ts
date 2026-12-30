@@ -5,7 +5,7 @@ import { hasAnyAdminFlag, hasPermission, Permission } from "../db/account";
 import type { LogEntry } from "../log/entry";
 import { logger, onLog, recentLog } from "../log/logger";
 import { logCounts } from "../log/search";
-import { learnFont, learnPlaying, shownSongInfo } from "../songInfo";
+import { learnFont, learnPlaying, ownSongInfo, shownSongInfo } from "../songInfo";
 import { queueAt } from "../voice/core";
 import { keyOf } from "../voice/native";
 import { cachedVideoDetails } from "../youtube";
@@ -13,7 +13,7 @@ import { publicSchedules } from "../voice/schedule";
 import { authenticate } from "./auth";
 import { botsBeside } from "./helperRoutes";
 import { lookAt, oldType, parseTopics, type PlayerLook, playerChanged, type Topic, topicName } from "./live";
-import { canOpenPlayer, hidesFrom } from "./playerAccess";
+import { canOpenPlayer, discordIdOf, hidesFrom } from "./playerAccess";
 import type { PlayerRef } from "./playerPlan";
 import { parseLines } from "./logQuery";
 import { collectStatus } from "./status";
@@ -62,6 +62,8 @@ interface Page {
 	lines: number | null;
 	/** Which channels Discord hides from them */
 	hides: Hides;
+	/** Their Discord user id, when it is known: songs they linked themselves are shown their way */
+	person: string | null;
 }
 
 type Hides = (guildId: string, channelId: string) => boolean;
@@ -92,9 +94,16 @@ const message = (topic: string, data: unknown) => `data: ${JSON.stringify({ topi
 
 type PlayerData = NonNullable<ReturnType<typeof playerData>>;
 
-/** A player without the bots beside it in channels Discord hides from whoever it is for. */
-export function playerDataFor(data: PlayerData | null, guildId: string, hides: Hides): PlayerData | null {
-	return data && { ...data, helpers: data.helpers.filter(({ channelId }) => !hides(guildId, channelId)) };
+/** What a person linked or reported themselves of the songs that a player shows (lib/songLinks.ts), where it is not what everyone sees. */
+function ownSongs(data: PlayerData, person: string | null) {
+	if (!person) return {};
+	const [songInfo, nextSongInfo] = [data.song?.link, data.nextLink].map((url) => ownSongInfo(url, person));
+	return { ...(songInfo === undefined ? {} : { songInfo }), ...(nextSongInfo === undefined ? {} : { nextSongInfo }) };
+}
+
+/** A player as one person sees it: without the bots beside it in channels Discord hides from them, and with the songs as they linked them. */
+export function playerDataFor(data: PlayerData | null, guildId: string, hides: Hides, person: string | null = null): PlayerData | null {
+	return data && { ...data, ...ownSongs(data, person), helpers: data.helpers.filter(({ channelId }) => !hides(guildId, channelId)) };
 }
 
 /**
@@ -113,7 +122,7 @@ export function playerData(client: CustomClient, ref: PlayerRef) {
 	const player = queueAt(client, keyOf(ref));
 	const data = player?.getData();
 	void learnFont(data?.song?.link);
-	return data ? { ...data, songInfo: shownSongInfo(data.song?.link), nextSongInfo: nextSongInfo(player?.upNext?.url), schedules: publicSchedules(keyOf(ref)), helpers: botsBeside(client, ref) } : null;
+	return data ? { ...data, songInfo: shownSongInfo(data.song?.link), nextSongInfo: nextSongInfo(player?.upNext?.url), nextLink: player?.upNext?.url, schedules: publicSchedules(keyOf(ref)), helpers: botsBeside(client, ref) } : null;
 }
 
 /** A log line as the dashboard gets it: with its server's name, and the type older dashboards read. */
@@ -128,10 +137,13 @@ function watchPlayer(client: CustomClient, ref: PlayerRef): Watch {
 	let last: PlayerLook | null = null;
 	const look = () => {
 		const data = playerData(client, ref);
-		const now = lookAt(data, Date.now());
+		// What only some of them see is news too
+		const own = data && [...new Set([...watching].map((page) => page.person))].map((person) => ownSongs(data, person)).filter((songs) => Object.keys(songs).length);
+		const seen = data && { ...data, own };
+		const now = lookAt(seen, Date.now());
 		if (last && !playerChanged(last, now)) return;
 		last = now;
-		for (const page of watching) send(page, message(name, playerDataFor(data, ref.guildId, page.hides)));
+		for (const page of watching) send(page, message(name, playerDataFor(data, ref.guildId, page.hides, page.person)));
 	};
 	const timer = setInterval(() => {
 		try {
@@ -145,7 +157,7 @@ function watchPlayer(client: CustomClient, ref: PlayerRef): Watch {
 		greet: (page) => {
 			// So the others, and the next look, start from what this page is told
 			look();
-			send(page, message(name, playerDataFor(playerData(client, ref), ref.guildId, page.hides)));
+			send(page, message(name, playerDataFor(playerData(client, ref), ref.guildId, page.hides, page.person)));
 		},
 		look,
 		stop: () => clearInterval(timer),
@@ -235,6 +247,11 @@ export function nudgePlayer(ref: PlayerRef) {
 	void watches.get(topicName({ kind: "player", ...ref }))?.look();
 }
 
+/** Look at every watched player now: a song was linked, which any of them may play. */
+export function nudgePlayers() {
+	for (const [name, watch] of watches) if (name.startsWith("player:")) void watch.look();
+}
+
 /** Whether an account may watch all of these: the same rules as the routes they stand in for. */
 export async function mayWatch(client: CustomClient, account: Account, topics: readonly Topic[]) {
 	for (const topic of topics) {
@@ -250,7 +267,7 @@ export async function mayWatch(client: CustomClient, account: Account, topics: r
 }
 
 /** `rights` is who someone is and what they may watch; tests bring their own. */
-export function registerStream(app: Express, client: CustomClient, rights = { authenticate, mayWatch, hidesFrom }) {
+export function registerStream(app: Express, client: CustomClient, rights = { authenticate, mayWatch, hidesFrom, discordIdOf }) {
 	app.get("/api/stream", async (req: Request, res: Response) => {
 		const topics = parseTopics(req.query.topics);
 		if (!topics) return res.sendStatus(400);
@@ -258,7 +275,7 @@ export function registerStream(app: Express, client: CustomClient, rights = { au
 		if (!account) return res.sendStatus(401);
 		if (!(await rights.mayWatch(client, account, topics))) return res.sendStatus(403);
 		const playersOf = topics.flatMap((topic) => (topic.kind === "player" ? [topic.guildId] : []));
-		const hides = await rights.hidesFrom(client, account, playersOf);
+		const [hides, person] = await Promise.all([rights.hidesFrom(client, account, playersOf), playersOf.length ? rights.discordIdOf(account) : null]);
 		const open = [...pages].filter((page) => page.accountId === account.id).length;
 		if (open >= MAX_PER_ACCOUNT) return res.sendStatus(429);
 		// Gone while its rights were looked up: "close" has already been and will not come again
@@ -270,7 +287,7 @@ export function registerStream(app: Express, client: CustomClient, rights = { au
 			"cache-control": "no-cache, no-transform",
 			"x-accel-buffering": "no",
 		});
-		const page: Page = { res, accountId: account.id, lines: parseLines(req.query.lines), hides };
+		const page: Page = { res, accountId: account.id, lines: parseLines(req.query.lines), hides, person };
 		pages.add(page);
 		const ping = setInterval(() => send(page, message("ping", null)), PING_MS);
 		const recheck = setInterval(async () => {
@@ -278,6 +295,7 @@ export function registerStream(app: Express, client: CustomClient, rights = { au
 				const still = await rights.authenticate(req);
 				if (!still || !(await rights.mayWatch(client, still, topics))) return void res.end();
 				page.hides = await rights.hidesFrom(client, still, playersOf);
+				if (playersOf.length) page.person = await rights.discordIdOf(still);
 			} catch {
 				// The database is away: asked again in a minute
 			}

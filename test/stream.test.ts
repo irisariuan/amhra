@@ -29,7 +29,7 @@ let base = "";
 
 beforeAll(async () => {
 	const app = express();
-	registerStream(app, client, { authenticate: async () => account, mayWatch: async () => allowed, hidesFrom: async () => () => false });
+	registerStream(app, client, { authenticate: async () => account, mayWatch: async () => allowed, hidesFrom: async () => () => false, discordIdOf: async () => null });
 	server = await new Promise<Server>((resolve) => {
 		const made = app.listen(0, () => resolve(made));
 	});

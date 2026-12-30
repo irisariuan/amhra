@@ -19,6 +19,7 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 | `lib/logoFont.ts`, `lib/logoFontPlan.ts` | the font that goes with a logo, chosen by the model; the prompt is in the second |
 | `lib/addedFonts.ts`, `lib/addedFontPlan.ts` | fonts that an admin adds from Google Fonts or Fontsource |
 | `lib/looks.ts`, `lib/server/lookRoutes.ts` | fonts and colours an admin set by hand, and the API for the dashboard's editor |
+| `lib/songLinks.ts`, `lib/songLinkPlan.ts`, `lib/server/songLinkRoutes.ts` | songs people link and report by hand, which one is recommended, and the API for it |
 | `lib/songTitle.ts` | reading a song and artist out of a YouTube title |
 | `lib/voice/radioPlan.ts` | what the radio does with it (`SongFacts`) |
 | `lib/voice/sameSong.ts` | whether two videos are versions of one song |
@@ -42,7 +43,7 @@ YouTube title + channel + length ──► search ──► pick the sure match 
   yet is looked up for its next picks.
 - **Refused requests** (503) are sent again. MusicBrainz says which kind it is in
   `x-ratelimit-zone`:
-  - `global`, or nothing: it is busy with everyone. The line waits as long as it asks, usually a second,
+  - `global`, `search`, or nothing: it is busy with everyone. The line waits as long as it asks, usually a second,
     and goes on at the same pace. Up to ten tries in all.
   - anything else: we ask too fast. The line waits longer each time in a row, with no bursts for ten minutes.
     Up to three tries, and the log names the zone.
@@ -50,9 +51,28 @@ YouTube title + channel + length ──► search ──► pick the sure match 
   listed, a YouTube search for the artist's new songs, as before.
 - **Kept:** songs and genres 90 days, "not found" 7 days, new releases a day. By video, with nothing
   about who played it. Deleting `data/songInfo.json` while the bot is off only means asking again.
-- **Sent:** song and artist names. Covers come from the Cover Art Archive through the dashboard's
+- **Sent:** song and artist names, and what someone types to look for a song. Covers come from the Cover Art Archive through the dashboard's
   server, so it does not see who is looking.
 - After a failed request MusicBrainz is left alone for 5 seconds, then a minute, then ten.
+
+## Links by hand
+
+A match can be wrong or missing. On the dashboard, "Wrong song?" under the playing song opens what the video is
+linked to, where a person can report it, pick another one or search MusicBrainz:
+
+```
+an admin's, for everyone  ──►  else one's own  ──►  else the most popular  ──►  else the automatic match
+```
+
+- **Most popular:** each pick counts for its song and each report against it. The automatic match starts at zero and
+  wins a tie; any other song needs more picks than reports. When none is left, the video's own title is shown.
+- **What follows it:** names, album, covers, logo and font. The most popular one also counts for lyrics and the radio.
+- **For everyone:** web admins with the `globalSettings` flag set it, to a song or to none, there or under Server
+  settings, "All servers", where all videos with links and reports are listed.
+- **Searching:** first the artist, whose other names only that search knows ("Yonezu" for 米津玄師), then the song. The
+  address of a song's page on MusicBrainz works too. Of recordings that look the same, one is shown.
+- **Kept** (`data/songLinks.json`, `SavedSetting` in the database): by video, with the Discord user id of who said it.
+  Others only see how many. `/privacy` exports it, and deletes it with "Everything" or the account.
 
 ## Moving covers
 

@@ -123,6 +123,33 @@ export function searchFor(song: SongQuery): string | null {
 	return asks.length ? asks.join(" OR ") : null;
 }
 
+/** All of the words, in any order, for one field of the search; null when there are none. */
+function allWords(field: string, text: string) {
+	const found = text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu);
+	return found && `${field}:(${found.map((word) => `+${word}`).join(" ")})`;
+}
+
+/** The artists a typed name may mean: this search knows their other names too ("Yonezu" for 米津玄師), which one for songs does not. */
+export const artistQuery = (name: string) => {
+	const plain = allWords("artist", name);
+	return plain && `${plain} OR ${allWords("alias", name)}`;
+};
+
+/** Songs by what someone typed: the title, the artist or both. `artistIds` are those the name may mean. Null when there is nothing to look for. */
+export function typedQuery(title: string, artist: string, artistIds: string[] = []): string | null {
+	const names = [allWords("artist", artist), ...artistIds.map((id) => `arid:${id}`)].filter(Boolean);
+	const parts = [allWords("recording", title), names.length ? `(${names.join(" OR ")})` : null].filter(Boolean);
+	return parts.length ? parts.join(" AND ") : null;
+}
+
+const RECORDING_ID = /^(?:https?:\/\/(?:[\w-]+\.)?musicbrainz\.org\/recording\/)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:[/?#].*)?$/i;
+
+/** The recording id in the address of a song's page on MusicBrainz, or by itself. */
+export const recordingIdIn = (text: string) => text.trim().match(RECORDING_ID)?.[1]?.toLowerCase() ?? null;
+
+/** Asks for one recording: a search gives it in the shape that is read here. */
+export const recordingQuery = (id: string) => `rid:${id}`;
+
 /** The songs an artist first released between two days ("2026-07-01"). */
 export function newSongsQuery(artistId: string, from: string, to: string) {
 	return `arid:${artistId} AND firstreleasedate:[${from} TO ${to}] AND status:official`;
@@ -173,6 +200,12 @@ export function readRecordings(answer: unknown): Recording[] | null {
 		const recording = recordingSchema.safeParse(item);
 		return recording.success ? [recording.data] : [];
 	});
+}
+
+/** The ids of the artists in an answer that fit best. Null when it makes no sense. */
+export function readArtistIds(answer: unknown, max = 3): string[] | null {
+	const read = z.object({ artists: z.array(z.object({ id: z.string() })) }).safeParse(answer);
+	return read.success ? read.data.artists.slice(0, max).map(({ id }) => id) : null;
 }
 
 const genresSchema = z.object({
@@ -361,10 +394,9 @@ function firstYear(recordings: Recording[]) {
 }
 
 /** A matched recording as the bot keeps it. `found` is all the search gave. */
-export function toSongInfo(recording: Recording, song: SongQuery, found: Recording[] = []): SongInfo {
+export function toSongInfo(recording: Recording, song: SongQuery, found: Recording[] = [], take = isTake(recording, song)): SongInfo {
 	const [first] = recording["artist-credit"];
 	const artist = creditText(recording);
-	const take = isTake(recording, song);
 	const recordings = take ? [recording] : sameSong(recording, found);
 	const release = homeRelease(recordings, take);
 	const year = firstYear(recordings);
@@ -380,6 +412,33 @@ export function toSongInfo(recording: Recording, song: SongQuery, found: Recordi
 		...(looksAltered(song.title) ? { altered: true } : {}),
 		...(take ? { take } : {}),
 	};
+}
+
+/** Most songs a search shows. */
+const MAX_FOUND = 20;
+
+/**
+ * The songs a person can link a video to, from what a search gave, in its order. Many recordings of one song are
+ * told apart by nothing one can see: of those only one is there, a `known` one or the closest in length.
+ */
+export function songsToPick(found: Recording[], song: SongQuery, known: string[] = []): SongInfo[] {
+	const groups = new Map<string, Recording[]>();
+	for (const recording of found) {
+		const key = [recording.title, creditText(recording), recording.disambiguation ?? ""].map(normalize).join("|");
+		groups.set(key, [...(groups.get(key) ?? []), recording]);
+	}
+	const off = ({ length }: Recording) => (length && song.durationInSec ? Math.abs(length / 1000 - song.durationInSec) : Number.POSITIVE_INFINITY);
+	const rank = (one: Recording) => (known.includes(one.id) ? -1 : off(one));
+	return [...groups.values()].slice(0, MAX_FOUND).map((group) => {
+		const best = group.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+		return linkedSong(best, song, found);
+	});
+}
+
+/** A recording that somebody says a video is: it is shown as that, whatever the video's title says. */
+export function linkedSong(recording: Recording, song: SongQuery, found: Recording[] = []): SongInfo {
+	const info = toSongInfo(recording, song, found, looksAltered(`${recording.title} ${recording.disambiguation ?? ""}`));
+	return info.altered ? { ...info, take: true } : info;
 }
 
 /** The names to look a song up by elsewhere, best first. */
