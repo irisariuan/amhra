@@ -214,8 +214,8 @@ export function removeTrack(track: CustomAudioPlayer) {
 }
 
 /** A track's volume, in percent, applied at once to whatever it is playing. */
-export function setTrackVolume(track: CustomAudioPlayer, volume: number) {
-	track.setVolume(Math.max(0, volume) / 100);
+export function setTrackVolume(track: CustomAudioPlayer, volume: number, dragging = false) {
+	track.setVolume(Math.max(0, volume) / 100, dragging);
 }
 
 /** Change a track's gap. One being waited out stretches or shrinks to match. */

@@ -61,9 +61,10 @@ pub enum WorkerCommand {
 	Resume(Option<String>),
 	Seek { queue: String, position_ms: u32, track_id: Option<String> },
 	/// The overall gain.
-	SetVolume(f32),
+	/// `dragging`: the hand is still on the slider, and more follow.
+	SetVolume { gain: f32, dragging: bool },
 	/// One queue's own gain.
-	SetQueueVolume { queue: String, gain: f32 },
+	SetQueueVolume { queue: String, gain: f32, dragging: bool },
 	SetSpeed { queue: String, speed: f32 },
 	RemoveQueue(String),
 	/// One queue's seams, or every queue's and the default for new ones.
@@ -642,11 +643,15 @@ fn apply(
 				report(events, guild_id, format!("nothing is playing on queue {queue} to seek"));
 			}
 		}
-		WorkerCommand::SetVolume(gain) => mixer.set_master(gain),
-		WorkerCommand::SetQueueVolume { queue, gain } => {
+		WorkerCommand::SetVolume { gain, dragging } => {
+			mixer.set_dragging(dragging);
+			mixer.set_master(gain);
+		}
+		WorkerCommand::SetQueueVolume { queue, gain, dragging } => {
 			// One fading out must reach silence on this frame: a level now
 			// would have it dropped at that level, which clicks.
 			if !queues.list.iter().any(|leaving| leaving.id == queue && leaving.leaving) {
+				mixer.set_dragging(dragging);
 				mixer.set_gain(&queue, gain);
 			}
 		}
@@ -786,7 +791,7 @@ mod tests {
 		let worker = Worker::spawn("1".to_owned(), events).unwrap();
 
 		// A bot can issue any of these before the voice connection lands.
-		worker.send(WorkerCommand::SetVolume(0.5));
+		worker.send(WorkerCommand::SetVolume { gain: 0.5, dragging: false });
 		worker.send(WorkerCommand::Pause(None));
 		worker.send(WorkerCommand::Resume(None));
 		worker.send(WorkerCommand::Seek { queue: "1".to_owned(), position_ms: 1000, track_id: None });
@@ -903,10 +908,10 @@ mod tests {
 		};
 		queues.get_or_make("2").unwrap();
 		send(WorkerCommand::RemoveQueue("2".to_owned()), &mut queues, &mut mixer);
-		send(WorkerCommand::SetQueueVolume { queue: "2".to_owned(), gain: 0.8 }, &mut queues, &mut mixer);
+		send(WorkerCommand::SetQueueVolume { queue: "2".to_owned(), gain: 0.8, dragging: false }, &mut queues, &mut mixer);
 		assert_eq!(mixer.gain("2"), 0.0, "it must stay faded to silence");
 		// Any other queue still takes its level.
-		send(WorkerCommand::SetQueueVolume { queue: "3".to_owned(), gain: 0.8 }, &mut queues, &mut mixer);
+		send(WorkerCommand::SetQueueVolume { queue: "3".to_owned(), gain: 0.8, dragging: false }, &mut queues, &mut mixer);
 		assert_eq!(mixer.gain("3"), 0.8);
 	}
 

@@ -580,16 +580,16 @@ async fn dispatch(
 				session.worker.send(WorkerCommand::Seek { queue: queue_id, position_ms, track_id });
 			})
 		}
-		Command::SetVolume { guild_id, gain } => {
+		Command::SetVolume { guild_id, gain, dragging } => {
 			with_guild(guilds, events, &guild_id, |session| {
 				session.gain = gain;
-				session.worker.send(WorkerCommand::SetVolume(gain));
+				session.worker.send(WorkerCommand::SetVolume { gain, dragging });
 			})
 		}
-		Command::SetQueueVolume { guild_id, queue_id, gain } => {
+		Command::SetQueueVolume { guild_id, queue_id, gain, dragging } => {
 			with_guild(guilds, events, &guild_id, |session| {
 				session.queue(&queue_id).gain = gain;
-				session.worker.send(WorkerCommand::SetQueueVolume { queue: queue_id, gain });
+				session.worker.send(WorkerCommand::SetQueueVolume { queue: queue_id, gain, dragging });
 			})
 		}
 		Command::SetSpeed { guild_id, queue_id, speed } => {

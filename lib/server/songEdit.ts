@@ -185,6 +185,14 @@ function leavesOut(before: readonly { url: string }[], sent: readonly { url: str
 	});
 }
 
+/** Whether it is one of the many volumes a slider passes while it is held, and changes nothing else. */
+export function isDragging(data: SongEditRequest) {
+	if (data.action === SongEditType.SetVolume) return data.detail.dragging === true;
+	if (data.action !== SongEditType.SetMixTrack) return false;
+	const { volume, gapMs, loop, paused, dragging } = data.detail;
+	return dragging === true && volume !== undefined && gapMs === undefined && loop === undefined && paused === undefined;
+}
+
 /** What each action did, for its line in the log. */
 const DID: Record<SongEditType, string> = {
 	[SongEditType.Pause]: "paused",
@@ -219,8 +227,8 @@ const DID: Record<SongEditType, string> = {
 
 /**
  * Carries out one action from the dashboard's player, and logs it as one line:
- * who did what, with what they sent in the line's detail. A slider sends many
- * of the same, which the log counts on one line.
+ * who did what, with what they sent in the line's detail. A volume that is
+ * still being dragged is left out: where it is let go gets the line.
  */
 export async function handleSongInterruption(
 	client: CustomClient,
@@ -233,6 +241,7 @@ export async function handleSongInterruption(
 	// The whole queue is long, and says nothing the songs' own lines do not
 	const sent = "detail" in data && data.action !== SongEditType.SetQueue ? JSON.stringify(data.detail) : undefined;
 	if (status < 300) {
+		if (isDragging(data)) return result;
 		const song = "detail" in data && data.detail && "url" in data.detail && data.detail.url ? `: ${data.detail.url}` : "";
 		log.info(`${name} ${DID[data.action]} from the dashboard${song}`, { guild: data.guildId, detail: sent });
 	} else {
@@ -472,7 +481,7 @@ async function editSong(
 			break;
 		}
 		case SongEditType.SetVolume: {
-			player.setVolume(cappedVolume(guildId, data.detail.volume * 100) / 100);
+			player.setVolume(cappedVolume(guildId, data.detail.volume * 100) / 100, data.detail.dragging);
 			break;
 		}
 		case SongEditType.SetCrossfade: {
@@ -587,11 +596,11 @@ async function editSong(
 		case SongEditType.SetMixTrack: {
 			const track = laneById(player, data.detail.track);
 			if (!track) return 404;
-			const { volume, gapMs, loop, paused } = data.detail;
+			const { volume, gapMs, loop, paused, dragging } = data.detail;
 			if (volume !== undefined) {
 				// Queue 1's own level; its `volume` is the bot's
-				if (track === player) player.setMainVolume(cappedVolume(guildId, percent(volume)));
-				else setTrackVolume(track, cappedVolume(guildId, percent(volume)));
+				if (track === player) player.setMainVolume(cappedVolume(guildId, percent(volume)), dragging);
+				else setTrackVolume(track, cappedVolume(guildId, percent(volume)), dragging);
 			}
 			if (gapMs !== undefined) setTrackGap(track, gapMs);
 			if (paused === true) track.pause();

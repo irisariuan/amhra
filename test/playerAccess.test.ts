@@ -11,12 +11,13 @@ import { CustomAudioPlayer, type CustomClient } from "../lib/custom";
 import { noteLinkOwner, useDashboardLinkFile } from "../lib/dashboardLinkOwner";
 import { Permission } from "../lib/db/permission";
 import { helperPlayers } from "../lib/fleet/players";
+import { recentLog } from "../lib/log/logger";
 import { setGuildSetting, useGuildSettingFile } from "../lib/guildSetting";
 import { Language } from "../lib/interaction";
 import { SongEditType } from "../lib/server/event";
 import { mayOpen, parsePlayerId, playerId } from "../lib/server/playerPlan";
 import { SongEditRequestSchema } from "../lib/server/schema";
-import { handleSongInterruption } from "../lib/server/songEdit";
+import { handleSongInterruption, isDragging } from "../lib/server/songEdit";
 import * as native from "../lib/voice/native";
 import { useSongInfoFile } from "../lib/songInfo";
 import { addSchedule, clearSchedules, publicSchedules } from "../lib/voice/schedule";
@@ -226,6 +227,28 @@ describe("a helper's player", () => {
 		expect(await edit({ action: SongEditType.SetVolume, detail: { volume: 0.4 } })).toBe(200);
 		expect(helperPlayers.get(KEY)?.volume).toBe(0.4);
 		expect(client.player.get(G)?.volume).toBe(1);
+	});
+	test("a volume being dragged is set at once, and only where it is let go is logged", async () => {
+		const lines = () => recentLog().filter((entry) => entry.guildId === G && entry.message.includes("changed the volume")).reduce((all, entry) => all + (entry.count ?? 1), 0);
+		const before = lines();
+		for (const volume of [0.9, 0.7, 0.5]) {
+			expect(await edit({ action: SongEditType.SetVolume, detail: { volume, dragging: true } })).toBe(200);
+			expect(helperPlayers.get(KEY)?.volume).toBe(volume);
+		}
+		expect(lines()).toBe(before);
+		expect(await edit({ action: SongEditType.SetVolume, detail: { volume: 0.5 } })).toBe(200);
+		expect(lines()).toBe(before + 1);
+	});
+	test("a queue counts as dragged only when its volume is all that changes", () => {
+		const dragged = (detail: object) =>
+			isDragging(SongEditRequestSchema.parse({ guildId: G, action: SongEditType.SetMixTrack, detail: { track: "1", dragging: true, ...detail } }));
+		expect(dragged({ volume: 0.5 })).toBe(true);
+		expect(dragged({ volume: 0.5, dragging: false })).toBe(false);
+		expect(dragged({})).toBe(false);
+		for (const more of [{ paused: true }, { gapMs: 1000 }, { loop: true }]) {
+			expect(dragged({ volume: 0.5, ...more })).toBe(false);
+			expect(dragged(more)).toBe(false);
+		}
 	});
 	test("quitting sends only the helper out", async () => {
 		expect(await edit({ action: SongEditType.Quit })).toBe(200);

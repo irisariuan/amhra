@@ -63,7 +63,7 @@ import {
 	SongEditRequestSchema,
 	PersonalSettingUploadSchema,
 } from "./schema";
-import { handleSongInterruption, heldToDjs } from "./songEdit";
+import { handleSongInterruption, heldToDjs, isDragging } from "./songEdit";
 import { registerCommandOffRoutes } from "./commandOffRoutes";
 import { dashboardMember, registerModerationRoutes } from "./moderationRoutes";
 import { Language } from "../interaction";
@@ -403,8 +403,9 @@ export function initServer(client: CustomClient) {
 				? await dashboardMember(client, account, parsed.data.guildId)
 				: undefined;
 			const result = await handleSongInterruption(client, parsed.data, who);
-			// Everyone watching sees it at once, not at the next look
-			nudgePlayer(requestedPlayer(res));
+			// Everyone watching sees it at once, not at the next look. A volume
+			// being dragged comes many times a second, and waits for that look
+			if (!isDragging(parsed.data)) nudgePlayer(requestedPlayer(res));
 			// A moderation refusal says why, for the dashboard to show
 			if (typeof result !== "number") return res.status(result.status).json({ error: result.error });
 			return res.sendStatus(result);

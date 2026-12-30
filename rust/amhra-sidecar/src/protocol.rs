@@ -119,8 +119,15 @@ pub enum Command {
 	},
 	/// The overall linear gain, applied on top of every queue's own. 1.0 with
 	/// one queue sounding keeps the passthrough path, where no codec runs.
+	/// `dragging` while the hand is still on the slider: the level then follows
+	/// it closely, instead of gliding there as for a single change.
 	#[serde(rename_all = "camelCase")]
-	SetVolume { guild_id: String, gain: f32 },
+	SetVolume {
+		guild_id: String,
+		gain: f32,
+		#[serde(default)]
+		dragging: bool,
+	},
 	/// One queue's own linear gain, under the overall one.
 	#[serde(rename_all = "camelCase")]
 	SetQueueVolume {
@@ -128,6 +135,8 @@ pub enum Command {
 		#[serde(default = "first_queue")]
 		queue_id: String,
 		gain: f32,
+		#[serde(default)]
+		dragging: bool,
 	},
 	/// One queue's playback speed, 0 to 10, pitch kept. 1 passes frames
 	/// through untouched; 0 holds the track and sends nothing.
