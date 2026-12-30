@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findAlbum } from "../lib/movingCover";
 import { artistOf, coversOf, pickAlbums, readAlbum, readAlbums, readLogo } from "../lib/movingCoverPlan";
-import { learnPlaying, shownSongInfo, useSongInfoFile } from "../lib/songInfo";
+import { learnFont, learnPlaying, shownSongInfo, useSongInfoFile } from "../lib/songInfo";
+import type { Setting } from "../lib/setting";
 import type { SongInfo } from "../lib/songInfoPlan";
 import { songLevels } from "../lib/voice/songLevels";
 
@@ -151,6 +152,30 @@ describe("asking Apple", () => {
 		expect(asked).toHaveLength(2);
 		process.env.MOVING_COVERS = "0";
 		expect(shownSongInfo(url)?.movingCover).toBeNull();
+	});
+
+	test("the font is asked for once an artist, and only where it shows", async () => {
+		const setting = { VOICE_RECOGNISER: "gemma-4-E2B" } as Setting;
+		const kept = (value: unknown) => ({ at: Date.now(), value });
+		const logos = { a: kept({ apple: null, logo: { path: "/image/thumb/V7", width: 10, height: 5 } }) };
+		const editions = { g: kept({ moving: [{ square: "x" }], still: [] }) };
+		const song = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+		const other = "aaaaaaaaaaa";
+		const font = { family: "serif", weight: 900, slant: 0, spacing: 0 };
+		const white = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "base64");
+		answer(({ hostname }) =>
+			hostname === "127.0.0.1" ? Response.json({ choices: [{ message: { content: "Fraunces" } }] }) : new Response(white),
+		);
+
+		knowing("still.json", info, { logos, editions: { g: kept(null) } });
+		await learnFont(url, setting);
+		expect(asked).toEqual([]);
+
+		knowing("font.json", info, { logos, editions, songs: { [video.id]: kept(info), [other]: kept({ ...info, title: "Heartless" }) } });
+		await learnFont(url, setting);
+		await learnFont(song(other), setting);
+		expect(asked).toHaveLength(2);
+		expect(shownSongInfo(song(other))?.artistLogo?.font).toEqual(font);
 	});
 
 	const withArtist = page([{ items: [{ ...by(["55", "The Weeknd"]), artwork: null }] }]);

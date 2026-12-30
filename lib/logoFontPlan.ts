@@ -1,30 +1,39 @@
 import { deflateSync, inflateSync } from "node:zlib";
-import z from "zod";
 
 /**
- * Showing an artist's logo to the language model, so that it chooses how the song's title is set beside it:
- * what it is asked, what its answer may be, and the picture. Pure; lib/logoFont.ts asks.
+ * The font of a song's title beside its artist's logo. The language model looks at the logo and picks the kind
+ * of font; how thick, slanted and far apart its letters are is measured, as small models misjudge that by eye.
+ * Pure; lib/logoFont.ts asks.
  */
 
-/** How the song's title is set: the variable font's weight, degrees it leans to the right, and em between its letters. */
-export const TITLE_FONT = z.object({
-	weight: z.number().int().min(100).max(900),
-	slant: z.number().int().min(0).max(14),
-	spacing: z.number().min(-0.05).max(0.3),
-});
-export type TitleFont = z.infer<typeof TITLE_FONT>;
+/** The fonts the model picks from, by the names it knows, and what the dashboard is told: it has a variable font for each (its lib/title-font.ts). */
+const FONTS = {
+	Fraunces: { family: "serif", look: "elegant letters with serifs, the small feet at the ends of strokes" },
+	"Big Shoulders": { family: "tall", look: "tall, narrow, strong letters" },
+	Unbounded: { family: "wide", look: "very wide, broad letters" },
+	Oxanium: { family: "angular", look: "letters of straight lines and corners" },
+	"Grenze Gotisch": { family: "gothic", look: "dark blackletter, for metal" },
+	"Dancing Script": { family: "script", look: "flowing handwriting" },
+	// The dashboard's own, which the model does not know
+	Helvetica: { family: "plain", look: "plain and neutral, when none of the others match" },
+} as const;
+export type Family = (typeof FONTS)[keyof typeof FONTS]["family"];
 
-export const FONT_PROMPT = [
-	"This is the logo of a music artist. The title of their song is set in a plain sans-serif variable font near it.",
-	"Choose the font settings so that the title goes well with the logo.",
-	"weight: 100 for hairline strokes, 400 for normal, 900 for very thick strokes.",
-	"slant: degrees the letters lean to the right, 0 if they stand upright.",
-	"spacing: extra room between letters in em, 0 is normal, negative is tight, 0.3 is very wide.",
-	"Answer in JSON.",
-].join(" ");
+/** How the song's title is set: the kind of variable font, its weight (100 to 900), degrees it leans to the right (0 to 14), and em between its letters. */
+export interface TitleFont {
+	family: Family;
+	weight: number;
+	slant: number;
+	spacing: number;
+}
 
-/** The request to an OpenAI-compatible server that has a model which sees pictures. */
-export function fontRequest(model: string, png: Buffer) {
+/** The request to an OpenAI-compatible server that has a model which sees pictures. Who the artist is helps it more than a sharper picture. */
+export function fontRequest(model: string, png: Buffer, artist: string, genres: string[]) {
+	const text = [
+		`This is the logo of ${artist}${genres.length ? ` (${genres.join(", ")})` : ""}. Which font should their song titles have, to match the logo's letters and their music?`,
+		Object.entries(FONTS).map(([name, { look }]) => `${name}: ${look}.`).join(" "),
+		"Answer with the name of the font only.",
+	].join("\n");
 	return {
 		model,
 		messages: [
@@ -32,23 +41,43 @@ export function fontRequest(model: string, png: Buffer) {
 				role: "user",
 				content: [
 					{ type: "image_url", image_url: { url: `data:image/png;base64,${png.toString("base64")}` } },
-					{ type: "text", text: FONT_PROMPT },
+					{ type: "text", text },
 				],
 			},
 		],
 		temperature: 0,
-		max_tokens: 100,
+		max_tokens: 12,
 		chat_template_kwargs: { enable_thinking: false },
-		response_format: { type: "json_schema", json_schema: { name: "font", schema: z.toJSONSchema(TITLE_FONT) } },
 	};
 }
 
-/** The font in the server's reply. Throws when there is none. */
-export function readFont(reply: unknown): TitleFont {
+/** The kind of font in the server's reply. Throws when there is none. */
+export function readFamily(reply: unknown): Family {
 	const content = (reply as { choices?: { message?: { content?: unknown } }[] } | null)?.choices?.[0]?.message?.content;
-	if (typeof content !== "string") throw new Error("no answer in the reply");
-	return TITLE_FONT.parse(JSON.parse(content));
+	const answer = typeof content === "string" ? content.toLowerCase() : "";
+	const named = Object.entries(FONTS).find(([name]) => answer.includes(name.toLowerCase()));
+	if (!named) throw new Error("no font in the reply");
+	return named[1].family;
 }
+
+/** What a stroke, or a gap between letters, as a share of the letters' height, is in the font. */
+const WEIGHTS = [[0.05, 100], [0.07, 200], [0.13, 400], [0.18, 600], [0.24, 800], [0.28, 900]] as const;
+const SPACINGS = [[0.2, 0], [0.4, 0.1], [0.7, 0.2], [0.9, 0.3]] as const;
+
+/** Between the two steps that `share` lies between. */
+function along(steps: readonly (readonly [number, number])[], share: number) {
+	const next = steps.findIndex(([at]) => share <= at);
+	if (next <= 0) return steps.at(next)![1];
+	const [[from, low], [to, high]] = [steps[next - 1]!, steps[next]!];
+	return low + ((share - from) / (to - from)) * (high - low);
+}
+
+/** The settings of a font with strokes, slant and gaps like the logo's. */
+export const fontLike = ({ stroke, lean, gap }: Lettering): Omit<TitleFont, "family"> => ({
+	weight: Math.round(along(WEIGHTS, stroke) / 50) * 50,
+	slant: Math.min(Math.max(lean, 0), 14),
+	spacing: Math.round(along(SPACINGS, gap) * 50) / 50,
+});
 
 // ---- The picture ----
 
@@ -146,4 +175,75 @@ export function onBackground(png: Buffer): Buffer {
 	header.writeUInt32BE(h, 4);
 	header.set([8, 2, 0, 0, 0], 8);
 	return Buffer.concat([SIGNATURE, chunk("IHDR", header), chunk("IDAT", deflateSync(out)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+// ---- Its letters ----
+
+/** How a logo's letters are drawn: the thickness of their strokes and the room between them as shares of their height, and degrees they lean. */
+export interface Lettering {
+	stroke: number;
+	lean: number;
+	gap: number;
+}
+
+/** Leaning further than this is a drawing, no letters (degrees). */
+const MAX_LEAN = 24;
+
+/** Measures the letters of a logo. Null when it is empty. */
+export function measure(png: Buffer): Lettering | null {
+	const { width, height, channels, pixels } = decode(png);
+	const alphaAt = channels % 2 ? 0 : channels - 1;
+	const ink = (x: number, y: number) => (x < 0 || y < 0 || x >= width || y >= height ? 0 : pixels[(y * width + x) * channels + alphaAt]! / 255);
+	const rows = Array.from({ length: height }, (_, y) => {
+		let sum = 0;
+		for (let x = 0; x < width; x++) sum += ink(x, y);
+		return sum;
+	});
+	const most = Math.max(...rows);
+	if (!most) return null;
+	// Where most of the letters are: not the tails and flourishes that reach out above and below, and of names in two lines the taller one
+	let [top, tall] = [0, 0];
+	let first = -1;
+	for (let y = 0, last = 0; y <= height; y++) {
+		if (y < height && rows[y]! > most * 0.35) {
+			if (first < 0) first = y;
+			last = y;
+		}
+		if (first < 0 || (y < height && rows[y]! > most * 0.01)) continue;
+		if (last - first >= tall) [top, tall] = [first, last - first + 1];
+		first = -1;
+	}
+	let [area, outline] = [0, 0];
+	for (let y = top; y < top + tall; y++)
+		for (let x = 0; x <= width; x++) {
+			area += ink(x, y);
+			outline += Math.abs(ink(x, y) - ink(x - 1, y)) + (y > top ? Math.abs(ink(x, y) - ink(x, y - 1)) : 0);
+		}
+	// Set upright again, stems stand in few columns and leave the others empty
+	let best = { sharp: 0, lean: 0, columns: [] as number[] };
+	for (let lean = -MAX_LEAN; lean <= MAX_LEAN; lean++) {
+		const shear = Math.tan((lean * Math.PI) / 180);
+		const columns = new Array<number>(width + tall).fill(0);
+		for (let y = 0; y < tall; y++)
+			for (let x = 0; x < width; x++) {
+				const at = Math.round(x + (y - tall / 2) * shear + tall / 2);
+				columns[at] = (columns[at] ?? 0) + ink(x, top + y);
+			}
+		const sharp = columns.reduce((sum, count) => sum + count * count, 0);
+		// Upright unless another is clearly better
+		if (sharp * (lean ? 1 : 1.03) > best.sharp) best = { sharp: sharp * (lean ? 1 : 1.03), lean, columns };
+	}
+	// Empty columns between letters
+	const gaps: number[] = [];
+	let empty = 0;
+	let begun = false;
+	for (const count of best.columns) {
+		if (count < tall * 0.02) empty++;
+		else {
+			if (begun && empty) gaps.push(empty);
+			[begun, empty] = [true, 0];
+		}
+	}
+	gaps.sort((a, b) => a - b);
+	return { stroke: (2 * area) / (outline * 0.8) / tall, lean: best.lean, gap: (gaps[gaps.length >> 1] ?? 0) / tall };
 }

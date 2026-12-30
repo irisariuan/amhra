@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { logger } from "./log/logger";
 import { readLogoFont } from "./logoFont";
 import type { TitleFont } from "./logoFontPlan";
+import type { Setting } from "./setting";
 import { findAlbum, findLogo, movingCoversOn } from "./movingCover";
 import type { AlbumCovers, AppleArtist, ArtistLogo, MovingCover } from "./movingCoverPlan";
 import { type Refusal, ScheduledFetcher, type ScheduledFetch } from "./scheduledFetch";
@@ -285,12 +286,19 @@ async function learnLogo(artistId: string, apple: AppleArtist | null) {
 	keep(logos, artistId, { apple, logo, ...(same && before?.font ? { font: before.font } : {}) }, MAX_ARTISTS);
 }
 
-/** Have the model choose the font that goes with an artist's logo, unless it did. */
-async function learnFont({ artistId, altered }: SongInfo) {
+/**
+ * Have the model choose the font that goes with a song's artist, unless it did: it is remembered for the artist.
+ * Only for what somebody sees, as it is work: a logo is shown over a moving cover alone.
+ */
+export async function learnFont(url: string | undefined, setting?: Setting) {
+	const shown = shownSongInfo(url);
+	const info = knownSong((url && getYouTubeVideoId(url)) || "");
+	if (!info || !shown?.movingCover || !shown.artistLogo || shown.artistLogo.font) return;
+	const { artistId, mainArtist } = info;
 	const { logos } = load();
 	const logo = logos.get(artistId)?.value.logo;
-	if (!logo || altered || logos.get(artistId)?.value.font || !enabled() || !movingCoversOn()) return;
-	const font = await readLogoFont(logo);
+	if (!logo) return;
+	const font = await readLogoFont(logo, { name: mainArtist, genres: shown.genres }, setting);
 	// It may be another one by now
 	const kept = logos.get(artistId);
 	if (!font || kept?.value.logo?.path !== logo.path) return;
@@ -305,7 +313,6 @@ export async function learnPlaying(song: SongQuery, urgent = true) {
 	if (!info) return;
 	learnMore(info, true);
 	await learnEditions(info);
-	await learnFont(info);
 }
 
 /** The names {@link namesFor} gives, if they are known already; undefined when the song was never looked up. */

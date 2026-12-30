@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { deflateSync, inflateSync } from "node:zlib";
 import { readLogoFont, resetLogoFont, stopReadingLogo } from "../lib/logoFont";
-import { fontRequest, onBackground, readFont } from "../lib/logoFontPlan";
+import { fontLike, fontRequest, measure, onBackground, readFamily } from "../lib/logoFontPlan";
 import type { Setting } from "../lib/setting";
 import { pictureEndpoint } from "../lib/voice/intentServer";
 
@@ -62,12 +62,34 @@ test("what is no PNG, or one of another kind, is refused", () => {
 	expect(() => onBackground(png(9_999, [[0, ...WHITE]]))).toThrow();
 });
 
-test("only an answer within the font's limits counts", () => {
+/** Stems of letters, `thick` and `apart` px, that lean one px to the right every `every` rows. */
+const stems = (thick: number, apart: number, every = Infinity) => {
+	const [tall, count] = [60, 6];
+	const width = count * (thick + apart) + tall;
+	return png(width, Array.from({ length: tall }, (_, y) => [0, ...
+		Array.from({ length: width }, (_, x) => {
+			const at = x - Math.floor((tall - 1 - y) / every);
+			return at >= 0 && at < count * (thick + apart) && at % (thick + apart) < thick ? WHITE : NOTHING;
+		}).flat()],
+	));
+};
+test("how thick, slanted and far apart the letters are is measured", () => {
+	expect(fontLike(measure(stems(20, 6))!)).toEqual({ weight: 900, slant: 0, spacing: 0 });
+	const thin = fontLike(measure(stems(4, 60))!);
+	expect(thin.weight).toBeLessThan(300);
+	expect(thin.spacing).toBe(0.3);
+	// One in six is 9.5 degrees
+	const { slant } = fontLike(measure(stems(12, 20, 6))!);
+	expect(Math.abs(slant - 9.5)).toBeLessThan(2);
+	expect(measure(stems(0, 5))).toBeNull();
+});
+
+test("the kind of font is found in the model's answer", () => {
 	const reply = (content: string) => ({ choices: [{ message: { content } }] });
-	expect(readFont(reply('{"weight": 900, "slant": 0, "spacing": 0.1}'))).toEqual({ weight: 900, slant: 0, spacing: 0.1 });
-	expect(() => readFont(reply('{"weight": 950, "slant": 0, "spacing": 0}'))).toThrow();
-	expect(() => readFont(reply("bold"))).toThrow();
-	expect(() => readFont({})).toThrow();
+	expect(readFamily(reply("Fraunces"))).toBe("serif");
+	expect(readFamily(reply("**Dancing Script**."))).toBe("script");
+	expect(() => readFamily(reply("Comic Sans"))).toThrow();
+	expect(() => readFamily({})).toThrow();
 });
 
 const at = (setting: Partial<Setting>) => pictureEndpoint(setting as Setting, "darwin", "arm64");
@@ -82,6 +104,7 @@ test("only a Gemma 4 that is served with its eyes is shown a logo", () => {
 });
 
 const realFetch = globalThis.fetch;
+const artist = { name: "Coldplay", genres: ["pop rock"] };
 const setting = { VOICE_RECOGNISER: "gemma-4-E2B" } as Setting;
 const logo = { path: "/image/thumb/V7", width: 10, height: 5 };
 let asked: { url: string; init?: RequestInit }[] = [];
@@ -100,18 +123,18 @@ afterEach(() => {
 });
 
 test("the model is shown the logo and its font is taken", async () => {
-	answer(() => Response.json({ choices: [{ message: { content: '{"weight":300,"slant":8,"spacing":0.02}' } }] }));
-	expect(await readLogoFont(logo, setting)).toEqual({ weight: 300, slant: 8, spacing: 0.02 });
+	answer(() => Response.json({ choices: [{ message: { content: "Fraunces" } }] }));
+	expect(await readLogoFont(logo, artist, setting)).toEqual({ family: "serif", weight: 900, slant: 0, spacing: 0 });
 	expect(asked.map(({ url }) => url)).toEqual(["https://is1-ssl.mzstatic.com/image/thumb/V7/448x448bb.png", "http://127.0.0.1:8085/v1/chat/completions"]);
 	const sent = JSON.parse(String(asked[1]!.init?.body)) as ReturnType<typeof fontRequest>;
 	expect(sent.messages[0]!.content[0]!.image_url?.url).toStartWith("data:image/png;base64,iVBOR");
-	expect(sent.response_format.json_schema.schema).toMatchObject({ required: ["weight", "slant", "spacing"] });
+	expect(sent.messages[0]!.content[1]!.text).toContain("Coldplay (pop rock)");
 });
 
 test("after a failure it is left alone for a while", async () => {
 	answer(() => new Response("", { status: 500 }));
-	expect(await readLogoFont(logo, setting)).toBeNull();
-	expect(await readLogoFont(logo, setting)).toBeNull();
+	expect(await readLogoFont(logo, artist, setting)).toBeNull();
+	expect(await readLogoFont(logo, artist, setting)).toBeNull();
 	expect(asked).toHaveLength(2);
 });
 
@@ -120,5 +143,5 @@ test("someone's command stops it", async () => {
 		init?.signal?.addEventListener("abort", () => reject(new Error("stopped")));
 		stopReadingLogo();
 	}));
-	expect(await readLogoFont(logo, setting)).toBeNull();
+	expect(await readLogoFont(logo, artist, setting)).toBeNull();
 });
