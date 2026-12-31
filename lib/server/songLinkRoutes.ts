@@ -4,6 +4,7 @@ import bodyParser from "body-parser";
 import { makeCooldown } from "../aiReviewPlan";
 import { hasPermission, Permission } from "../db/account";
 import { logger } from "../log/logger";
+import { musicNames } from "../youtubeLyrics";
 import { canSearchSongs, findSongs, matchedSong, songToLink } from "../songInfo";
 import { readingsOf, type SongInfo, type SongQuery } from "../songInfoPlan";
 import { adminLink, linkedVideos, linkFor, optionsFor, recommended, saidBy, sayLink, setLink } from "../songLinks";
@@ -95,8 +96,8 @@ export function registerSongLinkRoutes(app: Express) {
 		const id = String(req.params.videoId);
 		if (!VIDEO_ID.test(id)) return res.sendStatus(400);
 		try {
-			const video = await videoOf(id);
-			return video ? await answer(res, video) : res.status(404).json({ error: "unknown-video" });
+			const [video, music] = await Promise.all([videoOf(id), canSearchSongs() ? musicNames(id) : null]);
+			return video ? await answer(res, { ...video, musicNames: music?.names }) : res.status(404).json({ error: "unknown-video" });
 		} catch (error) {
 			return failed(res, "show a song's link", error);
 		}
