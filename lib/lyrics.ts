@@ -3,7 +3,7 @@ import z from "zod";
 import { logger } from "./log/logger";
 import { readSetting } from "./setting";
 import { settingStore } from "./settingStore";
-import { knownNames, namesFor } from "./songInfo";
+import { knownNames, linkedName, namesFor } from "./songInfo";
 import { guessTitle, loosely, normalize, stripNoise, type TitleGuess } from "./songTitle";
 
 const log = logger("player");
@@ -429,7 +429,8 @@ export function lyricsForTrack(
 	const { url, title, channel, durationInSec } = track;
 	const known = knownNames(url);
 	// Kept apart: a search without the names must not stand in for one with them
-	const key = quick && !known ? `quick:${url}` : url;
+	// and one from before the song was linked to another not for one since
+	const key = quick && !known ? `quick:${url}` : `${url}${linkedName(url)}`;
 	return getLyrics(key, async () =>
 		findLyrics({ title, channel, durationInSec, names: known ?? (quick ? [] : await namesFor(track)) }),
 	);

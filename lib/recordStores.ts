@@ -17,6 +17,7 @@ import "./looks";
 import "./lyrics";
 import "./memberBlock";
 import "./songBan";
+import "./songLinks";
 import "./userSetting";
 import "./voice/proxyStore";
 

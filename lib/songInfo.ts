@@ -9,19 +9,27 @@ import { findAlbum, findLogo, findReleases, movingCoversOn } from "./movingCover
 import type { AlbumCovers, AppleArtist, ArtistLogo, MovingCover } from "./movingCoverPlan";
 import { type Refusal, ScheduledFetcher, type ScheduledFetch } from "./scheduledFetch";
 import {
+	artistQuery,
+	linkedSong,
 	type NewRelease,
 	namesOf,
 	newSongsQuery,
 	pickRecording,
+	readArtistIds,
 	readGenres,
 	readRecordings,
 	type Recording,
+	recordingIdIn,
+	recordingQuery,
 	searchFor,
 	type SongInfo,
 	type SongQuery,
+	songsToPick,
 	toNewReleases,
 	toSongInfo,
+	typedQuery,
 } from "./songInfoPlan";
+import { isLinked, linkFor, optionsFor } from "./songLinks";
 import type { TitleGuess } from "./songTitle";
 import { getYouTubeVideoId } from "./youtube";
 
@@ -66,11 +74,12 @@ const musicBrainz = new ScheduledFetcher(
 		log.warn(`MusicBrainz says we ask too fast (zone "${response.headers.get("x-ratelimit-zone")}"): no bursts for ten minutes`),
 );
 
-/** Every refusal is a 503: "global" is the whole site being busy, any other zone is about us. */
+/** Every refusal is a 503: "global" is the whole site being busy and "search" its search, any other zone is about us. */
+const BUSY = [null, "", "global", "search"];
+
 function refusalOf(response: Response): Refusal | null {
 	if (response.status !== 503) return null;
-	const zone = response.headers.get("x-ratelimit-zone");
-	return zone && zone !== "global" ? "too-fast" : "busy";
+	return BUSY.includes(response.headers.get("x-ratelimit-zone")) ? "busy" : "too-fast";
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -197,14 +206,26 @@ function queue(key: string, urgent: boolean, run: (fetch: ScheduledFetch) => Pro
 
 // ---- Songs ----
 
-/** What is known of a video, without asking. Null when it is known to be missing, undefined when it was never asked. */
-export function knownSong(videoId: string): SongInfo | null | undefined {
+/** The automatic match of a video, without asking. Null when it is known to be missing, undefined when it was never asked. */
+export function matchedSong(videoId: string): SongInfo | null | undefined {
 	const kept = load().songs.get(videoId);
 	return fresh(kept, kept?.value ? FOUND_TTL : MISSING_TTL) ? kept!.value : undefined;
 }
 
+/**
+ * What a video is taken for, without asking: what it was linked to by hand (lib/songLinks.ts), for everyone or for
+ * one person, else its automatic match. Null when there is none, undefined when nothing is known yet.
+ */
+export function knownSong(videoId: string, person?: string | null): SongInfo | null | undefined {
+	const auto = matchedSong(videoId);
+	if (!isLinked(videoId)) return auto;
+	const { song, by } = linkFor(videoId, auto, person);
+	// Someone reported a match that was forgotten since: it is looked up again
+	return song ?? (by || auto !== undefined ? null : undefined);
+}
+
 /** Whether a video is still to be looked up, or once more. */
-const toAsk = (videoId: string) => knownSong(videoId) === undefined || !!load().songs.get(videoId)?.old;
+const toAsk = (videoId: string) => matchedSong(videoId) === undefined || !!load().songs.get(videoId)?.old;
 
 /** An artist's genres, without asking. */
 export function knownGenres(artistId: string): string[] {
@@ -333,9 +354,9 @@ async function learnLogo(artistId: string, apple: AppleArtist | null) {
  * Have the model choose the font that goes with a song's artist, unless it did: it is remembered for the artist.
  * Only for what somebody sees, as it is work: a logo is shown over a moving cover alone.
  */
-export async function learnFont(url: string | undefined, setting?: Setting) {
-	const shown = shownSongInfo(url);
-	const info = knownSong((url && getYouTubeVideoId(url)) || "");
+export async function learnFont(url: string | undefined, setting?: Setting, person?: string) {
+	const shown = shownSongInfo(url, person);
+	const info = knownSong((url && getYouTubeVideoId(url)) || "", person);
 	if (!info || !shown?.movingCover || !shown.artistLogo) return;
 	const { artistId, mainArtist } = info;
 	const { logos } = load();
@@ -383,11 +404,99 @@ function shownFont(font: TitleFont | null | undefined): ShownFont | null {
 /** Look up a song that is shown, and all there is to show of it: the one that plays now, or with `urgent` off the one after it. */
 export async function learnPlaying(song: SongQuery, urgent = true) {
 	await learnSong(song, urgent);
-	const info = knownSong(song.id);
+	await learnShown(song.id);
+}
+
+/**
+ * All there is to show of the song that a video is taken for, by everyone or by one person, unless it was looked up
+ * before. Asked at each look at a player, as what the video is linked to may change while it plays.
+ */
+async function learnShown(videoId: string, person?: string) {
+	const info = knownSong(videoId, person);
 	if (!info) return;
 	learnMore(info, true);
 	await learnEditions(info);
 	await learnReleaseCovers(info);
+}
+
+/** What a watched player shows of the song that plays: its covers, genres and logo, and the font that goes with it. */
+export function learnWatched(url: string | undefined, person?: string) {
+	const id = url && getYouTubeVideoId(url);
+	if (!id) return;
+	void learnShown(id, person);
+	void learnFont(url, undefined, person);
+}
+
+// ---- Linking by hand ----
+
+/** How long what a search gave is used again. */
+const SEARCH_TTL = 10 * 60_000;
+const MAX_SEARCHES = 100;
+const searches = new Map<string, { at: number; found: Promise<Recording[] | null> }>();
+
+/** Whether there is a database to search. */
+export const canSearchSongs = enabled;
+
+/** Ask for songs, once for the same. Null when it did not answer. */
+function search(key: string, run: (fetch: ScheduledFetch) => Promise<Recording[]>): Promise<Recording[] | null> {
+	const kept = searches.get(key);
+	if (kept && Date.now() - kept.at < SEARCH_TTL) return kept.found;
+	let found: Recording[] | null = null;
+	const answer = queue(`search:${key}`, true, async (fetch) => {
+		found = await run(fetch);
+	}).then(() => {
+		if (!found) searches.delete(key);
+		return found;
+	});
+	searches.set(key, { at: Date.now(), found: answer });
+	while (searches.size > MAX_SEARCHES) searches.delete(searches.keys().next().value as string);
+	return answer;
+}
+
+const searchFrom = (fetch: ScheduledFetch, kind: "recording" | "artist", query: string, limit: number) =>
+	ask(fetch, `${API}/${kind}?fmt=json&limit=${limit}&query=${encodeURIComponent(query)}`);
+
+const oneRecording = (id: string) => search(id, async (fetch) => recordingsIn(await searchFrom(fetch, "recording", recordingQuery(id), 1)));
+
+/** The songs in the database by a typed title, artist or both, or by the address of its page there. Null when it did not answer. */
+export async function findSongs(video: SongQuery, title: string, artist: string): Promise<SongInfo[] | null> {
+	const id = recordingIdIn(title);
+	const found = await (id
+		? oneRecording(id)
+		: search(JSON.stringify([title, artist].map((text) => text.trim().toLowerCase())), async (fetch) => {
+				const byName = artistQuery(artist);
+				const artists = byName ? readArtistIds((await searchFrom(fetch, "artist", byName, 3)) ?? { artists: [] }) : [];
+				if (!artists) throw new Error("MusicBrainz answered in an unknown shape");
+				const query = typedQuery(title, artist, artists);
+				return query ? recordingsIn(await searchFrom(fetch, "recording", query, 100)) : [];
+			}));
+	if (!found) return null;
+	const songs = songsToPick(found, video, optionsFor(video.id, matchedSong(video.id)).map(({ song }) => song.recording));
+	for (const song of songs) offered.set(`${video.id}:${song.recording}`, song);
+	while (offered.size > MAX_OFFERED) offered.delete(offered.keys().next().value as string);
+	return songs;
+}
+
+/** Songs that searches showed for a video, for the pick to be what was seen. */
+const offered = new Map<string, SongInfo>();
+const MAX_OFFERED = 2_000;
+
+/** The song somebody picked for a video. Null when there is none by that id, undefined when the database did not answer. */
+export async function songToLink(video: SongQuery, recording: string): Promise<SongInfo | null | undefined> {
+	const known = optionsFor(video.id, matchedSong(video.id)).find(({ song }) => song.recording === recording)?.song ?? offered.get(`${video.id}:${recording}`);
+	if (known) return tellsOf(known) ? known : { ...known, take: true };
+	const found = await oneRecording(recording);
+	return found && (found[0] ? linkedSong(found[0], video, found) : null);
+}
+
+/** What a person sees of a song that they linked or reported themselves. Undefined when that is what everyone sees. */
+export function ownSongInfo(url: string | undefined, person: string): ShownSongInfo | null | undefined {
+	const id = url ? getYouTubeVideoId(url) : null;
+	if (!id || !isLinked(id)) return undefined;
+	const [own, others] = [knownSong(id, person), knownSong(id)];
+	if (own?.recording === others?.recording) return undefined;
+	learnWatched(url, person);
+	return shownSongInfo(url, person);
 }
 
 /** The names {@link namesFor} gives, if they are known already; undefined when the song was never looked up. */
@@ -395,6 +504,12 @@ export function knownNames(url: string): TitleGuess[] | undefined {
 	const id = getYouTubeVideoId(url);
 	const info = id ? knownSong(id) : null;
 	return info === undefined ? undefined : info ? namesOf(info) : [];
+}
+
+/** Goes behind a video's address where it was linked by hand, to tell what was found by the names it had before. */
+export function linkedName(url: string) {
+	const id = getYouTubeVideoId(url);
+	return id && isLinked(id) ? `#${knownSong(id)?.recording ?? "none"}` : "";
 }
 
 /**
@@ -410,7 +525,7 @@ export async function namesFor(track: {
 }): Promise<TitleGuess[]> {
 	const id = getYouTubeVideoId(track.url);
 	if (!id) return [];
-	if (toAsk(id)) {
+	if (toAsk(id) && !(isLinked(id) && knownSong(id))) {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const late = new Promise<void>((resolve) => {
 			timer = setTimeout(resolve, NAMES_WAIT_MS);
@@ -460,9 +575,9 @@ function byOne({ artist, mainArtist }: SongInfo) {
  * What to show of a video, from what is known. Null for a cover, live take or
  * remix that is not known itself: the names would be the original's, not what is heard.
  */
-export function shownSongInfo(url: string | undefined): ShownSongInfo | null {
+export function shownSongInfo(url: string | undefined, person?: string): ShownSongInfo | null {
 	const id = url && getYouTubeVideoId(url);
-	const info = id ? knownSong(id) : null;
+	const info = id ? knownSong(id, person) : null;
 	if (!info || !tellsOf(info)) return null;
 	const editions = movingCoversOn() && info.albumId ? load().editions.get(info.albumId)?.value : null;
 	const moving = editions?.moving.length ? editions.moving : ((movingCoversOn() && load().releaseCovers.get(info.recording)?.value) || []);
@@ -572,6 +687,8 @@ export function useSongInfoFile(path: string) {
 	store = null;
 	musicBrainz.reset();
 	appleQuietUntil = 0;
+	searches.clear();
+	offered.clear();
 }
 
 process.once("exit", flushSongInfo);

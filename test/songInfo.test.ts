@@ -272,11 +272,12 @@ describe("asking", () => {
 		expect(asked).toHaveLength(1);
 	});
 
-	test("a busy answer is asked again", async () => {
-		answer((asking) => (asked.length === 1 ? new Response("", { status: 503 }) : usual(asking)));
+	test("a busy answer is asked again, however often within reason", async () => {
+		const busy = (zone: string) => new Response("", { status: 503, headers: { "x-ratelimit-zone": zone, "retry-after": "0" } });
+		answer((asking) => (asked.length <= 4 ? busy(asked.length % 2 ? "global" : "search") : usual(asking)));
 		await learnSong(video);
 		expect(knownSong(video.id)?.title).toBe("Lemon");
-		expect(asked).toHaveLength(2);
+		expect(asked).toHaveLength(5);
 	});
 
 	test("a refusal for us, not for everyone, stops the burst and waits longer", async () => {

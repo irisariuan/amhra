@@ -98,6 +98,7 @@ import { registerHelperRoutes } from "./helperRoutes";
 import { registerProxyRoutes } from "./proxyRoutes";
 import { registerCacheRoutes } from "./cacheRoutes";
 import { registerLookRoutes } from "./lookRoutes";
+import { registerSongLinkRoutes } from "./songLinkRoutes";
 import { registerBotProfileRoutes } from "./botProfileRoutes";
 import { registerTicketRoutes } from "./ticketRoutes";
 import { ticketsOf } from "../tickets";
@@ -537,6 +538,7 @@ export function initServer(client: CustomClient) {
 	registerProxyRoutes(app);
 	registerCacheRoutes(app, client);
 	registerLookRoutes(app);
+	registerSongLinkRoutes(app);
 	registerBotProfileRoutes(app, client);
 	registerTicketRoutes(app);
 
@@ -996,8 +998,8 @@ export function initServer(client: CustomClient) {
 		const account = getRequestAccount(res);
 		if (!account) return res.sendStatus(401);
 		const ref = requestedPlayer(res);
-		const hides = await hidesFrom(client, account, [ref.guildId]);
-		return res.json(playerDataFor(playerData(client, ref), ref.guildId, hides));
+		const [hides, person] = await Promise.all([hidesFrom(client, account, [ref.guildId]), discordIdOf(account)]);
+		return res.json(playerDataFor(playerData(client, ref), ref.guildId, hides, person));
 	});
 
 	// What the glow around the playing song's cover moves by, a part at a time

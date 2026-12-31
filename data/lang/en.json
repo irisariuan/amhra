@@ -518,6 +518,7 @@
 	"PRIVACY_EXPORT": "📦 Here is everything I keep about you.",
 	"PRIVACY_FORGOT": "🗑️ Deleted {listens} songs, {uses} command uses and {clips} voice clips. Your choices are unchanged.",
 	"PRIVACY_FORGOT_MODLOG": "Also deleted {count} moderation log entries about you.",
+	"PRIVACY_FORGOT_SONGLINKS": "Also deleted what you chose or reported about the songs of {count} videos.",
 	"PRIVACY_SET_OFF_DELETED": "⬜ **{option}** is off, and the {count} items it kept are deleted.",
 	"PRIVACY_SET_OFF": "⬜ **{option}** is off.",
 	"PRIVACY_SET_ON": "✅ **{option}** is on. Turn it off any time with `/privacy set`.",

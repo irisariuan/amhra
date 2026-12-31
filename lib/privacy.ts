@@ -17,6 +17,7 @@ import { clipKeepDays, clipsOf, forgetClips, sweepClips, syncClipConsent } from 
 import { collectsWakeClips, voiceCommandsAllowed } from "./voice/voiceSetting";
 import { isAmhraUser, voiceUsersChanged } from "./agreement";
 import { readSetting } from "./setting";
+import { forgetLinks, saidOf } from "./songLinks";
 import { forgetModLog, modLogOf, pruneModLog } from "./modLog";
 import { sweepConsoleFile } from "./log/consoleFile";
 import { pruneLogs } from "./log/prune";
@@ -40,6 +41,8 @@ export interface Forgotten {
 	clips: number;
 	/** Moderation log entries about them, deleted with everything else */
 	modLog?: number;
+	/** Videos they linked to a song or reported a link of, deleted with everything else */
+	songLinks?: number;
 }
 
 /** Delete what was kept about them. Their choices stay as they are. */
@@ -49,7 +52,7 @@ export function forget(userId: string, what: ForgetTarget): Forgotten {
 		listens: all || what === "listenHistory" ? forgetListens(userId) : 0,
 		uses: all || what === "usageHistory" ? forgetUsage(userId) : 0,
 		clips: all || what === "wakeClips" ? forgetClips(userId) : 0,
-		...(all ? { modLog: forgetModLog(userId) } : {}),
+		...(all ? { modLog: forgetModLog(userId), songLinks: forgetLinks(userId) } : {}),
 	};
 }
 
@@ -157,6 +160,8 @@ export function exportUserData(userId: string, now = Date.now()) {
 		wakeClips: clipsOf(userId),
 		/** What the servers' moderation logs note about them (lib/modLog.ts), kept 30 days */
 		moderationLog: modLogOf(userId, now),
+		/** Which song they linked a video to, or said it is not (lib/songLinks.ts) */
+		songLinks: saidOf(userId),
 	};
 }
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agree } from "../lib/agreement";
 import { exportUserData, forget, privacyReport, setPrivacy } from "../lib/privacy";
+import { sayLink, useSongLinkFile } from "../lib/songLinks";
 import { flushModLog, modLog, useModLogDir } from "../lib/modLog";
 import {
 	clipOwner,
@@ -31,6 +32,7 @@ useUsageFile(join(dir, "usage.json"));
 useHistoryFile(join(dir, "listens.json"));
 useClipsDir(clips);
 useModLogDir(join(dir, "modLog"));
+useSongLinkFile(join(dir, "songLinks.json"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("privacy choices", () => {
@@ -191,7 +193,9 @@ describe("report, export and forget", () => {
 	test("the export holds everything", () => {
 		modLog("1000001", "skipped", { userId: "300" });
 		flushModLog();
+		sayLink({ id: "aaaaaaaaaaa", title: "Some video" }, "300", { wrong: "r1" });
 		const data = exportUserData("300");
+		expect(data.songLinks).toMatchObject([{ videoId: "aaaaaaaaaaa", reported: ["r1"] }]);
 		expect(data.moderationLog.map((entry) => entry.kind)).toEqual(["skipped"]);
 		expect(data.userId).toBe("300");
 		expect(data.listenHistory).toHaveLength(1);
@@ -199,7 +203,7 @@ describe("report, export and forget", () => {
 	});
 
 	test("forgetting all deletes it and keeps the choices", () => {
-		expect(forget("300", "all")).toEqual({ listens: 1, uses: 1, clips: 0, modLog: 1 });
+		expect(forget("300", "all")).toEqual({ listens: 1, uses: 1, clips: 0, modLog: 1, songLinks: 1 });
 		expect(exportUserData("300").moderationLog).toEqual([]);
 		expect(listensOf("300")).toEqual([]);
 		expect(privacyReport("300").choices.usageHistory).toBe(true);
