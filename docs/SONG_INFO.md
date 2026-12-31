@@ -30,7 +30,8 @@ YouTube title + channel + length ──► search ──► pick the sure match 
 - **Names in the original language.** Many labels give a song only a name in Latin letters or English on YouTube
   ("Kimino Koibitoni Nattara"), while MusicBrainz has 君の恋人になったら. When the title finds nothing, YouTube Music is asked
   what it calls the video in Japanese, Korean and Traditional Chinese (`musicNames` in `lib/youtubeLyrics.ts`), and
-  MusicBrainz once more with those names. "Wrong song?" starts its search with them too. When YouTube does not answer,
+  MusicBrainz once more with those names. "Wrong song?" starts its search with them too, but only
+  where none of them is the title itself: "Bohemian Rhapsody" is not a translation because Japanese has a name for it. When YouTube does not answer,
   the song is tried again after an hour.
 - **A match has to be sure.** Title and artist must both agree, and the length too where a title agrees
   only in part. Otherwise everything works from the title and channel, as without MusicBrainz.

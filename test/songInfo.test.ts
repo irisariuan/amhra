@@ -15,6 +15,7 @@ import {
 } from "../lib/songInfo";
 import { forgetMusicNames } from "../lib/youtubeLyrics";
 import {
+	guessOf,
 	namesOf,
 	pickRecording,
 	readGenres,
@@ -300,6 +301,16 @@ describe("asking", () => {
 		expect(searchFor({ id: "aaaaaaaaaaa", title: "VERY NICE", channel: "SEVENTEEN - Topic", musicNames })).toBe(
 			'(recording:("아주 NICE" OR "NICE" OR "아주" OR "VERY NICE") AND artist:(seventeen 세븐틴))',
 		);
+	});
+
+	test("a search by hand starts with the original name, not with a translation of it", () => {
+		const guess = (title: string, channel: string, ...names: [string, string][]) =>
+			guessOf({ id: "aaaaaaaaaaa", title, channel, musicNames: names.map(([track, artist]) => ({ track, artist })) });
+		expect(guess("Kimino Koibitoni Nattara", "back number - Topic", ["君の恋人になったら", "back number"])).toEqual({ track: "君の恋人になったら", artist: "back number" });
+		const queen: [string, string][] = [["ボヘミアン・ラプソディ", "クイーン"], ["Bohemian Rhapsody", "Queen"]];
+		expect(guess("Queen – Bohemian Rhapsody (Official Video Remastered)", "Queen Official", ...queen)).toEqual({ track: "Bohemian Rhapsody", artist: "Queen" });
+		expect(guess("Bohemian Rhapsody", "Queen - Topic", ...queen)).toEqual({ track: "Bohemian Rhapsody", artist: "Queen" });
+		expect(guess("Hello", "Adele - Topic")).toEqual({ track: "Hello", artist: "Adele" });
 	});
 
 	test("YouTube Music calling a studio video a live one does not make it one", () => {

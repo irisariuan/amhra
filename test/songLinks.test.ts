@@ -9,7 +9,7 @@ import { forgetLinks, linkedVideos, MAX_VIDEOS, saidOf, sayLink, setLink, useSon
 
 const hadUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL ||= "postgresql://test:test@localhost:5432/test";
-const { linkView } = await import("../lib/server/songLinkRoutes");
+const { linkView, namesSoon } = await import("../lib/server/songLinkRoutes");
 const { playerData, playerDataFor } = await import("../lib/server/stream");
 if (hadUrl === undefined) delete process.env.DATABASE_URL;
 else process.env.DATABASE_URL = hadUrl;
@@ -155,6 +155,17 @@ describe("what is kept", () => {
 		expect(view).toMatchObject({ canLink: true, canSet: false, by: "you", mine: B, song: { title: "Mine" }, options: [{ recording: B, picks: 1, reports: 0, auto: false, recommended: true }, { recording: A, picks: 0, reports: 1, auto: true, recommended: false }] });
 		expect(JSON.stringify(view)).not.toContain("person-");
 		expect(view.guess).toEqual({ title: "A song", artist: "Someone" });
+	});
+	test("the window does not wait for a YouTube that hangs", async () => {
+		const usual = globalThis.fetch;
+		globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
+		try {
+			const from = Date.now();
+			expect(await namesSoon("hanghanghan", 50)).toBeUndefined();
+			expect(Date.now() - from).toBeLessThan(1_000);
+		} finally {
+			globalThis.fetch = usual;
+		}
 	});
 	test("a player is sent to each as they linked its songs", () => {
 		sayLink(video, "p", { pick: song(B, "Mine") });

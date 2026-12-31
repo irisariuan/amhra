@@ -124,6 +124,17 @@ export function readingsOf(song: SongQuery): Required<TitleGuess>[] {
 	);
 }
 
+/**
+ * The name to start with when someone looks for a video's song: the title's own, unless YouTube Music has it in no
+ * language, as then the title is a translation. "Bohemian Rhapsody" is ボヘミアン・ラプソディ in Japanese, but itself in others.
+ */
+export function guessOf(song: SongQuery): Required<TitleGuess> | undefined {
+	const own = readingsOf({ ...song, musicNames: undefined });
+	const names = (song.musicNames ?? []).flatMap(({ track }) => spellings(stripNoise(track))).map(normalize);
+	const known = !names.length || own.some(({ track }) => names.includes(normalize(track)));
+	return (known ? own : readingsOf(song))[0];
+}
+
 /** Most readings one search asks about. */
 const MAX_READINGS = 12;
 
