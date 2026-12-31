@@ -18,6 +18,8 @@ export interface SongQuery {
 	title: string;
 	channel?: string;
 	durationInSec?: number;
+	/** What YouTube Music calls it, such as in its own language where the title is a translation. */
+	musicNames?: Required<TitleGuess>[];
 }
 
 /** A song as MusicBrainz has it. */
@@ -105,6 +107,10 @@ export function readingsOf(song: SongQuery): Required<TitleGuess>[] {
 	// "Song / Artist", as Japanese uploads write it
 	const [first, second] = stripNoise(title).split(/\s*[/／]\s*/);
 	if (first && second) guesses.push({ track: first, artist: second }, { track: second, artist: first });
+	// Those in Latin letters are more often the translation
+	const names = song.musicNames ?? [];
+	const latin = ({ track }: TitleGuess) => !/(?!\p{Script=Latin})\p{L}/u.test(track);
+	guesses.unshift(...names.filter((name) => !latin(name)), ...names.filter(latin));
 
 	const seen = new Set<string>();
 	return guesses.flatMap(({ track, artist }) =>
@@ -118,14 +124,27 @@ export function readingsOf(song: SongQuery): Required<TitleGuess>[] {
 	);
 }
 
+/**
+ * The name to start with when someone looks for a video's song: the title's own, unless YouTube Music has it in no
+ * language, as then the title is a translation. "Bohemian Rhapsody" is ボヘミアン・ラプソディ in Japanese, but itself in others.
+ */
+export function guessOf(song: SongQuery): Required<TitleGuess> | undefined {
+	const own = readingsOf({ ...song, musicNames: undefined });
+	const names = (song.musicNames ?? []).flatMap(({ track }) => spellings(stripNoise(track))).map(normalize);
+	const known = !names.length || own.some(({ track }) => names.includes(normalize(track)));
+	return (known ? own : readingsOf(song))[0];
+}
+
 /** Most readings one search asks about. */
-const MAX_READINGS = 8;
+const MAX_READINGS = 12;
 
 /** The one search that asks about every reading of a video's title, or null when there is none to ask about. */
 export function searchFor(song: SongQuery): string | null {
 	const byArtist = new Map<string, string[]>();
+	// All are of whoever the song is by, and MusicBrainz may know only one: 아주 NICE is by SEVENTEEN there, not by 세븐틴
+	const sameArtist = [...new Set(song.musicNames?.map(({ artist }) => artist))];
 	for (const { track, artist } of readingsOf(song).slice(0, MAX_READINGS)) {
-		const names = words(artist);
+		const names = words(sameArtist.includes(artist) ? sameArtist.join(" ") : artist);
 		if (names) byArtist.set(names, [...(byArtist.get(names) ?? []), phrase(track)]);
 	}
 	const asks = [...byArtist].map(([names, tracks]) => `(recording:(${tracks.join(" OR ")}) AND artist:${names})`);
@@ -340,7 +359,9 @@ export function scoreRecording(recording: Recording, song: SongQuery, readings: 
 function isTake(recording: Recording, song: SongQuery) {
 	if (!looksAltered(recording.title) || COVER.test(song.title)) return false;
 	if (!song.durationInSec || !recording.length || Math.abs(recording.length / 1000 - song.durationInSec) > 15) return false;
-	return guessTitle(song.title, song.channel).some(({ track }) => normalize(track) === normalize(recording.title));
+	// YouTube Music calls studio videos live ones too, so its names only count where the video's own title says so
+	const names = looksAltered(song.title) ? (song.musicNames ?? []) : [];
+	return [...guessTitle(song.title, song.channel), ...names].some(({ track }) => normalize(track) === normalize(recording.title));
 }
 
 function dateOf(recording: Recording) {

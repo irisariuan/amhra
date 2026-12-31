@@ -4,8 +4,9 @@ import bodyParser from "body-parser";
 import { makeCooldown } from "../aiReviewPlan";
 import { hasPermission, Permission } from "../db/account";
 import { logger } from "../log/logger";
+import { musicNames } from "../youtubeLyrics";
 import { canSearchSongs, findSongs, matchedSong, songToLink } from "../songInfo";
-import { readingsOf, type SongInfo, type SongQuery } from "../songInfoPlan";
+import { guessOf, type SongInfo, type SongQuery } from "../songInfoPlan";
 import { adminLink, linkedVideos, linkFor, optionsFor, recommended, saidBy, sayLink, setLink } from "../songLinks";
 import { getVideoInfo } from "../voice/core";
 import { auth, getRequestAccount } from "./auth";
@@ -39,6 +40,20 @@ const shownSong = ({ recording, title, artist, album, albumId, year }: SongInfo)
 
 const maySet = (account: Account | null) => !!account && account.type === "web" && hasPermission(account, Permission.GlobalSettings);
 
+/** How long the window waits for the names on YouTube Music, which only say what to search for first. */
+const NAMES_WAIT_MS = 2_500;
+
+/** What YouTube Music calls a video, or nothing when that takes too long. */
+export async function namesSoon(id: string, waitMs = NAMES_WAIT_MS): Promise<SongQuery["musicNames"]> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<undefined>((resolve) => {
+		timer = setTimeout(resolve, waitMs, undefined);
+	});
+	const music = await Promise.race([musicNames(id), late]);
+	clearTimeout(timer);
+	return music?.names;
+}
+
 /** The video as the match needs it, or null when there is none. */
 async function videoOf(id: string): Promise<SongQuery | null> {
 	const video = (await getVideoInfo(`https://www.youtube.com/watch?v=${id}`).catch(() => null))?.video_details;
@@ -52,7 +67,7 @@ export function linkView(video: SongQuery, person: string | null, admin: boolean
 	const { song, by } = linkFor(video.id, auto, person);
 	const said = person ? saidBy(video.id, person) : null;
 	const best = recommended(options);
-	const [guess] = readingsOf(video);
+	const guess = guessOf(video);
 	return {
 		video: { id: video.id, title: video.title, channel: video.channel ?? null },
 		canSearch: canSearchSongs(),
@@ -95,8 +110,8 @@ export function registerSongLinkRoutes(app: Express) {
 		const id = String(req.params.videoId);
 		if (!VIDEO_ID.test(id)) return res.sendStatus(400);
 		try {
-			const video = await videoOf(id);
-			return video ? await answer(res, video) : res.status(404).json({ error: "unknown-video" });
+			const [video, names] = await Promise.all([videoOf(id), canSearchSongs() ? namesSoon(id) : undefined]);
+			return video ? await answer(res, { ...video, musicNames: names }) : res.status(404).json({ error: "unknown-video" });
 		} catch (error) {
 			return failed(res, "show a song's link", error);
 		}

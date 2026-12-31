@@ -13,7 +13,9 @@ import {
 	shownSongInfo,
 	useSongInfoFile,
 } from "../lib/songInfo";
+import { forgetMusicNames } from "../lib/youtubeLyrics";
 import {
+	guessOf,
 	namesOf,
 	pickRecording,
 	readGenres,
@@ -236,6 +238,88 @@ describe("asking", () => {
 		useSongInfoFile(file);
 		await learnPlaying(video);
 		expect(asked).toHaveLength(3);
+	});
+
+	describe("a song whose title on YouTube is a translation", () => {
+		const song = { id: "aaaaaaaaaaa", title: "Dao Dai", channel: "Jolin Tsai - Topic", durationInSec: 256 };
+		const credit = [{ name: "蔡依林", artist: { id: YONEZU, name: "蔡依林", aliases: [{ name: "Jolin Tsai" }] } }];
+		const panel = (hl: string, kind: string) => ({
+			playlistPanelVideoRenderer: {
+				videoId: song.id,
+				title: { runs: [{ text: hl === "zh-TW" ? "倒帶" : "倒帶 - Dao Dai" }] },
+				longBylineText: { runs: [{ text: "Jolin Tsai", navigationEndpoint: { browseEndpoint: { browseId: "UC1" } } }] },
+				navigationEndpoint: { watchEndpoint: { watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: kind } } } },
+			},
+		});
+		let languages: string[] = [];
+		function youTube(reply: (hl: string) => Response) {
+			answer((asking) => Response.json({ recordings: asking.includes(encodeURIComponent("倒帶")) ? [recording({ title: "倒帶", "artist-credit": credit })] : [] }));
+			const others = globalThis.fetch;
+			globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+				if (!String(input).includes("/youtubei/v1/next")) return others(input, init);
+				const { hl } = JSON.parse(String(init?.body)).context.client;
+				languages.push(hl);
+				return reply(hl);
+			}) as typeof fetch;
+		}
+		beforeEach(() => {
+			languages = [];
+			forgetMusicNames();
+		});
+
+		test("is looked up by the original too", async () => {
+			youTube((hl) => Response.json(panel(hl, "MUSIC_VIDEO_TYPE_ATV")));
+			await learnSong(song);
+			expect(knownSong(song.id)?.title).toBe("倒帶");
+			expect(languages.sort()).toEqual(["ja", "ko", "zh-TW"]);
+			expect(asked).toHaveLength(2);
+		});
+
+		test("is not, where it is anyone's upload", async () => {
+			youTube((hl) => Response.json(panel(hl, "MUSIC_VIDEO_TYPE_UGC")));
+			await learnSong(song);
+			expect(knownSong(song.id)).toBeNull();
+			expect(asked).toHaveLength(1);
+		});
+
+		test("is asked about again soon when YouTube does not answer", async () => {
+			youTube(() => new Response("", { status: 429 }));
+			await learnSong(song);
+			expect(knownSong(song.id)).toBeNull();
+			const now = Date.now;
+			try {
+				Date.now = () => now() + 61 * 60_000;
+				expect(knownSong(song.id)).toBeUndefined();
+			} finally {
+				Date.now = now;
+			}
+		});
+	});
+
+	test("a name in one language is asked for with the artist's name in every one", () => {
+		const musicNames = [{ track: "VERY NICE", artist: "SEVENTEEN" }, { track: "아주 NICE", artist: "세븐틴" }];
+		expect(searchFor({ id: "aaaaaaaaaaa", title: "VERY NICE", channel: "SEVENTEEN - Topic", musicNames })).toBe(
+			'(recording:("아주 NICE" OR "NICE" OR "아주" OR "VERY NICE") AND artist:(seventeen 세븐틴))',
+		);
+	});
+
+	test("a search by hand starts with the original name, not with a translation of it", () => {
+		const guess = (title: string, channel: string, ...names: [string, string][]) =>
+			guessOf({ id: "aaaaaaaaaaa", title, channel, musicNames: names.map(([track, artist]) => ({ track, artist })) });
+		expect(guess("Kimino Koibitoni Nattara", "back number - Topic", ["君の恋人になったら", "back number"])).toEqual({ track: "君の恋人になったら", artist: "back number" });
+		const queen: [string, string][] = [["ボヘミアン・ラプソディ", "クイーン"], ["Bohemian Rhapsody", "Queen"]];
+		expect(guess("Queen – Bohemian Rhapsody (Official Video Remastered)", "Queen Official", ...queen)).toEqual({ track: "Bohemian Rhapsody", artist: "Queen" });
+		expect(guess("Bohemian Rhapsody", "Queen - Topic", ...queen)).toEqual({ track: "Bohemian Rhapsody", artist: "Queen" });
+		expect(guess("Hello", "Adele - Topic")).toEqual({ track: "Hello", artist: "Adele" });
+	});
+
+	test("YouTube Music calling a studio video a live one does not make it one", () => {
+		const studio = recording({ title: "水平線" });
+		const live = recording({ id: "r2", title: "水平線 (Live at X)" });
+		const musicNames = [{ track: "水平線 (Live at X)", artist: "米津玄師" }];
+		const pick = (title: string) => pickRecording(read(live, studio), { id: "aaaaaaaaaaa", title, channel: "米津玄師", durationInSec: 256, musicNames })?.id;
+		expect(pick("米津玄師 - 水平線")).toBe("r1");
+		expect(pick("Suiheisen (Live at X)")).toBe("r2");
 	});
 
 	test("a song it does not have is remembered as missing", async () => {

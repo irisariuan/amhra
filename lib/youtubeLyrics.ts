@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { LyricLine, Lyrics } from "./lyrics";
-import { cleanChannel, loosely, normalize, stripFeat, stripNoise } from "./songTitle";
+import { Memo } from "./memo";
+import { cleanChannel, loosely, normalize, stripFeat, stripNoise, type TitleGuess } from "./songTitle";
 import { cacheDir } from "./voice/cache";
 import { nativeFetchBin } from "./voice/nativeFetch";
 import { proxyList } from "./voice/proxyStore";
@@ -73,6 +74,9 @@ const seconds = (clock: string) => clock.split(":").reduce((sum, part) => sum * 
 
 // ---- YouTube Music ----
 
+/** A song's name and artist, as YouTube Music has them. */
+export type MusicName = Required<TitleGuess>;
+
 interface MusicSong {
 	videoId: string;
 	title: string;
@@ -105,6 +109,44 @@ async function musicSong(videoId: string): Promise<{ song: MusicSong; lyricsId: 
 	const lyricsId = [...find(next, "browseId")].find((id) => typeof id === "string" && id.startsWith("MPLY"));
 	return { song, lyricsId: lyricsId ?? null };
 }
+
+/**
+ * YouTube Music shows a name in the original only to who reads that language: "君の恋人になったら" in Japanese,
+ * "Kimino Koibitoni Nattara" elsewhere. These are the ones it was seen to do so for.
+ */
+const NAME_LANGUAGES = ["ja", "ko", "zh-TW"];
+const namesKept = new Memo<string, { names: MusicName[]; complete: boolean }>(60 * 60 * 1000, 500, ({ complete }) => !complete);
+
+/**
+ * What YouTube Music calls the song of a video, in the languages above, each name once. None for a video that is
+ * not a song's own. `complete` is false when it did not answer for all of them. Never throws.
+ */
+export function musicNames(videoId: string): Promise<{ names: MusicName[]; complete: boolean }> {
+	return namesKept.get(videoId, async () => {
+		const answers = await Promise.all(
+			NAME_LANGUAGES.map(async (hl) => {
+				const next = () => ask("next", { ...WEB_MUSIC, hl }, { videoId });
+				// Now and then one request is refused and the next is not
+				return next().catch(next).catch(() => null);
+			}),
+		);
+		const names = new Map<string, MusicName>();
+		for (const answer of answers) {
+			const panel = first(answer, "playlistPanelVideoRenderer");
+			const kind = first(panel?.navigationEndpoint, "musicVideoType");
+			// Anyone's upload is only called what its uploader wrote, which is known
+			if (panel?.videoId !== videoId || !/_(ATV|OMV)$/.test(kind ?? "")) continue;
+			const { title, artist } = songFrom(videoId, textOf(panel.title), runsOf(panel.longBylineText));
+			// In a language other than its own a record is "倒帶 - Dao Dai". A music video's title can start with the artist
+			const track = kind.endsWith("_ATV") ? title.replace(/(?<=\S)\s+-\s+(?:(?!\s-\s).)+$/, "") : title;
+			if (track && artist) names.set(`${track}|${artist}`, { track, artist });
+		}
+		return { names: [...names.values()], complete: answers.every(Boolean) };
+	});
+}
+
+/** Forget the names above. For tests. */
+export const forgetMusicNames = () => namesKept.clear();
 
 /** The songs YouTube Music finds, best first. */
 async function searchSongs(query: string): Promise<MusicSong[]> {

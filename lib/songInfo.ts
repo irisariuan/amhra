@@ -32,6 +32,7 @@ import {
 import { isLinked, linkFor, optionsFor } from "./songLinks";
 import type { TitleGuess } from "./songTitle";
 import { getYouTubeVideoId } from "./youtube";
+import { musicNames } from "./youtubeLyrics";
 
 /**
  * Song info from MusicBrainz (https://musicbrainz.org), a free music database:
@@ -86,6 +87,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const FOUND_TTL = 90 * DAY_MS;
 // Someone may add the song
 const MISSING_TTL = 7 * DAY_MS;
+/** When YouTube did not tell its other names. */
+const UNSURE_TTL = 60 * 60 * 1000;
 const RELEASES_TTL = DAY_MS;
 /** How far back a song still counts as new. */
 const NEW_DAYS = 180;
@@ -95,7 +98,7 @@ const MAX_ARTISTS = 1_000;
 const NAMES_WAIT_MS = 2_500;
 
 /** Goes up when titles or albums are read in a new way, so that songs and what was not found are asked for again. */
-const READER = 3;
+const READER = 4;
 
 interface Kept<T> {
 	at: number;
@@ -172,10 +175,10 @@ export function flushSongInfo() {
 	}
 }
 
-function keep<T>(map: Map<string, Kept<T>>, key: string, value: T, max: number) {
+function keep<T>(map: Map<string, Kept<T>>, key: string, value: T, max: number, at = Date.now()) {
 	// Put back at the end, so the first key is the oldest
 	map.delete(key);
-	map.set(key, { at: Date.now(), value });
+	map.set(key, { at, value });
 	while (map.size > max) map.delete(map.keys().next().value as string);
 	saveSoon();
 }
@@ -239,13 +242,23 @@ function recordingsIn(answer: unknown): Recording[] {
 	return recordings;
 }
 
-async function lookUp(fetch: ScheduledFetch, song: SongQuery) {
+async function matchOf(fetch: ScheduledFetch, song: SongQuery): Promise<SongInfo | null> {
 	const query = searchFor(song);
 	const found = query
 		? recordingsIn(await ask(fetch, `${API}/recording?fmt=json&limit=100&query=${encodeURIComponent(query)}`))
 		: [];
 	const match = pickRecording(found, song);
-	keep(load().songs, song.id, match && toSongInfo(match, song, found), MAX_SONGS);
+	return match && toSongInfo(match, song, found);
+}
+
+async function lookUp(fetch: ScheduledFetch, song: SongQuery) {
+	const { songs } = load();
+	const match = await matchOf(fetch, song);
+	if (match) return keep(songs, song.id, match, MAX_SONGS);
+	// Many labels title their songs in Latin letters or English alone, while MusicBrainz has the original
+	const { names, complete } = await musicNames(song.id);
+	const byName = names.length ? await matchOf(fetch, { ...song, musicNames: names }) : null;
+	keep(songs, song.id, byName, MAX_SONGS, byName || complete ? undefined : Date.now() - MISSING_TTL + UNSURE_TTL);
 }
 
 /**
