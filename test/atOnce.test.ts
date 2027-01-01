@@ -151,6 +151,7 @@ describe("from the dashboard", () => {
 		const { player, edit } = playing("b");
 		expect(await edit(SongEditType.SetTime, { sec: 50, url: link("a") })).toEqual({ status: 409, error: "song-changed" });
 		expect(player.startFrom).toBe(0);
+		player.nativePlayback.fetched = { trackId: player.nowPlaying!.videoId!, ms: null };
 		expect(await edit(SongEditType.SetTime, { sec: 50, url: link("b") })).toBe(200);
 		expect(player.startFrom).toBe(50_000);
 	});

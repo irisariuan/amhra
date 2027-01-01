@@ -2,6 +2,7 @@ import { Channel, Client, Message, type ClientOptions } from "discord.js";
 import { cachedVideoDetails, getYouTubeVideoId, type YouTubeChannel, type YouTubeVideo } from "./youtube";
 import { SearchCache } from "./cache";
 import { logger } from "./log/logger";
+import { isCached } from "./voice/cache";
 import { createResource } from "./voice/core";
 import { Segment, sendSkipMessage } from "./voice/segment";
 import { segmentAt, upcomingSegments } from "./voice/segmentTiming";
@@ -97,8 +98,8 @@ export interface SongDataPacket {
 	stalled: { since: number } | null;
 	/**
 	 * How far the playing song is fetched, in its own milliseconds: nothing
-	 * from there on can be jumped to yet. Null once all of it is there, or
-	 * when that is not known.
+	 * from there on can be jumped to yet. 0 while it still waits for its
+	 * audio, null once all of it is there.
 	 */
 	fetchedMs: number | null;
 	queue: QueueItem[];
@@ -1089,6 +1090,8 @@ export class CustomAudioPlayer {
 		const promoted = playback.takePromotion();
 		if (shouldSendPlay(promoted, trackId, startMs, Date.now())) {
 			playback.armed = null;
+			// What was heard of it is from the last time it played
+			playback.fetched = null;
 			nativePlay(this.voiceKey, this.sidecarQueue, trackId, startMs, resource.details?.live === true);
 		}
 		armNext(this);
@@ -1185,6 +1188,7 @@ export class CustomAudioPlayer {
 		this.stall.retried(position, Date.now());
 		// A play empties the slot after it as well
 		playback.armed = null;
+		playback.fetched = null;
 		nativePlay(this.voiceKey, this.sidecarQueue, nowPlaying.videoId, position, nowPlaying.details.live === true);
 		armNext(this);
 	}
@@ -1259,11 +1263,16 @@ export class CustomAudioPlayer {
 		// A livestream has no places to jump to
 		if (!song?.details.durationInSec) return null;
 		const { fetched } = nativePlayback;
-		return fetched && fetched.trackId === song.videoId ? fetched.ms : null;
+		if (fetched && fetched.trackId === song.videoId) return fetched.ms;
+		// Not heard of yet: it only just started, or waits for its download or
+		// for the voice connection. Only a saved song is known to be all there
+		return song.videoId && isCached(song.videoId) ? null : 0;
 	}
 
 	/** Whether the playing song is fetched as far as this, so that it can be jumped to. */
 	canReach(seconds: number) {
+		// The next song is on its way, and there is nothing of it to jump to
+		if (this.loading) return false;
 		const { fetchedMs } = this;
 		return fetchedMs === null || seconds * 1000 < fetchedMs;
 	}
