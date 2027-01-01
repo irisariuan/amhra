@@ -9,7 +9,7 @@ import {
 	getYouTubeVideoInfo,
 	isYouTubePlaylist,
 	isYouTubeVideo,
-	searchYouTube,
+	searchYouTubePart,
 } from "../youtube";
 import type { CustomClient } from "../custom";
 import {
@@ -690,27 +690,31 @@ export function initServer(client: CustomClient) {
 		auth(Permission.User),
 		basicCheckBuilder(["query"]),
 		async (req, res) => {
-			log.debug(`Search for "${req.body.query}"`);
-			const fetched = await searchYouTube(req.body.query).catch(
-				() => null,
+			// `from` goes on in an earlier search, at the place its `next` gave
+			const from = Math.max(Math.trunc(Number(req.body.from)) || 0, 0);
+			const limit = Math.min(
+				Math.max(Math.trunc(Number(req.body.limit)) || 5, 1),
+				20,
 			);
-			if (!fetched || !fetched[0]) {
+			log.debug(`Search for "${req.body.query}"${from ? ` from ${from}` : ""}`);
+			const part = await searchYouTubePart(String(req.body.query), from, limit).catch((error) => {
+				log.warn(`Could not search YouTube for "${req.body.query}"`, { error });
+				return null;
+			});
+			if (!part || (!from && !part.videos[0])) {
 				log.debug(`Search found nothing for "${req.body.query}"`);
 				return res.sendStatus(500);
 			}
 			// `results` backs the dashboard's live search. The flat top-level
 			// fields describe the best match and predate it, so they stay for
 			// callers that only ever wanted one answer.
-			const limit = Math.min(
-				Math.max(Math.trunc(Number(req.body.limit)) || 5, 1),
-				10,
-			);
-			const searched = fetched[0];
+			const searched = from ? undefined : part.videos[0];
 			return res.json({
-				url: searched.url,
-				title: searched.title,
-				durationInSec: searched.durationInSec,
-				results: fetched.slice(0, limit).map((video) => ({
+				url: searched?.url,
+				title: searched?.title,
+				durationInSec: searched?.durationInSec,
+				next: part.next,
+				results: part.videos.map((video) => ({
 					url: video.url,
 					title: video.title,
 					durationInSec: video.durationInSec,

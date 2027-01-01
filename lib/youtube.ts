@@ -4,7 +4,7 @@ import ytSearch from "yt-search";
 import { Memo } from "./memo";
 import { logger } from "./log/logger";
 import { readSetting } from "./setting";
-import { fetchMix, getPlaylistId, isPlaylistUrl, readPlaylist } from "./youtubePlaylist";
+import { fetchMix, fetchSearchPage, getPlaylistId, isPlaylistUrl, readPlaylist } from "./youtubePlaylist";
 
 const log = logger("download");
 
@@ -192,14 +192,86 @@ export function getYouTubeMix(id: string): Promise<YouTubeVideo[]> {
 /** Forget every cached search and video. For tests and a manual cache clear. */
 export function forgetYouTubeLookups() {
 	searches.clear();
+	longSearches.clear();
 	mixes.clear();
 	videoInfos.clear();
 	foundNames.clear();
 }
 
+const searchKey = (query: string) => query.trim().replace(/\s+/g, " ").toLowerCase();
+
 export function searchYouTube(query: string): Promise<YouTubeVideo[]> {
-	const key = query.trim().replace(/\s+/g, " ").toLowerCase();
-	return searches.get(key, () => fetchSearch(query));
+	return searches.get(searchKey(query), () => fetchSearch(query));
+}
+
+/** The most videos one search is followed to. */
+const MAX_FOUND = 200;
+/** Pages asked for in a row while they bring nothing new. */
+const MAX_STALE_PAGES = 3;
+
+/** A search someone scrolls on in: what it found so far, and where it goes on. */
+interface LongSearch {
+	videos: YouTubeVideo[];
+	/** For YouTube's next page: undefined before the first was asked for, null after the last. */
+	continuation?: string | null;
+	/** The page being fetched now, shared by all who wait for it. */
+	growing?: Promise<void>;
+}
+
+const longSearches = new Memo<string, LongSearch>(10 * 60 * 1000, 200, ({ videos }) => videos.length === 0);
+
+/**
+ * Part of what a search finds: up to `count` videos from place `from`. `next`
+ * is the place to go on from, null at the end. YouTube is asked for another
+ * page only once the videos at hand are used up, so a part may be shorter than
+ * `count`. Throws when that page does not come; the same part can be asked for
+ * again.
+ */
+export async function searchYouTubePart(
+	query: string,
+	from: number,
+	count: number,
+): Promise<{ videos: YouTubeVideo[]; next: number | null }> {
+	const search = await longSearches.get(searchKey(query), async () => ({ videos: [...(await searchYouTube(query))] }));
+	// Nothing found at all: there is nothing to go on from
+	if (!search.videos.length) return { videos: [], next: null };
+	while (search.videos.length <= from && canGrow(search)) {
+		search.growing ??= grow(search, query).finally(() => {
+			search.growing = undefined;
+		});
+		await search.growing;
+	}
+	const videos = search.videos.slice(from, Math.min(from + count, MAX_FOUND));
+	const next = from + videos.length;
+	const more = next < Math.min(search.videos.length, MAX_FOUND) || canGrow(search);
+	return { videos, next: videos.length && more ? next : null };
+}
+
+const canGrow = ({ videos, continuation }: LongSearch) => continuation !== null && videos.length < MAX_FOUND;
+
+/** Adds the videos of YouTube's next page, skipping those already there. */
+async function grow(search: LongSearch, query: string) {
+	const there = new Set(search.videos.map((video) => video.id));
+	for (let page = 0; page < MAX_STALE_PAGES; page++) {
+		// yt-search does not say where its page goes on, so the first is asked
+		// for once more here
+		const got = await fetchSearchPage(
+			search.continuation ? { continuation: search.continuation } : { query },
+		);
+		if (!got) throw new Error("YouTube did not answer");
+		search.continuation = got.continuation;
+		const before = search.videos.length;
+		for (const video of got.videos) {
+			if (there.has(video.id)) continue;
+			there.add(video.id);
+			search.videos.push(video);
+			const { id, title, channel } = video;
+			if (channel.name) foundNames.set(id, { title, channel });
+		}
+		if (search.videos.length > before || !got.continuation) return;
+	}
+	// Page after page of the same videos
+	search.continuation = null;
 }
 
 async function fetchSearch(query: string): Promise<YouTubeVideo[]> {
