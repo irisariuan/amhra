@@ -874,6 +874,27 @@ mod tests {
 	}
 
 	#[test]
+	fn a_track_whose_download_has_not_begun_waits_and_can_be_skipped() {
+		let dir = std::env::temp_dir().join(format!("amhra-player-awaited-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let mut player = Player::new();
+		player.play("a", CacheReader::awaiting(&dir, "a"));
+		assert!(matches!(player.tick(), Tick::Starving));
+		assert_eq!((player.current_id(), player.position_ms(), player.fetched_ms()), (Some("a"), 0, Some(0)));
+
+		std::fs::write(dir.join("a.music"), webm(10, 0x33)).unwrap();
+		assert!(matches!(player.tick(), Tick::Frame { .. }), "it starts by itself");
+		assert!(player.drain_events().contains(&Event::Started("a".to_owned())));
+
+		player.play("b", CacheReader::awaiting(&dir, "b"));
+		player.tick();
+		player.skip();
+		assert!(player.drain_events().contains(&Event::Finished("b".to_owned())));
+		assert!(player.is_idle());
+		std::fs::remove_dir_all(&dir).ok();
+	}
+
+	#[test]
 	fn a_download_falling_behind_starves_rather_than_ending_the_track() {
 		let path = temp_path("starve");
 		let whole = webm(10, 0x33);
