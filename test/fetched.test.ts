@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { CustomClient } from "../lib/custom";
 import { CustomAudioPlayer, type Resource } from "../lib/custom";
 import { Language } from "../lib/interaction";
 import { SongEditType } from "../lib/server/event";
 import { SongEditRequestSchema } from "../lib/server/schema";
 import { handleSongInterruption } from "../lib/server/songEdit";
+import * as cache from "../lib/voice/cache";
 import * as native from "../lib/voice/native";
 import { answerProcessing, processingText } from "../lib/voice/processing";
 import { parseEvent } from "../lib/voice/sidecar";
@@ -24,12 +25,18 @@ const song = (over: Partial<Resource> = {}) =>
 
 const play = spyOn(native, "nativePlay");
 const seek = spyOn(native, "nativeSeek");
+const cached = spyOn(cache, "isCached");
 beforeEach(() => {
 	play.mockImplementation(() => {});
 	seek.mockImplementation(() => {});
+	cached.mockReturnValue(false);
 });
 afterEach(() => {
 	for (const spy of [play, seek]) spy.mockReset();
+	cached.mockReset();
+});
+afterAll(() => {
+	for (const spy of [play, seek, cached]) spy.mockRestore();
 });
 
 function playing(guild: string, ms: number | null, over?: Partial<Resource>) {
@@ -55,7 +62,34 @@ test("only what is fetched can be jumped to, and more as it comes", () => {
 	expect(player.canReach(199)).toBe(true);
 	// A report about another song says nothing about this one
 	player.nativePlayback.fetched = { trackId: "ddddddddddd", ms: 1000 };
+	expect(player.getData().fetchedMs).toBe(0);
+});
+
+test("a song that waits for its download cannot be jumped in at all", async () => {
+	const player = new CustomAudioPlayer("124");
+	player.playResource(song());
+	const client = { player: new Map([["124", player]]) } as unknown as CustomClient;
+	const to = (sec: number) =>
+		handleSongInterruption(client, SongEditRequestSchema.parse({ action: SongEditType.SetTime, guildId: "124", detail: { sec } }));
+	expect(player.getData().fetchedMs).toBe(0);
+	expect(await to(60)).toEqual({ status: 409, error: "processing" });
+	player.nativePlayback.fetched = { trackId: ID, ms: null };
+	expect(await to(60)).toBe(200);
+
+	// Played again, it may have to be downloaded again
+	player.playResource(song());
+	expect(await to(60)).toEqual({ status: 409, error: "processing" });
+	expect(seek).toHaveBeenCalledTimes(1);
+
+	// A saved one is all there from the start
+	cached.mockReturnValue(true);
 	expect(player.getData().fetchedMs).toBeNull();
+	expect(await to(60)).toBe(200);
+
+	// Nor in the one before, while the next one loads
+	player.loading = { url: "https://www.youtube.com/watch?v=ddddddddddd", since: Date.now(), drop() {} } as unknown as typeof player.loading;
+	expect(player.canReach(10)).toBe(false);
+	player.loading = null;
 });
 
 test("the dashboard is refused a place not fetched yet", async () => {
