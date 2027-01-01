@@ -46,7 +46,14 @@ enum Backing {
 	File { path: PathBuf, file: File, map: Mmap },
 	/// A download with no file behind it, held whole until the reader goes.
 	Stream { feed: StreamFeed, bytes: Vec<u8> },
+	/// A cache file that is not there yet, looked for on every refresh.
+	Awaited { cache_dir: PathBuf, video_id: String, unreadable: bool },
 }
+
+/// How much of a download has to be there before a reader that waited for it
+/// opens it, as the bot too waits for before it plays one. A way of getting
+/// the track that is refused ends before this, and the next starts a new file.
+const AWAITED_BYTES: u64 = 32 * 1024;
 
 /// One track, open for playback.
 pub struct CacheReader {
@@ -89,6 +96,7 @@ impl std::fmt::Debug for CacheReader {
 		let source = match &self.backing {
 			Backing::File { path, .. } => path.display().to_string(),
 			Backing::Stream { .. } => "stream".to_owned(),
+			Backing::Awaited { video_id, .. } => format!("{video_id}, awaited"),
 		};
 		f.debug_struct("CacheReader")
 			.field("source", &source)
@@ -151,6 +159,54 @@ impl CacheReader {
 			Backing::Stream { feed, bytes: Vec::new() },
 			None,
 		)
+	}
+
+	/// A track whose download has not written anything yet.
+	///
+	/// Starts empty, like a stream: `refresh` opens the cache file once enough
+	/// of it is there, and the reader follows it from then on. Not complete
+	/// until then, so a player waits for it rather than ending it.
+	pub fn awaiting(cache_dir: &Path, video_id: &str) -> Self {
+		Self::with_backing(
+			Backing::Awaited {
+				cache_dir: cache_dir.to_path_buf(),
+				video_id: video_id.to_owned(),
+				unreadable: false,
+			},
+			None,
+		)
+	}
+
+	/// Open the awaited cache file if it has come, returning whether it has.
+	fn open_awaited(&mut self) -> Result<bool, ReaderError> {
+		let Backing::Awaited { cache_dir, video_id, unreadable } = &mut self.backing else {
+			return Ok(false);
+		};
+		// Read once, a broken file is not read again on every tick.
+		if *unreadable {
+			return Ok(false);
+		}
+		let started = cache_dir
+			.join(format!("{video_id}.temp.music"))
+			.metadata()
+			.is_ok_and(|file| file.len() >= AWAITED_BYTES);
+		if !started && !cache_dir.join(format!("{video_id}.music")).exists() {
+			return Ok(false);
+		}
+		match Self::open(cache_dir, video_id) {
+			Ok(opened) => {
+				let pending_seek = self.pending_seek;
+				*self = opened;
+				self.pending_seek = pending_seek;
+				Ok(true)
+			}
+			// Renamed or given up on between the two looks.
+			Err(ReaderError::Missing(_)) => Ok(false),
+			Err(error) => {
+				*unreadable = true;
+				Err(error)
+			}
+		}
 	}
 
 	fn with_backing(backing: Backing, header: Option<Header>) -> Self {
@@ -252,6 +308,7 @@ impl CacheReader {
 		let source: &[u8] = match &self.backing {
 			Backing::File { map, .. } => map,
 			Backing::Stream { bytes, .. } => bytes,
+			Backing::Awaited { .. } => &[],
 		};
 		let start = (frame.offset - self.trimmed) as usize;
 		// A frame the demuxer found must lie inside the bytes it was found in;
@@ -299,6 +356,7 @@ impl CacheReader {
 				grew
 			}
 			Backing::Stream { .. } => self.take_stream()?,
+			Backing::Awaited { .. } => self.open_awaited()?,
 		};
 		self.settle_pending_seek();
 		Ok(grew)
@@ -324,7 +382,7 @@ impl CacheReader {
 				let _ = map.advise(memmap2::Advice::WillNeed);
 				Ok(true)
 			}
-			Backing::Stream { .. } => Ok(false),
+			Backing::Stream { .. } | Backing::Awaited { .. } => Ok(false),
 		}
 	}
 
@@ -798,7 +856,7 @@ mod tests {
 		reader.refresh().unwrap();
 		let held = |reader: &CacheReader| match &reader.backing {
 			Backing::Stream { bytes, .. } => (bytes.len(), bytes.capacity()),
-			Backing::File { .. } => unreachable!(),
+			Backing::File { .. } | Backing::Awaited { .. } => unreachable!(),
 		};
 		assert_eq!(held(&reader), (whole.len(), whole.len()), "allocated once, at its size");
 
@@ -822,6 +880,51 @@ mod tests {
 		drop(writer);
 		assert!(!reader.refresh().unwrap());
 		assert!(reader.is_complete() && reader.is_drained());
+	}
+
+	#[test]
+	fn an_awaited_track_opens_once_enough_of_its_download_is_there() {
+		let dir = std::env::temp_dir().join(format!("amhra-awaited-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let partial = dir.join("abc.temp.music");
+		let whole = webm(40, 50);
+		assert!(whole.len() as u64 > AWAITED_BYTES + 10_000);
+
+		let mut reader = CacheReader::awaiting(&dir, "abc");
+		reader.seek(2_000);
+		assert!(!reader.refresh().unwrap());
+		assert!(reader.is_drained() && !reader.is_complete());
+		assert_eq!((reader.position_ms(), reader.buffered_ms()), (2_000, 0));
+
+		// The first bytes may yet be from a way that is given up.
+		std::fs::write(&partial, &whole[..1_000]).unwrap();
+		assert!(!reader.refresh().unwrap());
+
+		std::fs::write(&partial, &whole[..AWAITED_BYTES as usize]).unwrap();
+		assert!(reader.refresh().unwrap());
+		assert!(!reader.is_complete());
+		assert_eq!(reader.next_frame().unwrap().1.timestamp_ms, 2_000, "it starts where it was to");
+
+		// From here it is followed like any other download.
+		let mut file = std::fs::OpenOptions::new().append(true).open(&partial).unwrap();
+		file.write_all(&whole[AWAITED_BYTES as usize..]).unwrap();
+		std::fs::rename(&partial, dir.join("abc.music")).unwrap();
+		assert!(reader.refresh().unwrap());
+		assert!(reader.is_complete());
+		assert_eq!(reader.buffered_ms(), 40_000);
+		std::fs::remove_dir_all(&dir).ok();
+	}
+
+	#[test]
+	fn an_awaited_track_that_cannot_be_read_says_so_once() {
+		let dir = std::env::temp_dir().join(format!("amhra-awaited-broken-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		std::fs::write(dir.join("abc.music"), vec![0u8; 2_000]).unwrap();
+		let mut reader = CacheReader::awaiting(&dir, "abc");
+		assert!(reader.refresh().is_err());
+		assert!(!reader.refresh().unwrap());
+		assert!(!reader.is_complete());
+		std::fs::remove_dir_all(&dir).ok();
 	}
 
 	#[test]

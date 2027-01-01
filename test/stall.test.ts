@@ -292,6 +292,31 @@ describe("a stalled song with the sidecar", () => {
 		expect(player.skipping).toBe(false);
 	});
 
+	test("one that started without any audio is got again, then left", async () => {
+		const player = new CustomAudioPlayer("stall-5");
+		player.playResource(song("eeeeeeeeeee"));
+		play.mockClear();
+		// The sidecar waits for its file, and says so about once a second
+		const report = () => {
+			player.nativePlayback.fetched = { trackId: "eeeeeeeeeee", ms: 0 };
+			player.reportPosition(0);
+		};
+		const gone = async () => {
+			report();
+			report();
+			sweepPlayback([player], Date.now() + DEAD_DOWNLOAD_MS);
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		};
+		await gone();
+		expect(play).toHaveBeenCalledWith("stall-5", "1", "eeeeeeeeeee", 0, false);
+		ready.mockRejectedValue(new Error("refused"));
+		await gone();
+		expect(play).toHaveBeenCalledTimes(1);
+		expect(skip).not.toHaveBeenCalled();
+		await gone();
+		expect(skip).toHaveBeenCalledTimes(1);
+	});
+
 	test("a livestream goes on from what is on air, streamed rather than fetched", async () => {
 		const player = new CustomAudioPlayer("stall-live");
 		const live = song("ddddddddddd");

@@ -519,7 +519,7 @@ async fn dispatch(
 		Command::Play { guild_id, queue_id, track_id, start_ms, stream } => {
 			let source = Source { cache_dir, streamer, stream };
 			if let Some((session, reader)) =
-				with_track(guilds, events, &guild_id, &track_id, source, "play")
+				with_track(guilds, events, &guild_id, &track_id, source, true)
 			{
 				let queue = session.queue(&queue_id);
 				queue.track_id = Some(track_id.clone());
@@ -537,7 +537,7 @@ async fn dispatch(
 		Command::SetNext { guild_id, queue_id, track_id, stream } => {
 			let source = Source { cache_dir, streamer, stream };
 			if let Some((session, reader)) =
-				with_track(guilds, events, &guild_id, &track_id, source, "queue")
+				with_track(guilds, events, &guild_id, &track_id, source, false)
 			{
 				session.worker.send(WorkerCommand::SetNext {
 					queue: queue_id,
@@ -770,29 +770,44 @@ impl Source<'_> {
 
 /// The connected guild and an open track, or nothing and a reported reason.
 ///
-/// The commands that name a track — play it now, or queue it for the seam —
-/// both have the same two ways of not happening, and `verb`
-/// is all that differs between what they say when the track will not open.
+/// A track to play now that will not open is waited for instead: most likely
+/// its download has yet to write anything, and it starts by itself once that
+/// has. Until then it stands still like any other whose audio does not come,
+/// so the bot sees that, and can skip it, get it again or move on. One that
+/// is only to follow another (`now` is false) is left out, and the bot plays
+/// it when its turn comes.
 fn with_track<'a>(
 	guilds: &'a mut HashMap<String, GuildSession>,
 	events: &Sender<Event>,
 	guild_id: &str,
 	track_id: &str,
 	source: Source<'_>,
-	verb: &str,
+	now: bool,
 ) -> Option<(&'a mut GuildSession, CacheReader)> {
 	let Some(session) = guilds.get_mut(guild_id) else {
 		not_connected(events, guild_id);
 		return None;
 	};
+	let (cache_dir, streamed) = (source.cache_dir, source.stream);
 	match source.open(events, guild_id, track_id) {
 		Ok(reader) => Some((session, reader)),
 		Err(error) => {
+			let verb = if now { "play" } else { "queue" };
 			let _ = events.send(Event::Error {
 				guild_id: Some(guild_id.to_owned()),
 				message: format!("cannot {verb} {track_id}: {error}"),
 			});
-			None
+			if !now {
+				return None;
+			}
+			// Nothing is downloading what was to be streamed: with its writer
+			// gone at once it ends there, and the queue moves on.
+			let reader = if streamed {
+				CacheReader::streaming(amhra_audio::stream::channel().1)
+			} else {
+				CacheReader::awaiting(cache_dir, track_id)
+			};
+			Some((session, reader))
 		}
 	}
 }
