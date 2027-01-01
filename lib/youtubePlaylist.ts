@@ -205,7 +205,7 @@ function parseClassic(renderer: Json): PlaylistVideo | null {
 	const byline = renderer.shortBylineText?.runs?.[0];
 	const durationInSec =
 		Number.parseInt(renderer.lengthSeconds ?? "", 10) ||
-		parseDuration(renderer.lengthText?.runs?.[0]?.text);
+		parseDuration(renderer.lengthText?.runs?.[0]?.text ?? renderer.lengthText?.simpleText);
 	const thumbnails: Json[] = renderer.thumbnail?.thumbnails ?? [];
 	return videoOf(
 		id,
@@ -219,27 +219,32 @@ function parseClassic(renderer: Json): PlaylistVideo | null {
 	);
 }
 
-function parsePage(response: Json): {
+interface Page {
 	videos: PlaylistVideo[];
+	/** Asks for the page after this one; null on the last */
 	continuation: string | null;
-} {
+}
+
+function parsePage(response: Json): Page {
 	const videos = [
 		...(collect(response, "lockupViewModel") as Json[]).map(parseLockup),
 		...(collect(response, "playlistVideoRenderer") as Json[]).map(parseClassic),
 	].filter((video): video is PlaylistVideo => video !== null);
 
+	return { videos, continuation: continuationOf(response) };
+}
+
+function continuationOf(response: Json): string | null {
 	const web = (collect(response, "continuationItemRenderer")[0] as Json | undefined)
 		?.continuationEndpoint?.continuationCommand?.token;
 	const legacy = (collect(response, "nextContinuationData")[0] as Json | undefined)
 		?.continuation;
 
-	return {
-		videos,
-		continuation:
-			(typeof web === "string" && web) ||
-			(typeof legacy === "string" && legacy) ||
-			null,
-	};
+	return (
+		(typeof web === "string" && web) ||
+		(typeof legacy === "string" && legacy) ||
+		null
+	);
 }
 
 function titleOf(response: Json): string {
@@ -316,7 +321,7 @@ export type InnerTubeClient = (typeof CLIENTS)[number];
  * lookup asks `player` — so the minting is not repeated per caller.
  */
 export async function innertube(
-	endpoint: "browse" | "player" | "next",
+	endpoint: "browse" | "player" | "next" | "search",
 	client: InnerTubeClient,
 	body: Json,
 ): Promise<Json | null> {
@@ -394,6 +399,25 @@ export async function fetchPlaylist(url: string): Promise<PlaylistListing> {
 	}
 
 	throw new Error(`Could not read playlist ${listId}`);
+}
+
+/**
+ * The videos on a page of search results. What is on air or has not begun has
+ * no length and is left out, as yt-search does.
+ */
+export function parseSearch(response: unknown): Page {
+	const videos = [
+		...(collect(response, "videoRenderer") as Json[]).map(parseClassic),
+		...(collect(response, "lockupViewModel") as Json[]).map(parseLockup),
+	].filter((video): video is PlaylistVideo => Boolean(video?.title && video.durationInSec));
+	return { videos, continuation: continuationOf(response as Json) };
+}
+
+/** A page of search results: the first for a `query`, or the one a page before it led to. Null when YouTube did not answer. */
+export async function fetchSearchPage(ask: { query: string } | { continuation: string }): Promise<Page | null> {
+	// As with mixes, a second try often works where the first was refused
+	const response = (await innertube("search", WEB_CLIENT, ask)) ?? (await innertube("search", WEB_CLIENT, ask));
+	return response && parseSearch(response);
 }
 
 /** The songs in the answer of a mix: the panel beside the player. */
